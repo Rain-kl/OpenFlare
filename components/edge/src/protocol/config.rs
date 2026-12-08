@@ -49,6 +49,12 @@ pub struct WafDocument {
     pub bindings: Vec<WafBinding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_whitelist: Vec<WafWhitelistEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_snapshot: Option<openflare_security::SignedPolicySnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_snapshot: Option<openflare_security::SignedPolicySnapshot>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub snapshot_verify_keys: HashMap<String, openflare_security::SnapshotVerifyKey>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

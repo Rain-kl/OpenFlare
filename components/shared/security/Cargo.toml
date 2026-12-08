@@ -6,18 +6,22 @@ description = "OpenFlare request security analysis, feature identification, plug
 license = "AGPL-3.0-only"
 
 [features]
-default = ["engine-zentinel"]
+default = ["engine-zentinel", "calibration"]
 engine-zentinel = ["dep:anyhow", "dep:zentinel-modsec", "dep:include_dir", "dep:tempfile"]
+calibration = []
 
 [dependencies]
 anyhow = { version = "1", optional = true }
 brotli = "3.5"
 flate2 = "1"
+hex = "0.4"
 http = "1"
 include_dir = { version = "0.7", optional = true }
 regex = "1"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tempfile = { version = "3", optional = true }
 thiserror = "2"
 url = "2"

@@ -194,12 +194,38 @@ type WAFWhitelistEntry struct {
 	Path      string `json:"path"`
 }
 
+// SnapshotProvenance holds the 19 immutable version identifiers required by §13.1.
+type SnapshotProvenance struct {
+	EngineVersion             string `json:"engine_version"`
+	ParserVersion             string `json:"parser_version"`
+	PingoraDependencyVersion  string `json:"pingora_dependency_version"`
+	AdapterVersion            string `json:"adapter_version"`
+	RouteAndRewriteVersion    string `json:"route_and_rewrite_version"`
+	BackendSemanticsVersion   string `json:"backend_semantics_version"`
+	RulesetVersion            string `json:"ruleset_version"`
+	EvidenceSchemaVersion     string `json:"evidence_schema_version"`
+	GroupAndFamilyVersion     string `json:"group_and_family_version"`
+	WeightVersion             string `json:"weight_version"`
+	ExclusionsVersion         string `json:"exclusions_version"`
+	CalibrationVersion        string `json:"calibration_version"`
+	ProtectionContractVersion string `json:"protection_contract_version"`
+	AcceptancePlanVersion     string `json:"acceptance_plan_version"`
+	AcceptanceResultID        string `json:"acceptance_result_id"`
+	PolicyVersion             string `json:"policy_version"`
+	DisplayScaleVersion       string `json:"display_scale_version"`
+	ResourceLimitsVersion     string `json:"resource_limits_version"`
+	FailurePolicyVersion      string `json:"failure_policy_version"`
+}
+
 // WAFDocument is the top-level WAF configuration snapshot.
 type WAFDocument struct {
-	RuleGroups       []WAFRuleGroup      `json:"rule_groups"`
-	IPGroups         []WAFIPGroup        `json:"ip_groups,omitempty"`
-	Bindings         []WAFBinding        `json:"bindings"`
-	RequestWhitelist []WAFWhitelistEntry `json:"request_whitelist,omitempty"`
+	RuleGroups         []WAFRuleGroup             `json:"rule_groups"`
+	IPGroups           []WAFIPGroup               `json:"ip_groups,omitempty"`
+	Bindings           []WAFBinding               `json:"bindings"`
+	RequestWhitelist   []WAFWhitelistEntry        `json:"request_whitelist,omitempty"`
+	PolicySnapshot     json.RawMessage            `json:"policy_snapshot,omitempty"`
+	ShadowSnapshot     json.RawMessage            `json:"shadow_snapshot,omitempty"`
+	SnapshotVerifyKeys map[string]json.RawMessage `json:"snapshot_verify_keys,omitempty"`
 }
 
 // ConfigSnapshot contains site-wide policy and response settings.

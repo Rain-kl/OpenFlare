@@ -303,6 +303,27 @@ impl ProxyService {
                 }
             }
         }
+        if config.waf.has_shadow_detector() {
+            let shadow_phase = if has_body {
+                openflare_security::InspectionPhase::FullRequest
+            } else {
+                openflare_security::InspectionPhase::HeadersOnly
+            };
+            let shadow_cap = if has_body {
+                InspectionCapability::BufferedFull
+            } else {
+                headers_capability
+            };
+            self.spawn_shadow_waf(
+                &config,
+                &context,
+                session.req_header(),
+                ctx.https,
+                body_truncated,
+                shadow_phase,
+                shadow_cap,
+            );
+        }
         if let Some(token) = pow_session.as_ref().filter(|_| pow_routed) {
             let ttl = route
                 .pow
@@ -601,6 +622,55 @@ impl ProxyService {
                 )
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_shadow_waf(
+        &self,
+        config: &Arc<AppliedConfig>,
+        context: &RequestContext,
+        req: &pingora_http::RequestHeader,
+        https: bool,
+        body_truncated: bool,
+        phase: openflare_security::InspectionPhase,
+        capability: InspectionCapability,
+    ) {
+        let shadow_scope = AdmissionScope::shadow(context.host.as_str());
+        let Ok(reservation) = self
+            .security
+            .admission()
+            .reserve_buffer(&shadow_scope, context.body.len())
+        else {
+            // Isolated shadow budget exhausted: drop silently without affecting production traffic.
+            return;
+        };
+        let cfg = Arc::clone(config);
+        let runtime = self.security.clone();
+        let owned = OwnedWafSnapshotInput {
+            context: context.clone(),
+            headers: req.headers.clone(),
+            version: req.version,
+            https,
+            body_truncated,
+            pow_valid: false,
+        };
+        let site = context.host.clone();
+        tokio::spawn(async move {
+            let outcome = runtime
+                .execute(shadow_scope, Some(reservation), move |_cancel| {
+                    cfg.waf.evaluate_shadow(&owned.as_waf_request(), phase, capability)
+                })
+                .await;
+            if let ExecutionOutcome::Completed(Ok(Some((res, candidate_action)))) = outcome {
+                tracing::debug!(
+                    site = %site,
+                    shadow_snapshot_id = %res.audit.snapshot_id,
+                    shadow_raw_units = res.raw_units,
+                    shadow_candidate_action = %candidate_action,
+                    "shadow policy evaluation completed"
+                );
+            }
+        });
     }
 
     async fn read_preupstream_waf_body(

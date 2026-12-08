@@ -2030,4 +2030,234 @@ mod tests {
             (WafDecision::Allow, None)
         );
     }
+
+    #[test]
+    fn signed_policy_and_shadow_snapshots_enforce_verify_and_isolate_shadow() {
+        use openflare_security::scoring::{
+            Aggregation, CalibrationStatus, Confidence, DisplayScale, FailurePolicy, FamilySpec,
+            Mode, RuleAction, RuleSource, RuleSpec, Severity, TopologyManifest, SCOPE_REQUEST,
+        };
+        use openflare_security::{
+            InspectionCapability, InspectionFailureReason, InspectionPhase, InspectionStatus,
+            PolicySnapshotPayload, ResourceLimits, ResourceLimitsSpec, SignedPolicySnapshot,
+            SnapshotProvenance,
+        };
+
+        let route = route();
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1_750_000_000, |d| d.as_secs() as i64);
+
+        let provenance = SnapshotProvenance {
+            engine_version: "zentinel-modsec-0.17.0".into(),
+            parser_version: "libmodsecurity-3.0.13".into(),
+            pingora_dependency_version: "0.9.1".into(),
+            adapter_version: "openflare-edge-test".into(),
+            route_and_rewrite_version: "routes-v1".into(),
+            backend_semantics_version: "backend-v1".into(),
+            ruleset_version: "crs-4.3.0".into(),
+            evidence_schema_version: "scef-2.1".into(),
+            group_and_family_version: "families-v1".into(),
+            weight_version: "weights-v1".into(),
+            exclusions_version: "exclusions-v1".into(),
+            calibration_version: "np-v1".into(),
+            protection_contract_version: "contract-v1".into(),
+            acceptance_plan_version: "plan-v1".into(),
+            acceptance_result_id: "accept-1".into(),
+            policy_version: "policy-v1".into(),
+            display_scale_version: "anchor-70-v1".into(),
+            resource_limits_version: "limits-v1".into(),
+            failure_policy_version: "failure-v1".into(),
+        };
+
+        let make_payload = |snapshot_id: &str,
+                            sequence: u64,
+                            mode: Mode,
+                            calibration_status: CalibrationStatus| PolicySnapshotPayload {
+            schema_version: 1,
+            snapshot_id: snapshot_id.into(),
+            policy_id: "signed-edge-policy".into(),
+            sequence,
+            issued_at_unix: now_unix - 10,
+            expires_at_unix: Some(now_unix + 3600),
+            provenance: provenance.clone(),
+            mode,
+            calibration_status,
+            require_validated_snapshot_for_enforce: true,
+            raw_block_boundary: Some(70),
+            min_np_boundary: Some(70),
+            display_scale: DisplayScale::ThresholdAnchor {
+                anchor_score: 70.0,
+                raw_block_boundary: 70,
+                scale_id: "anchor-70-v1".into(),
+            },
+            failure_policy: FailurePolicy::bounded_partial_degradation(),
+            inspection_capability: InspectionCapability::BufferedFull,
+            max_instances_per_group: 16,
+            topology: TopologyManifest {
+                schema_version: 1,
+                group_and_family_version: "families-v1".into(),
+                weight_version: "weights-v1".into(),
+                weak_signal_budget: 20,
+                combinations_enabled: false,
+                approved_scopes: vec![SCOPE_REQUEST.into()],
+                families: vec![FamilySpec {
+                    id: "xxe.entity".into(),
+                    aggregation: Aggregation::Max,
+                    is_weak_signal: false,
+                }],
+                rules: vec![RuleSpec {
+                    id: 11071,
+                    revision: 1,
+                    category: "xxe".into(),
+                    message: "xml external entity".into(),
+                    paranoia: Some(1),
+                    essential: true,
+                    balanced: true,
+                    severity: Severity::Critical,
+                    confidence: Confidence::High,
+                    weight: 80,
+                    semantic_group: "xxe.external_entity".into(),
+                    family: "xxe.entity".into(),
+                    scope: SCOPE_REQUEST.into(),
+                    action: RuleAction::Score,
+                    source: RuleSource::Custom,
+                }],
+                combinations: Vec::new(),
+            },
+            protected_patterns: Vec::new(),
+            resource_limits: ResourceLimitsSpec::from(&ResourceLimits::default()),
+        };
+
+        let seed = [0x42u8; 32];
+        let (signed_policy, pub_key) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-prod-v1",
+                1,
+                Mode::Enforce,
+                CalibrationStatus::ValidatedGlobal,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+        let (signed_shadow, _) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-shadow-v2",
+                2,
+                Mode::Monitor,
+                CalibrationStatus::ValidatedGlobal,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+
+        let mut verify_keys = std::collections::HashMap::new();
+        verify_keys.insert("ed25519-k1".into(), pub_key);
+
+        // Tampered signature must fail compile.
+        let mut tampered_policy = signed_policy.clone();
+        tampered_policy.signature_hex = "00".repeat(64);
+        let tampered_doc = WafDocument {
+            policy_snapshot: Some(tampered_policy),
+            snapshot_verify_keys: verify_keys.clone(),
+            ..Default::default()
+        };
+        assert!(waf::compile(&tampered_doc).is_err());
+
+        // Uncalibrated Enforce snapshot must fail compile.
+        let (uncalibrated_enforce, _) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-uncal-v1",
+                1,
+                Mode::Enforce,
+                CalibrationStatus::UncalibratedPreset,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+        let uncal_doc = WafDocument {
+            policy_snapshot: Some(uncalibrated_enforce),
+            snapshot_verify_keys: verify_keys.clone(),
+            ..Default::default()
+        };
+        assert!(waf::compile(&uncal_doc).is_err());
+
+        // Valid calibrated Enforce primary + non-blocking Monitor shadow compiles and enforces.
+        let doc = WafDocument {
+            policy_snapshot: Some(signed_policy),
+            shadow_snapshot: Some(signed_shadow),
+            snapshot_verify_keys: verify_keys,
+            ..Default::default()
+        };
+        let compiled = waf::compile(&doc).unwrap();
+        assert!(compiled.has_shadow_detector());
+
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/xml"),
+        );
+        let xxe_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ..context()
+        };
+        let req = WafRequest {
+            context: &xxe_ctx,
+            headers: &headers,
+            version: http::Version::HTTP_2,
+            https: true,
+            body_truncated: false,
+        };
+        let (decision, audit) = compiled
+            .execute_with_capability(
+                &doc,
+                &route,
+                WafRequest {
+                    context: &xxe_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                    body_truncated: false,
+                },
+                true,
+                InspectionCapability::BufferedFull,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
+        let audit = audit.unwrap();
+        let scef = audit.scef.as_ref().unwrap();
+        assert_eq!(scef.snapshot_id, "snap-prod-v1");
+        assert_eq!(scef.raw_units, 80);
+
+        // Staged shadow evaluates same attack payload strictly in non-blocking monitor mode.
+        let (shadow_res, candidate_action) = compiled
+            .evaluate_shadow(&req, InspectionPhase::FullRequest, InspectionCapability::BufferedFull)
+            .unwrap()
+            .expect("shadow result");
+        assert!(!shadow_res.blocked);
+        assert_eq!(shadow_res.audit.snapshot_id, "snap-shadow-v2");
+        assert_eq!(candidate_action, "block");
+        assert_eq!(shadow_res.audit.actual_action, "pass");
+
+        // Failure policy applies explicitly for signed policy snapshots on timeout/rejection.
+        let (fail_dec, fail_audit) = compiled
+            .failure_decision(
+                &doc,
+                &route,
+                &req,
+                InspectionCapability::BufferedFull,
+                InspectionStatus::Timeout,
+                InspectionFailureReason::BudgetExceeded,
+            )
+            .unwrap();
+        assert_eq!(fail_dec, WafDecision::Allow);
+        let fail_scef = fail_audit.unwrap().scef.unwrap();
+        assert_eq!(fail_scef.snapshot_id, "snap-prod-v1");
+        assert_eq!(fail_scef.inspection_status, "timeout");
+    }
 }
