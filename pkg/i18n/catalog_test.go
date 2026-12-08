@@ -149,8 +149,8 @@ func TestValidationMessagesPreserveAcceptedSyntax(t *testing.T) {
 		"match_mode_for_node_s_must_be_and_65944b17":                 {"and", "or"},
 		"pow_algorithm_for_node_s_must_be_fast_97989167":             {"fast", "slow"},
 		"s_must_be_true_or_false_3a8153ff":                           {"true", "false"},
-		"geolocation_provider_must_be_disabled_mmdb_ip_api_08bc0f62": {"disabled", "mmdb", "ip-api", "geojs", "ipinfo", "internetdata"},
-		"s_must_be_disabled_mmdb_ip_api_geojs_deba53da":              {"disabled", "mmdb", "ip-api", "geojs", "ipinfo", "internetdata"},
+		"geolocation_provider_must_be_disabled_mmdb_ip_api_08bc0f62": {"disabled", "mmdb", "ip-api", "geojs", "ipinfo", "internetdata", "ip2location"},
+		"s_must_be_disabled_mmdb_ip_api_geojs_deba53da":              {"disabled", "mmdb", "ip-api", "geojs", "ipinfo", "internetdata", "ip2location"},
 		"image_quality_must_be_low_medium_or_high_3d699272":          {"low", "medium", "high"},
 		"webp_compression_quality_must_be_low_medium_or_866b5127":    {"low", "medium", "high"},
 	}

@@ -232,7 +232,7 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `agent_websocket_upgrade_enabled` | `bool` | Allow `openflare-edge` WebSocket control channel upgrade | `true` |
 | `node_offline_threshold` | `int` | Timeout before marking nodes offline (ms) | `60000` (60s) |
 | `agent_update_repo` | `string` | Release repository checked by `openflare-edge` auto-update | `Rain-kl/OpenFlare` |
-| `geoip_provider` | `string` | Default WAF GeoIP lookup provider | `ipinfo` |
+| `geoip_provider` | `string` | Default WAF GeoIP lookup provider: `disabled`, `mmdb`, `ip-api`, `geojs`, `ipinfo`, `internetdata` or `ip2location` | `ipinfo` |
 | `smartdns_enabled` | `bool` | Enable authoritative SmartDNS feature | `true` |
 | `smartdns_delegation_domain` | `string` | Global delegation zone domain (e.g. `edge.example.com`) | `""` |
 | `smartdns_ns_hosts` | `json` | Authoritative NS hostnames (JSON array) | `[]` |
@@ -245,6 +245,8 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `netintel_bgptools_user_agent` | `string` | User-Agent sent to bgp.tools | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
 | `netintel_caida_enabled` | `bool` | Enable CAIDA AS relationship enrichment | `false` |
 | `netintel_auto_probe_enabled` | `bool` | Enable periodic inter-node quality probing | `true` |
+
+> `ip2location` uses the IP2Location.io API without an API key, which is limited to 1,000 lookups per day (results are cached for 48 hours). OpenFlare uses IP2Location.io [IP geolocation](https://www.ip2location.io) web service.
 
 ### 5. Uptime Kuma Monitoring Sync
 | Key | Type | Description | Default |
