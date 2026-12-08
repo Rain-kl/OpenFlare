@@ -76,6 +76,7 @@ func TestIsValidProvider(t *testing.T) {
 		"geojs":        true,
 		"ipinfo":       true,
 		"internetdata": true,
+		"ip2location":  true,
 		"unknown":      false,
 	}
 

@@ -234,7 +234,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `agent_websocket_upgrade_enabled` | `bool` | 是否允许 `openflare-edge` 握手后升级为 WebSocket 长连接 | `true` |
 | `node_offline_threshold` | `int` | 判定节点失联并标记离线的无响应阈值（毫秒） | `60000` (60s) |
 | `agent_update_repo` | `string` | `openflare-edge` 自动更新查询的 Release 仓库 | `Rain-kl/OpenFlare` |
-| `geoip_provider` | `string` | WAF 地域查询默认 GeoIP 提供方 | `ipinfo` |
+| `geoip_provider` | `string` | 控制平面查询（如节点地图、SmartDNS、网络工具与网络质量分析）的默认 GeoIP 提供方：`disabled`、`mmdb`、`ip-api`、`geojs`、`ipinfo`、`internetdata` 或 `ip2location`。边缘 WAF 的 `geo_match` 使用本地 GeoLite2 MMDB，此设置不会改变其匹配结果 | `ipinfo` |
 | `smartdns_enabled` | `bool` | 是否启用 SmartDNS 权威智能解析功能 | `true` |
 | `smartdns_delegation_domain` | `string` | 全局委派主域名（如 `edge.example.com`） | `""` |
 | `smartdns_ns_hosts` | `json` | 权威 NS 主机名列表（JSON 数组） | `[]` |
@@ -247,6 +247,8 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `netintel_bgptools_user_agent` | `string` | 查询 bgp.tools 时的 User-Agent | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
 | `netintel_caida_enabled` | `bool` | 是否启用 CAIDA AS 关系增强 | `false` |
 | `netintel_auto_probe_enabled` | `bool` | 是否启用节点间周期自动质量探测 | `true` |
+
+> `ip2location` 无需 API Key 即可调用 IP2Location.io 接口，免 Key 每日限 1,000 次查询。48 小时缓存仅适用于控制平面查询（`GetGeoInfo`）获取的成功结果。管理员查询（`LookupGeoInfoWithProvider`）每次都会直接请求上游，因此重复的管理员查询仍会消耗每日配额。OpenFlare uses IP2Location.io [IP geolocation](https://www.ip2location.io) web service.
 
 ### 5. Uptime Kuma 监控联动同步
 | 配置键 (Key) | 数据类型 | 作用说明 | 默认值 |

@@ -36,6 +36,7 @@ const (
 	ProviderGeoJS        = "geojs"
 	ProviderIPInfo       = "ipinfo"
 	ProviderInternetData = "internetdata"
+	ProviderIP2Location  = "ip2location"
 
 	defaultGeoCacheDuration = 48 * time.Hour
 	defaultWebGeoTimeout    = 5 * time.Second
@@ -197,7 +198,7 @@ func UpdateDatabase() error {
 // IsValidProvider reports whether provider names a supported GeoIP backend.
 func IsValidProvider(provider string) bool {
 	switch normalizeProvider(provider) {
-	case ProviderDisabled, ProviderMaxMind, ProviderIPAPI, ProviderGeoJS, ProviderIPInfo, ProviderInternetData:
+	case ProviderDisabled, ProviderMaxMind, ProviderIPAPI, ProviderGeoJS, ProviderIPInfo, ProviderInternetData, ProviderIP2Location:
 		return true
 	default:
 		return false
@@ -226,6 +227,8 @@ func newProvider(provider string) (Service, error) {
 		return NewIPInfoService()
 	case ProviderInternetData:
 		return NewInternetDataService()
+	case ProviderIP2Location:
+		return NewIP2LocationService()
 	default:
 		return nil, fmt.Errorf("unsupported GeoIP provider %q", provider)
 	}
