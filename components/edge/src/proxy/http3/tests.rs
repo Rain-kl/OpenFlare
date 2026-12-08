@@ -86,6 +86,10 @@ fn upgrade_rejects_untrusted_relay_capability_files() -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // Restore a valid capability before testing file permissions. An
+        // invalid payload must not mask a missing 0600 ownership check.
+        let valid = relay_secret(state.path(), false)?;
+        assert_eq!(relay_secret(state.path(), true)?, valid);
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
         assert!(relay_secret(state.path(), true).is_err());
     }
