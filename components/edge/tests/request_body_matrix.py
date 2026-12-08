@@ -8,6 +8,7 @@ import http.client
 import http.server
 import json
 from pathlib import Path
+import socket
 import socketserver
 import subprocess
 import sys
@@ -202,7 +203,108 @@ def _start_compute_unix_echo(scratch_dir: Path):
     return server, hits, compute_routes
 
 
-def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
+def _start_wire_recording_origin():
+    """Minimal raw TCP origin recording every accepted connection and wire byte (§10.3)."""
+    state = {"stop": False, "accepts": 0, "raw_bytes": 0, "requests": []}
+    lock = threading.Lock()
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(32)
+    srv.settimeout(0.05)
+
+    def _read_exact(conn, buf, n):
+        while len(buf) < n:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return None, buf
+            with lock:
+                state["raw_bytes"] += len(chunk)
+            buf.extend(chunk)
+        return bytes(buf[:n]), bytearray(buf[n:])
+
+    def _handle(conn):
+        buf = bytearray()
+        try:
+            conn.settimeout(2.0)
+            while True:
+                while b"\r\n\r\n" not in buf:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return
+                    with lock:
+                        state["raw_bytes"] += len(chunk)
+                    buf.extend(chunk)
+                hdr_end = buf.index(b"\r\n\r\n") + 4
+                raw_hdr = bytes(buf[:hdr_end]).decode("latin-1")
+                buf = bytearray(buf[hdr_end:])
+                lines = raw_hdr.split("\r\n")
+                hdr_map = {}
+                for line in lines[1:]:
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        hdr_map[k.strip().lower()] = v.strip()
+                if hdr_map.get("transfer-encoding", "").lower() == "chunked":
+                    body_parts = []
+                    while True:
+                        while b"\r\n" not in buf:
+                            chunk = conn.recv(65536)
+                            if not chunk:
+                                return
+                            with lock:
+                                state["raw_bytes"] += len(chunk)
+                            buf.extend(chunk)
+                        line_end = buf.index(b"\r\n")
+                        size = int(bytes(buf[:line_end]).split(b";", 1)[0], 16)
+                        buf = bytearray(buf[line_end + 2:])
+                        if size == 0:
+                            while b"\r\n" not in buf and not buf.startswith(b"\r\n"):
+                                chunk = conn.recv(65536)
+                                if not chunk:
+                                    break
+                                with lock:
+                                    state["raw_bytes"] += len(chunk)
+                                buf.extend(chunk)
+                            if buf.startswith(b"\r\n"):
+                                buf = bytearray(buf[2:])
+                            break
+                        piece, buf = _read_exact(conn, buf, size + 2)
+                        if piece is None:
+                            return
+                        body_parts.append(piece[:size])
+                    body = b"".join(body_parts)
+                else:
+                    cl = int(hdr_map.get("content-length", "0"))
+                    body, buf = _read_exact(conn, buf, cl)
+                    if body is None:
+                        return
+                with lock:
+                    state["requests"].append((lines[0], len(body), hashlib.sha256(body).hexdigest()))
+                resp_body = json.dumps({"len": len(body), "sha256": hashlib.sha256(body).hexdigest()}).encode()
+                conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(resp_body)}\r\nConnection: keep-alive\r\n\r\n".encode()
+                    + resp_body
+                )
+        finally:
+            conn.close()
+
+    def _accept_loop():
+        while not state["stop"]:
+            try:
+                conn, _ = srv.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with lock:
+                state["accepts"] += 1
+            threading.Thread(target=_handle, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=_accept_loop, daemon=True).start()
+    return srv, state, f"http://127.0.0.1:{srv.getsockname()[1]}"
+
+
+def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str, wire_origin: str):
     origin = smoke.origin
     extra_routes = [
         route(origin, 20, "no-waf.edge.test"),
@@ -238,6 +340,7 @@ def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
             },
         ),
         route(ws_matrix_origin, 31, "ws-matrix.edge.test"),
+        route(wire_origin, 32, "wire-guard.edge.test"),
     ]
     extra_groups = [
         _attack_group(21, "matrix-essential", "essential"),
@@ -351,6 +454,7 @@ def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
         {"route_id": 28, "rule_group_ids": [28]},
         {"route_id": 29, "rule_group_ids": [21]},
         {"route_id": 30, "rule_group_ids": [21]},
+        {"route_id": 32, "rule_group_ids": [23]},
     ]
     extra_whitelist = [
         {"domain": "full-strict.edge.test", "path_match": "exact", "path": "/waf-body-fixture/exempt"},
@@ -495,9 +599,15 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
 
     ws_matrix_sock, ws_matrix_state = start_ws_origin()
     ws_matrix_origin = f"http://127.0.0.1:{ws_matrix_sock.getsockname()[1]}"
+    wire_sock, wire_state, wire_origin = _start_wire_recording_origin()
 
     try:
-        smoke.server.active = _build_matrix_release(smoke, release_seq, ws_matrix_origin=ws_matrix_origin)
+        smoke.server.active = _build_matrix_release(
+            smoke,
+            release_seq,
+            ws_matrix_origin=ws_matrix_origin,
+            wire_origin=wire_origin,
+        )
         smoke.wake()
         wait_for(lambda: any(
             log.get("release_sequence") == release_seq and log.get("result") == "success"
@@ -1151,8 +1261,55 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
         assert len(concurrent_hits) == 4, concurrent_hits
         assert not any("worker=0" in p or "worker=3" in p for p in concurrent_hits), concurrent_hits
 
+        # ------------------------------------------------------------------
+        # 5. §10.3 Recording-Origin Zero Upstream Leakage & Replay Verification
+        # ------------------------------------------------------------------
+        last_chunk_attack = [
+            b'{"prefix":"' + (b"p" * (32 * 1024)) + b'",',
+            b'"template":"{% sample %}"}',
+        ]
+        st_last, _, _, _ = smoke.raw_h1(
+            "wire-guard.edge.test", "POST", "/wire-check", headers=json_hdr, chunks=last_chunk_attack, chunked=True
+        )
+        assert st_last == 403, st_last
+        st_big_ch, _, _, _ = smoke.raw_h1(
+            "wire-guard.edge.test", "POST", "/wire-check", headers=json_hdr, body=big_attack, chunked=True
+        )
+        assert st_big_ch == 403, st_big_ch
+        st_big_cl, _, _, _ = smoke.raw_h1(
+            "wire-guard.edge.test", "POST", "/wire-check", headers=json_hdr, body=big_attack, chunked=False
+        )
+        assert st_big_cl == 403, st_big_cl
+        st_big_h2, _, _, _ = smoke.request(
+            "wire-guard.edge.test", "/wire-check", method="POST", headers=json_hdr, data=big_attack, use_http2=True, allow_stream_abort=True
+        )
+        assert st_big_h2 == 403, st_big_h2
+        assert wire_state["accepts"] == 0 and wire_state["raw_bytes"] == 0, (
+            f"blocked buffered_full requests leaked to origin: {wire_state}"
+        )
+
+        # Allowed <=64KiB chunked and >64KiB chunked must arrive at recording origin with exact digest.
+        sub64_clean = _json_padded_payload(36 * 1024, {"wire": "sub64"})
+        cross96_clean = _json_padded_payload(96 * 1024, {"wire": "cross96"})
+        for payload in (sub64_clean, cross96_clean):
+            st_ok, _, b_ok, _ = smoke.raw_h1(
+                "wire-guard.edge.test", "POST", "/wire-ok", headers=json_hdr, body=payload, chunked=True
+            )
+            assert st_ok == 200 and json.loads(b_ok)["sha256"] == hashlib.sha256(payload).hexdigest()
+        assert len(wire_state["requests"]) == 2
+        assert wire_state["requests"][0][2] == hashlib.sha256(sub64_clean).hexdigest()
+        assert wire_state["requests"][1][2] == hashlib.sha256(cross96_clean).hexdigest()
+        wait_for(lambda: any(
+            row.get("host") == "wire-guard.edge.test"
+            and row.get("waf", {}).get("inspection_capability") == "buffered_full"
+            for hb in smoke.server.heartbeats
+            for row in hb.get("access_logs", [])
+        ))
+
         print("Edge request body matrix passed")
     finally:
+        wire_state["stop"] = True
+        wire_sock.close()
         ws_matrix_state["stop"] = True
         ws_matrix_sock.close()
         if compute_server is not None:

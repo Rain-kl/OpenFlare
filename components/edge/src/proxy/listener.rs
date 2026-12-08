@@ -9,7 +9,6 @@ use pingora::{
     apps::HttpServerOptions,
     listeners::{tls::TlsSettings, TlsAccept},
     protocols::http::v2::server::default_h2_options,
-    proxy::http_proxy_service,
     server::{
         configuration::{Opt, ServerConf},
         RunArgs, Server,
@@ -137,7 +136,7 @@ pub fn run_server(
         conf,
     );
     let bootstrap = server.bootstrap_as_a_service();
-    let mut service = http_proxy_service(
+    let mut app = super::PrebufferedHttpProxy::new(pingora::proxy::http_proxy(
         &Arc::clone(&server.configuration),
         ProxyService {
             cache,
@@ -148,8 +147,8 @@ pub fn run_server(
             pages_releases,
             pages_ofpd: control.pages_ofpd(),
             mesh: control.mesh(),
-            pow: Default::default(),
             geo_ip,
+            pow: Default::default(),
             access_logs,
             offline_tls: offline_tls.clone(),
             performance: performance.clone(),
@@ -159,8 +158,9 @@ pub fn run_server(
             compute_routes: control.compute_routes(),
             compute_paths: control.compute_paths(),
             compute_observations: control.compute_observations(),
+            security: super::prebuffer::SecurityRuntime::new(),
         },
-    );
+    ));
     if let Some(startup) = startup {
         let mut options = HttpServerOptions::default();
         options.h2c = startup.h2c;
@@ -177,11 +177,16 @@ pub fn run_server(
             .header_table_size(startup.header_table_size)
             .max_send_buffer_size(startup.max_send_buffer_size);
 
-        let proxy = service
-            .app_logic_mut()
-            .expect("configure Pingora proxy before starting");
-        proxy.server_options = Some(options);
-        proxy.h2_options = Some(h2);
+        if let Some(proxy) = app.inner_mut_ref() {
+            proxy.server_options = Some(options);
+            proxy.h2_options = Some(h2);
+        }
+    }
+    let mut service = pingora::services::listening::Service::new(
+        "OpenFlare HTTP Proxy Service".to_owned(),
+        app,
+    );
+    if let Some(startup) = startup {
         service.add_tcp_with_settings(
             &listeners.http.to_string(),
             startup.socket_options(listeners.http.is_ipv6()),

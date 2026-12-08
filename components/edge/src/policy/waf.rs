@@ -9,9 +9,11 @@ use openflare_security::{
         LegacyAttackConfig,
     },
     audit::{RequestPreview, RuleMatch, SecurityAudit},
+    engine::InspectionBudget,
     features::{CompiledIpSet, CompiledUaCheck, UaCheckConfig},
     normalize::skips_body_for_content_type,
-    request::{InspectionPhase, SecurityRequest},
+    request::{InspectionCapability, InspectionPhase, SecurityRequest},
+    InspectionFailureReason, InspectionStatus,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -368,6 +370,17 @@ impl CompiledWaf {
                 }))
     }
 
+    pub fn has_attack_nodes(&self, document: &WafDocument, route: &Route) -> bool {
+        waf_groups(document, route).any(|group| {
+            self.nodes.get(&group.id).is_some_and(|nodes| {
+                nodes
+                    .values()
+                    .any(|node| matches!(node, CompiledNode::Attack(detector) if detector.active()))
+            })
+        })
+    }
+
+    #[cfg(test)]
     pub fn precheck(
         &self,
         document: &WafDocument,
@@ -375,9 +388,27 @@ impl CompiledWaf {
         request: WafRequest<'_>,
         pow_valid: bool,
     ) -> Result<WafPrecheck, String> {
-        self.evaluate(document, route, request, pow_valid, false)
+        self.precheck_with_capability(
+            document,
+            route,
+            request,
+            pow_valid,
+            InspectionCapability::BufferedFull,
+        )
     }
 
+    pub fn precheck_with_capability(
+        &self,
+        document: &WafDocument,
+        route: &Route,
+        request: WafRequest<'_>,
+        pow_valid: bool,
+        capability: InspectionCapability,
+    ) -> Result<WafPrecheck, String> {
+        self.evaluate(document, route, request, pow_valid, false, capability)
+    }
+
+    #[cfg(test)]
     pub fn execute(
         &self,
         document: &WafDocument,
@@ -385,12 +416,71 @@ impl CompiledWaf {
         request: WafRequest<'_>,
         pow_valid: bool,
     ) -> Result<(WafDecision, Option<WafAudit>), String> {
-        match self.evaluate(document, route, request, pow_valid, true)? {
+        self.execute_with_capability(
+            document,
+            route,
+            request,
+            pow_valid,
+            InspectionCapability::BufferedFull,
+        )
+    }
+
+    pub fn execute_with_capability(
+        &self,
+        document: &WafDocument,
+        route: &Route,
+        request: WafRequest<'_>,
+        pow_valid: bool,
+        capability: InspectionCapability,
+    ) -> Result<(WafDecision, Option<WafAudit>), String> {
+        match self.evaluate(document, route, request, pow_valid, true, capability)? {
             WafPrecheck::Complete(decision, audit) => Ok((decision, audit.map(|b| *b))),
             WafPrecheck::NeedsBody => {
                 unreachable!("full WAF execution must produce a decision");
             }
         }
+    }
+
+    /// Evaluates explicit failure policy across active attack detectors when runtime admission
+    /// or bounded execution times out or rejects a request (§10.2, §11.3).
+    pub fn failure_decision(
+        &self,
+        document: &WafDocument,
+        route: &Route,
+        request: &WafRequest<'_>,
+        capability: InspectionCapability,
+        status: InspectionStatus,
+        reason: InspectionFailureReason,
+    ) -> Result<(WafDecision, Option<WafAudit>), String> {
+        for group in waf_groups(document, route) {
+            let Some(nodes) = self.nodes.get(&group.id) else {
+                continue;
+            };
+            for (node_id, node) in nodes {
+                let CompiledNode::Attack(detector) = node else {
+                    continue;
+                };
+                if !detector.active() {
+                    continue;
+                }
+                let result = detector
+                    .failure_result(status, reason, capability)
+                    .map_err(|error| format!("attack failure evaluation failed: {error}"))?;
+                let blocked = result.blocked;
+                let audit = attack_audit(request, group, node_id, detector, result);
+                if blocked {
+                    return Ok((
+                        WafDecision::Block {
+                            status: 503,
+                            body: "service unavailable".into(),
+                        },
+                        Some(audit),
+                    ));
+                }
+                return Ok((WafDecision::Allow, Some(audit)));
+            }
+        }
+        Ok((WafDecision::Allow, None))
     }
 
     fn evaluate(
@@ -400,6 +490,7 @@ impl CompiledWaf {
         request: WafRequest<'_>,
         pow_valid: bool,
         inspect_body: bool,
+        capability: InspectionCapability,
     ) -> Result<WafPrecheck, String> {
         // Request whitelist only bypasses attack-signature inspection, keeping
         // IP/Geo/UA controls and PoW challenges enforced on every path.
@@ -417,6 +508,7 @@ impl CompiledWaf {
                     independent_pow: route.pow.is_some(),
                     inspect_body,
                     attack_whitelisted,
+                    capability,
                 },
             )? {
                 GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
@@ -525,6 +617,7 @@ struct GraphEvalFlags {
     independent_pow: bool,
     inspect_body: bool,
     attack_whitelisted: bool,
+    capability: InspectionCapability,
 }
 
 fn execute_graph(
@@ -611,9 +704,11 @@ fn execute_graph(
                     "true"
                 } else {
                     let result = detector
-                        .inspect(
+                        .inspect_with_capability(
                             &to_security_request(request, false),
                             InspectionPhase::HeadersOnly,
+                            flags.capability,
+                            &InspectionBudget::default(),
                         )
                         .map_err(|error| format!("attack detection failed: {error}"))?;
                     let blocked = result.blocked;
@@ -634,9 +729,11 @@ fn execute_graph(
             }
             CompiledNode::Attack(detector) => {
                 let result = detector
-                    .inspect(
+                    .inspect_with_capability(
                         &to_security_request(request, true),
                         InspectionPhase::FullRequest,
+                        flags.capability,
+                        &InspectionBudget::default(),
                     )
                     .map_err(|error| format!("attack detection failed: {error}"))?;
                 let blocked = result.blocked;

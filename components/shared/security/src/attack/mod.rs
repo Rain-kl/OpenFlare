@@ -194,15 +194,62 @@ impl AttackDetector {
         request: &SecurityRequest<'_>,
         phase: InspectionPhase,
     ) -> Result<AttackInspectionResult, SecurityError> {
-        let budget = InspectionBudget::default();
+        self.inspect_with_budget(request, phase, &InspectionBudget::default())
+    }
+
+    /// Evaluates one request under explicit [`InspectionBudget`] resource caps.
+    pub fn inspect_with_budget(
+        &self,
+        request: &SecurityRequest<'_>,
+        phase: InspectionPhase,
+        budget: &InspectionBudget,
+    ) -> Result<AttackInspectionResult, SecurityError> {
+        self.inspect_with_capability(
+            request,
+            phase,
+            self.bundle.snapshot.inspection_capability,
+            budget,
+        )
+    }
+
+    /// Evaluates one request under explicit declared inspection capability and [`InspectionBudget`].
+    pub fn inspect_with_capability(
+        &self,
+        request: &SecurityRequest<'_>,
+        phase: InspectionPhase,
+        capability: crate::InspectionCapability,
+        budget: &InspectionBudget,
+    ) -> Result<AttackInspectionResult, SecurityError> {
         let normalized = NormalizedRequest::prepare(
             request,
             phase,
             budget.max_body_bytes,
             self.bundle.checks_csrf,
         );
-        let engine_output = self.bundle.detector.inspect(&normalized, phase, &budget)?;
-        let assessment = PolicyEvaluator::evaluate(&self.bundle.snapshot, &engine_output, None)?;
+        let engine_output = self.bundle.detector.inspect(&normalized, phase, budget)?;
+        self.finalize_assessment(&engine_output, capability)
+    }
+
+    /// Produces an explicit non-passing failure/timeout/rejection assessment (§10.2, §11.3).
+    pub fn failure_result(
+        &self,
+        status: crate::InspectionStatus,
+        reason: crate::InspectionFailureReason,
+        capability: crate::InspectionCapability,
+    ) -> Result<AttackInspectionResult, SecurityError> {
+        let mut engine_output = crate::engine::EngineInspectionOutput::complete();
+        engine_output.status = status;
+        engine_output.failure_reason = Some(reason);
+        self.finalize_assessment(&engine_output, capability)
+    }
+
+    fn finalize_assessment(
+        &self,
+        engine_output: &crate::engine::EngineInspectionOutput,
+        capability: crate::InspectionCapability,
+    ) -> Result<AttackInspectionResult, SecurityError> {
+        let mut assessment = PolicyEvaluator::evaluate(&self.bundle.snapshot, engine_output, None)?;
+        assessment.audit.inspection_capability = capability.as_str().to_owned();
 
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(RuleMatch, u64)> = engine_output
