@@ -395,12 +395,7 @@ impl PolicyEvaluator {
             raw_block_boundary: boundary,
             protection_contract_version: snapshot.protection_contract_version.clone(),
             protected_patterns_matched,
-            inspection_capability: match snapshot.inspection_capability {
-                InspectionCapability::HeadersOnly => "headers_only",
-                InspectionCapability::BufferedFull => "buffered_full",
-                InspectionCapability::RestrictedOrUnsupported => "restricted_or_unsupported",
-            }
-            .to_owned(),
+            inspection_capability: snapshot.inspection_capability.as_str().to_owned(),
             inspection_failure_reason: failure_reason.map(|r| r.as_str().to_owned()),
             decision_branch: decision_branch.as_str().to_owned(),
             display_score,

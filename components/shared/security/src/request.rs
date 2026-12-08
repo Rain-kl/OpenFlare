@@ -59,3 +59,13 @@ pub enum InspectionCapability {
     BufferedFull,
     RestrictedOrUnsupported,
 }
+
+impl InspectionCapability {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HeadersOnly => "headers_only",
+            Self::BufferedFull => "buffered_full",
+            Self::RestrictedOrUnsupported => "restricted_or_unsupported",
+        }
+    }
+}
