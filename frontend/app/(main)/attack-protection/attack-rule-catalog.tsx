@@ -207,7 +207,11 @@ function AttackRuleCatalogContent({
                   <div className='flex flex-col items-start gap-1'>
                     <code className='tabular-nums'>{rule.id}</code>
                     <div className='flex flex-wrap items-center gap-1'>
-                      <Badge variant='outline'>PL{rule.paranoia}</Badge>
+                      <Badge variant='outline'>
+                        {rule.paranoia === null
+                          ? t('catalog.supplemental')
+                          : `PL${rule.paranoia}`}
+                      </Badge>
                       <Badge variant='secondary'>
                         {t(
                           `levels.${rule.essential ? 'essential' : rule.balanced ? 'balanced' : 'strict'}`,

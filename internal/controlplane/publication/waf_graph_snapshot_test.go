@@ -206,11 +206,11 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 		ID:            group.ID,
 		Name:          group.Name,
 		Levels:        map[string]string{"sql_injection": "essential", "xxe": "strict", "csrf": "balanced", "asp_injection": "strict"},
-		RuleOverrides: map[string]string{"942100": "observe", "11071": "enabled", "11151": "observe"},
+		RuleOverrides: map[string]string{"942100": "observe", "11071": "enabled", "11131": "observe", "11151": "observe"},
 	}))
 	snapshot, err := buildSnapshotWAFDocument(ctx, nil)
 	require.NoError(t, err)
 	compiled, err := json.Marshal(snapshot.RuleGroups[0].Graph.Nodes["inspect"].Config)
 	require.NoError(t, err)
-	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":"essential"},"rule_overrides":{"942100":"observe"}}`, group.ID), string(compiled))
+	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":"essential","xxe":"strict","csrf":"balanced"},"rule_overrides":{"942100":"observe","11071":"enabled","11151":"observe"}}`, group.ID), string(compiled))
 }

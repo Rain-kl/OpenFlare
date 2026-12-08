@@ -46,11 +46,11 @@ it('lets editors override individual rules and save them with the category level
     levels: {
       generic_injection: 'balanced' as const,
       // Retired fields from earlier releases must be stripped cleanly when re-saved.
-      ...({ csrf: 'balanced' } as Record<string, unknown>),
+      ...({ asp_injection: 'balanced' } as Record<string, unknown>),
     },
     rule_overrides: {
       934100: 'observe' as const,
-      11151: 'enabled' as const,
+      11131: 'enabled' as const,
     },
     updated_at: '2026-11-20T08:00:00Z',
   };
@@ -70,6 +70,11 @@ it('lets editors override individual rules and save them with the category level
   expect(dialog.getByText('934110')).toBeVisible();
   expect(dialog.getByText(messages.attackLogs.rules['934110'])).toBeVisible();
   expect(dialog.getByText('服务端请求伪造（SSRF）')).toBeVisible();
+  await user.clear(dialog.getByRole('textbox'));
+  await user.paste('11071');
+  expect(dialog.getByText('11071')).toBeVisible();
+  expect(dialog.getByText('扩展规则')).toBeVisible();
+  expect(dialog.queryByText('PLnull')).not.toBeInTheDocument();
   expect(dialog.getByText('严重 · +5')).toBeVisible();
   expect(
     dialog.queryByRole('combobox', { name: '规则 934110 的应用状态' }),

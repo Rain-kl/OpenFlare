@@ -35,6 +35,7 @@ it('shows the HTTP request preview as text and handles historical records', asyn
     .mockResolvedValueOnce({
       request: { message, truncated: true, body_omitted: false },
     })
+    .mockResolvedValueOnce({ request: null })
     .mockResolvedValueOnce({ request: null });
   const client = new QueryClient();
   const details = (entry: AttackLog) => (
@@ -60,4 +61,24 @@ it('shows the HTTP request preview as text and handles historical records', asyn
   rerender(details({ ...log, id: '128401926193680389' }));
   expect(await screen.findByText('该记录没有采集请求报文。')).toBeVisible();
   expect(screen.queryByRole('code')).not.toBeInTheDocument();
+
+  rerender(
+    details({
+      ...log,
+      id: '128401926193680390',
+      reason: 'attack_protection',
+      anomaly_score: 5,
+      rules: [
+        {
+          id: 11071,
+          category: 'xxe',
+          message: 'XML external entity or SYSTEM DTD declaration',
+          level: 'essential',
+        },
+      ],
+    }),
+  );
+  expect(screen.getByText('异常评分')).toBeVisible();
+  expect(screen.getByText('5 / 5')).toBeVisible();
+  expect(screen.getByText('11071')).toBeVisible();
 });

@@ -7,10 +7,7 @@ use include_dir::{include_dir, Dir};
 use serde::Serialize;
 use std::{collections::HashMap, fs};
 use zentinel_modsec::{
-    parser::{
-        Action, DataAction, Directive, MetadataAction, OperatorName, Parser, RuleIdSelector,
-        SecRule,
-    },
+    parser::{Action, Directive, MetadataAction, OperatorName, Parser, RuleIdSelector, SecRule},
     CompiledRuleset,
 };
 
@@ -26,6 +23,8 @@ const ESSENTIAL_RULES: &[u64] = &[
     920160, 920170, 920171, 920181, 920270, 921110, 921250,
     // malicious_upload
     920120, 922100, 922110, 932180, 933110, 944140,
+    // xxe & csrf
+    11071, 11151,
     // crlf_injection
     921120, 921140, 921160, 921190,
     // generic_injection
@@ -59,7 +58,7 @@ const ADDITIONAL_BALANCED_RULES: &[u64] = &[
     // file_inclusion
     931120,
     // command_injection
-    932125, 932140, 932175, 932230, 932270, 932280, 932330,
+    932125, 932140, 932175, 932230, 932236, 932270, 932280, 932330,
     // php_injection
     933120, 933130, 933135, 933180, 933210,
     // ssrf
@@ -77,6 +76,15 @@ SecRuleEngine DetectionOnly
 SecRequestBodyAccess On
 SecUnicodeMapFile unicode.mapping 20127
 SecAction "phase:1,pass,nolog,setvar:tx.crs_setup_version=4300,setvar:tx.detection_paranoia_level=4"
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*text/plain(?:;|\s|$)" "id:100001,phase:1,pass,nolog,ctl:ruleRemoveById=921150"
+"#;
+
+const SUPPLEMENTAL: &str = r#"
+SecRule REQUEST_BODY|ARGS "@rx (?is)<!\s*entity\b|<!\s*doctype\b[^>]*\bsystem\b" "id:11071,phase:2,pass,nolog,severity:'CRITICAL',msg:'XML external entity or SYSTEM DTD declaration'"
+SecRule REQUEST_BODY|ARGS "@rx (?is)<!\s*doctype\b[^>]*\bpublic\b" "id:11072,phase:2,pass,nolog,severity:'CRITICAL',msg:'Non-standard XML PUBLIC DTD declaration',chain"
+SecRule MATCHED_VAR "!@rx (?is)<!\s*doctype\b[^>]*\bpublic\s+[\"']-\/\/(?:w3c|oasis|apple|wapforum|ietf|mathml)\/\/dtd\b"
+SecRule TX:openflare_csrf_context "@streq cross_origin" "id:11151,phase:1,pass,nolog,severity:'CRITICAL',msg:'Cross-origin request with cookies and an unsafe method'"
+SecRule TX:openflare_csrf_context "@streq missing_origin" "id:11152,phase:1,pass,nolog,severity:'CRITICAL',msg:'Request with cookies and an unsafe method has no verifiable origin'"
 "#;
 
 #[derive(Serialize)]
@@ -90,7 +98,7 @@ struct RuleInfo {
     id: u32,
     category: &'static str,
     message: String,
-    paranoia: u8,
+    paranoia: Option<u8>,
     essential: bool,
     balanced: bool,
     severity: &'static str,
@@ -128,6 +136,7 @@ impl Rules {
             let source = file.contents_utf8().context("CRS file must be UTF-8")?;
             parser.parse_with_location(source, Some(&path))?;
         }
+        parser.parse(SUPPLEMENTAL)?;
         let directives = parser.into_directives();
         for directive in &directives {
             if let Directive::SecRule(rule) = directive {
@@ -176,34 +185,14 @@ impl Rules {
         let mut matches = HashMap::new();
         let mut unmatched_overrides = rule_overrides.clone();
         unmatched_overrides.retain(|id, _| !RETIRED_RULE_IDS.contains(id));
-        let mut chain_observe: Option<bool> = None;
-        for directive in &mut directives {
+        for directive in &directives {
             let Directive::SecRule(rule) = directive else {
-                chain_observe = None;
                 continue;
             };
-            let is_chained = rule.is_chained();
-            if let Some(observe) = chain_observe {
-                if observe {
-                    strip_inbound_anomaly_score(rule);
-                }
-                if !is_chained {
-                    chain_observe = None;
-                }
-                continue;
-            }
-            let Some(id) = rule.id() else {
-                if is_chained {
-                    chain_observe = Some(false);
-                }
-                continue;
-            };
+            let Some(id) = rule.id() else { continue };
             let Some(info) = rule_info(rule)? else {
                 if paranoia_level(rule)?.is_some() {
                     removals.push(RuleIdSelector::Single(id));
-                }
-                if is_chained {
-                    chain_observe = Some(false);
                 }
                 continue;
             };
@@ -227,18 +216,8 @@ impl Rules {
             };
             let Some(level) = level else {
                 removals.push(RuleIdSelector::Single(id));
-                if is_chained {
-                    chain_observe = Some(false);
-                }
                 continue;
             };
-            let observe = level == "observe";
-            if observe {
-                strip_inbound_anomaly_score(rule);
-            }
-            if is_chained {
-                chain_observe = Some(observe);
-            }
             let previous = matches.insert(
                 id.to_string(),
                 CompiledRuleEntry {
@@ -281,29 +260,17 @@ impl Rules {
     }
 }
 
-fn strip_inbound_anomaly_score(rule: &mut SecRule) {
-    // Observe-mode rules must remain purely informational and never contribute to
-    // the CRS anomaly threshold across the starter rule or any chained continuations.
-    rule.actions.retain(|action| {
-        !matches!(
-            action,
-            Action::Data(DataAction::SetVar(spec))
-                if spec.collection.eq_ignore_ascii_case("tx")
-                    && spec
-                        .key
-                        .to_ascii_lowercase()
-                        .starts_with("inbound_anomaly_score_pl")
-        )
-    });
-}
-
 fn rule_info(rule: &SecRule) -> Result<Option<RuleInfo>> {
     let Some(id) = rule.id() else { return Ok(None) };
     let Some(category) = category(rule, id) else {
         return Ok(None);
     };
-    let paranoia =
-        paranoia_level(rule)?.with_context(|| format!("CRS rule {id} has no paranoia level"))?;
+    let paranoia = match id {
+        11071 | 11072 | 11151 | 11152 => None,
+        _ => Some(
+            paranoia_level(rule)?.with_context(|| format!("CRS rule {id} has no paranoia level"))?,
+        ),
+    };
     let (severity, score) = severity(rule)?;
     let essential = ESSENTIAL_RULES.contains(&id);
     let message = rule
@@ -353,6 +320,8 @@ fn tags(rule: &SecRule) -> impl Iterator<Item = &str> {
 
 fn category(rule: &SecRule, id: u64) -> Option<&'static str> {
     Some(match id {
+        11071 | 11072 => "xxe",
+        11151 | 11152 => "csrf",
         920100
         | 920160..=920190
         | 920200..=920202

@@ -62084,6 +62084,9 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "anomaly_score": {
+                    "type": "integer"
+                },
                 "attack_group_id": {
                     "type": "integer"
                 },
@@ -65559,6 +65562,9 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "anomaly_score": {
+                    "type": "integer"
+                },
                 "attack_group_id": {
                     "type": "integer"
                 },
@@ -68654,6 +68660,9 @@ const docTemplate = `{
             "properties": {
                 "action": {
                     "type": "string"
+                },
+                "anomaly_score": {
+                    "type": "integer"
                 },
                 "attack_group_id": {
                     "type": "integer"

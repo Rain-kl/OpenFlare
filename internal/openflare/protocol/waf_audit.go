@@ -20,6 +20,7 @@ type WAFAuditSummary struct {
 	FlowNodeID      string         `json:"flow_node_id"`
 	AttackGroupID   uint           `json:"attack_group_id,omitempty"`
 	AttackGroupName string         `json:"attack_group_name,omitempty"`
+	AnomalyScore    uint32         `json:"anomaly_score,omitempty"`
 	Rules           []WAFRuleMatch `json:"rules,omitempty"`
 }
 

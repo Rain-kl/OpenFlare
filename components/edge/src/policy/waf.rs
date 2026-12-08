@@ -46,10 +46,16 @@ pub struct WafAudit {
     pub attack_group_id: Option<u64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub attack_group_name: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub anomaly_score: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<RuleMatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<WafRequestPreview>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,6 +504,7 @@ impl WafRequest<'_> {
             flow_node_id: node.into(),
             attack_group_id: None,
             attack_group_name: String::new(),
+            anomaly_score: 0,
             rules: Vec::new(),
             request: None,
         }
@@ -511,6 +518,7 @@ fn attack_audit(
     detector: &Detector,
     rules: Vec<super::attack::RuleMatch>,
     blocked: bool,
+    anomaly_score: u32,
 ) -> WafAudit {
     let mut audit = request.audit(group, node, "attack_protection");
     if let Some((id, name)) = &detector.group {
@@ -520,6 +528,7 @@ fn attack_audit(
     if !blocked {
         audit.mark_observed();
     }
+    audit.anomaly_score = anomaly_score;
     audit.rules = rules;
     audit
 }
@@ -614,9 +623,6 @@ fn execute_graph(
                 let skip_body = super::attack::skips_body_for_content_type(request.headers);
                 if !detector.active() {
                     "true"
-                } else if !detector.can_block() && !skip_body {
-                    observed_needs_body = true;
-                    "true"
                 } else {
                     let result = detector
                         .inspect_headers(context, request.headers, request.version, request.https)
@@ -630,11 +636,15 @@ fn execute_graph(
                             detector,
                             result.matches,
                             blocked,
+                            result.score,
                         ));
                     }
                     if blocked {
                         "false"
                     } else if skip_body {
+                        "true"
+                    } else if !detector.can_block() {
+                        observed_needs_body = true;
                         "true"
                     } else {
                         return Ok(GraphOutcome::NeedsBody);
@@ -654,6 +664,7 @@ fn execute_graph(
                         detector,
                         result.matches,
                         blocked,
+                        result.score,
                     ));
                 }
                 if blocked {

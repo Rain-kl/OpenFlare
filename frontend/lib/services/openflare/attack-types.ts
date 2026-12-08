@@ -6,7 +6,9 @@ export const attackCategories = [
   'file_inclusion',
   'command_injection',
   'ssrf',
+  'xxe',
   'crlf_injection',
+  'csrf',
   'java_injection',
   'java_deserialization',
   'php_injection',
@@ -68,6 +70,7 @@ export type AttackLog = {
   flow_node_id: string;
   attack_group_id?: number;
   attack_group_name?: string;
+  anomaly_score?: number;
   rules?: {
     id: number;
     category: AttackCategory;

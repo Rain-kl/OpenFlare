@@ -66,6 +66,22 @@ export function AttackLogDetails({
     { label: t('flow'), value: log.flow_name || String(log.flow_id) },
     { label: t('flowNode'), value: log.flow_node_id },
     { label: t('group'), value: log.attack_group_name || t('emptyValue') },
+    ...(log.reason === 'attack_protection' ||
+    log.anomaly_score !== undefined ||
+    log.rules?.length
+      ? [
+          {
+            label: t('anomalyScore'),
+            value:
+              typeof log.anomaly_score === 'number'
+                ? t('anomalyScoreValue', {
+                    score: log.anomaly_score,
+                    threshold: 5,
+                  })
+                : t('emptyValue'),
+          },
+        ]
+      : []),
     { label: t('status'), value: log.status_code || t('emptyValue') },
     {
       label: t('time'),

@@ -1,6 +1,7 @@
 import { runtimeText } from '@/i18n/runtime';
 import type { WAFRuleGraph, WAFRuleNode } from '@/lib/services/openflare';
 
+import { isValidRE2Pattern } from './re2';
 import { UA_BROWSER_LABELS, UA_OS_LABELS } from './ua-options';
 
 export type GraphIssueCode =
@@ -290,14 +291,7 @@ function validateNodeConfig(node: WAFRuleNode): string | undefined {
         return runtimeText('node_value0_custom_ua_pattern_is_too_c2c83c0e', {
           value0: node.id,
         });
-      try {
-        if (hasUnsupportedRE2Construct(pattern)) {
-          return runtimeText('node_value0_has_an_invalid_custom_ua_c47ffd0d', {
-            value0: node.id,
-          });
-        }
-        void new RegExp(pattern);
-      } catch {
+      if (!isValidRE2Pattern(pattern)) {
         return runtimeText('node_value0_has_an_invalid_custom_ua_c47ffd0d', {
           value0: node.id,
         });
@@ -312,41 +306,6 @@ function validateNodeConfig(node: WAFRuleNode): string | undefined {
       });
   }
   return undefined;
-}
-
-function hasUnsupportedRE2Construct(pattern: string): boolean {
-  let inClass = false;
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (ch === '\\') {
-      const next = pattern[i + 1];
-      if (!inClass && next !== undefined && next >= '1' && next <= '9') {
-        return true;
-      }
-      i++;
-      continue;
-    }
-    if (ch === '[') {
-      inClass = true;
-      continue;
-    }
-    if (ch === ']' && inClass) {
-      inClass = false;
-      continue;
-    }
-    if (!inClass && ch === '(' && pattern[i + 1] === '?') {
-      const rest = pattern.slice(i + 2);
-      if (
-        rest.startsWith('=') ||
-        rest.startsWith('!') ||
-        rest.startsWith('<=') ||
-        rest.startsWith('<!')
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 function isIntegerInRange(

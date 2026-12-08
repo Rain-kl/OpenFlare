@@ -29,7 +29,7 @@ func TestAttackLogRequestHandler(t *testing.T) {
 	const id uint64 = 128401926193680388
 	const preview = `{"message":"GET /?view=summary HTTP/1.1\r\n\r\n","truncated":false,"body_omitted":false}`
 	require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(ctx, []analytics.NodeAccessLog{
-		{ID: id, NodeID: "edge-a", LoggedAt: now.Add(250 * time.Millisecond), WAFAction: "blocked", WAFAudit: `{"action":"blocked","request":` + preview + `}`},
+		{ID: id, NodeID: "edge-a", LoggedAt: now.Add(250 * time.Millisecond), WAFAction: "blocked", WAFAudit: `{"action":"blocked","anomaly_score":5,"request":` + preview + `}`},
 		{ID: id + 1, NodeID: "edge-a", LoggedAt: now, WAFAction: "blocked", WAFAudit: `{"action":"blocked"}`},
 		{ID: id + 2, NodeID: "edge-a", LoggedAt: now},
 	}))
@@ -49,6 +49,7 @@ func TestAttackLogRequestHandler(t *testing.T) {
 	list := get("/attack-logs")
 	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
 	require.Contains(t, list.Body.String(), fmt.Sprintf(`"id":"%d"`, id))
+	require.Contains(t, list.Body.String(), `"anomaly_score":5`)
 	require.NotContains(t, list.Body.String(), `"request"`)
 	request := detail(id)
 	require.Equal(t, http.StatusOK, request.Code, request.Body.String())

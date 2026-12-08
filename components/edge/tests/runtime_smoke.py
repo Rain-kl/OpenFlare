@@ -310,6 +310,7 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     blocked_audit = wait_for(lambda: audit_for("strict.edge.test", "blocked", 934180))
     observed_audit = wait_for(lambda: audit_for("observe.edge.test", "observed", 934180))
     assert blocked_audit["attack_group_id"] == 12 and blocked_audit["flow_node_id"] == "inspect"
+    assert blocked_audit["anomaly_score"] == 5 and "anomaly_score" not in observed_audit
     assert blocked_audit["rules"][0] == {
         "id": 934180,
         "category": "template_injection",

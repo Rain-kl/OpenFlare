@@ -751,6 +751,7 @@ def release(
     extra_bindings=(),
     extra_whitelist=(),
     extra_ip_groups=(),
+    trusted_proxy_cidrs=(),
 ):
     routes = [
         route(origin, 1, "edge.test", origin_host="origin.test"),
@@ -811,7 +812,7 @@ def release(
         "edge_config": {
             "origin_error_page_enabled": True,
             "origin_error_page_status_codes": ["503"],
-            "trusted_proxy_cidrs": [],
+            "trusted_proxy_cidrs": list(trusted_proxy_cidrs),
             "pow_page": {
                 "template": "shield",
                 "widget": "turnstile",

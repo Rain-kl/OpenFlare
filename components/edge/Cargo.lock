@@ -2198,6 +2198,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "brotli",
  "bytes",
  "bzip2",
  "clap 4.6.8",

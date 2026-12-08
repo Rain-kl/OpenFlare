@@ -157,13 +157,13 @@ func TestAttackGroupHandlersAndConflictMapping(t *testing.T) {
 
 	updated := performWAFJSONRequest(router, http.MethodPost, fmt.Sprintf("/attack-groups/%d/update", groupID), AttackGroupInput{
 		Name:   "Balanced API Guard",
-		Levels: map[string]string{"sql_injection": "balanced", "generic_injection": "essential"},
+		Levels: map[string]string{"sql_injection": "balanced", "generic_injection": "essential", "xxe": "essential", "csrf": "balanced"},
 	})
 	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
 
 	retiredRejected := performWAFJSONRequest(router, http.MethodPost, "/attack-groups", AttackGroupInput{
 		Name:   "Legacy Rejected",
-		Levels: map[string]string{"csrf": "balanced"},
+		Levels: map[string]string{"asp_injection": "balanced"},
 	})
 	require.Equal(t, http.StatusBadRequest, retiredRejected.Code, retiredRejected.Body.String())
 

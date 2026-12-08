@@ -9,19 +9,13 @@ use std::{
     io::Read,
     sync::Arc,
 };
-use zentinel_modsec::{variables::Collection, CompiledRuleset, ModSecurity};
+use zentinel_modsec::{CompiledRuleset, ModSecurity, variables::MutableCollection};
 
 const MAX_DECOMPRESSED_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONTENT_ENCODINGS: usize = 2;
 const ANOMALY_BLOCK_THRESHOLD: u32 = 5;
-const INBOUND_ANOMALY_SCORE_KEYS: [&str; 4] = [
-    "inbound_anomaly_score_pl1",
-    "inbound_anomaly_score_pl2",
-    "inbound_anomaly_score_pl3",
-    "inbound_anomaly_score_pl4",
-];
 
-const CATEGORIES: [&str; 15] = [
+const CATEGORIES: [&str; 17] = [
     "sql_injection",
     "xss",
     "malicious_upload",
@@ -29,6 +23,7 @@ const CATEGORIES: [&str; 15] = [
     "file_inclusion",
     "command_injection",
     "ssrf",
+    "xxe",
     "crlf_injection",
     "java_injection",
     "java_deserialization",
@@ -36,12 +31,13 @@ const CATEGORIES: [&str; 15] = [
     "php_deserialization",
     "template_injection",
     "generic_injection",
+    "csrf",
     "malformed_http",
 ];
 
-// Preserved across upgrades from releases that carried custom OpenFlare categories/rules.
-pub(super) const RETIRED_CATEGORIES: [&str; 3] = ["xxe", "asp_injection", "csrf"];
-pub(super) const RETIRED_RULE_IDS: &[u32] = &[11071, 11072, 11131, 11132, 11151, 11152];
+// Preserved across upgrades from releases that carried retired custom OpenFlare categories/rules.
+pub(super) const RETIRED_CATEGORIES: [&str; 1] = ["asp_injection"];
+pub(super) const RETIRED_RULE_IDS: &[u32] = &[11131, 11132];
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +90,8 @@ pub struct LegacyConfig {
     #[serde(default)]
     ssrf: bool,
     #[serde(default)]
+    xxe: bool,
+    #[serde(default)]
     crlf_injection: bool,
 }
 
@@ -107,11 +105,12 @@ impl LegacyConfig {
             ("file_inclusion", self.file_inclusion),
             ("command_injection", self.command_injection),
             ("ssrf", self.ssrf),
+            ("xxe", self.xxe),
             ("crlf_injection", self.crlf_injection),
         ]
         .into_iter()
         .filter(|(_, enabled)| *enabled)
-        .map(|(category, _)| (category.to_owned(), Level::Strict))
+        .map(|(category, _)| (category.to_owned(), Level::Balanced))
         .collect()
     }
 }
@@ -128,7 +127,6 @@ pub struct RuleMatch {
 pub struct InspectionResult {
     pub matches: Vec<RuleMatch>,
     pub blocked: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub score: u32,
 }
 
@@ -140,6 +138,7 @@ struct CompiledRuleEntry {
 struct Engine {
     modsec: ModSecurity,
     rules: HashMap<String, CompiledRuleEntry>,
+    checks_csrf: bool,
     can_block: bool,
 }
 
@@ -191,6 +190,7 @@ impl EnginePool {
                     };
                 let engine = Arc::new(Engine {
                     modsec: ModSecurity::new(ruleset),
+                    checks_csrf: rules.contains_key("11151") || rules.contains_key("11152"),
                     can_block: rules.values().any(|entry| entry.rule.level != "observe"),
                     rules,
                 });
@@ -219,9 +219,9 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
-        _https: bool,
+        https: bool,
     ) -> Result<InspectionResult> {
-        self.inspect_phase(context, headers, version, Some(&context.body))
+        self.inspect_phase(context, headers, version, https, Some(&context.body))
     }
 
     pub fn inspect_headers(
@@ -229,9 +229,9 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
-        _https: bool,
+        https: bool,
     ) -> Result<InspectionResult> {
-        self.inspect_phase(context, headers, version, None)
+        self.inspect_phase(context, headers, version, https, None)
     }
 
     fn inspect_phase(
@@ -239,6 +239,7 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
+        https: bool,
         body: Option<&[u8]>,
     ) -> Result<InspectionResult> {
         if !self.active() {
@@ -247,6 +248,12 @@ impl Detector {
         let mut tx = self.compiled.modsec.new_transaction();
         tx.set_client_addr(&context.remote_addr, 0);
         tx.set_server_name(&context.host);
+        if self.compiled.checks_csrf {
+            if let Some(value) = csrf_context(context, headers, https || context.trusted_https) {
+                tx.tx_mut()
+                    .set("openflare_csrf_context".to_string(), value.to_string());
+            }
+        }
         let uri = format!("{}{}", context.path, super::query_suffix(&context.query));
         tx.process_uri(
             &uri,
@@ -277,6 +284,16 @@ impl Detector {
                             }
                         }
                     }
+                } else if is_xml_content_type(headers) {
+                    if let Some(repaired) = repair_truncated_xml(&inspected) {
+                        inspected = Cow::Owned(repaired);
+                    }
+                } else if is_plain_text_content_type(headers)
+                    && inspected.len() >= MAX_DECOMPRESSED_BODY_BYTES
+                {
+                    if let Some(trimmed) = trim_truncated_plain_text(&inspected) {
+                        inspected = Cow::Owned(trimmed);
+                    }
                 }
                 if !(has_no_content_type(headers) && is_binary_bytes(&inspected)) {
                     tx.append_request_body(&inspected)?;
@@ -284,15 +301,6 @@ impl Detector {
             }
         }
         tx.process_request_body()?;
-        let score: u32 = INBOUND_ANOMALY_SCORE_KEYS
-            .iter()
-            .filter_map(|key| {
-                tx.tx()
-                    .get(key)
-                    .and_then(|values| values.first().copied())
-                    .and_then(|value| value.parse::<u32>().ok())
-            })
-            .sum();
         let mut entries: Vec<_> = tx
             .matched_rules()
             .iter()
@@ -306,16 +314,239 @@ impl Detector {
             )
         });
         entries.dedup_by_key(|entry| entry.rule.id);
+        let score: u32 = entries
+            .iter()
+            .filter(|entry| entry.rule.level != "observe")
+            .map(|entry| u32::from(entry.score))
+            .sum();
+        let blocked = score >= ANOMALY_BLOCK_THRESHOLD;
         entries.truncate(16);
         let matches: Vec<RuleMatch> = entries.into_iter().map(|entry| entry.rule.clone()).collect();
-        let blocked = score >= ANOMALY_BLOCK_THRESHOLD
-            && matches.iter().any(|matched| matched.level != "observe");
         Ok(InspectionResult {
             matches,
             blocked,
             score,
         })
     }
+}
+
+fn is_json_content_type(headers: &http::HeaderMap) -> bool {
+    let Some(media_type) = single_media_type(headers) else {
+        return false;
+    };
+    media_type == "application/json" || media_type == "text/json" || media_type.ends_with("+json")
+}
+
+fn is_xml_content_type(headers: &http::HeaderMap) -> bool {
+    let Some(media_type) = single_media_type(headers) else {
+        return false;
+    };
+    media_type == "application/xml" || media_type == "text/xml" || media_type.ends_with("+xml")
+}
+
+fn is_plain_text_content_type(headers: &http::HeaderMap) -> bool {
+    single_media_type(headers).as_deref() == Some("text/plain")
+}
+
+fn valid_utf8_prefix(bytes: &[u8]) -> Option<&[u8]> {
+    let valid_len = match std::str::from_utf8(bytes) {
+        Ok(_) => bytes.len(),
+        Err(err) if err.error_len().is_none() => err.valid_up_to(),
+        Err(_) => return None,
+    };
+    (!bytes[..valid_len].is_empty()).then_some(&bytes[..valid_len])
+}
+
+fn repair_truncated_xml(bytes: &[u8]) -> Option<Vec<u8>> {
+    let slice = valid_utf8_prefix(bytes)?;
+    let n = slice.len();
+    let mut i = 0usize;
+    let mut stack: Vec<&[u8]> = Vec::new();
+    let mut cut_len = n;
+    let mut close_suffix: Vec<u8> = Vec::new();
+    let mut truncated = false;
+
+    while i < n {
+        let Some(rel_lt) = slice[i..].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        let lt = i + rel_lt;
+        let rest = &slice[lt + 1..];
+        if rest.is_empty() {
+            cut_len = lt;
+            truncated = true;
+            break;
+        }
+        if rest.starts_with(b"!--") {
+            if let Some(off) = rest[3..].windows(3).position(|w| w == b"-->") {
+                i = lt + 1 + 3 + off + 3;
+                continue;
+            }
+            while cut_len > lt + 4 && slice[cut_len - 1] == b'-' {
+                cut_len -= 1;
+            }
+            close_suffix.extend_from_slice(b"-->");
+            truncated = true;
+            break;
+        }
+        if rest.starts_with(b"![CDATA[") {
+            if let Some(off) = rest[8..].windows(3).position(|w| w == b"]]>") {
+                i = lt + 1 + 8 + off + 3;
+                continue;
+            }
+            close_suffix.extend_from_slice(b"]]>");
+            truncated = true;
+            break;
+        }
+        if rest[0] == b'!' {
+            let mut quote: Option<u8> = None;
+            let mut bracket_depth = 0usize;
+            let mut pos = lt + 2;
+            let mut closed = false;
+            while pos < n {
+                let b = slice[pos];
+                if let Some(q) = quote {
+                    if b == q {
+                        quote = None;
+                    }
+                } else {
+                    match b {
+                        b'"' | b'\'' => quote = Some(b),
+                        b'[' => bracket_depth += 1,
+                        b']' if bracket_depth > 0 => bracket_depth -= 1,
+                        b'>' if bracket_depth == 0 => {
+                            closed = true;
+                            i = pos + 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                pos += 1;
+            }
+            if !closed {
+                return None;
+            }
+            continue;
+        }
+        if rest[0] == b'?' {
+            if let Some(off) = rest[1..].windows(2).position(|w| w == b"?>") {
+                i = lt + 1 + 1 + off + 2;
+                continue;
+            }
+            cut_len = lt;
+            truncated = true;
+            break;
+        }
+        if rest[0] == b'/' {
+            if let Some(off) = rest[1..].iter().position(|&b| b == b'>') {
+                let closing = slice[lt + 2..lt + 2 + off].trim_ascii();
+                let name = closing
+                    .split(u8::is_ascii_whitespace)
+                    .next()
+                    .unwrap_or(&[]);
+                if let Some(pos) = stack.iter().rposition(|open| *open == name) {
+                    stack.truncate(pos);
+                }
+                i = lt + 2 + off + 1;
+                continue;
+            }
+            cut_len = lt;
+            truncated = true;
+            break;
+        }
+
+        let name_start = lt + 1;
+        let name_end = slice[name_start..]
+            .iter()
+            .position(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
+            .map_or(n, |off| name_start + off);
+        let name = &slice[name_start..name_end];
+        if name.is_empty() {
+            i = name_start;
+            continue;
+        }
+        let mut pos = name_end;
+        let mut quote: Option<u8> = None;
+        let mut safe_attr_end = name_end;
+        let mut closed = false;
+        while pos < n {
+            let b = slice[pos];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                    safe_attr_end = pos + 1;
+                }
+            } else {
+                match b {
+                    b'"' | b'\'' => quote = Some(b),
+                    b'/' if pos + 1 < n && slice[pos + 1] == b'>' => {
+                        closed = true;
+                        i = pos + 2;
+                        break;
+                    }
+                    b'>' => {
+                        stack.push(name);
+                        closed = true;
+                        i = pos + 1;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            pos += 1;
+        }
+        if !closed {
+            stack.push(name);
+            truncated = true;
+            if let Some(q) = quote {
+                close_suffix.push(q);
+            } else {
+                cut_len = safe_attr_end;
+            }
+            close_suffix.push(b'>');
+            break;
+        }
+    }
+
+    if close_suffix.is_empty() {
+        // Trim any partial entity reference (`&amp`) split right at EOF.
+        let tail = &slice[..cut_len];
+        let search_start = cut_len.saturating_sub(16);
+        if let Some(off) = tail[search_start..].iter().rposition(|&b| b == b'&') {
+            if !tail[search_start + off..].contains(&b';') {
+                cut_len = search_start + off;
+                truncated = true;
+            }
+        }
+    }
+
+    if !truncated && stack.is_empty() && n == bytes.len() {
+        return None;
+    }
+    if !truncated && stack.is_empty() {
+        return Some(slice[..cut_len].to_vec());
+    }
+
+    let mut out = Vec::with_capacity(cut_len + close_suffix.len() + stack.len() * 8);
+    out.extend_from_slice(&slice[..cut_len]);
+    out.extend_from_slice(&close_suffix);
+    for tag in stack.iter().rev() {
+        out.extend_from_slice(b"</");
+        out.extend_from_slice(tag);
+        out.push(b'>');
+    }
+    Some(out)
+}
+
+fn trim_truncated_plain_text(bytes: &[u8]) -> Option<Vec<u8>> {
+    let slice = valid_utf8_prefix(bytes)?;
+    let trimmed_end = slice
+        .iter()
+        .rposition(|b| b.is_ascii_whitespace())
+        .filter(|&pos| slice.len() - pos <= 64 && slice[pos + 1..].iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .map_or(slice.len(), |pos| pos + 1);
+    Some(slice[..trimmed_end].to_vec())
 }
 
 fn single_media_type(headers: &http::HeaderMap) -> Option<String> {
@@ -331,23 +562,8 @@ fn single_media_type(headers: &http::HeaderMap) -> Option<String> {
     Some(media_type.to_ascii_lowercase())
 }
 
-fn is_json_content_type(headers: &http::HeaderMap) -> bool {
-    let Some(media_type) = single_media_type(headers) else {
-        return false;
-    };
-    media_type == "application/json" || media_type == "text/json" || media_type.ends_with("+json")
-}
-
 fn repair_truncated_json(bytes: &[u8]) -> Option<Vec<u8>> {
-    let valid_len = match std::str::from_utf8(bytes) {
-        Ok(_) => bytes.len(),
-        Err(err) if err.error_len().is_none() => err.valid_up_to(),
-        Err(_) => return None,
-    };
-    let slice = &bytes[..valid_len];
-    if slice.is_empty() {
-        return None;
-    }
+    let slice = valid_utf8_prefix(bytes)?;
 
     #[derive(Clone, Copy)]
     struct Frame {
@@ -618,6 +834,10 @@ fn decode_body_for_inspection<'a>(headers: &http::HeaderMap, body: &'a [u8]) -> 
                 Ok(decoder) => read_bounded(decoder, MAX_DECOMPRESSED_BODY_BYTES),
                 Err(_) => Vec::new(),
             },
+            "br" => read_bounded(
+                brotli::Decompressor::new(current.as_ref(), 4096),
+                MAX_DECOMPRESSED_BODY_BYTES,
+            ),
             _ => break,
         };
         if decoded.is_empty() {
@@ -626,6 +846,78 @@ fn decode_body_for_inspection<'a>(headers: &http::HeaderMap, body: &'a [u8]) -> 
         current = Cow::Owned(decoded);
     }
     current
+}
+
+fn has_application_cookies(headers: &http::HeaderMap) -> bool {
+    headers
+        .get_all(http::header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|header| header.split(';'))
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .any(|part| {
+            part.split_once('=').is_none_or(|(name, _)| {
+                let name = name.trim();
+                !name.is_empty() && !super::is_edge_internal_cookie(name)
+            })
+        })
+}
+
+fn csrf_context(
+    context: &RequestContext,
+    headers: &http::HeaderMap,
+    https: bool,
+) -> Option<&'static str> {
+    if matches!(
+        context.method.as_str(),
+        "GET" | "HEAD" | "OPTIONS" | "TRACE"
+    ) || !has_application_cookies(headers)
+    {
+        return None;
+    }
+    match headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("cross-site" | "same-site") => return Some("cross_origin"),
+        Some("same-origin") => {
+            if headers
+                .get(http::header::ORIGIN)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|raw| raw.trim().eq_ignore_ascii_case("null"))
+            {
+                return Some("cross_origin");
+            }
+            return None;
+        }
+        _ => {}
+    }
+    let scheme = if https { "https" } else { "http" };
+    let authority = if context.authority.is_empty() {
+        &context.host
+    } else {
+        &context.authority
+    };
+    let target = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
+    if let Some(value) = headers.get(http::header::ORIGIN) {
+        let origin = value
+            .to_str()
+            .ok()
+            .and_then(|value| url::Url::parse(value).ok());
+        return (!origin.is_some_and(|origin| origin.origin() == target.origin()))
+            .then_some("cross_origin");
+    }
+    if let Some(referer) = headers
+        .get(http::header::REFERER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| url::Url::parse(value).ok())
+    {
+        return (referer.origin() != target.origin()).then_some("cross_origin");
+    }
+    Some("missing_origin")
 }
 
 #[cfg(test)]
@@ -1008,19 +1300,26 @@ mod tests {
                 ]),
                 BTreeMap::from([
                     (11071, RuleOverride::Enabled),
+                    (11131, RuleOverride::Enabled),
                     (11151, RuleOverride::Observe),
                 ]),
             )
             .unwrap();
         assert!(detector.active());
         assert!(detector.can_block());
+        assert!(detector.compiled.rules.contains_key("11071"));
+        assert!(detector.compiled.rules.contains_key("11151"));
+        assert!(!detector.compiled.rules.contains_key("11131"));
 
-        // Legacy security_check JSON containing removed `xxe` deserializes without error.
+        // Legacy security_check JSON migrates every legacy boolean switch to Balanced and retains xxe.
         let legacy: LegacyConfig =
             serde_json::from_str(r#"{"xxe":true,"sql_injection":true}"#).unwrap();
         assert_eq!(
             legacy.levels(),
-            HashMap::from([("sql_injection".into(), Level::Strict)])
+            HashMap::from([
+                ("xxe".into(), Level::Balanced),
+                ("sql_injection".into(), Level::Balanced),
+            ])
         );
 
         // Truly unknown category still fails compilation.
@@ -1280,10 +1579,19 @@ mod tests {
             enc.finish().unwrap()
         };
         let zst = |bytes: &[u8]| zstd::stream::encode_all(bytes, 3).unwrap();
+        let br = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            {
+                let mut enc = brotli::CompressorWriter::new(&mut out, 4096, 4, 22);
+                enc.write_all(bytes).unwrap();
+            }
+            out
+        };
 
         let mut multi_gz = gz(br#"{"ok":true,"#);
         multi_gz.extend_from_slice(&gz(br#""template":"{% sample %}"}"#));
         let stacked = zlib(&gz(payload));
+        let br_gzip = br(&gz(payload));
 
         for (encoding, body) in [
             ("gzip", gz(payload)),
@@ -1292,6 +1600,8 @@ mod tests {
             ("deflate", zlib(payload)),
             ("deflate", raw_deflate(payload)),
             ("zstd", zst(payload)),
+            ("br", br(payload)),
+            ("gzip, br", br_gzip),
             ("gzip, deflate", stacked),
             ("gzip", payload.to_vec()), // Spoofed header falls back safely.
         ] {
@@ -1333,6 +1643,18 @@ mod tests {
         };
         assert!(detector
             .inspect(&bomb_req, &headers, Version::HTTP_2, true)
+            .unwrap()
+            .matches
+            .is_empty());
+
+        let mut br_headers = headers.clone();
+        br_headers.insert(CONTENT_ENCODING, HeaderValue::from_static("br"));
+        let br_bomb_req = RequestContext {
+            body: br(&bomb),
+            ..bomb_req.clone()
+        };
+        assert!(detector
+            .inspect(&br_bomb_req, &br_headers, Version::HTTP_2, true)
             .unwrap()
             .matches
             .is_empty());
@@ -1723,5 +2045,381 @@ mod tests {
             .unwrap()
             .matches
             .is_empty());
+    }
+
+    #[test]
+    fn xxe_and_csrf_rules_enforce_hardened_semantics() {
+        let mut pool = EnginePool::default();
+        let essential = pool
+            .compile(
+                None,
+                HashMap::from([("xxe".into(), Level::Essential), ("csrf".into(), Level::Essential)]),
+                Default::default(),
+            )
+            .unwrap();
+        let strict = pool
+            .compile(
+                None,
+                HashMap::from([("xxe".into(), Level::Strict), ("csrf".into(), Level::Strict)]),
+                Default::default(),
+            )
+            .unwrap();
+
+        for content_type in ["application/xml", "image/svg+xml"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+
+            for payload in [
+                br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>"#
+                    .as_slice(),
+                br#"<!DOCTYPE foo SYSTEM "http://evil.example/a.dtd"><foo/>"#.as_slice(),
+            ] {
+                let res = essential
+                    .inspect(
+                        &RequestContext {
+                            method: "POST".into(),
+                            host: "example.test".into(),
+                            authority: "example.test".into(),
+                            path: "/xml".into(),
+                            body: payload.to_vec(),
+                            ..RequestContext::default()
+                        },
+                        &headers,
+                        Version::HTTP_2,
+                        true,
+                    )
+                    .unwrap();
+                assert!(res.blocked, "expected essential XXE block on {content_type}");
+                assert!(res.matches.iter().any(|rule| rule.id == 11071));
+            }
+
+            // Standard W3C / XHTML PUBLIC DOCTYPEs pass even at Strict.
+            for standard_public in [
+                br#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>"#
+                    .as_slice(),
+                br#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html/>"#
+                    .as_slice(),
+            ] {
+                let res = strict
+                    .inspect(
+                        &RequestContext {
+                            method: "POST".into(),
+                            host: "example.test".into(),
+                            authority: "example.test".into(),
+                            path: "/xml".into(),
+                            body: standard_public.to_vec(),
+                            ..RequestContext::default()
+                        },
+                        &headers,
+                        Version::HTTP_2,
+                        true,
+                    )
+                    .unwrap();
+                assert!(!res.blocked, "standard DTD falsely blocked on {content_type}: {res:?}");
+            }
+
+            // Non-standard PUBLIC DTD slips through Essential (no 11071) and blocks at Strict (11072).
+            let custom_public = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/xml".into(),
+                body: br#"<!DOCTYPE evil PUBLIC "-//Custom//Evil//EN" "http://evil.example/e.dtd"><evil/>"#
+                    .to_vec(),
+                ..RequestContext::default()
+            };
+            assert!(!essential
+                .inspect(&custom_public, &headers, Version::HTTP_2, true)
+                .unwrap()
+                .blocked);
+            let strict_res = strict
+                .inspect(&custom_public, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(strict_res.blocked && strict_res.matches.iter().any(|rule| rule.id == 11072));
+        }
+
+        // CSRF checks Sec-Fetch-Site first, honors trusted_https across proxy hops, and ignores Edge internal cookies.
+        let base_post = RequestContext {
+            method: "POST".into(),
+            host: "app.example.test".into(),
+            authority: "app.example.test".into(),
+            path: "/api/submit".into(),
+            ..RequestContext::default()
+        };
+
+        // Cross-site Sec-Fetch-Site blocks even if Origin is absent or same-origin spoofed.
+        let mut cross_fetch = HeaderMap::new();
+        cross_fetch.insert(COOKIE, HeaderValue::from_static("sid=user123"));
+        cross_fetch.insert(
+            http::header::HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("cross-site"),
+        );
+        cross_fetch.insert(ORIGIN, HeaderValue::from_static("https://app.example.test"));
+        let cross_res = essential
+            .inspect(&base_post, &cross_fetch, Version::HTTP_2, true)
+            .unwrap();
+        assert!(cross_res.blocked && cross_res.matches.iter().any(|rule| rule.id == 11151));
+
+        // Same-origin Sec-Fetch-Site passes cleanly at Strict even behind HTTPS->HTTP proxy without Origin.
+        let mut same_fetch = HeaderMap::new();
+        same_fetch.insert(COOKIE, HeaderValue::from_static("sid=user123"));
+        same_fetch.insert(
+            http::header::HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("same-origin"),
+        );
+        assert!(!strict
+            .inspect(&base_post, &same_fetch, Version::HTTP_11, false)
+            .unwrap()
+            .blocked);
+
+        // Trusted reverse proxy HTTPS termination matches https Origin cleanly.
+        let mut proxied_https = HeaderMap::new();
+        proxied_https.insert(COOKIE, HeaderValue::from_static("sid=user123"));
+        proxied_https.insert(ORIGIN, HeaderValue::from_static("https://app.example.test"));
+        let res_untrusted_http = essential
+            .inspect(&base_post, &proxied_https, Version::HTTP_11, false)
+            .unwrap();
+        assert!(res_untrusted_http.blocked);
+        let res_trusted_https = essential
+            .inspect(
+                &RequestContext {
+                    trusted_https: true,
+                    ..base_post.clone()
+                },
+                &proxied_https,
+                Version::HTTP_11,
+                false,
+            )
+            .unwrap();
+        assert!(!res_trusted_https.blocked);
+
+        // Edge internal PoW / site-auth cookies alone do not trigger CSRF checks, even without Origin at Strict.
+        let mut internal_only = HeaderMap::new();
+        internal_only.insert(
+            COOKIE,
+            HeaderValue::from_static("__openflare_pow=tok; __Host-openflare_site_auth=sig"),
+        );
+        assert!(!strict
+            .inspect(&base_post, &internal_only, Version::HTTP_2, true)
+            .unwrap()
+            .blocked);
+
+        // App cookie with missing Origin/Sec-Fetch-Site passes Essential but blocks at Strict (11152).
+        let mut app_cookie_no_origin = HeaderMap::new();
+        app_cookie_no_origin.insert(COOKIE, HeaderValue::from_static("sid=user123"));
+        assert!(!essential
+            .inspect(&base_post, &app_cookie_no_origin, Version::HTTP_2, true)
+            .unwrap()
+            .blocked);
+        let missing_res = strict
+            .inspect(&base_post, &app_cookie_no_origin, Version::HTTP_2, true)
+            .unwrap();
+        assert!(missing_res.blocked && missing_res.matches.iter().any(|rule| rule.id == 11152));
+    }
+
+    #[test]
+    fn single_warning_rule_does_not_self_accumulate_across_parameters() {
+        let mut pool = EnginePool::default();
+        let strict = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Strict))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+
+        // Single WARNING rule (942432) matching two parameters deduplicates to score 3 (not 6).
+        let multi_param_req = RequestContext {
+            method: "GET".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/search".into(),
+            query: "start=10:20:30&end=11:30:40".into(),
+            ..RequestContext::default()
+        };
+        let empty = HeaderMap::new();
+        let single_warning = strict
+            .inspect(&multi_param_req, &empty, Version::HTTP_2, true)
+            .unwrap();
+        assert!(!single_warning.blocked, "single warning deduplicates: {single_warning:?}");
+        assert_eq!(single_warning.score, 3);
+        assert_eq!(
+            single_warning.matches.iter().map(|rule| rule.id).collect::<Vec<_>>(),
+            vec![942432]
+        );
+
+        // Adding a second distinct WARNING rule (920190) correlates cleanly to score 6 >= 5 -> blocked.
+        let mut range_headers = HeaderMap::new();
+        range_headers.insert("range", HeaderValue::from_static("bytes=9-0"));
+        let correlated = strict
+            .inspect(&multi_param_req, &range_headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(correlated.blocked);
+        assert_eq!(correlated.score, 6);
+        assert!(correlated.matches.iter().any(|rule| rule.id == 942432));
+        assert!(correlated.matches.iter().any(|rule| rule.id == 920190));
+    }
+
+    #[test]
+    fn balanced_command_injection_and_strict_multiline_plain_text_behave_cleanly() {
+        let mut pool = EnginePool::default();
+        let balanced = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Balanced))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+        let strict = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Strict))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+
+        // Balanced blocks pipe/redirect RCE payloads via CRS 932236.
+        let rce = balanced
+            .inspect(
+                &RequestContext {
+                    method: "GET".into(),
+                    host: "example.test".into(),
+                    authority: "example.test".into(),
+                    path: "/run".into(),
+                    query: "cmd=echo%20pwned%7Csh".into(),
+                    ..RequestContext::default()
+                },
+                &HeaderMap::new(),
+                Version::HTTP_2,
+                true,
+            )
+            .unwrap();
+        assert!(rce.blocked);
+        assert!(rce.matches.iter().any(|rule| rule.id == 932236));
+
+        // Strict allows multiline and >64 KiB word-split plain-text bodies without 921150 / 932340 FPs.
+        let mut text_headers = HeaderMap::new();
+        text_headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        let short_multiline = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/notes".into(),
+            body: b"First paragraph line.\nSecond paragraph line.\r\nThird line.".to_vec(),
+            ..RequestContext::default()
+        };
+        let short_res = strict
+            .inspect(&short_multiline, &text_headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(short_res.matches.is_empty(), "short multiline text FP: {short_res:?}");
+
+        let large_prefix = b"Summary line.\n".repeat(5000);
+        let large_res = strict
+            .inspect(
+                &RequestContext {
+                    body: large_prefix[..MAX_DECOMPRESSED_BODY_BYTES].to_vec(),
+                    ..short_multiline
+                },
+                &text_headers,
+                Version::HTTP_2,
+                true,
+            )
+            .unwrap();
+        assert!(large_res.matches.is_empty(), "truncated multiline text FP: {large_res:?}");
+    }
+
+    #[test]
+    fn truncated_xml_prefix_repair_prevents_oversized_xml_attack_bypass() {
+        let mut pool = EnginePool::default();
+        let strict = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Strict))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+
+        let mut xml_headers = HeaderMap::new();
+        xml_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+
+        // Truncated inside an open child element keeps earlier DOM nodes parseable.
+        let mut cut_elem = br#"<doc><xss><script>alert(1)</script></xss><pad>"#.to_vec();
+        cut_elem.resize(64 * 1024, b'a');
+        let res_elem = strict
+            .inspect(
+                &RequestContext {
+                    method: "POST".into(),
+                    host: "example.test".into(),
+                    authority: "example.test".into(),
+                    path: "/xml".into(),
+                    body: cut_elem,
+                    ..RequestContext::default()
+                },
+                &xml_headers,
+                Version::HTTP_2,
+                true,
+            )
+            .unwrap();
+        assert!(res_elem.blocked, "truncated XML element should preserve earlier attack: {res_elem:?}");
+
+        // Truncated inside an attribute value still closes quotes/tag cleanly so earlier fields are inspected.
+        let mut cut_attr = br#"<doc><t>{% sample %}</t><item note=""#.to_vec();
+        cut_attr.resize(64 * 1024, b'b');
+        let res_attr = strict
+            .inspect(
+                &RequestContext {
+                    method: "POST".into(),
+                    host: "example.test".into(),
+                    authority: "example.test".into(),
+                    path: "/xml".into(),
+                    body: cut_attr,
+                    ..RequestContext::default()
+                },
+                &xml_headers,
+                Version::HTTP_11,
+                true,
+            )
+            .unwrap();
+        assert!(
+            res_attr.matches.iter().any(|rule| rule.id == 934180),
+            "expected 934180 after truncated XML attribute repair: {res_attr:?}"
+        );
+
+        // Truncated inside CDATA or comment on clean payload produces zero false positives.
+        for prefix in [
+            br#"<doc><msg><![CDATA[hello"#.as_slice(),
+            br#"<doc><msg>hello</msg><!-- comment--"#.as_slice(),
+        ] {
+            let mut body = prefix.to_vec();
+            body.resize(64 * 1024, b'c');
+            let clean = strict
+                .inspect(
+                    &RequestContext {
+                        method: "POST".into(),
+                        host: "example.test".into(),
+                        authority: "example.test".into(),
+                        path: "/xml".into(),
+                        body,
+                        ..RequestContext::default()
+                    },
+                    &xml_headers,
+                    Version::HTTP_2,
+                    true,
+                )
+                .unwrap();
+            assert!(clean.matches.is_empty(), "clean repaired XML triggered FP: {clean:?}");
+        }
     }
 }

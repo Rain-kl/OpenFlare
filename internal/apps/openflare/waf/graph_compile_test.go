@@ -6,6 +6,7 @@ package waf
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -99,6 +100,26 @@ func TestCompileUACheckConfigNormalizesListsAndMatchMode(t *testing.T) {
 	}
 	if !cfg.RequireUA || !cfg.BlockCommonBots || !cfg.BlockCustomUA || cfg.BlockAbnormalUA {
 		t.Fatalf("flags = %#v", cfg)
+	}
+}
+
+func TestCompileUACheckRejectsCumulativeRegexComplexity(t *testing.T) {
+	patterns := make([]string, 0, 6)
+	for _, tag := range []string{"0", "1", "2", "3", "4", "5"} {
+		patterns = append(patterns, `"a{800}b{800}c{800}d{800}e{800}`+tag+`"`)
+	}
+	graph := RuleGraph{SchemaVersion: RuleGraphSchemaVersion, Nodes: []RuleNode{
+		{ID: "start", Type: RuleNodeStart, Config: rawConfig(`{}`)},
+		{ID: "ua", Type: RuleNodeUACheck, Config: rawConfig(`{"block_custom_ua":true,"custom_ua_patterns":[` + strings.Join(patterns, ",") + `]}`)},
+		{ID: "allow", Type: RuleNodeAllow, Config: rawConfig(`{}`)},
+		{ID: "block", Type: RuleNodeBlock, Config: rawConfig(`{"status_code":403}`)},
+	}, Edges: []RuleEdge{
+		{ID: "e1", Source: "start", SourceHandle: "next", Target: "ua"},
+		{ID: "e2", Source: "ua", SourceHandle: "true", Target: "allow"},
+		{ID: "e3", Source: "ua", SourceHandle: "false", Target: "block"},
+	}}
+	if _, err := CompileRuleGraph(graph); err == nil || !strings.Contains(err.Error(), "exceed total complexity limit") {
+		t.Fatalf("CompileRuleGraph() error = %v, want total complexity limit error", err)
 	}
 }
 

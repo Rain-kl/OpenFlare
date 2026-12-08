@@ -89,6 +89,14 @@ func TestValidateRuleGraph(t *testing.T) {
 			g.Nodes[1].Type = RuleNodeUACheck
 			g.Nodes[1].Config = rawConfig(`{"block_custom_ua":true,"custom_ua_patterns":["("]}`)
 		}, "invalid custom User-Agent pattern in node match-1"},
+		{"custom ua cumulative regex budget exceeded", func(g *RuleGraph) {
+			var patterns []string
+			for _, tag := range []string{"0", "1", "2", "3", "4", "5"} {
+				patterns = append(patterns, `"a{800}b{800}c{800}d{800}e{800}`+tag+`"`)
+			}
+			g.Nodes[1].Type = RuleNodeUACheck
+			g.Nodes[1].Config = rawConfig(`{"block_custom_ua":true,"custom_ua_patterns":[` + strings.Join(patterns, ",") + `]}`)
+		}, "custom User-Agent patterns in node match-1 exceed total complexity limit"},
 		{"custom ua requires patterns", func(g *RuleGraph) {
 			g.Nodes[1].Type = RuleNodeUACheck
 			g.Nodes[1].Config = rawConfig(`{"block_custom_ua":true}`)

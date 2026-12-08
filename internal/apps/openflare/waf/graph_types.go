@@ -115,9 +115,8 @@ type SecurityCheckConfig struct {
 	SSRF             bool  `json:"ssrf"`
 	FileInclusion    bool  `json:"file_inclusion"`
 	MaliciousUpload  bool  `json:"malicious_upload"`
-	// Deprecated: kept only for decoding legacy rule graphs; ignored at runtime.
-	XXE           bool `json:"xxe"`
-	CRLFInjection bool `json:"crlf_injection"`
+	XXE              bool  `json:"xxe"`
+	CRLFInjection    bool  `json:"crlf_injection"`
 }
 
 // DefaultSecurityCheckConfig returns low false-positive defaults.
