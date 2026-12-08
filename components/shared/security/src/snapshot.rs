@@ -182,15 +182,85 @@ pub struct PolicySnapshotPayload {
 }
 
 impl PolicySnapshotPayload {
-    /// Deterministic canonical domain-separated digest bytes over the full payload.
+    /// Deterministic RFC 8785 JCS canonical domain-separated digest bytes over the full payload.
     pub fn canonical_digest(&self) -> Result<String, SecurityError> {
-        let encoded = serde_json::to_vec(self)
+        let val = serde_json::to_value(self)
             .map_err(|e| SecurityError::InvalidConfig(format!("encode snapshot payload: {e}")))?;
+        let mut encoded = Vec::with_capacity(512);
+        write_jcs_value(&val, &mut encoded)?;
         let mut hasher = Sha256::new();
         hasher.update(SNAPSHOT_DOMAIN);
         hasher.update(&encoded);
         Ok(hex::encode(hasher.finalize()))
     }
+}
+
+fn write_jcs_value(value: &serde_json::Value, out: &mut Vec<u8>) -> Result<(), SecurityError> {
+    match value {
+        serde_json::Value::Null => out.extend_from_slice(b"null"),
+        serde_json::Value::Bool(true) => out.extend_from_slice(b"true"),
+        serde_json::Value::Bool(false) => out.extend_from_slice(b"false"),
+        serde_json::Value::Number(num) => {
+            if let Some(i) = num.as_i64() {
+                serde_json::to_writer(&mut *out, &i)
+                    .map_err(|e| SecurityError::InvalidConfig(format!("encode jcs int: {e}")))?;
+            } else if let Some(u) = num.as_u64() {
+                serde_json::to_writer(&mut *out, &u)
+                    .map_err(|e| SecurityError::InvalidConfig(format!("encode jcs uint: {e}")))?;
+            } else if let Some(f) = num.as_f64() {
+                if !f.is_finite() {
+                    return Err(SecurityError::InvalidConfig(
+                        "non-finite float cannot be canonicalized in snapshot payload".into(),
+                    ));
+                }
+                if f == 0.0 {
+                    out.push(b'0');
+                } else if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 {
+                    let int_val = f as i64;
+                    serde_json::to_writer(&mut *out, &int_val).map_err(|e| {
+                        SecurityError::InvalidConfig(format!("encode jcs float-int: {e}"))
+                    })?;
+                } else {
+                    serde_json::to_writer(&mut *out, &f).map_err(|e| {
+                        SecurityError::InvalidConfig(format!("encode jcs float: {e}"))
+                    })?;
+                }
+            }
+        }
+        serde_json::Value::String(s) => {
+            serde_json::to_writer(&mut *out, s)
+                .map_err(|e| SecurityError::InvalidConfig(format!("encode jcs string: {e}")))?;
+        }
+        serde_json::Value::Array(items) => {
+            out.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                write_jcs_value(item, out)?;
+            }
+            out.push(b']');
+        }
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(&str, &serde_json::Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            // RFC 8785 §3.2.3 sorts keys by UTF-16 code units.
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            out.push(b'{');
+            for (idx, (k, v)) in entries.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, k).map_err(|e| {
+                    SecurityError::InvalidConfig(format!("encode jcs key: {e}"))
+                })?;
+                out.push(b':');
+                write_jcs_value(v, out)?;
+            }
+            out.push(b'}');
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -476,6 +546,10 @@ impl SnapshotRegistry {
         self.state.read().expect("registry lock poisoned").shadow.clone()
     }
 
+    pub fn highest_sequence(&self) -> u64 {
+        self.state.read().expect("registry lock poisoned").highest_sequence
+    }
+
     /// Atomically verifies and activates a monotonically newer signed snapshot.
     /// Rejects replayed or older sequence numbers to prevent unauthorized downgrades.
     pub fn switch(
@@ -524,13 +598,30 @@ impl SnapshotRegistry {
     }
 
     /// Performs an authorized atomic rollback to the retained complete previous snapshot after
-    /// re-verifying both the rollback authorization token and the prior snapshot signature.
+    /// re-verifying the authorization token freshness, target binding, and prior snapshot signature.
     pub fn rollback(
         &self,
         auth: &RollbackAuthorization,
         keys: &SnapshotVerifyKeyRing,
         now_unix: i64,
     ) -> Result<Arc<CompiledSignedSnapshot>, SecurityError> {
+        const MAX_CLOCK_SKEW_SECS: i64 = 300;
+        const ROLLBACK_TOKEN_TTL_SECS: i64 = 3600;
+        if auth.target_snapshot_id.trim().is_empty()
+            || auth.target_sequence == 0
+            || auth.reason.trim().is_empty()
+        {
+            return Err(SecurityError::InvalidConfig(
+                "rollback authorization must specify target_snapshot_id, target_sequence, and reason".into(),
+            ));
+        }
+        if auth.issued_at_unix > now_unix.saturating_add(MAX_CLOCK_SKEW_SECS)
+            || now_unix.saturating_sub(auth.issued_at_unix) > ROLLBACK_TOKEN_TTL_SECS
+        {
+            return Err(SecurityError::InvalidConfig(
+                "rollback authorization token expired or outside clock skew tolerance".into(),
+            ));
+        }
         let msg = rollback_message(
             &auth.target_snapshot_id,
             auth.target_sequence,
@@ -573,11 +664,17 @@ fn rollback_message(
     reason: &str,
     issued_at_unix: i64,
 ) -> Vec<u8> {
-    format!(
-        "{}\0{snapshot_id}\0{sequence}\0{issued_at_unix}\0{reason}",
-        String::from_utf8_lossy(ROLLBACK_DOMAIN)
-    )
-    .into_bytes()
+    let mut msg =
+        Vec::with_capacity(ROLLBACK_DOMAIN.len() + snapshot_id.len() + reason.len() + 48);
+    msg.extend_from_slice(ROLLBACK_DOMAIN);
+    msg.extend_from_slice(snapshot_id.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(sequence.to_string().as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(issued_at_unix.to_string().as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(reason.as_bytes());
+    msg
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

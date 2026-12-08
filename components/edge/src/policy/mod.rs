@@ -16,7 +16,7 @@ pub use pow::{
     POW_STATIC_PREFIX,
 };
 pub(crate) use service_worker::select as service_worker;
-pub(crate) use waf::compile as compile_waf;
+pub(crate) use waf::{compile as compile_waf, sync_snapshot_registry};
 pub use waf::{
     has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafPrecheck, WafRequest, WafRequestPreview,
 };
@@ -2261,5 +2261,85 @@ mod tests {
         let fail_scef = fail_audit.unwrap().scef.unwrap();
         assert_eq!(fail_scef.snapshot_id, "snap-prod-v1");
         assert_eq!(fail_scef.inspection_status, "timeout");
+
+        // An early FailOpen Attack node group must not mask a later FailClosed signed snapshot.
+        let mut fail_closed_payload = make_payload(
+            "snap-fail-closed-v1",
+            10,
+            Mode::Enforce,
+            CalibrationStatus::ValidatedGlobal,
+        );
+        fail_closed_payload.failure_policy.timeout =
+            openflare_security::scoring::FailureAction::FailClosed;
+        let (fail_closed_signed, _) =
+            SignedPolicySnapshot::sign_ed25519(fail_closed_payload, "ed25519-k1", &seed).unwrap();
+        let mut fail_doc = doc.clone();
+        fail_doc.policy_snapshot = Some(fail_closed_signed);
+        fail_doc.shadow_snapshot = None;
+        fail_doc.rule_groups = vec![crate::protocol::config::WafRuleGroup {
+            id: 99,
+            name: "fail_open_group".into(),
+            enabled: true,
+            is_global: true,
+            graph: crate::protocol::config::WafGraph {
+                entry: "n1".into(),
+                nodes: [
+                    (
+                        "n1".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 99,
+                                "name": "fail_open_group",
+                                "levels": { "xss": "strict" }
+                            }),
+                            next: [
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        },
+                    ),
+                    (
+                        "allow".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "allow".into(),
+                            config: serde_json::json!({}),
+                            next: Default::default(),
+                        },
+                    ),
+                    (
+                        "block".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "block".into(),
+                            config: serde_json::json!({ "status": 403 }),
+                            next: Default::default(),
+                        },
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            },
+        }];
+        let fail_compiled = waf::compile(&fail_doc).unwrap();
+        let (masked_dec, masked_audit) = fail_compiled
+            .failure_decision(
+                &fail_doc,
+                &route,
+                &req,
+                InspectionCapability::BufferedFull,
+                InspectionStatus::Timeout,
+                InspectionFailureReason::BudgetExceeded,
+            )
+            .unwrap();
+        assert!(
+            matches!(masked_dec, WafDecision::Block { status: 503, .. }),
+            "FailClosed policy_snapshot must override earlier FailOpen group: {masked_dec:?}"
+        );
+        assert_eq!(
+            masked_audit.unwrap().scef.unwrap().snapshot_id,
+            "snap-fail-closed-v1"
+        );
     }
 }

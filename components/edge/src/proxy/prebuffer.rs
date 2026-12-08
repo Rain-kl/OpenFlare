@@ -168,66 +168,122 @@ where
     }
 }
 
+#[derive(Clone)]
+struct FinishedSessionSnapshot {
+    req_header: RequestHeader,
+    request_summary: String,
+    response_written: Option<ResponseHeader>,
+    body_bytes_sent: usize,
+    body_bytes_read: usize,
+    digest: Option<Digest>,
+    client_addr: Option<SocketAddr>,
+    server_addr: Option<SocketAddr>,
+    is_upgrade_req: bool,
+    was_upgraded: bool,
+}
+
+fn clone_digest(digest: &Digest) -> Digest {
+    Digest {
+        ssl_digest: digest.ssl_digest.clone(),
+        timing_digest: digest.timing_digest.clone(),
+        proxy_digest: digest.proxy_digest.clone(),
+        socket_digest: digest.socket_digest.clone(),
+    }
+}
+
 /// Custom server session adapter holding prebuffered body chunks (>64 KiB) read in `request_filter`
 /// BEFORE upstream peer selection, replaying them verbatim and then streaming any unread tail (§10.3).
 pub(super) struct PrebufferedCustomSession {
     inner: Option<Box<ServerSession>>,
+    finished_snapshot: Option<FinishedSessionSnapshot>,
     buffered_chunks: VecDeque<Bytes>,
-    response_written_flag: bool,
+    buffered_bytes: usize,
+    reservation: Option<BufferReservation>,
+    finished_cleanly: bool,
 }
 
 impl PrebufferedCustomSession {
     /// Replaces `session.downstream_session` with a [`PrebufferedCustomSession`] replay adapter
     /// after full pre-upstream inspection has approved forwarding to origin.
-    pub(super) fn install(session: &mut Session, buffered_chunks: VecDeque<Bytes>) {
+    pub(super) fn install(
+        session: &mut Session,
+        buffered_chunks: VecDeque<Bytes>,
+        reservation: Option<BufferReservation>,
+    ) {
         let placeholder = Box::new(ServerSession::new_custom(Box::new(())));
         let inner = std::mem::replace(&mut session.downstream_session, placeholder);
+        let buffered_bytes = buffered_chunks.iter().map(Bytes::len).sum();
         let wrapper = Self {
             inner: Some(inner),
+            finished_snapshot: None,
             buffered_chunks,
-            response_written_flag: false,
+            buffered_bytes,
+            reservation,
+            finished_cleanly: false,
         };
-        session.downstream_session = Box::new(ServerSession::new_custom(Box::new(wrapper)));
+        *session.downstream_session = ServerSession::new_custom(Box::new(wrapper));
     }
 
-    fn inner(&self) -> &ServerSession {
-        self.inner
-            .as_deref()
-            .expect("PrebufferedCustomSession inner accessed after finish")
+    fn finished(&self) -> &FinishedSessionSnapshot {
+        self.finished_snapshot
+            .as_ref()
+            .expect("PrebufferedCustomSession missing finished snapshot")
     }
 
-    fn inner_mut(&mut self) -> &mut ServerSession {
-        self.inner
-            .as_deref_mut()
-            .expect("PrebufferedCustomSession inner accessed after finish")
+    fn release_chunk_bytes(&mut self, len: usize) {
+        self.buffered_bytes = self.buffered_bytes.saturating_sub(len);
+        if let Some(reservation) = self.reservation.as_mut() {
+            reservation.shrink_to(self.buffered_bytes);
+        }
     }
 }
 
 #[async_trait]
 impl CustomServerSession for PrebufferedCustomSession {
     fn req_header(&self) -> &RequestHeader {
-        self.inner().req_header()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.req_header()
+        } else {
+            &self.finished().req_header
+        }
     }
 
     fn req_header_mut(&mut self) -> &mut RequestHeader {
-        self.inner_mut().req_header_mut()
+        match (&mut self.inner, &mut self.finished_snapshot) {
+            (Some(inner), _) => inner.req_header_mut(),
+            (None, Some(snap)) => &mut snap.req_header,
+            (None, None) => panic!("PrebufferedCustomSession missing finished snapshot"),
+        }
     }
 
     async fn read_body_bytes(&mut self) -> Result<Option<Bytes>> {
         if let Some(chunk) = self.buffered_chunks.pop_front() {
+            self.release_chunk_bytes(chunk.len());
             return Ok(Some(chunk));
         }
-        self.inner_mut().read_request_body().await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Ok(None);
+        };
+        inner.read_request_body().await
     }
 
     async fn drain_request_body(&mut self) -> Result<()> {
         self.buffered_chunks.clear();
-        self.inner_mut().drain_request_body().await
+        self.buffered_bytes = 0;
+        self.reservation = None;
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Ok(());
+        };
+        inner.drain_request_body().await
     }
 
     async fn write_response_header(&mut self, resp: Box<ResponseHeader>, end: bool) -> Result<()> {
-        self.response_written_flag = true;
-        match self.inner_mut() {
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Err(pingora::Error::new_str(
+                "PrebufferedCustomSession cannot write response header after finish",
+            ));
+        };
+        match inner {
             ServerSession::H1(s) => {
                 s.write_response_header(resp).await?;
                 if end {
@@ -241,8 +297,12 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     async fn write_response_header_ref(&mut self, resp: &ResponseHeader, end: bool) -> Result<()> {
-        self.response_written_flag = true;
-        match self.inner_mut() {
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Err(pingora::Error::new_str(
+                "PrebufferedCustomSession cannot write response header after finish",
+            ));
+        };
+        match inner {
             ServerSession::H1(s) => {
                 s.write_response_header_ref(resp).await?;
                 if end {
@@ -256,76 +316,115 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     async fn write_body(&mut self, data: Bytes, end: bool) -> Result<()> {
-        self.inner_mut().write_response_body(data, end).await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Err(pingora::Error::new_str(
+                "PrebufferedCustomSession cannot write response body after finish",
+            ));
+        };
+        inner.write_response_body(data, end).await
     }
 
     async fn write_trailers(&mut self, trailers: HeaderMap) -> Result<()> {
-        self.inner_mut().write_response_trailers(trailers).await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Err(pingora::Error::new_str(
+                "PrebufferedCustomSession cannot write trailers after finish",
+            ));
+        };
+        inner.write_response_trailers(trailers).await
     }
 
     async fn response_duplex_vec(&mut self, tasks: Vec<HttpTask>) -> Result<bool> {
-        if tasks
-            .iter()
-            .any(|task| matches!(task, HttpTask::Header(_, _)))
-        {
-            self.response_written_flag = true;
-        }
-        self.inner_mut().response_duplex_vec(tasks).await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Err(pingora::Error::new_str(
+                "PrebufferedCustomSession cannot duplex response after finish",
+            ));
+        };
+        inner.response_duplex_vec(tasks).await
     }
 
     fn proxy_tasks_enabled(&self) -> bool {
-        self.inner().supports_proxy_task_api()
+        self.inner
+            .as_deref()
+            .is_some_and(ServerSession::supports_proxy_task_api)
     }
 
     fn set_proxy_tasks_enabled(&mut self, enabled: bool) {
-        self.inner_mut().set_proxy_tasks_enabled(enabled);
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.set_proxy_tasks_enabled(enabled);
+        }
     }
 
     fn send_proxy_task(&mut self, task: HttpTask) {
-        if matches!(task, HttpTask::Header(_, _)) {
-            self.response_written_flag = true;
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.send_downstream_proxy_task(task);
         }
-        self.inner_mut().send_downstream_proxy_task(task);
     }
 
     fn has_pending_proxy_tasks(&self) -> bool {
-        self.inner().has_pending_downstream_proxy_tasks()
+        self.inner
+            .as_deref()
+            .is_some_and(ServerSession::has_pending_downstream_proxy_tasks)
     }
 
     async fn write_proxy_tasks(&mut self) -> Result<bool> {
-        self.inner_mut().write_downstream_proxy_tasks().await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Ok(false);
+        };
+        inner.write_downstream_proxy_tasks().await
     }
 
     fn set_read_timeout(&mut self, timeout: Option<Duration>) {
-        self.inner_mut().set_read_timeout(timeout);
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.set_read_timeout(timeout);
+        }
     }
 
     fn get_read_timeout(&self) -> Option<Duration> {
-        self.inner().get_read_timeout()
+        self.inner
+            .as_deref()
+            .and_then(ServerSession::get_read_timeout)
     }
 
     fn set_write_timeout(&mut self, timeout: Option<Duration>) {
-        self.inner_mut().set_write_timeout(timeout);
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.set_write_timeout(timeout);
+        }
     }
 
     fn get_write_timeout(&self) -> Option<Duration> {
-        self.inner().get_write_timeout()
+        self.inner
+            .as_deref()
+            .and_then(ServerSession::get_write_timeout)
     }
 
     fn set_total_drain_timeout(&mut self, timeout: Option<Duration>) {
-        self.inner_mut().set_total_drain_timeout(timeout);
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.set_total_drain_timeout(timeout);
+        }
     }
 
     fn get_total_drain_timeout(&self) -> Option<Duration> {
-        self.inner().get_total_drain_timeout()
+        self.inner
+            .as_deref()
+            .and_then(ServerSession::get_total_drain_timeout)
     }
 
     fn request_summary(&self) -> String {
-        self.inner().request_summary()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.request_summary()
+        } else {
+            self.finished().request_summary.clone()
+        }
     }
 
     fn response_written(&self) -> Option<&ResponseHeader> {
-        self.inner().response_written()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.response_written()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .and_then(|snap| snap.response_written.as_ref())
+        }
     }
 
     async fn shutdown(&mut self, _code: u32, _ctx: &str) {
@@ -335,19 +434,28 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     async fn abandon(&mut self, _ctx: &str) {
+        self.buffered_chunks.clear();
+        self.buffered_bytes = 0;
+        self.reservation = None;
         if let Some(inner) = self.inner.as_mut() {
             inner.shutdown().await;
         }
     }
 
     fn is_body_done(&mut self) -> bool {
-        self.buffered_chunks.is_empty() && self.inner_mut().is_body_done()
+        if !self.buffered_chunks.is_empty() {
+            return false;
+        }
+        self.inner
+            .as_deref_mut()
+            .is_none_or(ServerSession::is_body_done)
     }
 
     async fn finish(&mut self) -> Result<()> {
         // Pingora calls `ServerSession::finish_body()` at the end of response transmission,
         // which delegates here for `Custom` sessions BEFORE `logging()` executes. Keep
-        // `self.inner` intact here and release/reuse the real session once `logging()` completes.
+        // `self.inner` intact here and mark clean completion so `finish_custom()` can reuse H1.
+        self.finished_cleanly = true;
         if let Some(inner) = self.inner.as_mut() {
             inner.finish_body().await?;
         }
@@ -355,42 +463,83 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn is_body_empty(&mut self) -> bool {
-        self.buffered_chunks.is_empty() && self.inner_mut().is_body_empty()
+        if !self.buffered_chunks.is_empty() {
+            return false;
+        }
+        self.inner
+            .as_deref_mut()
+            .is_none_or(ServerSession::is_body_empty)
     }
 
     async fn read_body_or_idle(&mut self, no_body_expected: bool) -> Result<Option<Bytes>> {
         if let Some(chunk) = self.buffered_chunks.pop_front() {
+            self.release_chunk_bytes(chunk.len());
             return Ok(Some(chunk));
         }
-        self.inner_mut().read_body_or_idle(no_body_expected).await
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return Ok(None);
+        };
+        inner.read_body_or_idle(no_body_expected).await
     }
 
     fn body_bytes_sent(&self) -> usize {
-        self.inner().body_bytes_sent()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.body_bytes_sent()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .map_or(0, |snap| snap.body_bytes_sent)
+        }
     }
 
     fn body_bytes_read(&self) -> usize {
-        self.inner().body_bytes_read()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.body_bytes_read()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .map_or(0, |snap| snap.body_bytes_read)
+        }
     }
 
     fn digest(&self) -> Option<&Digest> {
-        self.inner().digest()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.digest()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .and_then(|snap| snap.digest.as_ref())
+        }
     }
 
     fn digest_mut(&mut self) -> Option<&mut Digest> {
-        self.inner_mut().digest_mut()
+        self.inner.as_deref_mut().and_then(ServerSession::digest_mut)
     }
 
     fn client_addr(&self) -> Option<&SocketAddr> {
-        self.inner().client_addr()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.client_addr()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .and_then(|snap| snap.client_addr.as_ref())
+        }
     }
 
     fn server_addr(&self) -> Option<&SocketAddr> {
-        self.inner().server_addr()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.server_addr()
+        } else {
+            self.finished_snapshot
+                .as_ref()
+                .and_then(|snap| snap.server_addr.as_ref())
+        }
     }
 
     fn pseudo_raw_h1_request_header(&self) -> Bytes {
-        self.inner().to_h1_raw()
+        self.inner
+            .as_deref()
+            .map_or_else(Bytes::new, ServerSession::to_h1_raw)
     }
 
     fn enable_retry_buffering(&mut self) {}
@@ -404,9 +553,28 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     async fn finish_custom(&mut self) -> Result<()> {
-        let Some(inner) = self.inner.take() else {
+        let Some(mut inner) = self.inner.take() else {
             return Ok(());
         };
+        self.reservation = None;
+        self.finished_snapshot = Some(FinishedSessionSnapshot {
+            req_header: inner.req_header().clone(),
+            request_summary: inner.request_summary(),
+            response_written: inner.response_written().cloned(),
+            body_bytes_sent: inner.body_bytes_sent(),
+            body_bytes_read: inner.body_bytes_read(),
+            digest: inner.digest().map(clone_digest),
+            client_addr: inner.client_addr().cloned(),
+            server_addr: inner.server_addr().cloned(),
+            is_upgrade_req: inner.is_upgrade_req(),
+            was_upgraded: inner.was_upgraded(),
+        });
+        if !self.finished_cleanly || !self.buffered_chunks.is_empty() || !inner.is_body_done() {
+            // Pingora's `ServerSession::write_error_response` calls `set_keepalive(None)` on the
+            // outer `Custom` wrapper (a no-op on `Custom`), or upstream errored before draining.
+            // Explicitly disable keepalive on `inner` so dirty H1 connections are never pooled.
+            inner.set_keepalive(None);
+        }
         let persistent_settings = HttpPersistentSettings::for_session(&inner);
         let reused = inner.finish().await?;
         if let Some(reusable) = reused {
@@ -442,10 +610,89 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn is_upgrade_req(&self) -> bool {
-        self.inner().is_upgrade_req()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.is_upgrade_req()
+        } else {
+            self.finished().is_upgrade_req
+        }
     }
 
     fn was_upgraded(&self) -> bool {
-        self.inner().was_upgraded()
+        if let Some(inner) = self.inner.as_deref() {
+            inner.was_upgraded()
+        } else {
+            self.finished().was_upgraded
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    async fn test_h1_session(raw: &[u8]) -> (Session, tokio::task::JoinHandle<()>) {
+        let (server, mut client) = tokio::io::duplex(64 * 1024);
+        let payload = raw.to_vec();
+        let writer = tokio::spawn(async move {
+            let _ = client.write_all(&payload).await;
+            let _ = client.shutdown().await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        });
+        let mut session = Session::new_h1(Box::new(server));
+        assert!(session.read_request().await.unwrap());
+        (session, writer)
+    }
+
+    #[tokio::test]
+    async fn finish_custom_on_error_path_preserves_telemetry_and_disables_keepalive() {
+        let raw = b"POST /upload HTTP/1.1\r\nHost: example.test\r\nContent-Length: 5\r\n\r\nhello";
+        let (mut session, _guard) = test_h1_session(raw).await;
+        let mut chunks = VecDeque::new();
+        chunks.push_back(Bytes::from_static(b"hello"));
+        PrebufferedCustomSession::install(&mut session, chunks, None);
+
+        // Simulate Pingora error handling writing an error response and calling finish_custom()
+        // BEFORE `ProxyHttp::logging()` reads session metadata.
+        let resp = Box::new(ResponseHeader::build(502, None).unwrap());
+        session
+            .as_downstream_mut()
+            .as_custom_mut()
+            .unwrap()
+            .write_response_header(resp, true)
+            .await
+            .unwrap();
+
+        let (tx, mut rx) = oneshot::channel();
+        REUSED_STREAM_SLOT
+            .scope(RefCell::new(Some(tx)), async {
+                session
+                    .as_downstream_mut()
+                    .as_custom_mut()
+                    .unwrap()
+                    .finish_custom()
+                    .await
+                    .unwrap();
+            })
+            .await;
+
+        // Error path without `finish()` and with unconsumed chunks MUST NOT leak keepalive.
+        assert!(rx.try_recv().ok().flatten().is_none());
+
+        // All logging getters must work cleanly after `finish_custom()` without panicking.
+        let downstream = session.as_downstream();
+        assert_eq!(downstream.req_header().uri.path(), "/upload");
+        assert_eq!(
+            downstream.response_written().map(|r| r.status.as_u16()),
+            Some(502)
+        );
+        let _ = downstream.body_bytes_sent();
+        let _ = downstream.body_bytes_read();
+        let _ = downstream.digest();
+        let _ = downstream.client_addr();
+        let _ = downstream.server_addr();
+        assert!(!downstream.request_summary().is_empty());
+        assert!(!downstream.is_upgrade_req());
+        assert!(!downstream.was_upgraded());
     }
 }

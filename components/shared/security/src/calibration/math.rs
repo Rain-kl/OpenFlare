@@ -31,7 +31,7 @@ pub fn ln_gamma(z: f64) -> f64 {
 }
 
 fn betacf(a: f64, b: f64, x: f64) -> f64 {
-    const MAX_ITERS: usize = 300;
+    const MAX_ITERS: usize = 1_000;
     const EPS: f64 = 3.0e-15;
     const FPMIN: f64 = 1.0e-300;
 

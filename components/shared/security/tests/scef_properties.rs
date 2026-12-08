@@ -758,10 +758,27 @@ fn instance_capping_preserves_complete_when_combinations_disabled_and_honors_top
         .unwrap()
     };
 
-    let many_findings = EngineInspectionOutput {
+    let duplicate_findings = EngineInspectionOutput {
         status: InspectionStatus::Complete,
         failure_reason: None,
         findings: (0..6).map(|_| make_finding(1)).collect(),
+        hard_block_rule_ids: Vec::new(),
+        findings_truncated: false,
+    };
+    let dup_p2 =
+        PolicyEvaluator::evaluate(&make_snap(build_topo(true)), &duplicate_findings, None).unwrap();
+    assert_eq!(dup_p2.audit.inspection_status, "complete");
+    assert!(dup_p2.score_complete);
+
+    let many_findings = EngineInspectionOutput {
+        status: InspectionStatus::Complete,
+        failure_reason: None,
+        findings: (0..6)
+            .map(|idx| RawFinding {
+                logical_field: Some(format!("ARGS:p{idx}")),
+                ..make_finding(1)
+            })
+            .collect(),
         hard_block_rule_ids: Vec::new(),
         findings_truncated: false,
     };

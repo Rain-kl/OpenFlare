@@ -102,6 +102,78 @@ pub struct CompiledWaf {
     ip_groups: Arc<HashMap<u64, CompiledIpSet>>,
     shadow_detector: Option<AttackDetector>,
     policy_snapshot_detector: Option<AttackDetector>,
+    budget: InspectionBudget,
+    policy_budget: InspectionBudget,
+    shadow_budget: InspectionBudget,
+}
+
+fn unix_now_i64() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn verify_key_ring(document: &WafDocument) -> SnapshotVerifyKeyRing {
+    let mut ring = SnapshotVerifyKeyRing::new();
+    for (key_id, key) in &document.snapshot_verify_keys {
+        ring.insert(key_id.clone(), key.clone());
+    }
+    ring
+}
+
+pub(crate) fn sync_snapshot_registry(
+    registry: &SnapshotRegistry,
+    document: &WafDocument,
+    commit: bool,
+) -> anyhow::Result<()> {
+    if document.policy_snapshot.is_none() && document.shadow_snapshot.is_none() {
+        return Ok(());
+    }
+    let ring = verify_key_ring(document);
+    let now_unix = unix_now_i64();
+    if let Some(signed_policy) = &document.policy_snapshot {
+        let unchanged = registry.current().is_some_and(|curr| {
+            curr.snapshot_id() == signed_policy.payload.snapshot_id
+                && curr.sequence() == signed_policy.payload.sequence
+                && curr.signed.payload_sha256 == signed_policy.payload_sha256
+        });
+        if unchanged {
+            signed_policy
+                .verify_and_compile(&ring, now_unix)
+                .map_err(|err| anyhow::anyhow!("invalid signed policy_snapshot: {err}"))?;
+        } else if !commit {
+            let compiled = signed_policy
+                .verify_and_compile(&ring, now_unix)
+                .map_err(|err| anyhow::anyhow!("invalid signed policy_snapshot: {err}"))?;
+            let highest = registry.highest_sequence();
+            anyhow::ensure!(
+                compiled.sequence() > highest,
+                "stale or downgraded policy_snapshot sequence {} <= active sequence {}",
+                compiled.sequence(),
+                highest
+            );
+        } else {
+            registry
+                .switch(signed_policy, &ring, now_unix)
+                .map_err(|err| anyhow::anyhow!("invalid signed policy_snapshot: {err}"))?;
+        }
+    }
+    if let Some(signed_shadow) = &document.shadow_snapshot {
+        if commit {
+            registry
+                .stage_shadow(signed_shadow, &ring, now_unix)
+                .map_err(|err| anyhow::anyhow!("invalid signed shadow_snapshot: {err}"))?;
+        } else {
+            let compiled = signed_shadow
+                .verify_and_compile(&ring, now_unix)
+                .map_err(|err| anyhow::anyhow!("invalid signed shadow_snapshot: {err}"))?;
+            anyhow::ensure!(
+                compiled.policy.mode == openflare_security::scoring::Mode::Monitor,
+                "invalid signed shadow_snapshot: shadow candidate must carry Mode::Monitor"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -308,25 +380,24 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
     }
     let mut shadow_detector = None;
     let mut policy_snapshot_detector = None;
+    let mut policy_budget = InspectionBudget::default();
+    let mut shadow_budget = InspectionBudget::default();
     if document.policy_snapshot.is_some() || document.shadow_snapshot.is_some() {
-        let mut ring = SnapshotVerifyKeyRing::new();
-        for (key_id, key) in &document.snapshot_verify_keys {
-            ring.insert(key_id.clone(), key.clone());
-        }
-        let now_unix = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let ring = verify_key_ring(document);
+        let now_unix = unix_now_i64();
         let registry = SnapshotRegistry::new();
         if let Some(signed_policy) = &document.policy_snapshot {
             let compiled = registry
                 .switch(signed_policy, &ring, now_unix)
                 .map_err(|err| anyhow::anyhow!("invalid signed policy_snapshot: {err}"))?;
+            policy_budget = compiled.resource_limits.to_inspection_budget();
             policy_snapshot_detector = Some(engines.compile_verified_snapshot(&compiled, None)?);
         }
         if let Some(signed_shadow) = &document.shadow_snapshot {
             let compiled = registry
                 .stage_shadow(signed_shadow, &ring, now_unix)
                 .map_err(|err| anyhow::anyhow!("invalid signed shadow_snapshot: {err}"))?;
+            shadow_budget = compiled.resource_limits.to_inspection_budget();
             shadow_detector = Some(engines.compile_verified_snapshot(&compiled, None)?);
         }
     }
@@ -336,6 +407,9 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
         ip_groups: Arc::new(compile_ip_groups(&document.ip_groups)),
         shadow_detector,
         policy_snapshot_detector,
+        budget: InspectionBudget::default(),
+        policy_budget,
+        shadow_budget,
     })
 }
 
@@ -425,7 +499,7 @@ impl CompiledWaf {
         };
         let sec_req = to_security_request(request, phase == InspectionPhase::FullRequest);
         let res = detector
-            .inspect_with_capability(&sec_req, phase, capability, &InspectionBudget::default())
+            .inspect_with_capability(&sec_req, phase, capability, &self.shadow_budget)
             .map_err(|e| format!("shadow inspection failed: {e}"))?;
         let candidate_action = res.audit.candidate_decision.clone();
         Ok(Some((res, candidate_action)))
@@ -492,8 +566,9 @@ impl CompiledWaf {
         }
     }
 
-    /// Evaluates explicit failure policy across active attack detectors when runtime admission
+    /// Evaluates explicit failure policy across all active attack detectors when runtime admission
     /// or bounded execution times out or rejects a request (§10.2, §11.3).
+    /// Any FailClosed detector (`Block`) takes precedence over earlier FailOpen detectors.
     pub fn failure_decision(
         &self,
         document: &WafDocument,
@@ -503,6 +578,7 @@ impl CompiledWaf {
         status: InspectionStatus,
         reason: InspectionFailureReason,
     ) -> Result<(WafDecision, Option<WafAudit>), String> {
+        let mut observation = None;
         for group in waf_groups(document, route) {
             let Some(nodes) = self.nodes.get(&group.id) else {
                 continue;
@@ -514,20 +590,18 @@ impl CompiledWaf {
                 if !detector.active() {
                     continue;
                 }
-                return detector_failure_decision(
-                    request,
-                    group,
-                    node_id,
-                    detector,
-                    status,
-                    reason,
-                    capability,
-                );
+                let (decision, audit) = detector_failure_decision(
+                    request, group, node_id, detector, status, reason, capability,
+                )?;
+                if matches!(decision, WafDecision::Block { .. }) {
+                    return Ok((decision, audit));
+                }
+                merge_audit(&mut observation, audit);
             }
         }
         if let Some(detector) = self.policy_snapshot_detector.as_ref().filter(|d| d.active()) {
             let synthetic_group = signed_snapshot_group();
-            return detector_failure_decision(
+            let (decision, audit) = detector_failure_decision(
                 request,
                 &synthetic_group,
                 "signed_snapshot",
@@ -535,9 +609,13 @@ impl CompiledWaf {
                 status,
                 reason,
                 capability,
-            );
+            )?;
+            if matches!(decision, WafDecision::Block { .. }) {
+                return Ok((decision, audit));
+            }
+            merge_audit(&mut observation, audit);
         }
-        Ok((WafDecision::Allow, None))
+        Ok((WafDecision::Allow, observation))
     }
 
     fn evaluate(
@@ -560,6 +638,7 @@ impl CompiledWaf {
                 self.ip_groups.as_ref(),
                 self.nodes.get(&group.id),
                 &request,
+                &self.budget,
                 GraphEvalFlags {
                     pow_valid,
                     independent_pow: route.pow.is_some(),
@@ -572,17 +651,15 @@ impl CompiledWaf {
                     return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
                 }
                 GraphOutcome::Decided(decision @ WafDecision::Takeover(_), audit) => {
-                    return Ok(WafPrecheck::Complete(
-                        decision,
-                        audit.or(observation).map(Box::new),
-                    ));
+                    let chosen = audit.or(observation);
+                    return Ok(WafPrecheck::Complete(decision, chosen.map(Box::new)));
                 }
                 GraphOutcome::Decided(WafDecision::Allow, audit) => {
-                    observation = observation.or(audit);
+                    merge_audit(&mut observation, audit);
                 }
                 GraphOutcome::AllowNeedsBody(audit) => {
                     needs_body = true;
-                    observation = observation.or(audit);
+                    merge_audit(&mut observation, audit);
                 }
                 GraphOutcome::NeedsBody => {
                     needs_body = true;
@@ -594,16 +671,22 @@ impl CompiledWaf {
             .as_ref()
             .filter(|d| d.active() && !attack_whitelisted)
         {
-            match inspect_signed_policy_snapshot(detector, &request, inspect_body, capability)? {
+            match inspect_signed_policy_snapshot(
+                detector,
+                &request,
+                inspect_body,
+                capability,
+                &self.policy_budget,
+            )? {
                 GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
                     return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
                 }
                 GraphOutcome::Decided(_, audit) => {
-                    observation = observation.or(audit);
+                    merge_audit(&mut observation, audit);
                 }
                 GraphOutcome::AllowNeedsBody(audit) => {
                     needs_body = true;
-                    observation = observation.or(audit);
+                    merge_audit(&mut observation, audit);
                 }
                 GraphOutcome::NeedsBody => {
                     needs_body = true;
@@ -657,11 +740,35 @@ fn detector_failure_decision(
     Ok((WafDecision::Allow, Some(audit)))
 }
 
+fn audit_priority(audit: &WafAudit) -> (bool, u64, usize) {
+    (
+        audit.action == "blocked",
+        audit
+            .scef
+            .as_ref()
+            .map_or(u64::from(audit.anomaly_score), |s| s.raw_units),
+        audit.rules.len(),
+    )
+}
+
+fn merge_audit(slot: &mut Option<WafAudit>, candidate: Option<WafAudit>) {
+    let Some(candidate) = candidate else {
+        return;
+    };
+    let replace = slot
+        .as_ref()
+        .is_none_or(|existing| audit_priority(&candidate) > audit_priority(existing));
+    if replace {
+        *slot = Some(candidate);
+    }
+}
+
 fn inspect_signed_policy_snapshot(
     detector: &AttackDetector,
     request: &WafRequest<'_>,
     inspect_body: bool,
     capability: InspectionCapability,
+    budget: &InspectionBudget,
 ) -> Result<GraphOutcome, String> {
     let phase = if inspect_body {
         InspectionPhase::FullRequest
@@ -673,7 +780,7 @@ fn inspect_signed_policy_snapshot(
             &to_security_request(request, inspect_body),
             phase,
             capability,
-            &InspectionBudget::default(),
+            budget,
         )
         .map_err(|error| format!("signed snapshot detection failed: {error}"))?;
     let synthetic_group = signed_snapshot_group();
@@ -778,6 +885,7 @@ fn execute_graph(
     ip_groups: &HashMap<u64, CompiledIpSet>,
     compiled_nodes: Option<&HashMap<String, CompiledNode>>,
     request: &WafRequest<'_>,
+    budget: &InspectionBudget,
     flags: GraphEvalFlags,
 ) -> Result<GraphOutcome, String> {
     let graph = &group.graph;
@@ -861,12 +969,15 @@ fn execute_graph(
                             &to_security_request(request, false),
                             InspectionPhase::HeadersOnly,
                             flags.capability,
-                            &InspectionBudget::default(),
+                            budget,
                         )
                         .map_err(|error| format!("attack detection failed: {error}"))?;
                     let blocked = result.blocked;
-                    if (!result.matches.is_empty() || blocked) && (blocked || detection.is_none()) {
-                        detection = Some(attack_audit(request, group, current, detector, result));
+                    if !result.matches.is_empty() || blocked {
+                        merge_audit(
+                            &mut detection,
+                            Some(attack_audit(request, group, current, detector, result)),
+                        );
                     }
                     if blocked {
                         "false"
@@ -886,12 +997,15 @@ fn execute_graph(
                         &to_security_request(request, true),
                         InspectionPhase::FullRequest,
                         flags.capability,
-                        &InspectionBudget::default(),
+                        budget,
                     )
                     .map_err(|error| format!("attack detection failed: {error}"))?;
                 let blocked = result.blocked;
-                if (!result.matches.is_empty() || blocked) && (blocked || detection.is_none()) {
-                    detection = Some(attack_audit(request, group, current, detector, result));
+                if !result.matches.is_empty() || blocked {
+                    merge_audit(
+                        &mut detection,
+                        Some(attack_audit(request, group, current, detector, result)),
+                    );
                 }
                 if blocked {
                     "false"

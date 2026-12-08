@@ -195,6 +195,7 @@ impl ProxyService {
         } else {
             None
         };
+        let precheck_completed = precheck_done.is_some();
         let mut prebuffered_for_replay: Option<PrebufferedBody> = None;
         let (waf_result, body_truncated) = if let Some((decision, audit, preview_has_body, trunc)) =
             precheck_done
@@ -202,7 +203,7 @@ impl ProxyService {
             (Some((decision, audit, preview_has_body)), trunc)
         } else if has_body {
             let pages_local = route.is_pages() && !pages_api;
-            let prebuffered = match self
+            let mut prebuffered = match self
                 .read_preupstream_waf_body(
                     session,
                     &mut context,
@@ -224,6 +225,11 @@ impl ProxyService {
             } else {
                 InspectionCapability::BufferedFull
             };
+            let reservation_for_waf = if pages_local {
+                prebuffered.reservation.take()
+            } else {
+                None
+            };
             let (decision, audit) = match self
                 .eval_waf_full(
                     &config,
@@ -234,7 +240,7 @@ impl ProxyService {
                     truncated,
                     capability,
                     pow_session.is_some(),
-                    prebuffered.reservation,
+                    reservation_for_waf,
                 )
                 .await
             {
@@ -242,12 +248,7 @@ impl ProxyService {
                 Err(error) => return respond_waf_error(session, route, &error).await,
             };
             if !pages_local {
-                prebuffered_for_replay = Some(PrebufferedBody {
-                    chunks: prebuffered.chunks,
-                    total_read: prebuffered.total_read,
-                    truncated,
-                    reservation: None,
-                });
+                prebuffered_for_replay = Some(prebuffered);
             }
             (Some((decision, audit, true)), truncated)
         } else {
@@ -290,7 +291,11 @@ impl ProxyService {
                             || session.as_ref().retry_buffer_truncated()
                             || !session.as_downstream_mut().is_body_done();
                         if needs_replay {
-                            PrebufferedCustomSession::install(session, prebuffered.chunks);
+                            PrebufferedCustomSession::install(
+                                session,
+                                prebuffered.chunks,
+                                prebuffered.reservation,
+                            );
                         }
                     }
                 }
@@ -304,15 +309,18 @@ impl ProxyService {
             }
         }
         if config.waf.has_shadow_detector() {
-            let shadow_phase = if has_body {
+            let inspected_body = has_body && !precheck_completed;
+            let shadow_phase = if inspected_body {
                 openflare_security::InspectionPhase::FullRequest
             } else {
                 openflare_security::InspectionPhase::HeadersOnly
             };
-            let shadow_cap = if has_body {
-                InspectionCapability::BufferedFull
-            } else {
+            let shadow_cap = if !inspected_body {
                 headers_capability
+            } else if restricted {
+                InspectionCapability::RestrictedOrUnsupported
+            } else {
+                InspectionCapability::BufferedFull
             };
             self.spawn_shadow_waf(
                 &config,
@@ -457,14 +465,14 @@ impl ProxyService {
         let Some(route) = config.routes().find(|r| r.id == route_id) else {
             return Ok(policy::WafPrecheck::Complete(policy::WafDecision::Allow, None));
         };
-        let owned = OwnedWafSnapshotInput {
+        let owned = Arc::new(OwnedWafSnapshotInput {
             context: context.clone(),
             headers: req.headers.clone(),
             version: req.version,
             https,
             body_truncated: false,
             pow_valid,
-        };
+        });
         if !config.waf.has_attack_nodes(&config.config.waf, route) {
             return config.waf.precheck_with_capability(
                 &config.config.waf,
@@ -475,7 +483,7 @@ impl ProxyService {
             );
         }
         let cfg = Arc::clone(config);
-        let owned_for_worker = owned.clone();
+        let owned_for_worker = Arc::clone(&owned);
         let scope = AdmissionScope::production(route.site_name.as_str());
         let outcome = self
             .security
@@ -550,14 +558,14 @@ impl ProxyService {
         let Some(route) = config.routes().find(|r| r.id == route_id) else {
             return Ok((policy::WafDecision::Allow, None));
         };
-        let owned = OwnedWafSnapshotInput {
+        let owned = Arc::new(OwnedWafSnapshotInput {
             context: context.clone(),
             headers: req.headers.clone(),
             version: req.version,
             https,
             body_truncated,
             pow_valid,
-        };
+        });
         if !config.waf.has_attack_nodes(&config.config.waf, route) {
             return config.waf.execute_with_capability(
                 &config.config.waf,
@@ -568,7 +576,7 @@ impl ProxyService {
             );
         }
         let cfg = Arc::clone(config);
-        let owned_for_worker = owned.clone();
+        let owned_for_worker = Arc::clone(&owned);
         let scope = AdmissionScope::production(route.site_name.as_str());
         let outcome = self
             .security
@@ -1150,7 +1158,9 @@ mod tests {
         };
         assert!(pre.truncated);
         assert_eq!(pre_ctx.body.len(), super::MAX_INSPECTED_BODY_BYTES);
-        super::PrebufferedCustomSession::install(&mut session, pre.chunks);
+        super::PrebufferedCustomSession::install(&mut session, pre.chunks, pre.reservation);
+        let active_after_install = security.admission().metrics().prod_buffer_bytes;
+        assert!(active_after_install >= super::MAX_INSPECTED_BODY_BYTES);
         let mut replayed = Vec::new();
         while !session.as_downstream_mut().is_body_done() {
             if let Some(bytes) = session.as_downstream_mut().read_body_or_idle(false).await.unwrap() {
@@ -1159,6 +1169,23 @@ mod tests {
                 break;
             }
         }
+        assert_eq!(security.admission().metrics().prod_buffer_bytes, 0);
+        let custom = session
+            .as_downstream_mut()
+            .as_custom_mut()
+            .expect("custom prebuffered session");
+        custom.finish_custom().await.unwrap();
+        let finished_downstream = session.as_downstream();
+        assert_eq!(finished_downstream.req_header().uri.path(), "/v1/chat/completions");
+        assert!(finished_downstream.response_written().is_none());
+        let _ = finished_downstream.body_bytes_sent();
+        let _ = finished_downstream.body_bytes_read();
+        let _ = finished_downstream.digest();
+        let _ = finished_downstream.client_addr();
+        let _ = finished_downstream.server_addr();
+        let _ = finished_downstream.request_summary();
+        let _ = finished_downstream.is_upgrade_req();
+        let _ = finished_downstream.was_upgraded();
         let mut expected = chunk_a;
         expected.extend_from_slice(&chunk_b);
         expected.extend_from_slice(&tail);

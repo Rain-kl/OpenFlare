@@ -181,8 +181,7 @@ pub fn calibrate_np(
     let tail_prob_v = binomial_tail_geq_pq(n, k, 1.0 - budget.alpha_scoring, budget.alpha_scoring);
 
     let mut ordered: Vec<CalibSampleScore> = samples.to_vec();
-    ordered.sort_unstable_by_key(|s| s.ord_key());
-    let s_k = ordered[k - 1];
+    let (_, &mut s_k, _) = ordered.select_nth_unstable_by_key(k - 1, |s| s.ord_key());
 
     let (selected_cutoff_c, np_min_boundary) = match s_k {
         CalibSampleScore::DirectRejected | CalibSampleScore::NotScored => (None, 1_u64),

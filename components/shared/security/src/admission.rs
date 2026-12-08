@@ -869,14 +869,89 @@ struct QueuedJob {
     queue_permit: QueuePermit,
     buffer: Option<BufferReservation>,
     cancel: CancelToken,
-    on_expired: Box<dyn FnOnce() + Send + 'static>,
+    on_abort: Box<dyn FnOnce(bool) + Send + 'static>,
     run: WorkClosure,
 }
 
 #[derive(Default)]
+struct TenantQueueSet {
+    by_tenant: HashMap<String, VecDeque<QueuedJob>>,
+    order: VecDeque<String>,
+}
+
+impl TenantQueueSet {
+    fn is_empty(&self) -> bool {
+        self.by_tenant.is_empty()
+    }
+
+    fn push(&mut self, tenant: &str, job: QueuedJob) {
+        if let Some(queue) = self.by_tenant.get_mut(tenant) {
+            queue.push_back(job);
+        } else {
+            let mut queue = VecDeque::with_capacity(4);
+            queue.push_back(job);
+            self.by_tenant.insert(tenant.to_owned(), queue);
+            self.order.push_back(tenant.to_owned());
+        }
+    }
+
+    fn dequeue_eligible(
+        &mut self,
+        controller: &AdmissionController,
+        expired_out: &mut Vec<QueuedJob>,
+    ) -> Option<(QueuedJob, ExecutionPermit)> {
+        let rotations = self.order.len();
+        for _ in 0..rotations {
+            let tenant = self.order.pop_front()?;
+            let mut promote_result = None;
+            let mut has_remaining = false;
+            if let Some(queue) = self.by_tenant.get_mut(&tenant) {
+                let mut idx = 0;
+                while idx < queue.len() {
+                    if queue[idx].cancel.is_cancelled() {
+                        if let Some(expired) = queue.remove(idx) {
+                            expired_out.push(expired);
+                        }
+                    } else {
+                        idx += 1;
+                    }
+                }
+                if let Some(mut job) = queue.pop_front() {
+                    match controller.try_promote_to_execution(job.queue_permit) {
+                        Ok(exec_permit) => {
+                            job.queue_permit = QueuePermit {
+                                controller: controller.clone(),
+                                scope: AdmissionScope::production(""),
+                                active: false,
+                            };
+                            has_remaining = !queue.is_empty();
+                            promote_result = Some((job, exec_permit));
+                        }
+                        Err(permit_back) => {
+                            job.queue_permit = permit_back;
+                            queue.push_front(job);
+                            has_remaining = true;
+                        }
+                    }
+                }
+            }
+            if has_remaining {
+                self.order.push_back(tenant);
+            } else {
+                self.by_tenant.remove(&tenant);
+            }
+            if let Some(ready) = promote_result {
+                return Some(ready);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Default)]
 struct WorkerQueues {
-    prod: VecDeque<QueuedJob>,
-    shadow: VecDeque<QueuedJob>,
+    prod: TenantQueueSet,
+    shadow: TenantQueueSet,
     closed: bool,
 }
 
@@ -886,11 +961,35 @@ struct ExecutorInner {
     wake: Condvar,
 }
 
+struct WorkerPool {
+    inner: Arc<ExecutorInner>,
+    threads: Mutex<Vec<thread::JoinHandle<()>>>,
+}
+
+impl WorkerPool {
+    fn shutdown(&self) {
+        {
+            let mut guard = self.inner.queues.lock().expect("queues mutex poisoned");
+            guard.closed = true;
+            self.inner.wake.notify_all();
+        }
+        let mut threads = self.threads.lock().expect("threads mutex poisoned");
+        for handle in threads.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 /// Bounded worker-pool executor isolating production vs. shadow workloads and enforcing RAII permits.
 #[derive(Clone)]
 pub struct BoundedSecurityExecutor {
-    inner: Arc<ExecutorInner>,
-    threads: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    pool: Arc<WorkerPool>,
 }
 
 impl BoundedSecurityExecutor {
@@ -916,13 +1015,15 @@ impl BoundedSecurityExecutor {
             threads.push(handle);
         }
         Ok(Self {
-            inner,
-            threads: Arc::new(Mutex::new(threads)),
+            pool: Arc::new(WorkerPool {
+                inner,
+                threads: Mutex::new(threads),
+            }),
         })
     }
 
     pub fn admission(&self) -> &AdmissionController {
-        &self.inner.controller
+        &self.pool.inner.controller
     }
 
     /// Submits `work` into the bounded queue while holding `buffer` inside the worker until exit.
@@ -937,143 +1038,127 @@ impl BoundedSecurityExecutor {
         T: Send + 'static,
         F: FnOnce(&CancelToken) -> T + Send + 'static,
     {
-        let mut guard = self.inner.queues.lock().expect("queues mutex poisoned");
+        let mut guard = self
+            .pool
+            .inner
+            .queues
+            .lock()
+            .expect("queues mutex poisoned");
         if guard.closed {
             return Err((AdmissionRejection::ExecutorClosed, buffer));
         }
-        let queue_permit = match self.inner.controller.try_acquire_queue(&scope) {
+        let queue_permit = match self.pool.inner.controller.try_acquire_queue(&scope) {
             Ok(permit) => permit,
             Err(rejection) => return Err((rejection, buffer)),
         };
 
         let cancel = CancelToken::new(deadline);
-        let slot = Arc::new(SharedSlot::new(self.inner.controller.clone(), cancel.clone()));
+        let slot = Arc::new(SharedSlot::new(
+            self.pool.inner.controller.clone(),
+            cancel.clone(),
+        ));
         let slot_for_worker = Arc::clone(&slot);
-        let slot_for_expiry = Arc::clone(&slot);
+        let slot_for_abort = Arc::clone(&slot);
         let boxed: WorkClosure = Box::new(move |token: &CancelToken| {
             let value = work(token);
             slot_for_worker.publish_worker_result(ExecutionOutcome::Completed(value));
         });
-        let on_expired: Box<dyn FnOnce() + Send + 'static> = Box::new(move || {
-            let _ = slot_for_expiry.freeze_timeout();
+        let on_abort: Box<dyn FnOnce(bool) + Send + 'static> = Box::new(move |panicked| {
+            if panicked {
+                let _ = slot_for_abort.freeze_cancelled();
+            } else {
+                let _ = slot_for_abort.freeze_timeout();
+            }
         });
 
         let job = QueuedJob {
             queue_permit,
             buffer,
             cancel,
-            on_expired,
+            on_abort,
             run: boxed,
         };
-        if scope.is_shadow() {
-            guard.shadow.push_back(job);
-        } else {
-            guard.prod.push_back(job);
+        match &scope {
+            AdmissionScope::Shadow { tenant_key } => {
+                guard.shadow.push(tenant_key.as_str(), job);
+            }
+            AdmissionScope::Production { tenant_key } => {
+                guard.prod.push(tenant_key.as_str(), job);
+            }
         }
-        self.inner.wake.notify_all();
+        self.pool.inner.wake.notify_all();
         Ok(ExecutionHandle { slot: Some(slot) })
     }
 
     /// Gracefully stops accepting new jobs and joins worker threads.
     pub fn shutdown(&self) {
-        {
-            let mut guard = self.inner.queues.lock().expect("queues mutex poisoned");
-            guard.closed = true;
-            self.inner.wake.notify_all();
-        }
-        let mut threads = self.threads.lock().expect("threads mutex poisoned");
-        for handle in threads.drain(..) {
-            let _ = handle.join();
-        }
+        self.pool.shutdown();
     }
 }
 
-impl Drop for BoundedSecurityExecutor {
-    fn drop(&mut self) {
-        if Arc::strong_count(&self.threads) == 1 {
-            self.shutdown();
-        }
+fn finish_expired_jobs(expired: Vec<QueuedJob>) {
+    for mut job in expired {
+        let _buffer_guard = job.buffer.take();
+        drop(job.queue_permit);
+        (job.on_abort)(false);
     }
-}
-
-fn dequeue_eligible(
-    queue: &mut VecDeque<QueuedJob>,
-    controller: &AdmissionController,
-) -> Option<(QueuedJob, ExecutionPermit)> {
-    let len = queue.len();
-    for idx in 0..len {
-        let job = queue.remove(idx)?;
-        if job.cancel.is_cancelled() {
-            // Wake any waiter cleanly while releasing queue permit and buffers BEFORE execution.
-            (job.on_expired)();
-            continue;
-        }
-        match controller.try_promote_to_execution(job.queue_permit) {
-            Ok(exec_permit) => {
-                let runnable = QueuedJob {
-                    queue_permit: QueuePermit {
-                        controller: controller.clone(),
-                        scope: AdmissionScope::production(""),
-                        active: false,
-                    },
-                    buffer: job.buffer,
-                    cancel: job.cancel,
-                    on_expired: job.on_expired,
-                    run: job.run,
-                };
-                return Some((runnable, exec_permit));
-            }
-            Err(permit_back) => {
-                queue.insert(
-                    idx,
-                    QueuedJob {
-                        queue_permit: permit_back,
-                        buffer: job.buffer,
-                        cancel: job.cancel,
-                        on_expired: job.on_expired,
-                        run: job.run,
-                    },
-                );
-            }
-        }
-    }
-    None
 }
 
 fn worker_loop(inner: Arc<ExecutorInner>) {
     loop {
+        let mut expired = Vec::new();
         let next_job = {
             let mut queues = inner.queues.lock().expect("queues mutex poisoned");
             loop {
                 // Production requests ALWAYS take strict priority over shadow jobs.
-                if let Some(found) = dequeue_eligible(&mut queues.prod, &inner.controller) {
+                if let Some(found) = queues
+                    .prod
+                    .dequeue_eligible(&inner.controller, &mut expired)
+                {
                     break Some(found);
                 }
-                if let Some(found) = dequeue_eligible(&mut queues.shadow, &inner.controller) {
+                if let Some(found) = queues
+                    .shadow
+                    .dequeue_eligible(&inner.controller, &mut expired)
+                {
                     break Some(found);
                 }
-                if queues.closed && queues.prod.is_empty() && queues.shadow.is_empty() {
+                if !expired.is_empty() {
                     break None;
                 }
-                // Wake on queue arrival, job completion, or a short poll for blocked-tenant slots.
-                let (next_queues, _) = inner
-                    .wake
-                    .wait_timeout(queues, Duration::from_millis(5))
-                    .expect("queues mutex poisoned");
-                queues = next_queues;
+                if queues.closed && queues.prod.is_empty() && queues.shadow.is_empty() {
+                    return;
+                }
+                queues = if queues.prod.is_empty() && queues.shadow.is_empty() {
+                    inner.wake.wait(queues).expect("queues mutex poisoned")
+                } else {
+                    let (next_queues, _) = inner
+                        .wake
+                        .wait_timeout(queues, Duration::from_millis(5))
+                        .expect("queues mutex poisoned");
+                    next_queues
+                };
             }
         };
 
+        finish_expired_jobs(expired);
+
         let Some((mut job, exec_permit)) = next_job else {
-            return;
+            continue;
         };
 
         // Hold execution permit and buffer reservation strictly AFTER `run` returns and buffers drop.
         {
             let _exec_guard = exec_permit;
             let _buffer_guard = job.buffer.take();
-            if !job.cancel.is_cancelled() {
+            if job.cancel.is_cancelled() {
+                (job.on_abort)(false);
+            } else if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 (job.run)(&job.cancel);
+            }))
+            .is_err()
+            {
+                (job.on_abort)(true);
             }
             // `_buffer_guard` and `_exec_guard` drop here ONLY after work exits and buffers free.
         }

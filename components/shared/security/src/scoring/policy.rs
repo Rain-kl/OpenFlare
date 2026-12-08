@@ -198,6 +198,20 @@ impl PolicySnapshot {
         if spec.raw_block_boundary == Some(0) {
             return Err(SecurityError::ZeroBlockBoundary);
         }
+        for pattern in &spec.protected_patterns {
+            if !pattern.policy_id.trim().is_empty()
+                && pattern.policy_id != "default"
+                && pattern.policy_id != spec.policy_id
+            {
+                return Err(SecurityError::UnreachableProtectedPattern {
+                    pattern_id: pattern.id.clone(),
+                    reason: format!(
+                        "pattern policy_id '{}' does not match snapshot policy_id '{}'",
+                        pattern.policy_id, spec.policy_id
+                    ),
+                });
+            }
+        }
         let _ = spec.display_scale.resolve_h()?;
         let protection = ProtectionCompiler::compile_and_verify(
             &spec.topology,
@@ -255,16 +269,24 @@ impl PolicyEvaluator {
         output: &EngineInspectionOutput,
         protocol_violation: Option<&str>,
     ) -> Result<AssessmentResult, SecurityError> {
-        let mut aggregator =
-            ScefAggregator::new(&snapshot.topology, snapshot.max_instances_per_group);
-        for finding in &output.findings {
-            aggregator.record_finding(finding)?;
-        }
+        let fast_clean = output.findings.is_empty() && output.hard_block_rule_ids.is_empty();
+        let aggregator = if fast_clean {
+            None
+        } else {
+            let mut agg = ScefAggregator::new(&snapshot.topology, snapshot.max_instances_per_group);
+            for finding in &output.findings {
+                agg.record_finding_deferred(finding)?;
+            }
+            agg.finalize()?;
+            Some(agg)
+        };
 
         let mut status = output.status;
         let mut failure_reason = output.failure_reason;
         if snapshot.topology.combinations_enabled
-            && aggregator.instances_truncated()
+            && aggregator
+                .as_ref()
+                .is_some_and(ScefAggregator::instances_truncated)
             && status == InspectionStatus::Complete
         {
             status = InspectionStatus::Partial;
@@ -284,8 +306,10 @@ impl PolicyEvaluator {
                 .is_none_or(|rule| rule.action != RuleAction::Monitor)
         });
 
-        let raw_units = aggregator.raw_units()?;
-        let combination_boost = aggregator.combination_boost();
+        let (raw_units, combination_boost) = match aggregator.as_ref() {
+            Some(agg) => (agg.raw_units()?, agg.combination_boost()),
+            None => (0, 0),
+        };
         let boundary = snapshot.raw_block_boundary.unwrap_or(0);
         let mut score_complete = matches!(
             status,
@@ -378,16 +402,22 @@ impl PolicyEvaluator {
 
         let display_score =
             ScorePresenter::present(&snapshot.display_scale, raw_units, score_complete);
-        let protected_patterns_matched = if score_complete {
-            snapshot
-                .protection
-                .matched_patterns(&snapshot.topology, &aggregator)
-        } else {
-            Vec::new()
-        };
-        let family_contributions = aggregator.family_contributions();
-        let group_count = aggregator.group_count();
-        let max_evidence_weight = aggregator.max_evidence_weight();
+        let (protected_patterns_matched, family_contributions, group_count, max_evidence_weight) =
+            match aggregator.as_ref() {
+                Some(agg) => (
+                    if score_complete {
+                        snapshot
+                            .protection
+                            .matched_patterns(&snapshot.topology, agg)
+                    } else {
+                        Vec::new()
+                    },
+                    agg.family_contributions(),
+                    agg.group_count(),
+                    agg.max_evidence_weight(),
+                ),
+                None => (Vec::new(), Vec::new(), 0, 0),
+            };
 
         let audit = SecurityAudit {
             snapshot_id: snapshot.snapshot_id.clone(),

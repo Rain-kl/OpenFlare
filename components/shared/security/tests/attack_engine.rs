@@ -823,3 +823,90 @@ fn proxy_truncated_body_marks_partial_and_omits_display_score_while_blocking_pre
     assert!(exact_text_res.audit.score_complete);
     assert_eq!(exact_text_res.display_score, Some(0.0));
 }
+
+#[test]
+fn non_truncated_malformed_xml_and_json_are_not_repaired_and_oversized_uncompressed_clamps() {
+    use openflare_security::engine::InspectionBudget;
+    use openflare_security::normalize::prepare_body;
+    use openflare_security::InspectionCapability;
+
+    // 1. Non-truncated malformed XML carrying trailing attack payload must NOT be truncated/repaired.
+    let mut xml_headers = HeaderMap::new();
+    xml_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+    let malformed_xml = b"<root attr=\"ok\" <script>alert(1)</script>";
+    let prep = prepare_body(&xml_headers, Some(malformed_xml), 64 * 1024, false);
+    assert!(!prep.repaired_truncated);
+    assert!(!prep.decompressed_truncated);
+    assert_eq!(prep.payload.as_deref(), Some(malformed_xml.as_slice()));
+    assert!(
+        prep.payload
+            .as_deref()
+            .unwrap()
+            .windows(b"<script>".len())
+            .any(|w| w == b"<script>"),
+        "trailing tag must remain intact for full-body inspection"
+    );
+
+    // Same XML with proxy_truncated=true triggers prefix repair for bounded parsing.
+    let xml_trunc = b"<root><item>x</item><tail attr=\"open";
+    let prep_trunc = prepare_body(&xml_headers, Some(xml_trunc), 64 * 1024, true);
+    assert!(prep_trunc.repaired_truncated);
+
+    // 2. Non-truncated malformed JSON must not be mutated or marked repaired_truncated.
+    let mut json_headers = HeaderMap::new();
+    json_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    let malformed_json = br#"{"a":"ok","tail":"#;
+    let json_prep = prepare_body(&json_headers, Some(malformed_json), 64 * 1024, false);
+    assert!(!json_prep.repaired_truncated);
+    assert_eq!(json_prep.payload.as_deref(), Some(malformed_json.as_slice()));
+
+    let mut pool = AttackEnginePool::with_default_zentinel();
+    let detector = pool
+        .compile(
+            None,
+            HashMap::from([("xss".into(), Level::Strict)]),
+            Default::default(),
+        )
+        .unwrap();
+    let xml_query_attack = TestRequest {
+        method: "POST".into(),
+        path: "/xml".into(),
+        query: "q=%3Cscript%3Ealert(1)%3C/script%3E".into(),
+        body: malformed_xml.to_vec(),
+        body_truncated_by_proxy: false,
+        ..TestRequest::default()
+    };
+    let res = inspect(&detector, &xml_query_attack, &xml_headers, Version::HTTP_2, true);
+    assert!(res.blocked);
+    assert_eq!(res.audit.inspection_status, "complete");
+
+    // 3. Uncompressed payload exceeding InspectionBudget limit is clamped and marked Partial.
+    let oversized_clean = TestRequest {
+        method: "POST".into(),
+        path: "/large".into(),
+        body: vec![b'a'; 1024],
+        body_truncated_by_proxy: false,
+        ..TestRequest::default()
+    };
+    let mut plain_headers = HeaderMap::new();
+    plain_headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+    let tight_budget = InspectionBudget {
+        max_body_bytes: 128,
+        max_decompressed_bytes: 128,
+        max_instances_per_group: 16,
+        max_findings: 256,
+    };
+    let clamped = detector
+        .inspect_with_capability(
+            &oversized_clean.as_security_request(&plain_headers, Version::HTTP_2, true),
+            InspectionPhase::FullRequest,
+            InspectionCapability::BufferedFull,
+            &tight_budget,
+        )
+        .unwrap();
+    assert_eq!(clamped.audit.inspection_status, "partial");
+    assert_eq!(
+        clamped.audit.inspection_failure_reason.as_deref(),
+        Some("decompression_truncated")
+    );
+}

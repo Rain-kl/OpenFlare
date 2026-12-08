@@ -11,7 +11,10 @@
 
 use crate::error::SecurityError;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+
+const MAX_RECENT_CORRELATIONS: usize = 16;
+const EVICTION_PROBE_SAMPLE: usize = 256;
 
 /// Origin and trust classification of a client identifier (§10.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -226,7 +229,7 @@ struct IdentityRiskEntry {
     risk: f64,
     incident_count: u32,
     last_updated_ms: u64,
-    last_correlation_id: String,
+    recent_correlations: VecDeque<String>,
     window_temp_blocked: bool,
     window_long_banned: bool,
     budget_epoch: u64,
@@ -253,12 +256,20 @@ struct ActionBudgetTracker {
 impl ActionBudgetTracker {
     fn sync_window(&mut self, now_ms: u64, window_ms: u64) -> u64 {
         let current = now_ms / window_ms;
-        if current != self.window_index {
+        if current > self.window_index {
             self.window_index = current;
             self.temp_blocks_issued = 0;
             self.long_term_bans_issued = 0;
         }
         current
+    }
+
+    fn issued_in_epoch(&self, epoch: u64) -> (u32, u32) {
+        if epoch > self.window_index {
+            (0, 0)
+        } else {
+            (self.temp_blocks_issued, self.long_term_bans_issued)
+        }
     }
 }
 
@@ -321,9 +332,14 @@ impl DecayingWindowRiskPolicy {
     ) -> (BehavioralAction, BehavioralAction, ActionBudgetStatus) {
         let candidate = self.classify_candidate(risk);
         let shared_nat = identity.is_shared_nat();
-        let current_epoch = self
-            .budget
-            .sync_window(now_ms, self.config.action_budget_window_ms);
+        let current_epoch = if consume_budget {
+            self.budget
+                .sync_window(now_ms, self.config.action_budget_window_ms)
+        } else {
+            now_ms / self.config.action_budget_window_ms
+        };
+        let (temp_blocks_in_window, long_bans_in_window) =
+            self.budget.issued_in_epoch(current_epoch);
 
         // Shared NAT / CGNAT must never emit collateral node-wide LongTermBan or unmitigated TempBlock.
         if shared_nat && matches!(candidate, BehavioralAction::LongTermBan | BehavioralAction::TempBlock) {
@@ -365,8 +381,7 @@ impl DecayingWindowRiskPolicy {
                     e.budget_epoch == current_epoch && e.window_long_banned
                 });
                 if !already_accounted
-                    && self.budget.long_term_bans_issued
-                        >= self.config.max_long_term_bans_per_window
+                    && long_bans_in_window >= self.config.max_long_term_bans_per_window
                 {
                     return (
                         candidate,
@@ -374,7 +389,10 @@ impl DecayingWindowRiskPolicy {
                         ActionBudgetStatus::ExhaustedDegraded,
                     );
                 }
-                if consume_budget && !already_accounted {
+                if consume_budget
+                    && current_epoch >= self.budget.window_index
+                    && !already_accounted
+                {
                     self.budget.long_term_bans_issued += 1;
                     if let Some(entry) = self.entries.get_mut(identity) {
                         entry.budget_epoch = current_epoch;
@@ -388,7 +406,7 @@ impl DecayingWindowRiskPolicy {
                     e.budget_epoch == current_epoch && e.window_temp_blocked
                 });
                 if !already_accounted
-                    && self.budget.temp_blocks_issued >= self.config.max_temp_blocks_per_window
+                    && temp_blocks_in_window >= self.config.max_temp_blocks_per_window
                 {
                     return (
                         candidate,
@@ -396,7 +414,10 @@ impl DecayingWindowRiskPolicy {
                         ActionBudgetStatus::ExhaustedDegraded,
                     );
                 }
-                if consume_budget && !already_accounted {
+                if consume_budget
+                    && current_epoch >= self.budget.window_index
+                    && !already_accounted
+                {
                     self.budget.temp_blocks_issued += 1;
                     if let Some(entry) = self.entries.get_mut(identity) {
                         entry.budget_epoch = current_epoch;
@@ -415,18 +436,41 @@ impl DecayingWindowRiskPolicy {
         {
             return 0;
         }
-        let before = self.entries.len();
         let half_life = self.config.half_life_ms;
         let idle_ttl = self.config.idle_ttl_ms;
-        self.entries.retain(|_, entry| {
-            let idle = now_ms.saturating_sub(entry.last_updated_ms);
-            !(idle >= idle_ttl && entry.decayed_risk(now_ms, half_life) < 1.0)
-        });
-        let mut evicted = before - self.entries.len();
+        let mut evicted = 0_usize;
+
+        if self.entries.len() <= EVICTION_PROBE_SAMPLE {
+            let before = self.entries.len();
+            self.entries.retain(|_, entry| {
+                let idle = now_ms.saturating_sub(entry.last_updated_ms);
+                !(idle >= idle_ttl && entry.decayed_risk(now_ms, half_life) < 1.0)
+            });
+            evicted += before - self.entries.len();
+        } else {
+            // Bounded O(1) sample probe avoids scanning huge tracked-identity maps per insert.
+            let stale_keys: Vec<ClientIdentity> = self
+                .entries
+                .iter()
+                .take(EVICTION_PROBE_SAMPLE)
+                .filter_map(|(k, entry)| {
+                    let idle = now_ms.saturating_sub(entry.last_updated_ms);
+                    (idle >= idle_ttl && entry.decayed_risk(now_ms, half_life) < 1.0)
+                        .then(|| k.clone())
+                })
+                .collect();
+            for k in stale_keys {
+                if self.entries.remove(&k).is_some() {
+                    evicted += 1;
+                }
+            }
+        }
+
         if self.entries.len() >= self.config.max_tracked_identities {
             if let Some(victim_key) = self
                 .entries
                 .iter()
+                .take(EVICTION_PROBE_SAMPLE)
                 .min_by(|(ka, a), (kb, b)| {
                     a.decayed_risk(now_ms, half_life)
                         .total_cmp(&b.decayed_risk(now_ms, half_life))
@@ -472,30 +516,40 @@ impl BehavioralRiskPolicy for DecayingWindowRiskPolicy {
                 risk: 0.0,
                 incident_count: 0,
                 last_updated_ms: observation.observed_at_ms,
-                last_correlation_id: String::new(),
+                recent_correlations: VecDeque::with_capacity(4),
                 window_temp_blocked: false,
                 window_long_banned: false,
                 budget_epoch: current_epoch,
             });
 
-        if entry.budget_epoch != current_epoch {
+        if current_epoch > entry.budget_epoch {
             entry.budget_epoch = current_epoch;
             entry.window_temp_blocked = false;
             entry.window_long_banned = false;
         }
 
         let decayed = entry.decayed_risk(observation.observed_at_ms, half_life);
-        let new_corr = !observation.correlation_id.is_empty()
-            && entry.last_correlation_id != observation.correlation_id;
-        let same_corr = !observation.correlation_id.is_empty()
-            && entry.last_correlation_id == observation.correlation_id;
+        let has_corr = !observation.correlation_id.is_empty();
+        let same_corr = has_corr
+            && entry
+                .recent_correlations
+                .iter()
+                .any(|existing| existing == &observation.correlation_id);
 
         if same_corr {
             entry.risk = decayed;
         } else {
+            if decayed <= 0.5 {
+                entry.incident_count = 0;
+            }
             entry.risk = (decayed + effective_delta).clamp(0.0, max_risk);
-            if new_corr {
-                entry.last_correlation_id = observation.correlation_id.clone();
+            if has_corr {
+                if entry.recent_correlations.len() >= MAX_RECENT_CORRELATIONS {
+                    entry.recent_correlations.pop_front();
+                }
+                entry
+                    .recent_correlations
+                    .push_back(observation.correlation_id.clone());
             }
             if delta > 0.0 {
                 entry.incident_count = entry.incident_count.saturating_add(1);
