@@ -109,12 +109,16 @@ def _start_compute_unix_echo(scratch_dir: Path):
     if sock_path.exists():
         sock_path.unlink()
     hits = []
+    attempts = []
 
     class ComputeHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_POST(self):
+            # Record headers before consuming the body: a reset must not hide
+            # requests that were partially delivered to Compute.
+            attempts.append(self.path)
             if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
                 chunks = []
                 while True:
@@ -199,7 +203,7 @@ def _start_compute_unix_echo(scratch_dir: Path):
             }
         ],
     }
-    return server, hits, compute_routes
+    return server, hits, attempts, compute_routes
 
 
 def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
@@ -490,7 +494,7 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
     compute_server = None
     compute_hits = []
     if sys.platform == "linux":
-        compute_server, compute_hits, compute_routes = _start_compute_unix_echo(smoke.path)
+        compute_server, compute_hits, compute_attempts, compute_routes = _start_compute_unix_echo(smoke.path)
         smoke.server.compute_routes = compute_routes
 
     ws_matrix_sock, ws_matrix_state = start_ws_origin()
@@ -643,8 +647,9 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             )
             assert st_ch == 413
             # HTTP/2 peers can reset an oversized upload before curl sees the
-            # 413 response headers. Both outcomes must fail closed, and neither
-            # may deliver a partial request body to the Compute origin.
+            # 413 response headers. Either outcome must reject the upload;
+            # a reset must not hide a partial Compute invocation.
+            before_h2_attempts = len(compute_attempts)
             try:
                 st_h2, _, _, _ = smoke.request(
                     "compute-limit.edge.test",
@@ -661,6 +666,10 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             else:
                 assert st_h2 == 413
             assert len(compute_hits) == before
+            # The chunked HTTP/1.1 path may have already streamed a prefix
+            # before exceeding the limit; check only the H2 reset path here.
+            time.sleep(0.1)
+            assert len(compute_attempts) == before_h2_attempts
         else:
             st_cl, _, _, _ = smoke.raw_h1(
                 "compute-limit.edge.test",

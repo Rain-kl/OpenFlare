@@ -155,7 +155,7 @@ def main(edge_binary: str, h3_binary: str):
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
-                      listen=None, timeout_seconds=8):
+                      listen=None, timeout_seconds=8, trailers=()):
                 target_port = udp_port if listen is None else listen
                 command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
@@ -168,6 +168,8 @@ def main(edge_binary: str, h3_binary: str):
                     command.extend(["--bind", bind])
                 for header in headers:
                     command.extend(["--header", header])
+                for trailer in trailers:
+                    command.extend(["--trailer", trailer])
                 if body is not None:
                     command.extend(["--body", body])
                 if body_file is not None:
@@ -342,6 +344,18 @@ def main(edge_binary: str, h3_binary: str):
                     large_response = probe(path="/large-h3-response")
                     assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
                     print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
+                    # Even if the origin answers as soon as Content-Length DATA
+                    # arrives, reject unsupported trailing fields before
+                    # committing a successful H3 response to the client.
+                    for declared in (True, False):
+                        bad_trailer = probe(path="/waf-body-fixture", method="POST",
+                            body_file=body_path, trailers=["x-unexpected: trailer"],
+                            headers=[f"content-length: {len(large_body)}"] if declared else [])
+                        assert bad_trailer["status"] == 400, (declared, bad_trailer)
+                    tiny_trailer = probe(path="/waf-body-fixture", method="POST",
+                        body="tiny", trailers=["x-unexpected: trailer"])
+                    assert tiny_trailer["status"] == 400, tiny_trailer
+                    print("PASS HTTP/3 rejects unsupported trailers for eager and streamed uploads", flush=True)
                     methods = [
                         ("OPTIONS", None, "/options", "options"),
                         ("PUT", "put-body", "/waf-body-fixture", "put-body"),

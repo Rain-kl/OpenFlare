@@ -12,7 +12,7 @@ use pingora::{
     proxy::http_proxy_service,
     server::{
         configuration::{Opt, ServerConf},
-        RunArgs, Server,
+        RunArgs, Server, ShutdownSignal, ShutdownSignalWatch,
     },
     tls::{
         ext,
@@ -77,6 +77,25 @@ impl TlsAccept for DynamicCertificateCallback {
         if let Err(error) = ext::ssl_use_private_key(ssl, &private_key) {
             tracing::error!(sni, error = %error, "failed to install TLS private key");
         }
+    }
+}
+
+// Trigger HTTP/3 GOAWAY/draining while Pingora's HTTPS relay is still live.
+struct EdgeShutdownWatch {
+    inner: crate::runtime::performance::ReloadWatch,
+    http3: Option<super::http3::DrainControl>,
+}
+
+#[async_trait]
+impl ShutdownSignalWatch for EdgeShutdownWatch {
+    async fn recv(&self) -> ShutdownSignal {
+        let signal = self.inner.recv().await;
+        if matches!(signal, ShutdownSignal::GracefulTerminate) {
+            if let Some(control) = &self.http3 {
+                control.clone().drain().await;
+            }
+        }
+        signal
     }
 }
 
@@ -262,7 +281,10 @@ pub fn run_server(
     control.add_dependency(&proxy);
     let reloading = Arc::new(AtomicBool::new(false));
     server.run(RunArgs {
-        shutdown_signal: Box::new(performance.shutdown_watch(reloading.clone())),
+        shutdown_signal: Box::new(EdgeShutdownWatch {
+            inner: performance.shutdown_watch(reloading.clone()),
+            http3: h3_server.as_ref().map(super::http3::ServerGuard::drainer),
+        }),
     });
     drop(h3_server);
     Ok(reloading.load(Ordering::Acquire))

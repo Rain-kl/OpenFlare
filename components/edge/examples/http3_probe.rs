@@ -47,6 +47,9 @@ struct Options {
     timeout_seconds: u64,
     #[arg(long)]
     header: Vec<String>,
+    /// Inject request trailers to exercise rejection of unsupported H3 framing.
+    #[arg(long)]
+    trailer: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -146,7 +149,22 @@ async fn run(opt: Options) -> Result<Reply> {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
             }
         }
-        stream.finish().await?;
+        if opt.trailer.is_empty() {
+            stream.finish().await?;
+        } else {
+            let mut trailer_fields = http::HeaderMap::new();
+            for field in &opt.trailer {
+                let (name, value) = field
+                    .split_once(':')
+                    .context("--trailer must use Name: Value")?;
+                trailer_fields.insert(
+                    http::header::HeaderName::from_bytes(name.as_bytes())?,
+                    http::header::HeaderValue::from_str(value.trim())?,
+                );
+            }
+            stream.send_trailers(trailer_fields).await?;
+            stream.finish().await?;
+        }
         let response = stream.recv_response().await?;
         let status = response.status().as_u16();
         let set_cookies = response

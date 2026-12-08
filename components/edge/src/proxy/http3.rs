@@ -13,9 +13,14 @@ use lru::LruCache;
 use openssl::memcmp;
 use quinn::{crypto::rustls::QuicServerConfig, Endpoint};
 use rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
-    server::{ClientHello, ResolvesServerCert},
+    client::{
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+        verify_server_name,
+    },
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
+    server::{ClientHello, ParsedCertificate, ResolvesServerCert},
     sign::CertifiedKey,
+    DigitallySignedStruct, SignatureScheme,
 };
 use std::{
     fmt,
@@ -43,6 +48,7 @@ const MAX_EAGER_BODY: usize = 64 * 1024;
 const MAX_UNDECLARED_BODY: usize = 8 * 1024 * 1024;
 const STAGING_UNIT: usize = 64 * 1024;
 const STAGING_BUDGET: usize = 32 * 1024 * 1024 / STAGING_UNIT;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const ORIGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(8);
@@ -109,15 +115,47 @@ impl ResolvesServerCert for H3Certificates {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct DrainControl {
+    stop: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    done: watch::Receiver<bool>,
+}
+
+impl DrainControl {
+    pub(super) async fn drain(mut self) {
+        // This is invoked before Pingora receives its shutdown signal.
+        // New H3 requests stop first; the existing HTTPS relay stays alive
+        // until all H3 connections have drained (bounded by SHUTDOWN_DRAIN).
+        if let Ok(mut stop) = self.stop.lock() {
+            if let Some(sender) = stop.take() {
+                let _ = sender.send(());
+            }
+        }
+        while !*self.done.borrow() {
+            if self.done.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
 pub(super) struct ServerGuard {
-    stop: Option<oneshot::Sender<()>>,
+    control: DrainControl,
     thread: Option<thread::JoinHandle<()>>,
+}
+
+impl ServerGuard {
+    pub(super) fn drainer(&self) -> DrainControl {
+        self.control.clone()
+    }
 }
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+        if let Ok(mut stop) = self.control.stop.lock() {
+            if let Some(sender) = stop.take() {
+                let _ = sender.send(());
+            }
         }
         if let Some(handle) = self.thread.take() {
             if handle.join().is_err() {
@@ -169,6 +207,7 @@ pub(super) fn start(
     transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
     let (stop_tx, stop_rx) = oneshot::channel();
+    let (done_tx, done_rx) = watch::channel(false);
     let handle = thread::Builder::new()
         .name("openflare-http3".into())
         .spawn(move || {
@@ -205,9 +244,13 @@ pub(super) fn start(
                     }
                 }
             });
+            let _ = done_tx.send(true);
         })?;
     let guard = ServerGuard {
-        stop: Some(stop_tx),
+        control: DrainControl {
+            stop: Arc::new(Mutex::new(Some(stop_tx))),
+            done: done_rx,
+        },
         thread: Some(handle),
     };
     ready_rx
@@ -456,6 +499,104 @@ fn validate_fields(
     Ok(length)
 }
 
+// Only the Controller-authorized snapshot leaf may terminate the loopback
+// TLS hop. A leaf is not a CA trust anchor: CA-issued certificates must still
+// work, and unrelated certificates in the system trust store must not.
+#[derive(Debug)]
+struct SnapshotLeafVerifier {
+    leaf_der: Vec<u8>,
+}
+
+impl ServerCertVerifier for SnapshotLeafVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() != self.leaf_der.as_slice() {
+            return Err(rustls::Error::General(
+                "HTTP/3 relay TLS identity mismatch".into(),
+            ));
+        }
+        let parsed = ParsedCertificate::try_from(end_entity)?;
+        verify_server_name(&parsed, server_name)?;
+        let cert = openssl::x509::X509::from_der(end_entity.as_ref())
+            .map_err(|error| rustls::Error::General(format!("invalid pinned TLS leaf: {error}")))?;
+        let now = openssl::asn1::Asn1Time::from_unix(
+            now.as_secs()
+                .try_into()
+                .map_err(|_| rustls::Error::General("invalid TLS verification time".into()))?,
+        )
+        .map_err(|error| {
+            rustls::Error::General(format!("invalid TLS verification time: {error}"))
+        })?;
+        if cert
+            .not_before()
+            .compare(&now)
+            .map_or(true, |order| order.is_gt())
+            || cert
+                .not_after()
+                .compare(&now)
+                .map_or(true, |order| order.is_lt())
+        {
+            return Err(rustls::Error::General(
+                "HTTP/3 relay TLS leaf expired or not yet valid".into(),
+            ));
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            signature,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            signature,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+fn relay_tls_config(cert: &openssl::x509::X509Ref) -> Result<rustls::ClientConfig> {
+    let mut tls = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SnapshotLeafVerifier {
+            leaf_der: cert.to_der()?,
+        }))
+        .with_no_client_auth();
+    // The local Pingora listener negotiates h2 only when ALPN offers it.
+    // reqwest does not configure ALPN for a user-provided TLS configuration.
+    tls.alpn_protocols = vec![b"h2".to_vec()];
+    Ok(tls)
+}
+
 fn relay_client(
     cache: &RelayClients,
     host: &str,
@@ -472,9 +613,8 @@ fn relay_client(
     {
         return Ok(client);
     }
-    let root = reqwest::Certificate::from_der(&cert.cert.to_der()?)?;
     let builder = reqwest::Client::builder()
-        .add_root_certificate(root)
+        .use_preconfigured_tls(relay_tls_config(&cert.cert)?)
         .resolve(host, tls)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -501,7 +641,12 @@ async fn forward(
     sni: Arc<str>,
     relay_clients: RelayClients,
 ) -> Result<()> {
-    let (request, stream) = resolver.resolve_request().await?;
+    // A peer can open a bidirectional stream without sending HEADERS.
+    // Cap that wait separately from the connection idle timer: other streams
+    // may keep the QUIC connection alive indefinitely.
+    let (request, stream) = tokio::time::timeout(HEADER_TIMEOUT, resolver.resolve_request())
+        .await
+        .context("HTTP/3 request headers timed out")??;
     let (mut send, mut recv) = stream.split();
     if request.method() == http::Method::CONNECT {
         // Extended CONNECT/WebTransport is not handled by the HTTP/1 relay.
@@ -538,18 +683,39 @@ async fn forward(
     // Read small, declared-length requests before any side effects. HTTP/3
     // requires the declared length to equal the sum of DATA frame sizes.
     // Larger and unbounded bodies remain streamed with per-chunk validation.
-    let mut staged_permits = Vec::new();
     let buffer_limit = if declared_size.is_none() && !bodyless {
         MAX_UNDECLARED_BODY
     } else {
         MAX_EAGER_BODY
     };
-    let buffered = if bodyless
+    let buffering = bodyless
         || declared_size.is_none()
-        || declared_size.is_some_and(|size| size <= MAX_EAGER_BODY as u64)
-    {
+        || declared_size.is_some_and(|size| size <= MAX_EAGER_BODY as u64);
+    // Reserve the entire potential staging allocation before reading DATA.
+    // Incremental waits while holding earlier permits can deadlock multiple
+    // unknown-length uploads against the shared memory budget.
+    let staged_permit = if buffering && !bodyless {
+        let max_bytes = declared_size.map_or(MAX_UNDECLARED_BODY, |size| size as usize);
+        let units = max_bytes.div_ceil(STAGING_UNIT);
+        if units == 0 {
+            None
+        } else {
+            match relay_clients
+                .staged_bytes
+                .clone()
+                .try_acquire_many_owned(units as u32)
+            {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                }
+            }
+        }
+    } else {
+        None
+    };
+    let buffered = if buffering {
         let mut body = Vec::new();
-        let mut reserved_units = 0;
         loop {
             let chunk = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
                 Ok(Ok(chunk)) => chunk,
@@ -564,22 +730,6 @@ async fn forward(
             }
             if new_size > buffer_limit {
                 return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
-            }
-            let needed = new_size.div_ceil(STAGING_UNIT);
-            if needed > reserved_units {
-                let reserve = tokio::time::timeout(
-                    BODY_IDLE_TIMEOUT,
-                    relay_clients
-                        .staged_bytes
-                        .clone()
-                        .acquire_many_owned((needed - reserved_units) as u32),
-                )
-                .await;
-                let Ok(Ok(reserve)) = reserve else {
-                    return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
-                };
-                staged_permits.push(reserve);
-                reserved_units = needed;
             }
             body.extend_from_slice(&chunk.copy_to_bytes(len));
         }
@@ -652,47 +802,104 @@ async fn forward(
             proxy = proxy.header(name, value);
         }
     }
+    // A streaming origin may respond as soon as Content-Length DATA is
+    // consumed, before the H3 peer finishes its stream. Keep a separate
+    // receiver task and require its final trailers check before committing
+    // any response to the client. A bounded channel keeps relay backpressure.
+    let mut body_validation = None;
     if let Some(body) = buffered.filter(|_| !bodyless) {
         proxy = proxy.body(body);
     } else if !bodyless {
-        let body =
-            futures_util::stream::try_unfold((recv, 0usize), move |(mut recv, seen)| async move {
-                let chunk = tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data())
-                    .await
-                    .map_err(|_| std::io::Error::other("H3 request stream idle timeout"))?
-                    .map_err(std::io::Error::other)?;
-                let Some(mut chunk) = chunk else {
-                    if declared_size.is_some_and(|expected| expected != seen as u64) {
-                        return Err(std::io::Error::other("H3 Content-Length mismatch"));
+        let (body_tx, body_rx) = tokio::sync::mpsc::channel::<Bytes>(2);
+        let (stop_forwarding_tx, mut stop_forwarding_rx) = watch::channel(false);
+        body_validation = Some((
+            tokio::spawn(async move {
+                let mut seen = 0usize;
+                let mut forwarding = true;
+                let mut body_tx = Some(body_tx);
+                loop {
+                    let chunk =
+                        match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
+                            Ok(Ok(chunk)) => chunk,
+                            Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
+                            Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
+                        };
+                    let Some(mut chunk) = chunk else { break };
+                    let len = chunk.remaining();
+                    seen = seen
+                        .checked_add(len)
+                        .filter(|sum| *sum <= MAX_REQUEST_BODY)
+                        .ok_or(http::StatusCode::PAYLOAD_TOO_LARGE)?;
+                    if declared_size.is_some_and(|size| seen as u64 > size) {
+                        return Err(http::StatusCode::BAD_REQUEST);
                     }
-                    let trailers = tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers())
-                        .await
-                        .map_err(|_| std::io::Error::other("H3 request trailers timeout"))?
-                        .map_err(std::io::Error::other)?;
-                    if trailers.is_some() {
-                        return Err(std::io::Error::other(
-                            "H3 trailers unsupported by local H2 relay",
-                        ));
+                    while chunk.has_remaining() && forwarding {
+                        let piece = chunk.copy_to_bytes(chunk.remaining().min(STAGING_UNIT));
+                        let sender = body_tx.as_ref().expect("forwarding channel exists");
+                        tokio::select! {
+                            _ = stop_forwarding_rx.changed() => {
+                                if *stop_forwarding_rx.borrow() {
+                                    forwarding = false;
+                                }
+                            }
+                            result = sender.send(piece) => {
+                                if result.is_err() {
+                                    forwarding = false;
+                                }
+                            }
+                        }
                     }
-                    return Ok::<_, std::io::Error>(None);
-                };
-                let len = chunk.remaining();
-                let total = seen
-                    .checked_add(len)
-                    .filter(|sum| *sum <= MAX_REQUEST_BODY)
-                    .ok_or_else(|| std::io::Error::other("H3 request too large"))?;
-                if declared_size.is_some_and(|size| total as u64 > size) {
-                    return Err(std::io::Error::other("H3 request exceeds Content-Length"));
+                    if !forwarding {
+                        body_tx.take();
+                    }
                 }
-                Ok(Some((chunk.copy_to_bytes(len), (recv, total))))
-            });
+                if declared_size.is_some_and(|expected| expected != seen as u64) {
+                    return Err(http::StatusCode::BAD_REQUEST);
+                }
+                let trailers =
+                    match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await {
+                        Ok(Ok(value)) => value,
+                        Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
+                        Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
+                    };
+                if trailers.is_some() {
+                    return Err(http::StatusCode::BAD_REQUEST);
+                }
+                Ok(())
+            }),
+            stop_forwarding_tx,
+        ));
+        let body = futures_util::stream::unfold(body_rx, |mut rx| async move {
+            rx.recv()
+                .await
+                .map(|chunk| (Ok::<Bytes, std::io::Error>(chunk), rx))
+        });
         proxy = proxy.body(reqwest::Body::wrap_stream(body));
     }
-    let result = match tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, proxy.send()).await {
+    let result = tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, proxy.send()).await;
+    if let Some((mut task, stop_forwarding)) = body_validation {
+        // The origin may have responded early and stopped consuming the body.
+        // Keep draining and validating the H3 client without waiting for an
+        // origin that no longer reads its request body.
+        let _ = stop_forwarding.send(true);
+        match tokio::time::timeout(BODY_IDLE_TIMEOUT, &mut task).await {
+            Ok(Ok(Ok(()))) => (),
+            Ok(Ok(Err(status))) => return send_status(&mut send, status).await,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "HTTP/3 stream validator failed");
+                return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
+            }
+            Err(_) => {
+                task.abort();
+                return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await;
+            }
+        }
+    }
+    let result = match result {
         Ok(result) => result,
         Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
     };
-    drop(staged_permits);
+    drop(staged_permit);
     let mut response = match result {
         Ok(response) => response,
         Err(error) => {

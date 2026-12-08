@@ -100,6 +100,89 @@ fn fixture_certificate() -> Result<(X509, PKey<openssl::pkey::Private>)> {
     Ok((builder.build(), key))
 }
 
+fn ca_signed_leaf(
+    ca_key: &PKey<openssl::pkey::Private>,
+    issuer: &openssl::x509::X509NameRef,
+) -> Result<(X509, PKey<openssl::pkey::Private>)> {
+    let key = PKey::from_rsa(Rsa::generate(2048)?)?;
+    let mut name = X509NameBuilder::new()?;
+    name.append_entry_by_text("CN", "example.test")?;
+    let mut builder = X509::builder()?;
+    builder.set_version(2)?;
+    builder.set_subject_name(&name.build())?;
+    builder.set_issuer_name(issuer)?;
+    builder.set_pubkey(&key)?;
+    builder.set_not_before(Asn1Time::days_from_now(0)?.as_ref())?;
+    builder.set_not_after(Asn1Time::days_from_now(1)?.as_ref())?;
+    let san = SubjectAlternativeName::new()
+        .dns("example.test")
+        .build(&builder.x509v3_context(None, None))?;
+    builder.append_extension(san)?;
+    builder.sign(ca_key, MessageDigest::sha256())?;
+    let cert = builder.build();
+    anyhow::ensure!(cert.verify(ca_key)?, "CA did not sign test certificate");
+    Ok((cert, key))
+}
+
+#[tokio::test]
+async fn relay_pins_ca_issued_leaf_not_other_certificates_for_same_host() -> Result<()> {
+    let ca = PKey::from_rsa(Rsa::generate(2048)?)?;
+    let mut issuer = X509NameBuilder::new()?;
+    issuer.append_entry_by_text("CN", "Test Intermediate CA")?;
+    let issuer = issuer.build();
+    let (pinned, private) = ca_signed_leaf(&ca, &issuer)?;
+    let (rogue, rogue_key) = ca_signed_leaf(&ca, &issuer)?;
+    let tls_config = relay_tls_config(&pinned)?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let target = listener.local_addr()?;
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let backend = tokio::spawn(async move {
+        let tls = tokio_rustls::TlsAcceptor::from(Arc::new(test_h2_tls(&pinned, &private)?));
+        let (tcp, _) = listener.accept().await?;
+        let tls = tls.accept(tcp).await?;
+        let mut h2 = h2::server::handshake(tls).await?;
+        let (_request, mut response) = h2.accept().await.context("missing H2 request")??;
+        response.send_response(http::Response::builder().status(200).body(())?, true)?;
+        tokio::select! {
+            _ = done_rx => (),
+            _ = h2.accept() => (),
+        }
+        let rogue_tls = tokio_rustls::TlsAcceptor::from(Arc::new(test_h2_tls(&rogue, &rogue_key)?));
+        let (tcp, _) = tokio::time::timeout(Duration::from_secs(8), listener.accept()).await??;
+        anyhow::ensure!(
+            rogue_tls.accept(tcp).await.is_err(),
+            "non-pinned CA-issued leaf accepted"
+        );
+        Ok::<_, anyhow::Error>(())
+    });
+    let connect = || {
+        reqwest::Client::builder()
+            .use_preconfigured_tls(tls_config.clone())
+            .resolve("example.test", target)
+            .no_proxy()
+            .http2_prior_knowledge()
+            .build()
+    };
+    let response = tokio::time::timeout(
+        Duration::from_secs(8),
+        connect()?.get("https://example.test/").send(),
+    )
+    .await??;
+    anyhow::ensure!(response.status() == 200, "pinned CA-issued leaf rejected");
+    let _ = done_tx.send(());
+    let result = tokio::time::timeout(
+        Duration::from_secs(8),
+        connect()?.get("https://example.test/").send(),
+    )
+    .await?;
+    anyhow::ensure!(
+        result.is_err(),
+        "other CA-issued certificate for the same host was trusted"
+    );
+    backend.await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Result<()> {
     let (certificate, private) = fixture_certificate()?;
@@ -344,11 +427,12 @@ async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Re
     .await
     .context("HTTP/3 roundtrip timed out")?;
     outcome?;
-    drop(h3_server);
+    h3_server.drainer().drain().await;
     anyhow::ensure!(
         !ready.load(std::sync::atomic::Ordering::Acquire),
         "HTTP/3 shutdown left stale readiness"
     );
+    drop(h3_server);
     origin.await??;
     driver_task.abort();
     client.close(0_u32.into(), b"test complete");
