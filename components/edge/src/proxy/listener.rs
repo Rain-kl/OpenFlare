@@ -105,7 +105,7 @@ impl ShutdownSignalWatch for EdgeShutdownWatch {
                             continue;
                         }
                     }
-                    ShutdownSignal::FastShutdown => (),
+                    ShutdownSignal::FastShutdown => control.fast_shutdown(),
                 }
             }
             return signal;

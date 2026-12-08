@@ -17,6 +17,7 @@ async fn upgrade_stops_quic_admission_without_waiting_for_drain() -> Result<()> 
         stop: Arc::new(Mutex::new(Some(stop_tx))),
         admission_stopped: admission_rx,
         done: done_rx,
+        fast: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let mut upgrade = tokio::spawn(control.clone().stop_admission());
     tokio::time::timeout(Duration::from_secs(1), stop_rx).await??;
@@ -30,14 +31,13 @@ async fn upgrade_stops_quic_admission_without_waiting_for_drain() -> Result<()> 
     upgrade.await??;
     assert!(!*control.done.borrow());
     control.begin_drain(); // repeat signalling is harmless
-    let mut draining = tokio::spawn(control.drain());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(30), &mut draining)
-            .await
-            .is_err()
-    );
+    let mut draining = Box::pin(control.drain());
+    // Poll in this task instead of assuming Tokio schedules a spawned task
+    // before a short timeout (which could conceal a regression to immediate
+    // drain completion).
+    assert!(futures_util::poll!(draining.as_mut()).is_pending());
     done_tx.send(true)?;
-    draining.await?;
+    tokio::time::timeout(Duration::from_secs(1), draining).await?;
     Ok(())
 }
 
@@ -50,6 +50,7 @@ async fn upgrade_rejects_quic_admission_without_acknowledgement() -> Result<()> 
         stop: Arc::new(Mutex::new(Some(stop_tx))),
         admission_stopped: admission_rx,
         done: done_rx,
+        fast: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     drop(admission_tx);
     assert!(control.stop_admission().await.is_err());

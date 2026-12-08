@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from smoke_harness import Controller, binary_version, make_pages, release, route, start_controller, unused_port, wait_for
 
@@ -806,6 +807,35 @@ def main(edge_binary: str, h3_binary: str):
                             ], env=env, text=True, capture_output=True, timeout=8, check=True)
                             assert invalid.stdout == "400", invalid.stdout
                             print("PASS real TCP FD upgrade retains HTTPS and authenticated new H3 relay", flush=True)
+
+                            # A fast SIGINT must not wait for the eight-second
+                            # QUIC drain if a peer holds its POST before FIN.
+                            fast_marker = root / "h3-fast-before-finish.marker"
+                            fast_release = root / "h3-fast-before-finish.release"
+                            fast_marker.unlink(missing_ok=True)
+                            fast_release.unlink(missing_ok=True)
+                            fast_client = subprocess.Popen([
+                                h3_binary, "--listen", f"127.0.0.1:{udp_port}",
+                                "--ca", str(rotated_cert), "--sni", "cache.edge.test",
+                                "--host", "cache.edge.test", "--method", "POST",
+                                "--path", "/waf-body-fixture", "--body", "fast-h3",
+                                "--header", "content-length: 7", "--timeout-seconds", "15",
+                                "--before-finish-marker", str(fast_marker),
+                                "--before-finish-release-marker", str(fast_release),
+                            ], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            try:
+                                wait_for(lambda: fast_marker.exists() or fast_client.poll() is not None, seconds=9)
+                                assert fast_marker.exists(), "H3 fast-shutdown probe never entered FIN barrier"
+                                started = time.monotonic()
+                                replacement.send_signal(signal.SIGINT)
+                                replacement.wait(timeout=5)
+                                assert time.monotonic() - started < 4, "SIGINT waited for graceful H3 drain"
+                                print("PASS SIGINT exits without waiting for in-flight H3 drain", flush=True)
+                            finally:
+                                fast_release.write_text("release paused H3 client on exit")
+                                if fast_client.poll() is None:
+                                    fast_client.kill()
+                                fast_client.wait(timeout=5)
                         finally:
                             if replacement is not None:
                                 if replacement.poll() is None:

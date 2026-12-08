@@ -169,6 +169,7 @@ pub(super) struct DrainControl {
     stop: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     admission_stopped: watch::Receiver<bool>,
     done: watch::Receiver<bool>,
+    fast: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DrainControl {
@@ -197,6 +198,10 @@ impl DrainControl {
         })
         .await
         .context("HTTP/3 admission stop acknowledgement timed out")?
+    }
+
+    pub(super) fn fast_shutdown(&self) {
+        self.fast.store(true, std::sync::atomic::Ordering::Release);
     }
 
     pub(super) async fn drain(mut self) {
@@ -229,9 +234,14 @@ impl Drop for ServerGuard {
                 let _ = sender.send(());
             }
         }
-        if let Some(handle) = self.thread.take() {
-            if handle.join().is_err() {
-                tracing::error!("HTTP/3 runtime panicked during shutdown");
+        // SIGINT is an intentionally fast process exit. Joining the QUIC
+        // thread here would wait for its normal eight-second graceful drain
+        // even after Pingora has stopped the local HTTPS relay.
+        if !self.control.fast.load(std::sync::atomic::Ordering::Acquire) {
+            if let Some(handle) = self.thread.take() {
+                if handle.join().is_err() {
+                    tracing::error!("HTTP/3 runtime panicked during shutdown");
+                }
             }
         }
     }
@@ -338,6 +348,7 @@ pub(super) fn start(
             stop: Arc::new(Mutex::new(Some(stop_tx))),
             admission_stopped: admission_rx,
             done: done_rx,
+            fast: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         },
         thread: Some(handle),
     };

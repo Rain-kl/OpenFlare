@@ -124,10 +124,12 @@ def _verify_pages_and_ofpd(smoke: SmokeEdge):
     active_ofpd = path / "pages" / "ofpd-releases.json"
     wait_for(lambda: active_ofpd.is_file() and json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
     wait_for(lambda: "pages-delivery.v1" in server.pulls)
-    # The catalog has been applied, but the origin-grant HTTP callback and
-    # direct OFPD range requests can still be in flight on busy CI runners.
-    # Wait for the observable completed operations, not just the local file.
-    wait_for(lambda: server.direct_ofpd_reads and server.pages_origin_grants == [2])
+    # Publication of the catalog does not guarantee that the asynchronous
+    # origin grant and first direct OFPD read have run. Force the real serving
+    # path through a request for the newly published deployment before
+    # asserting that its origin callbacks were observed.
+    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page", seconds=18)
+    wait_for(lambda: server.direct_ofpd_reads and server.pages_origin_grants == [2], seconds=18)
     after_publish = len(server.ofpd_reads)
     page_sha = hashlib.sha256(b"second page").hexdigest()
     assert request("pages.edge.test", headers=BASIC_AUTH, head=True)[0] == 200
