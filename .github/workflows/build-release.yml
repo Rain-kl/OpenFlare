@@ -106,21 +106,34 @@ jobs:
             prerelease=true
           fi
 
+          if [[ "$version" =~ $stable_pattern ]]; then
+            previous_tag="$(git tag --merged HEAD --sort=-version:refname --list 'v*' |
+              awk -v pattern="$stable_pattern" -v current="$version" '$0 ~ pattern && $0 != current && !found++')"
+          else
+            non_canary_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+            previous_tag="$(git tag --merged HEAD --sort=-version:refname --list 'v*' |
+              awk -v pattern="$non_canary_pattern" -v current="$version" '$0 ~ pattern && $0 !~ /-canary\./ && $0 != current && !found++')"
+          fi
+
           {
             echo "version=$version"
             echo "version_without_v=${version#v}"
             echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
             echo "prerelease=$prerelease"
+            echo "previous_tag=$previous_tag"
           } >> "$GITHUB_OUTPUT"
 
       - name: Create release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
         with:
-          tag_name: ${{ steps.metadata.outputs.version }}
+          tag: ${{ steps.metadata.outputs.version }}
           name: ${{ steps.metadata.outputs.version }}
           body: ${{ needs.prepare-message.outputs.commit_msg }}
+          generateReleaseNotes: true
+          generateReleaseNotesPreviousTag: ${{ steps.metadata.outputs.previous_tag }}
           prerelease: ${{ steps.metadata.outputs.prerelease }}
-          make_latest: ${{ steps.metadata.outputs.prerelease == 'false' }}
+          makeLatest: ${{ steps.metadata.outputs.prerelease == 'false' }}
+          token: ${{ github.token }}
 
   build-frontend:
     name: Build Embedded Frontend
