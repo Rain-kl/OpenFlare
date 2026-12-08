@@ -1,0 +1,3 @@
+FROM valkey/valkey:8.0.11-alpine
+COPY --chmod=755 scripts/valkey-lifecycle.sh /usr/local/bin/valkey-lifecycle
+CMD ["valkey-lifecycle"]

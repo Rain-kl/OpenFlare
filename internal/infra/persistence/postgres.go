@@ -114,7 +114,17 @@ func enableSQLiteWAL(database *gorm.DB) error {
 
 // initPostgres 初始化 PostgreSQL 数据库
 func initPostgres() {
-	var err error
+	ctx, cancel := context.WithTimeout(context.Background(), dependencyStartupTimeout)
+	err := connectPostgres(ctx)
+	cancel()
+	if err != nil {
+		log.Fatalf("[PostgreSQL] startup failed: %v", err)
+	}
+}
+
+// Use the same startup budget for the primary and any configured replicas.
+// Do not publish the package-level DB until every required pool is ready.
+func connectPostgres(ctx context.Context) error {
 	dbConfig := config.Config.Database
 
 	// 构建主库 DSN 并连接
@@ -125,13 +135,13 @@ func initPostgres() {
 		PreferSimpleProtocol: dbConfig.PreferSimpleProtocol,
 	}
 
-	db, err = gorm.Open(postgres.New(pgConfig), newGORMConfig())
+	database, err := openReadyPostgres(ctx, pgConfig)
 	if err != nil {
-		log.Fatalf("[PostgreSQL] init connection failed: %v\n", err)
+		return fmt.Errorf("primary: %w", err)
 	}
 
 	// Trace 注入
-	if err = db.Use(
+	if err = database.Use(
 		newGORMTracingPlugin([]attribute.KeyValue{
 			attribute.String("db.instance", dbConfig.Database),
 			attribute.String("db.ip", dbConfig.Host),
@@ -139,56 +149,91 @@ func initPostgres() {
 			attribute.String("db.system", "PostgreSQL"),
 		}),
 	); err != nil {
-		log.Fatalf("[PostgreSQL] init trace failed: %v\n", err)
+		return fmt.Errorf("initialize tracing: %w", err)
 	}
 
-	if len(dbConfig.Replicas) > 0 {
-		var replicaDialectors = make([]gorm.Dialector, 0, len(dbConfig.Replicas))
-		for _, replica := range dbConfig.Replicas {
-			username := replica.Username
-			if username == "" {
-				username = dbConfig.Username
-			}
-			password := replica.Password
-			if password == "" {
-				password = dbConfig.Password
-			}
-			replicaDSN := buildDSN(replica.Host, replica.Port, username, password)
-			replicaDialectors = append(replicaDialectors, postgres.New(postgres.Config{
-				DSN:                  replicaDSN,
-				PreferSimpleProtocol: dbConfig.PreferSimpleProtocol,
-			}))
-		}
-
-		resolver := dbresolver.Register(dbresolver.Config{
-			Replicas: replicaDialectors,
-			Policy:   dbresolver.RandomPolicy{},
-		})
-
-		resolver.SetMaxIdleConns(dbConfig.MaxIdleConn).
-			SetMaxOpenConns(dbConfig.MaxOpenConn).
-			SetConnMaxLifetime(time.Duration(dbConfig.ConnMaxLifetime) * time.Second).
-			SetConnMaxIdleTime(time.Duration(dbConfig.ConnMaxIdleTime) * time.Second)
-
-		if err = db.Use(resolver); err != nil {
-			log.Fatalf("[PostgreSQL] init dbresolver failed: %v\n", err)
-		}
-		log.Printf("[PostgreSQL] initialized in Primary-Replica mode (%d replicas)\n", len(dbConfig.Replicas))
-	} else {
-		log.Println("[PostgreSQL] initialized in Standalone mode")
+	if err := configurePostgresReplicas(ctx, database, dbConfig); err != nil {
+		return err
 	}
 
 	// 获取通用数据库对象设置连接池
-	sqlDB, err := db.DB()
+	sqlDB, err := database.DB()
 	if err != nil {
-		log.Fatalf("[PostgreSQL] load sql db failed: %v\n", err)
+		return fmt.Errorf("obtain primary pool: %w", err)
 	}
 
 	sqlDB.SetMaxIdleConns(dbConfig.MaxIdleConn)
 	sqlDB.SetMaxOpenConns(dbConfig.MaxOpenConn)
 	sqlDB.SetConnMaxLifetime(time.Duration(dbConfig.ConnMaxLifetime) * time.Second)
 	sqlDB.SetConnMaxIdleTime(time.Duration(dbConfig.ConnMaxIdleTime) * time.Second)
+	db = database
+	return nil
+}
 
+// The resolver receives existing pools: each replica shares the startup
+// deadline and must pass its readiness probe before becoming selectable.
+func configurePostgresReplicas(ctx context.Context, database *gorm.DB, cfg config.DatabaseConfig) error {
+	if len(cfg.Replicas) == 0 {
+		log.Println("[PostgreSQL] initialized in Standalone mode")
+		return nil
+	}
+	replicas := make([]gorm.Dialector, 0, len(cfg.Replicas))
+	for _, replica := range cfg.Replicas {
+		username := replica.Username
+		if username == "" {
+			username = cfg.Username
+		}
+		password := replica.Password
+		if password == "" {
+			password = cfg.Password
+		}
+		replicaDB, err := openReadyPostgres(ctx, postgres.Config{
+			DSN:                  buildDSN(replica.Host, replica.Port, username, password),
+			PreferSimpleProtocol: cfg.PreferSimpleProtocol,
+		})
+		if err != nil {
+			return fmt.Errorf("replica %s: %w", replica.Host, err)
+		}
+		pool, err := replicaDB.DB()
+		if err != nil {
+			return fmt.Errorf("replica pool: %w", err)
+		}
+		replicas = append(replicas, postgres.New(postgres.Config{Conn: pool}))
+	}
+
+	resolver := dbresolver.Register(dbresolver.Config{
+		Replicas: replicas,
+		Policy:   dbresolver.RandomPolicy{},
+	})
+	resolver.SetMaxIdleConns(cfg.MaxIdleConn).
+		SetMaxOpenConns(cfg.MaxOpenConn).
+		SetConnMaxLifetime(time.Duration(cfg.ConnMaxLifetime) * time.Second).
+		SetConnMaxIdleTime(time.Duration(cfg.ConnMaxIdleTime) * time.Second)
+	if err := database.Use(resolver); err != nil {
+		return fmt.Errorf("initialize dbresolver: %w", err)
+	}
+	log.Printf("[PostgreSQL] initialized in Primary-Replica mode (%d replicas)\n", len(replicas))
+	return nil
+}
+
+// Construct the pool once, then ping with a context instead of GORM's
+// automatic context-free ping. Failed attempts reuse the same pool.
+func openReadyPostgres(ctx context.Context, pgConfig postgres.Config) (*gorm.DB, error) {
+	gormConfig := newGORMConfig()
+	gormConfig.DisableAutomaticPing = true
+	database, err := gorm.Open(postgres.New(pgConfig), gormConfig)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := database.DB()
+	if err != nil {
+		return nil, err
+	}
+	if err := waitForDependency(ctx, "PostgreSQL", pool.PingContext, dependencyStartupRetryDelay); err != nil {
+		_ = pool.Close() // Startup failed; the pool is never published.
+		return nil, err
+	}
+	return database, nil
 }
 
 // newGORMTracingPlugin 构造数据库链路追踪插件。查询参数只保留占位符，避免凭据等绑定值进入 Span。

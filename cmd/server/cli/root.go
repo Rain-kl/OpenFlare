@@ -6,7 +6,10 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -68,18 +71,28 @@ func prepareServiceRuntime(register func(), opts bootstrap.Options) migrationSta
 	return migrations
 }
 
-func runSingleService(mode string, register func(), opts bootstrap.Options, start func() error) {
+// Do not install signal handlers before migration/bootstrap: those operations
+// do not support cancellation, so SIGTERM must retain its default exit action
+// instead of being consumed while PostgreSQL is blocked on a DDL lock.
+func serviceContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+}
+
+func runSingleService(mode string, register func(), opts bootstrap.Options, start func(context.Context) error) error {
 	migrations := prepareServiceRuntime(register, opts)
+	ctx, stop := serviceContext()
+	defer stop()
 	printStartupBanner(startupState{
 		mode:         mode,
 		relationalDB: migrations.relationalDB,
 		clickHouseDB: migrations.clickHouseDB,
 	})
-	if err := start(); err != nil {
-		shutdownBootstrap()
-		log.Fatalf("[%s] Failed to start: %v", mode, err)
-	}
+	err := start(ctx)
 	shutdownBootstrap()
+	if err != nil {
+		return fmt.Errorf("[%s] failed to start: %w", mode, err)
+	}
+	return nil
 }
 
 func shutdownBootstrap() {

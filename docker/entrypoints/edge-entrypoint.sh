@@ -31,4 +31,10 @@ set -- run --server-url "$OPENFLARE_EDGE_SERVER_URL" \
 if [ "$tls_listen" != none ]; then
   set -- "$@" --tls-listen "$tls_listen"
 fi
+if [ -n "${OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE:-}" ]; then
+  set -- "$@" --offline-tls-key-file "$OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE"
+fi
+if [ -n "${OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS:-}" ]; then
+  set -- "$@" --offline-tls-lease-secs "$OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS"
+fi
 exec openflare-edge "$@"

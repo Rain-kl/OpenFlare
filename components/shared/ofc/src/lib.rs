@@ -20,7 +20,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-pub use volume::VolumeLedger;
+pub use volume::{Reservation, VolumeLedger};
 
 pub const BLOCK_SIZE: usize = 64 << 10;
 const MAX_PENDING: usize = 512;
@@ -183,6 +183,18 @@ impl Cache {
 
     pub fn settings(&self) -> Settings {
         self.settings
+    }
+
+    /// Hold a device-wide disk reservation for legacy Pages package and
+    /// extracted contents while both are temporarily present.
+    pub fn reserve_materialization(&self, directory: &Path, cost: usize) -> Result<Reservation> {
+        let volume = self.volume.volume(directory)?;
+        let floor = self.settings.ofc_disk_reserve_mib << 20;
+        match volume.reserve(directory, floor, cost)? {
+            volume::Admission::Reserved(reservation) => Ok(reservation),
+            volume::Admission::Busy => anyhow::bail!("Pages disk budget is reserved by other writes"),
+            volume::Admission::LowSpace => anyhow::bail!("insufficient disk space for Pages materialization"),
+        }
     }
 
     pub async fn initialize_disk(self: &Arc<Self>, state_dir: &Path) {

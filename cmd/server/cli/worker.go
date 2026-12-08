@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"log"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task/worker"
@@ -15,10 +16,10 @@ import (
 var workerCmd = &cobra.Command{
 	Use:   "worker",
 	Short: "wavelet Worker",
-	Run: func(_ *cobra.Command, _ []string) {
-		runSingleService("Worker", bootstrap.RegisterWorker, bootstrap.Options{}, func() error {
+	RunE: func(_ *cobra.Command, _ []string) error {
+		return runSingleService("Worker", bootstrap.RegisterWorker, bootstrap.Options{}, func(ctx context.Context) error {
 			log.Println("[Worker] Starting task processing service")
-			return worker.StartWorker()
+			return worker.StartWorker(ctx)
 		})
 	},
 }
