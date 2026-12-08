@@ -95,6 +95,8 @@ pub struct EvidenceInstance {
     pub logical_field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<(usize, usize)>,
 }
 
 /// Declarative SCEF v2.1 rule metadata contract (§5.3).

@@ -3,7 +3,10 @@
 use super::evidence::{RuleAction, RuleSpec, MAX_RULE_WEIGHT, SCOPE_REQUEST};
 use crate::error::SecurityError;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const MAX_COMBINATION_RULES: usize = 256;
+pub const MAX_COMBINATION_FAMILY_CAP: u64 = MAX_RULE_WEIGHT * 16;
 
 /// Second-layer correlation family aggregation function (§6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +69,12 @@ pub struct TopologyManifest {
     pub rules: Vec<RuleSpec>,
     #[serde(default)]
     pub combinations: Vec<CombinationRuleSpec>,
+    /// Optional per-combination-family caps `B_j` (§6.4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub combination_family_caps: BTreeMap<String, u64>,
+    /// Optional explicit view-compatibility groups for `CompatibleView` / `OrderedPosition` (§6.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compatible_view_groups: Vec<Vec<String>>,
 }
 
 fn default_approved_scopes() -> Vec<String> {
@@ -90,6 +99,19 @@ pub(crate) struct CompiledRule {
     pub slot_idx: usize,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledCombinationFamily {
+    pub cap: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledCombination {
+    pub family_idx: usize,
+    pub required_step_slots: Vec<Vec<usize>>,
+    pub relation: CombinationRelation,
+    pub boost: u64,
+}
+
 /// Validated, immutable dense-indexed scoring topology for O(1) runtime aggregation (§11.2).
 #[derive(Debug, Clone)]
 pub struct CompiledTopology {
@@ -102,6 +124,9 @@ pub struct CompiledTopology {
     pub(crate) slot_lookup: HashMap<(String, String), usize>,
     pub(crate) families: Vec<CompiledFamily>,
     pub(crate) rule_map: HashMap<u32, CompiledRule>,
+    pub(crate) combination_families: Vec<CompiledCombinationFamily>,
+    pub(crate) combinations: Vec<CompiledCombination>,
+    pub(crate) compatible_views: HashMap<String, Vec<usize>>,
 }
 
 impl CompiledTopology {
@@ -218,26 +243,109 @@ impl CompiledTopology {
         }
 
         // Validate combination declarations (§6.4): positive non-empty semantic groups only.
+        if manifest.combinations.len() > MAX_COMBINATION_RULES {
+            return Err(SecurityError::InvalidCombination {
+                id: "topology".into(),
+                reason: format!("combination rules exceed limit {MAX_COMBINATION_RULES}"),
+            });
+        }
+        let mut slots_by_group: HashMap<&str, Vec<usize>> = HashMap::new();
+        for ((group, _scope), &slot_idx) in &slot_lookup {
+            slots_by_group.entry(group.as_str()).or_default().push(slot_idx);
+        }
+        for (fam_name, &cap) in &manifest.combination_family_caps {
+            if fam_name.trim().is_empty() || cap > MAX_COMBINATION_FAMILY_CAP {
+                return Err(SecurityError::InvalidCombination {
+                    id: fam_name.clone(),
+                    reason: format!(
+                        "combination family cap must be non-empty and <= {MAX_COMBINATION_FAMILY_CAP}"
+                    ),
+                });
+            }
+        }
         let mut combo_ids = HashSet::new();
+        let mut combo_family_indices: HashMap<String, usize> = HashMap::new();
+        let mut combination_families: Vec<CompiledCombinationFamily> = Vec::new();
+        let mut compiled_combinations: Vec<CompiledCombination> =
+            Vec::with_capacity(manifest.combinations.len());
         for combo in &manifest.combinations {
-            if !combo_ids.insert(&combo.id) {
+            if combo.id.trim().is_empty() || !combo_ids.insert(&combo.id) {
                 return Err(SecurityError::InvalidCombination {
                     id: combo.id.clone(),
-                    reason: "duplicate combination ID".into(),
+                    reason: "duplicate or empty combination ID".into(),
                 });
             }
-            if combo.required_semantic_groups.is_empty() {
+            if combo.combination_family.trim().is_empty() {
                 return Err(SecurityError::InvalidCombination {
                     id: combo.id.clone(),
-                    reason: "required_semantic_groups must not be empty".into(),
+                    reason: "combination_family must not be empty".into(),
                 });
             }
+            if combo.boost > MAX_RULE_WEIGHT {
+                return Err(SecurityError::InvalidCombination {
+                    id: combo.id.clone(),
+                    reason: format!("combination boost exceeds MAX_RULE_WEIGHT ({MAX_RULE_WEIGHT})"),
+                });
+            }
+            if combo.required_semantic_groups.len() < 2 {
+                return Err(SecurityError::InvalidCombination {
+                    id: combo.id.clone(),
+                    reason: "required_semantic_groups must include at least 2 distinct semantic groups".into(),
+                });
+            }
+            let mut seen_groups = HashSet::new();
+            let mut required_step_slots = Vec::with_capacity(combo.required_semantic_groups.len());
             for group in &combo.required_semantic_groups {
+                if !seen_groups.insert(group.as_str()) {
+                    return Err(SecurityError::InvalidCombination {
+                        id: combo.id.clone(),
+                        reason: format!("duplicate semantic group '{group}' in combination"),
+                    });
+                }
                 if !group_to_family.contains_key(group) {
                     return Err(SecurityError::InvalidCombination {
                         id: combo.id.clone(),
                         reason: format!("unknown semantic group '{group}'"),
                     });
+                }
+                let mut slots_for_group = slots_by_group.get(group.as_str()).cloned().unwrap_or_default();
+                slots_for_group.sort_unstable();
+                required_step_slots.push(slots_for_group);
+            }
+            let family_idx = match combo_family_indices.get(&combo.combination_family) {
+                Some(&idx) => idx,
+                None => {
+                    let idx = combination_families.len();
+                    let cap = manifest
+                        .combination_family_caps
+                        .get(&combo.combination_family)
+                        .copied();
+                    combination_families.push(CompiledCombinationFamily { cap });
+                    combo_family_indices.insert(combo.combination_family.clone(), idx);
+                    idx
+                }
+            };
+            compiled_combinations.push(CompiledCombination {
+                family_idx,
+                required_step_slots,
+                relation: combo.relation,
+                boost: combo.boost,
+            });
+        }
+
+        let mut compatible_views: HashMap<String, Vec<usize>> = HashMap::new();
+        for (bucket_idx, view_group) in manifest.compatible_view_groups.iter().enumerate() {
+            for view in view_group {
+                let normalized = view.trim();
+                if normalized.is_empty() {
+                    return Err(SecurityError::InvalidCombination {
+                        id: format!("view_group_{bucket_idx}"),
+                        reason: "compatible_view_groups entries must not be empty".into(),
+                    });
+                }
+                let entry = compatible_views.entry(normalized.to_owned()).or_default();
+                if !entry.contains(&bucket_idx) {
+                    entry.push(bucket_idx);
                 }
             }
         }
@@ -252,6 +360,9 @@ impl CompiledTopology {
             slot_lookup,
             families,
             rule_map,
+            combination_families,
+            combinations: compiled_combinations,
+            compatible_views,
         })
     }
 

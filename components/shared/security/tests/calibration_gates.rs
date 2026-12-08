@@ -4,16 +4,19 @@ use openflare_security::calibration::math::{
     binomial_tail_geq, clopper_pearson_lower, clopper_pearson_upper,
 };
 use openflare_security::calibration::{
-    acceptance_pass_probability, analyze_sparse_cooccurrence, calibrate_np, empirical_tail_prob,
-    evaluate_acceptance_gate, np_minimum_samples, paired_replay, plan_acceptance_sample_size,
-    AcceptanceConfig, AcceptanceGateStatus, AcceptanceSample, CalibSampleScore, CalibrationBudget,
-    NpCalibrationStatus, PairedSample, SampleLabel,
+    acceptance_pass_probability, analyze_sparse_cooccurrence, calibrate_np, compare_ablation_models,
+    empirical_tail_prob, evaluate_acceptance_gate, np_minimum_samples, paired_replay,
+    plan_acceptance_sample_size, recommend_beta_lr_weights, AblationConfig, AblationSample,
+    AcceptanceConfig, AcceptanceGateStatus, AcceptanceSample, BetaLrConfig, CalibSampleScore,
+    CalibrationBudget, EvidenceCountRow, NpCalibrationStatus, PairedSample, SampleLabel,
 };
+use openflare_security::engine::RawFinding;
 use openflare_security::scoring::{
-    Aggregation, CompiledTopology, Confidence, Decision, FamilySpec, PatternRelation,
-    ProtectedPattern, RequiredGroup, RuleAction, RuleSource, RuleSpec, ScefAggregator, Severity,
-    TopologyManifest, SCOPE_REQUEST,
+    Aggregation, CombinationRelation, CombinationRuleSpec, CompiledTopology, Confidence, Decision,
+    FamilySpec, PatternRelation, ProtectedPattern, RequiredGroup, RuleAction, RuleSource,
+    RuleSpec, ScefAggregator, Severity, TopologyManifest, SCOPE_REQUEST,
 };
+use std::collections::BTreeMap;
 
 fn comb_u128(n: usize, k: usize) -> u128 {
     let k = k.min(n - k);
@@ -140,6 +143,8 @@ fn sample_topology_for_np() -> CompiledTopology {
             },
         ],
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     };
     CompiledTopology::compile(manifest).unwrap()
 }
@@ -443,6 +448,8 @@ fn scef_scaling_100_to_10000_rules_keeps_scores_invariant_for_unhit_rules() {
             families,
             rules,
             combinations: Vec::new(),
+            combination_family_caps: Default::default(),
+            compatible_view_groups: Vec::new(),
         }
     };
 
@@ -451,6 +458,7 @@ fn scef_scaling_100_to_10000_rules_keeps_scores_invariant_for_unhit_rules() {
         rule_id: 900_000,
         logical_field: Some("q".into()),
         view_id: Some("raw".into()),
+        position: None,
         summary: None,
         phase: openflare_security::InspectionPhase::HeadersOnly,
     };
@@ -459,6 +467,7 @@ fn scef_scaling_100_to_10000_rules_keeps_scores_invariant_for_unhit_rules() {
         rule_id: 900_001,
         logical_field: Some("q".into()),
         view_id: Some("raw".into()),
+        position: None,
         summary: None,
         phase: openflare_security::InspectionPhase::HeadersOnly,
     };
@@ -472,4 +481,215 @@ fn scef_scaling_100_to_10000_rules_keeps_scores_invariant_for_unhit_rules() {
         scores.push(agg.raw_units().unwrap());
     }
     assert_eq!(scores, vec![70, 70, 70]);
+}
+
+#[test]
+fn beta_lr_recommender_computes_smoothed_ratios_uncertainty_and_clips_zero_fp() {
+    let rows = vec![
+        // §5.2 prototype A: P(E|A)=80%, P(E|N)=10% => LR≈8, ln LR≈2.08
+        EvidenceCountRow {
+            key: "ev.a".into(),
+            attack_hits: 800,
+            attack_total: 1000,
+            benign_hits: 100,
+            benign_total: 1000,
+        },
+        // §5.2 prototype B: P(E|A)=50%, P(E|N)=0.1% => LR≈500, ln LR≈6.21
+        EvidenceCountRow {
+            key: "ev.b".into(),
+            attack_hits: 500,
+            attack_total: 1000,
+            benign_hits: 10,
+            benign_total: 10_000,
+        },
+        // Zero false positives must remain finite with low_sample_warning = true
+        EvidenceCountRow {
+            key: "ev.zero_fp".into(),
+            attack_hits: 10,
+            attack_total: 20,
+            benign_hits: 0,
+            benign_total: 100,
+        },
+        // Weak benign noise (attack < benign) clips weight to 0
+        EvidenceCountRow {
+            key: "ev.noise".into(),
+            attack_hits: 5,
+            attack_total: 1000,
+            benign_hits: 50,
+            benign_total: 1000,
+        },
+    ];
+    let recs = recommend_beta_lr_weights(
+        &rows,
+        &BetaLrConfig {
+            scale_c: 10.0,
+            max_weight: 80,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert!((recs[0].likelihood_ratio - 8.0).abs() < 0.1);
+    assert!((recs[0].ln_lr - 2.08).abs() < 0.05);
+    assert_eq!(recs[0].recommended_weight, 21);
+    assert!(!recs[0].low_sample_warning);
+
+    assert!((recs[1].likelihood_ratio - 476.0).abs() < 30.0);
+    assert!((recs[1].ln_lr - 6.17).abs() < 0.1);
+    assert_eq!(recs[1].recommended_weight, 62);
+    assert!(recs[1].p_attack_ci.0 < recs[1].p_attack_ci.1);
+
+    assert!(recs[2].likelihood_ratio.is_finite());
+    assert!(recs[2].low_sample_warning);
+    assert!(recs[2].recommended_weight <= 80);
+
+    assert_eq!(recs[3].recommended_weight, 0);
+}
+
+#[test]
+fn ablation_comparator_evaluates_all_models_under_shared_np_fpr_budget() {
+    let rule = |id: u32, w: u64, group: &str, family: &str| RuleSpec {
+        id,
+        revision: 1,
+        category: if id < 100 { "sqli".into() } else { "weak".into() },
+        message: format!("r{id}"),
+        paranoia: Some(1),
+        essential: true,
+        balanced: true,
+        severity: Severity::Error,
+        confidence: Confidence::Medium,
+        weight: w,
+        semantic_group: group.into(),
+        family: family.into(),
+        scope: SCOPE_REQUEST.into(),
+        action: RuleAction::Score,
+        source: RuleSource::Managed,
+    };
+
+    let manifest = TopologyManifest {
+        schema_version: 1,
+        group_and_family_version: "ablation-v1".into(),
+        weight_version: "w1".into(),
+        weak_signal_budget: 10,
+        combinations_enabled: true,
+        approved_scopes: vec![SCOPE_REQUEST.into()],
+        families: vec![
+            FamilySpec {
+                id: "fam.sqli".into(),
+                aggregation: Aggregation::Sum,
+                is_weak_signal: false,
+            },
+            FamilySpec {
+                id: "fam.dup".into(),
+                aggregation: Aggregation::Max,
+                is_weak_signal: false,
+            },
+            FamilySpec {
+                id: "fam.weak".into(),
+                aggregation: Aggregation::Sum,
+                is_weak_signal: true,
+            },
+        ],
+        rules: vec![
+            rule(1, 20, "sqli.kw", "fam.sqli"),
+            rule(2, 20, "sqli.op", "fam.sqli"),
+            rule(10, 15, "dup.g", "fam.dup"),
+            rule(11, 15, "dup.g", "fam.dup"),
+            rule(100, 10, "w1", "fam.weak"),
+            rule(101, 10, "w2", "fam.weak"),
+            rule(102, 10, "w3", "fam.weak"),
+        ],
+        combinations: vec![CombinationRuleSpec {
+            id: "c.sqli.pair".into(),
+            combination_family: "cf.sqli".into(),
+            required_semantic_groups: vec!["sqli.kw".into(), "sqli.op".into()],
+            relation: CombinationRelation::SameLogicalField,
+            boost: 25,
+        }],
+        combination_family_caps: BTreeMap::from([("cf.sqli".into(), 25)]),
+        compatible_view_groups: Vec::new(),
+    };
+
+    let f = |id: u32, field: Option<&str>| RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: id,
+        logical_field: field.map(str::to_owned),
+        view_id: Some("query".into()),
+        position: None,
+        summary: None,
+        phase: openflare_security::InspectionPhase::FullRequest,
+    };
+
+    // Calibration split: noisy benign requests trigger all 3 weak rules (total 30 raw, 10 weak-capped)
+    // plus cross-field single sqli/dup hits => forces RawRuleSum boundary higher than SCEF.
+    let mut calib_benign = Vec::new();
+    for i in 0..800 {
+        let findings = if i % 40 == 0 {
+            vec![f(10, Some("q")), f(11, Some("q")), f(100, None), f(101, None), f(102, None)]
+        } else {
+            vec![f(100, None)]
+        };
+        calib_benign.push(AblationSample {
+            is_attack: false,
+            direct_rejected: false,
+            critical_attack: false,
+            category: "benign".into(),
+            findings,
+        });
+    }
+
+    // Eval attacks have same-field SQLi pair (rule 1+2 => raw 40, combined 65),
+    // while benign eval samples echo noisy dup+weak bursts.
+    let mut eval_samples = Vec::new();
+    for _ in 0..100 {
+        eval_samples.push(AblationSample {
+            is_attack: false,
+            direct_rejected: false,
+            critical_attack: false,
+            category: "benign".into(),
+            findings: vec![f(10, Some("q")), f(11, Some("q")), f(100, None), f(101, None)],
+        });
+    }
+    for _ in 0..50 {
+        eval_samples.push(AblationSample {
+            is_attack: true,
+            direct_rejected: false,
+            critical_attack: true,
+            category: "sqli".into(),
+            findings: vec![f(1, Some("id")), f(2, Some("id"))],
+        });
+    }
+
+    let reports = compare_ablation_models(
+        &manifest,
+        None,
+        &calib_benign,
+        &eval_samples,
+        &AblationConfig {
+            calibration_budget: CalibrationBudget {
+                alpha_total: 0.015,
+                alpha_direct: 0.005,
+                alpha_scoring: 0.010,
+                delta_total: 0.15,
+                delta_direct: 0.05,
+                delta_scoring: 0.10,
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(reports.len(), 5);
+    let raw = reports.iter().find(|r| r.model_name == "raw_rule_sum").unwrap();
+    let base = reports.iter().find(|r| r.model_name == "scef_base").unwrap();
+    let combined = reports.iter().find(|r| r.model_name == "scef_combined").unwrap();
+    assert_eq!(raw.np_status, NpCalibrationStatus::ValidatedFeasible);
+    assert_eq!(base.np_status, NpCalibrationStatus::ValidatedFeasible);
+    assert_eq!(combined.np_status, NpCalibrationStatus::ValidatedFeasible);
+    // Weak-signal noise caps SCEF boundaries strictly below un-capped RawRuleSum
+    assert!(base.calibrated_boundary.unwrap() < raw.calibrated_boundary.unwrap());
+    // L4 SameLogicalField boosts same-field SQLi pair over benign noise, giving higher recall at same NP FPR budget
+    assert!(combined.eval_tpr.unwrap() >= base.eval_tpr.unwrap());
+    assert!(combined.critical_tpr.unwrap() > 0.95);
+    assert!(combined.category_tpr.contains_key("sqli"));
 }

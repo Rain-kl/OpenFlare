@@ -8,15 +8,16 @@ use openflare_security::engine::{
 use openflare_security::normalize::NormalizedRequest;
 use openflare_security::request::{InspectionCapability, InspectionPhase, SecurityRequest};
 use openflare_security::scoring::{
-    score_candidate, Aggregation, CalibrationStatus, CompiledTopology, Confidence, Decision,
-    DecisionBranch, DisplayScale, FailureAction, FailurePolicy, FamilySpec, Mode, PatternRelation,
-    PolicyEvaluator, PolicySnapshot, PolicySnapshotSpec, ProtectedPattern, ProtectionCompiler,
-    RequiredGroup, RuleAction, RuleSource, RuleSpec, ScefAggregator, ScorePresenter, Severity,
-    TopologyManifest, SCOPE_REQUEST,
+    score_candidate, Aggregation, CalibrationStatus, CombinationRelation, CombinationRuleSpec,
+    CompiledTopology, Confidence, Decision, DecisionBranch, DisplayScale, FailureAction,
+    FailurePolicy, FamilySpec, Mode, PatternRelation, PolicyEvaluator, PolicySnapshot,
+    PolicySnapshotSpec, ProtectedPattern, ProtectionCompiler, RequiredGroup, RuleAction,
+    RuleSource, RuleSpec, ScefAggregator, ScorePresenter, Severity, TopologyManifest,
+    SCOPE_REQUEST,
 };
 use openflare_security::SecurityError;
 use proptest::prelude::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 fn make_rule(id: u32, weight: u64, group: &str, family: &str, action: RuleAction) -> RuleSpec {
@@ -45,6 +46,7 @@ fn make_finding(rule_id: u32) -> RawFinding {
         rule_id,
         logical_field: None,
         view_id: None,
+        position: None,
         summary: None,
         phase: InspectionPhase::FullRequest,
     }
@@ -136,6 +138,8 @@ fn sample_topology(extra_unhit_rules: usize, weak_budget: u64) -> CompiledTopolo
         families,
         rules,
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     })
     .unwrap()
 }
@@ -195,6 +199,8 @@ proptest! {
                     make_rule(2, extra_w, "g2", "f2", RuleAction::Score),
                 ],
                 combinations: Vec::new(),
+                combination_family_caps: Default::default(),
+                compatible_view_groups: Vec::new(),
             }).unwrap()
         };
         let t1 = build(w_a);
@@ -260,6 +266,8 @@ proptest! {
             families,
             rules,
             combinations: Vec::new(),
+            combination_family_caps: Default::default(),
+            compatible_view_groups: Vec::new(),
         }).unwrap();
         let u = eval_units(&topo, &hit_ids);
         prop_assert!(u <= budget);
@@ -320,6 +328,8 @@ fn equivalent_rule_split_or_merge_under_same_semantic_key_preserves_units() {
         }],
         rules: vec![make_rule(1, 50, "sql.syntax", "f", RuleAction::Score)],
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     })
     .unwrap();
 
@@ -340,6 +350,8 @@ fn equivalent_rule_split_or_merge_under_same_semantic_key_preserves_units() {
             make_rule(102, 50, "sql.syntax", "f", RuleAction::Score),
         ],
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     })
     .unwrap();
 
@@ -441,6 +453,8 @@ fn topology_and_protection_compiler_enforces_invariants_and_standalone_consisten
             make_rule(2, 50, "shared.group", "f2", RuleAction::Score),
         ],
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     });
     assert!(matches!(
         conflict,
@@ -713,6 +727,8 @@ fn instance_capping_preserves_complete_when_combinations_disabled_and_honors_top
                     make_rule(3, 80, "g.mon", "f", RuleAction::Monitor),
                 ],
                 combinations: Vec::new(),
+                combination_family_caps: Default::default(),
+                compatible_view_groups: Vec::new(),
             })
             .unwrap(),
         )
@@ -791,4 +807,254 @@ fn instance_capping_preserves_complete_when_combinations_disabled_and_honors_top
     let mon_res = PolicyEvaluator::evaluate(&snap, &mon_hb_out, None).unwrap();
     assert_eq!(mon_res.actual_action, Decision::Pass);
     assert_eq!(mon_res.decision_branch, DecisionBranch::DefaultPass);
+}
+
+#[test]
+fn l4_combinations_enforce_positive_relations_family_caps_and_p0_p1_isolation() {
+    let build = |combinations_enabled: bool| {
+        let mut caps = BTreeMap::new();
+        caps.insert("cf.sqli".into(), 25_u64);
+        CompiledTopology::compile(TopologyManifest {
+            schema_version: 1,
+            group_and_family_version: "p2-l4-v1".into(),
+            weight_version: "1".into(),
+            weak_signal_budget: 20,
+            combinations_enabled,
+            approved_scopes: vec![SCOPE_REQUEST.into()],
+            families: vec![FamilySpec {
+                id: "f.sqli".into(),
+                aggregation: Aggregation::Sum,
+                is_weak_signal: false,
+            }],
+            rules: vec![
+                make_rule(1, 20, "g.kw", "f.sqli", RuleAction::Score),
+                make_rule(2, 20, "g.op", "f.sqli", RuleAction::Score),
+                make_rule(3, 15, "g.lit", "f.sqli", RuleAction::Score),
+            ],
+            combinations: vec![
+                CombinationRuleSpec {
+                    id: "c.same_field".into(),
+                    combination_family: "cf.sqli".into(),
+                    required_semantic_groups: vec!["g.kw".into(), "g.op".into()],
+                    relation: CombinationRelation::SameLogicalField,
+                    boost: 15,
+                },
+                CombinationRuleSpec {
+                    id: "c.compat_view".into(),
+                    combination_family: "cf.sqli".into(),
+                    required_semantic_groups: vec!["g.kw".into(), "g.lit".into()],
+                    relation: CombinationRelation::CompatibleView,
+                    boost: 15,
+                },
+                CombinationRuleSpec {
+                    id: "c.ordered".into(),
+                    combination_family: "cf.ordered".into(),
+                    required_semantic_groups: vec!["g.kw".into(), "g.op".into(), "g.lit".into()],
+                    relation: CombinationRelation::OrderedPosition,
+                    boost: 20,
+                },
+            ],
+            combination_family_caps: caps,
+            compatible_view_groups: vec![vec!["raw_query".into(), "decoded_query".into()]],
+        })
+        .unwrap()
+    };
+
+    let topo_off = build(false);
+    let topo_on = build(true);
+
+    let f_kw = RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: 1,
+        logical_field: Some("ARGS:id".into()),
+        view_id: Some("raw_query".into()),
+        position: Some((2, 7)),
+        summary: None,
+        phase: InspectionPhase::FullRequest,
+    };
+    let f_op_reversed = RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: 2,
+        logical_field: Some("ARGS:other".into()),
+        view_id: Some("raw_query".into()),
+        position: Some((0, 2)),
+        summary: None,
+        phase: InspectionPhase::FullRequest,
+    };
+    let f_lit_wrong_view = RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: 3,
+        logical_field: Some("ARGS:id".into()),
+        view_id: Some("body".into()),
+        position: Some((12, 16)),
+        summary: None,
+        phase: InspectionPhase::FullRequest,
+    };
+
+    // Negative cases: different logical fields, incompatible views, and out-of-order position => B=0.
+    let mut agg_neg = ScefAggregator::new(&topo_on, 16);
+    agg_neg.record_finding(&f_kw).unwrap();
+    agg_neg.record_finding(&f_op_reversed).unwrap();
+    agg_neg.record_finding(&f_lit_wrong_view).unwrap();
+    assert_eq!(agg_neg.combination_boost(), 0);
+    assert_eq!(agg_neg.raw_units().unwrap(), 55);
+
+    // Positive witness added monolithically flips all three combinations ON:
+    // cf.sqli raw boost = 15 + 15 = 30, capped to B_j = 25;
+    // cf.ordered = 20; total B = 45, total U = 55 + 45 = 100.
+    let f_op_match = RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: 2,
+        logical_field: Some("ARGS:id".into()),
+        view_id: Some("decoded_query".into()),
+        position: Some((7, 10)),
+        summary: None,
+        phase: InspectionPhase::FullRequest,
+    };
+    let f_lit_match = RawFinding {
+        engine_id: "fixture".into(),
+        rule_id: 3,
+        logical_field: Some("ARGS:id".into()),
+        view_id: Some("decoded_query".into()),
+        position: Some((10, 15)),
+        summary: None,
+        phase: InspectionPhase::FullRequest,
+    };
+
+    // P0/P1 stays B=0 even when all L4 witnesses are present.
+    let mut agg_off = ScefAggregator::new(&topo_off, 16);
+    for f in [&f_kw, &f_op_match, &f_lit_match] {
+        agg_off.record_finding(f).unwrap();
+    }
+    assert_eq!(agg_off.combination_boost(), 0);
+    assert_eq!(agg_off.raw_units().unwrap(), 55);
+
+    // P2 serial vs reverse vs parallel merge equivalence
+    let mut agg_on = agg_neg.clone();
+    agg_on.record_finding(&f_op_match).unwrap();
+    agg_on.record_finding(&f_lit_match).unwrap();
+    assert_eq!(agg_on.combination_boost(), 45);
+    assert_eq!(agg_on.raw_units().unwrap(), 100);
+
+    let mut left = ScefAggregator::new(&topo_on, 16);
+    left.record_finding(&f_lit_match).unwrap();
+    left.record_finding(&f_lit_wrong_view).unwrap();
+    let mut right = ScefAggregator::new(&topo_on, 16);
+    right.record_finding(&f_op_match).unwrap();
+    right.record_finding(&f_op_reversed).unwrap();
+    right.record_finding(&f_kw).unwrap();
+    left.merge(&right).unwrap();
+    assert_eq!(left.combination_boost(), 45);
+    assert_eq!(left.raw_units().unwrap(), 100);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn prop_l4_combinations_preserve_monotonicity_permutation_and_merge(
+        extra in proptest::collection::vec((1u32..=3, 0usize..=2, 0usize..=2, 0usize..=20), 0..8),
+    ) {
+        let topo = CompiledTopology::compile(TopologyManifest {
+            schema_version: 1,
+            group_and_family_version: "p2-prop".into(),
+            weight_version: "1".into(),
+            weak_signal_budget: 20,
+            combinations_enabled: true,
+            approved_scopes: vec![SCOPE_REQUEST.into()],
+            families: vec![FamilySpec {
+                id: "f".into(),
+                aggregation: Aggregation::Sum,
+                is_weak_signal: false,
+            }],
+            rules: vec![
+                make_rule(1, 10, "g1", "f", RuleAction::Score),
+                make_rule(2, 10, "g2", "f", RuleAction::Score),
+                make_rule(3, 10, "g3", "f", RuleAction::Score),
+            ],
+            combinations: vec![
+                CombinationRuleSpec {
+                    id: "c.field".into(),
+                    combination_family: "cf.a".into(),
+                    required_semantic_groups: vec!["g1".into(), "g2".into()],
+                    relation: CombinationRelation::SameLogicalField,
+                    boost: 12,
+                },
+                CombinationRuleSpec {
+                    id: "c.order".into(),
+                    combination_family: "cf.b".into(),
+                    required_semantic_groups: vec!["g1".into(), "g2".into(), "g3".into()],
+                    relation: CombinationRelation::OrderedPosition,
+                    boost: 18,
+                },
+            ],
+            combination_family_caps: BTreeMap::from([("cf.a".into(), 12)]),
+            compatible_view_groups: vec![vec!["v0".into(), "v1".into()]],
+        })
+        .unwrap();
+
+        let base = vec![
+            RawFinding {
+                engine_id: "fixture".into(),
+                rule_id: 1,
+                logical_field: Some("f0".into()),
+                view_id: Some("v0".into()),
+                position: Some((0, 3)),
+                summary: None,
+                phase: InspectionPhase::FullRequest,
+            },
+            RawFinding {
+                engine_id: "fixture".into(),
+                rule_id: 2,
+                logical_field: Some("f0".into()),
+                view_id: Some("v1".into()),
+                position: Some((3, 6)),
+                summary: None,
+                phase: InspectionPhase::FullRequest,
+            },
+        ];
+        let mut agg_base = ScefAggregator::new(&topo, 16);
+        for f in &base {
+            agg_base.record_finding(f).unwrap();
+        }
+
+        let mut all = base;
+        for (rule_id, field_idx, view_idx, pos) in extra {
+            all.push(RawFinding {
+                engine_id: "fixture".into(),
+                rule_id,
+                logical_field: Some(format!("f{field_idx}")),
+                view_id: Some(format!("v{view_idx}")),
+                position: Some((pos, pos + 2)),
+                summary: None,
+                phase: InspectionPhase::FullRequest,
+            });
+        }
+
+        let mut fwd = ScefAggregator::new(&topo, 16);
+        let mut rev = ScefAggregator::new(&topo, 16);
+        for f in &all {
+            fwd.record_finding(f).unwrap();
+        }
+        for f in all.iter().rev() {
+            rev.record_finding(f).unwrap();
+        }
+        let mid = all.len() / 2;
+        let mut s1 = ScefAggregator::new(&topo, 16);
+        let mut s2 = ScefAggregator::new(&topo, 16);
+        for f in &all[..mid] {
+            s1.record_finding(f).unwrap();
+        }
+        for f in &all[mid..] {
+            s2.record_finding(f).unwrap();
+        }
+        s1.merge(&s2).unwrap();
+
+        prop_assert!(fwd.raw_units().unwrap() >= agg_base.raw_units().unwrap());
+        prop_assert!(fwd.combination_boost() >= agg_base.combination_boost());
+        prop_assert_eq!(fwd.raw_units().unwrap(), rev.raw_units().unwrap());
+        prop_assert_eq!(fwd.combination_boost(), rev.combination_boost());
+        prop_assert_eq!(fwd.raw_units().unwrap(), s1.raw_units().unwrap());
+        prop_assert_eq!(fwd.combination_boost(), s1.combination_boost());
+    }
 }

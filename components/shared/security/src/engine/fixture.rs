@@ -120,19 +120,33 @@ impl CompiledDetector for FixtureDetector {
             .unwrap_or_default();
 
         for pattern in &self.active {
-            let matched = request.full_uri.contains(&pattern.needle)
-                || request.raw.headers.iter().any(|(_, v)| {
-                    v.to_str()
-                        .is_ok_and(|value| value.contains(&pattern.needle))
+            let match_loc = request
+                .full_uri
+                .find(&pattern.needle)
+                .map(|start| ("uri", (start, start + pattern.needle.len())))
+                .or_else(|| {
+                    request.raw.headers.iter().find_map(|(_, v)| {
+                        v.to_str().ok().and_then(|value| {
+                            value
+                                .find(&pattern.needle)
+                                .map(|start| ("header", (start, start + pattern.needle.len())))
+                        })
+                    })
                 })
-                || (!body_text.is_empty() && body_text.contains(&pattern.needle));
-            if matched {
+                .or_else(|| {
+                    (!body_text.is_empty())
+                        .then(|| body_text.find(&pattern.needle))
+                        .flatten()
+                        .map(|start| ("body", (start, start + pattern.needle.len())))
+                });
+            if let Some((view, position)) = match_loc {
                 if output.findings.len() < budget.max_findings {
                     output.findings.push(RawFinding {
                         engine_id: "fixture".into(),
                         rule_id: pattern.rule_id,
                         logical_field: pattern.logical_field.clone(),
-                        view_id: None,
+                        view_id: Some(view.to_owned()),
+                        position: Some(position),
                         summary: None,
                         phase,
                     });

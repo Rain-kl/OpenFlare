@@ -190,6 +190,7 @@ impl CompiledDetector for ZentinelDetector {
                     rule_id,
                     logical_field: Some(data.variable.clone()),
                     view_id: None,
+                    position: None,
                     summary: None,
                     phase,
                 });
@@ -221,6 +222,7 @@ impl CompiledDetector for ZentinelDetector {
                         rule_id,
                         logical_field: None,
                         view_id: None,
+                        position: None,
                         summary: None,
                         phase,
                     });

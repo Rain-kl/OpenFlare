@@ -3,6 +3,7 @@
 pub mod admission;
 pub mod attack;
 pub mod audit;
+pub mod behavior;
 #[cfg(feature = "calibration")]
 pub mod calibration;
 pub mod engine;

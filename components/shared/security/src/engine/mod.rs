@@ -135,6 +135,8 @@ pub struct RawFinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<(usize, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     pub phase: InspectionPhase,
 }

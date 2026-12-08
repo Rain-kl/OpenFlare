@@ -24,3 +24,19 @@
 - `WafAudit` 通过 `#[serde(flatten)] pub scef: Option<SecurityAudit>` 在不破坏既有 `action`/`reason`/`anomaly_score`/`rules`/`request` 字段及 `Observe` 模式不序列化 `anomaly_score` 的前提下透出全部 §11.5 字段；因 `display_score: Option<f64>`，`WafAudit` 与 `WafPrecheck` 取消 `Eq` 派生（保留 `PartialEq`）。
 - Go 端 `protocol.WAFAuditSummary` 新增 `omitempty` SCEF 字段并使用 `*float64`/`*bool` 区分缺失与零/假值；前端 `AttackLogDetails` 据 `inspection_status !== undefined || raw_block_boundary !== undefined` 自动在历史 `anomaly_score / 5` 与新版风险指数/证据权重/完整度展示间切换。
 - `tools/codegen/swagger.sh` 依赖 `swag`，在本环境位于 `/root/go/bin`，运行 `make swagger` 时需确保 `$GOPATH/bin` 在 `PATH` 中。
+
+## 后续阶段落地经验（Stage 2 – Stage 4）
+
+4. **四层准入调度与 Pingora 前置 WAF 缓冲生命周期 (`admission.rs` + `proxy/prebuffer.rs`)**
+   - Pingora `0.9.1` 的 `ServerSession::finish_body` 会在 `HttpProxy::logging()` 之前对 `Self::Custom(s)` 调用 `s.finish()`。因此 `PrebufferedCustomSession::finish` 必须仅委托 `inner.finish_body()` 并保留 `inner`，再于 `ProxyService::logging()` 末尾（当 `error.is_none()` 时）显式调用 `finish_custom()`，将底层 `ReusedHttpStream` 通过 task-local `REUSED_STREAM_SLOT` 交还 HTTP/1.1 Keep-Alive 连接池。
+   - `BoundedSecurityExecutor` 对 `tokio::task::spawn_blocking` 采用异步通知 + `CancelToken`，并在任务退出后于 `worker_done` 释放 `QueuePermit` / `ExecutionPermit` / `BufferReservation`，确保调用方超时/Drop `ExecutionHandle` 时迟到结果被丢弃且许可不早泄。
+   - Debug 构建下 `libxml2` 对 64 KiB XML 做 DOM 解析约需 `~0.9s`，故 `SecurityRuntime::new()` 在 `cfg!(debug_assertions)` 将 `max_eval_duration` 设为 `5s`（Release 为 `2s`），防止慢测试误撞 `FailOpen` 超时。
+
+5. **离线统计校准、签名策略快照与多模型调参 (`calibration/` + `snapshot.rs`)**
+   - `incomplete_beta_pq(a, b, p, q)` 直接接收 `(p, q)`（使用 `(-q).ln_1p()` 代替 `(1-p).ln()`），避免 $\alpha = 10^{-12}$ 量级的灾难性相消；`plan_acceptance_sample_size` 先通过 `O(log N)` 二分查找离散临界样本阈值 $n_m = \min\{n : I_\alpha(m+1, n-m) \ge 1-\gamma\}$ 再在突变点求通过概率 $P_{\text{pass}}$，将全表搜索耗时从 `18.2s` 降至 `0.06s`。
+   - `calibrate_np` 先核验全零直接拒绝时的 Clopper-Pearson 上界 `zero_direct_upper > alpha_direct` 再报告 `DirectBranchExceededBudget`，避免样本量不足被误判为预算超限；未知标签门禁（`evaluate_acceptance_gate`）按最坏情况阻塞 `PendingLabelReview` 放行 `Enforce`。
+   - `SignedPolicySnapshot` 支持 `Ed25519` 与 `HMAC-SHA256`（统一依赖锁死表既有 `ring`、`sha2`、`hex`，零新增外部 crate），强制校验 19 项 `SnapshotProvenance`、`sequence` 单调防回滚、`Unverified/Uncalibrated` 禁止 `Enforce`、影子快照锁定 `Mode::Monitor`，以及需 `RollbackAuthorization` 的降级回滚；`calibration::tuner` 提供 Beta 平滑 $\ln LR(E)$ 权重推荐及同 NP FPR 预算的 5+ 模型受控消融对比。
+
+6. **SCEF P2 L4 组合增益与独立跨请求行为风险引擎 (`scoring/` + `behavior/mod.rs`)**
+   - L4 组合引擎支持 `RequestCooccurrence`、`SameLogicalField`、`CompatibleView`（通过 `compatible_view_groups` 桶匹配）与 `OrderedPosition`（线性最小结束偏移 DP），消除无界笛卡尔积并严格保证正向单调性、重复幂等、乱序无关与并行 `merge` 等价；`combinations_enabled = false` 时固定 $B = 0$，且共享谓词 `relation_satisfied` 同步复用在 `ProtectionCompiler::matched_patterns`。
+   - `behavior` 模块通过仅消费独立 `BehaviorSignalKind` 信号（禁用单请求 `display_score`）、支持 `DirectIp`/`TrustedProxyClientIp`/`AuthenticatedSubject`/`KeyedTokenDigest`/`SharedNatIp` 身份建模、共享 NAT 降权禁封、多起独立事件门禁、指数时间衰减、时间窗口动作预算降级与有界容量驱逐，彻底隔离单次请求评分与长期跨请求封禁。
