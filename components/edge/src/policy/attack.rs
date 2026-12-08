@@ -257,9 +257,22 @@ impl Detector {
             tx.add_request_header("host", &context.authority)?;
         }
         tx.process_request_headers()?;
-        if let Some(body) = body.filter(|body| !body.is_empty()) {
-            let inspected = decode_body_for_inspection(headers, body);
-            tx.append_request_body(&inspected)?;
+        if !skips_body_for_content_type(headers) {
+            if let Some(body) = body.filter(|body| !body.is_empty()) {
+                let mut inspected = decode_body_for_inspection(headers, body);
+                if is_json_content_type(headers) {
+                    if let Err(err) = serde_json::from_slice::<serde::de::IgnoredAny>(&inspected) {
+                        if err.is_eof() {
+                            if let Some(repaired) = repair_truncated_json(&inspected) {
+                                inspected = Cow::Owned(repaired);
+                            }
+                        }
+                    }
+                }
+                if !(has_no_content_type(headers) && is_binary_bytes(&inspected)) {
+                    tx.append_request_body(&inspected)?;
+                }
+            }
         }
         tx.process_request_body()?;
         let mut matches: Vec<_> = tx
@@ -272,6 +285,250 @@ impl Detector {
         matches.truncate(16);
         Ok(matches.into_iter().cloned().collect())
     }
+}
+
+fn single_media_type(headers: &http::HeaderMap) -> Option<String> {
+    let mut values = headers.get_all(http::header::CONTENT_TYPE).iter();
+    let raw = values.next()?.to_str().ok()?.trim();
+    if values.next().is_some() || raw.is_empty() {
+        return None;
+    }
+    let media_type = raw.split(';').next()?.trim();
+    if media_type.is_empty() || media_type.contains(',') {
+        return None;
+    }
+    Some(media_type.to_ascii_lowercase())
+}
+
+fn is_json_content_type(headers: &http::HeaderMap) -> bool {
+    let Some(media_type) = single_media_type(headers) else {
+        return false;
+    };
+    media_type == "application/json" || media_type == "text/json" || media_type.ends_with("+json")
+}
+
+fn repair_truncated_json(bytes: &[u8]) -> Option<Vec<u8>> {
+    let valid_len = match std::str::from_utf8(bytes) {
+        Ok(_) => bytes.len(),
+        Err(err) if err.error_len().is_none() => err.valid_up_to(),
+        Err(_) => return None,
+    };
+    let slice = &bytes[..valid_len];
+    if slice.is_empty() {
+        return None;
+    }
+
+    #[derive(Clone, Copy)]
+    struct Frame {
+        kind: u8,
+        safe_len: usize,
+        expect_key: bool,
+    }
+
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut in_string = false;
+    let mut string_is_key = false;
+    let mut string_start = 0usize;
+    let mut escape = false;
+    let mut unicode_rem = 0u8;
+
+    for (i, &b) in slice.iter().enumerate() {
+        if in_string {
+            if escape {
+                escape = false;
+                if b == b'u' {
+                    unicode_rem = 4;
+                }
+                continue;
+            }
+            if unicode_rem > 0 {
+                if b.is_ascii_hexdigit() {
+                    unicode_rem -= 1;
+                    continue;
+                }
+                return None;
+            }
+            match b {
+                b'\\' => escape = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b' ' | b'\t' | b'\r' | b'\n' => {}
+            b'{' => {
+                if let Some(top) = stack.last_mut() {
+                    if top.kind == b'{' {
+                        top.expect_key = false;
+                    }
+                }
+                stack.push(Frame {
+                    kind: b'{',
+                    safe_len: i + 1,
+                    expect_key: true,
+                });
+            }
+            b'[' => {
+                if let Some(top) = stack.last_mut() {
+                    if top.kind == b'{' {
+                        top.expect_key = false;
+                    }
+                }
+                stack.push(Frame {
+                    kind: b'[',
+                    safe_len: i + 1,
+                    expect_key: false,
+                });
+            }
+            b'}' | b']' => {
+                let expected = if b == b'}' { b'{' } else { b'[' };
+                let top = stack.pop()?;
+                if top.kind != expected {
+                    return None;
+                }
+            }
+            b'"' => {
+                in_string = true;
+                string_start = i;
+                string_is_key = stack
+                    .last()
+                    .is_some_and(|top| top.kind == b'{' && top.expect_key);
+                if let Some(top) = stack.last_mut() {
+                    if top.kind == b'{' {
+                        top.expect_key = false;
+                    }
+                }
+            }
+            b':' => {
+                if let Some(top) = stack.last_mut() {
+                    if top.kind == b'{' {
+                        top.expect_key = false;
+                    }
+                }
+            }
+            b',' => {
+                let top = stack.last_mut()?;
+                top.safe_len = i;
+                if top.kind == b'{' {
+                    top.expect_key = true;
+                }
+            }
+            _ => {
+                if let Some(top) = stack.last_mut() {
+                    if top.kind == b'{' {
+                        top.expect_key = false;
+                    }
+                }
+            }
+        }
+    }
+
+    if stack.is_empty() && !in_string {
+        return None;
+    }
+
+    let close_stack = |buf: &mut Vec<u8>, frames: &[Frame]| {
+        for frame in frames.iter().rev() {
+            buf.push(if frame.kind == b'{' { b'}' } else { b']' });
+        }
+    };
+
+    if !in_string || !string_is_key {
+        let mut cut = slice.len();
+        if in_string {
+            if escape {
+                cut -= 1;
+            } else if unicode_rem > 0 {
+                if let Some(pos) = slice[string_start..].iter().rposition(|&b| b == b'\\') {
+                    cut = string_start + pos;
+                }
+            }
+        }
+        let mut candidate = slice[..cut].to_vec();
+        if in_string {
+            candidate.push(b'"');
+        }
+        close_stack(&mut candidate, &stack);
+        if serde_json::from_slice::<serde::de::IgnoredAny>(&candidate).is_ok() {
+            return Some(candidate);
+        }
+    }
+
+    let safe_len = stack.last()?.safe_len;
+    let mut candidate = slice[..safe_len].to_vec();
+    close_stack(&mut candidate, &stack);
+    serde_json::from_slice::<serde::de::IgnoredAny>(&candidate)
+        .is_ok()
+        .then_some(candidate)
+}
+
+fn has_no_content_type(headers: &http::HeaderMap) -> bool {
+    let mut values = headers.get_all(http::header::CONTENT_TYPE).iter();
+    match values.next() {
+        None => true,
+        Some(value) => {
+            values.next().is_none() && value.to_str().is_ok_and(|raw| raw.trim().is_empty())
+        }
+    }
+}
+
+pub(super) fn skips_body_for_content_type(headers: &http::HeaderMap) -> bool {
+    let Some(media_type) = single_media_type(headers) else {
+        return false;
+    };
+    if media_type.ends_with("+json") || media_type.ends_with("+xml") {
+        return false;
+    }
+    media_type.starts_with("image/")
+        || media_type.starts_with("audio/")
+        || media_type.starts_with("video/")
+        || media_type.starts_with("font/")
+        || media_type.starts_with("model/")
+        || media_type == "application/grpc"
+        || media_type.starts_with("application/grpc+")
+        || media_type.starts_with("application/grpc-")
+        || media_type.starts_with("application/vnd.ms-")
+        || media_type.starts_with("application/vnd.openxmlformats-officedocument.")
+        || matches!(
+            media_type.as_str(),
+            "application/octet-stream"
+                | "application/pdf"
+                | "application/zip"
+                | "application/x-zip-compressed"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/zstd"
+                | "application/x-tar"
+                | "application/x-bzip2"
+                | "application/x-xz"
+                | "application/x-7z-compressed"
+                | "application/x-rar-compressed"
+                | "application/vnd.rar"
+                | "application/protobuf"
+                | "application/x-protobuf"
+                | "application/vnd.google.protobuf"
+                | "application/msgpack"
+                | "application/x-msgpack"
+                | "application/cbor"
+                | "application/bson"
+                | "application/avro"
+                | "application/wasm"
+                | "application/java-archive"
+                | "application/x-msdownload"
+                | "application/x-executable"
+                | "application/msword"
+        )
+}
+
+fn is_binary_bytes(bytes: &[u8]) -> bool {
+    if bytes
+        .iter()
+        .any(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\r' | b'\n')) || b == 0x7f)
+    {
+        return true;
+    }
+    matches!(std::str::from_utf8(bytes), Err(err) if err.error_len().is_some())
 }
 
 fn read_bounded(mut reader: impl Read, limit: usize) -> Vec<u8> {
@@ -1025,5 +1282,328 @@ mod tests {
             .inspect(&truncated_req, &truncated_headers, Version::HTTP_2, true)
             .unwrap();
         assert!(matches.iter().any(|rule| rule.id == 934180));
+    }
+
+    #[test]
+    fn binary_content_types_skip_body_without_disabling_header_or_text_checks() {
+        let strict = EnginePool::default()
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Strict))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+
+        let binary_payload =
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\xfd&k=v\x00tail".to_vec();
+        for content_type in [
+            "application/octet-stream",
+            "application/octet-stream; charset=binary",
+            "image/png",
+            "video/mp4",
+            "audio/mpeg",
+            "application/pdf",
+            "application/zip",
+            "application/grpc",
+            "application/grpc+proto",
+            "application/x-protobuf",
+            "application/wasm",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+            let clean = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/upload".into(),
+                body: binary_payload.clone(),
+                ..RequestContext::default()
+            };
+            let matches = strict
+                .inspect(&clean, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                matches.is_empty(),
+                "binary Content-Type {content_type} should not trip body rules: {matches:?}"
+            );
+
+            // Header / query protections must remain active on binary uploads.
+            let bad_query = RequestContext {
+                query: "q=1'%20UNION%20SELECT%201,2--".into(),
+                ..clean
+            };
+            let query_matches = strict
+                .inspect(&bad_query, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                query_matches.iter().any(|rule| rule.level == "strict"),
+                "query injection must still be caught for {content_type}"
+            );
+        }
+
+        // Structured XML/JSON subtypes such as image/svg+xml and application/problem+json stay inspected.
+        for (content_type, payload) in [
+            (
+                "image/svg+xml",
+                br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ),
+            (
+                "application/problem+json",
+                br#"{"template":"{% sample %}"}"#.to_vec(),
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+            let req = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/upload".into(),
+                body: payload,
+                ..RequestContext::default()
+            };
+            let matches = strict
+                .inspect(&req, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                !matches.is_empty(),
+                "{content_type} must remain body-inspected"
+            );
+        }
+
+        // Conflicting / duplicate Content-Type headers must never bypass body inspection.
+        let mut duplicate = HeaderMap::new();
+        duplicate.append(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
+        duplicate.append(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        let bypass_attempt = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/form".into(),
+            body: b"template=%7B%25%20sample%20%25%7D".to_vec(),
+            ..RequestContext::default()
+        };
+        assert!(!strict
+            .inspect(&bypass_attempt, &duplicate, Version::HTTP_11, true)
+            .unwrap()
+            .is_empty());
+
+        // Missing Content-Type allows binary payloads, handles truncated UTF-8 safely, and blocks UTF-8 attacks.
+        let no_ct = HeaderMap::new();
+        let no_ct_binary = RequestContext {
+            body: binary_payload,
+            ..bypass_attempt.clone()
+        };
+        assert!(strict
+            .inspect(&no_ct_binary, &no_ct, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
+
+        // Valid UTF-8 text truncated mid-multibyte sequence at 64 KiB must still be inspected, not skipped.
+        let mut truncated_utf8 = b"template=%7B%25%20sample%20%25%7D&text=".to_vec();
+        while truncated_utf8.len() + 3 <= 64 * 1024 {
+            truncated_utf8.extend_from_slice("中".as_bytes());
+        }
+        truncated_utf8.extend_from_slice(&"中".as_bytes()[..2]);
+        let truncated_utf8_req = RequestContext {
+            body: truncated_utf8,
+            ..bypass_attempt.clone()
+        };
+        assert!(strict
+            .inspect(&truncated_utf8_req, &no_ct, Version::HTTP_2, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 934180));
+
+        // Explicit urlencoded null byte must still be blocked by 920270.
+        let mut form_headers = HeaderMap::new();
+        form_headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        let form_nul = RequestContext {
+            body: b"name=alice%00admin".to_vec(),
+            ..bypass_attempt
+        };
+        assert!(strict
+            .inspect(&form_nul, &form_headers, Version::HTTP_11, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 920270));
+    }
+
+    #[test]
+    fn inspect_all_body_formats_and_multipart_binary_uploads() {
+        let balanced = EnginePool::default()
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Balanced))
+                    .collect(),
+                BTreeMap::from([(934180, RuleOverride::Enabled)]),
+            )
+            .unwrap();
+
+        // Large multipart upload containing NUL bytes in the file part must be allowed.
+        let boundary = "----OpenFlareBoundary9876";
+        let mut mp_headers = HeaderMap::new();
+        mp_headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")).unwrap(),
+        );
+        let mut mp_clean = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nQuarterly report\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blob.bin\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n"
+        )
+        .into_bytes();
+        mp_clean.extend_from_slice(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR");
+        mp_clean.resize(64 * 1024, 0);
+        let mp_req = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/files".into(),
+            body: mp_clean,
+            ..RequestContext::default()
+        };
+        assert!(balanced
+            .inspect(&mp_req, &mp_headers, Version::HTTP_11, true)
+            .unwrap()
+            .is_empty());
+
+        // Malicious text field inside multipart form must still be blocked.
+        let mp_attack = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"template\"\r\n\r\n{{% sample %}}\r\n\
+             --{boundary}--\r\n"
+        )
+        .into_bytes();
+        let mp_attack_req = RequestContext {
+            body: mp_attack,
+            ..mp_req.clone()
+        };
+        assert!(balanced
+            .inspect(&mp_attack_req, &mp_headers, Version::HTTP_11, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 934180));
+
+        // Large truncated XML document without entity declaration passes cleanly.
+        let mut xml_headers = HeaderMap::new();
+        xml_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+        let mut large_xml = br#"<?xml version="1.0"?><doc><text>"#.to_vec();
+        large_xml.resize(64 * 1024, b'x');
+        let xml_req = RequestContext {
+            body: large_xml,
+            ..mp_req.clone()
+        };
+        assert!(balanced
+            .inspect(&xml_req, &xml_headers, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
+
+        // Clean plain-text prompt passes cleanly, while template injection is caught.
+        let mut text_headers = HeaderMap::new();
+        text_headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        let text_clean = RequestContext {
+            body: b"Summarize this quarterly deployment document cleanly.".to_vec(),
+            ..mp_req.clone()
+        };
+        assert!(balanced
+            .inspect(&text_clean, &text_headers, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
+        let text_attack = RequestContext {
+            body: b"template={% sample %}".to_vec(),
+            ..mp_req
+        };
+        assert!(balanced
+            .inspect(&text_attack, &text_headers, Version::HTTP_2, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 934180));
+    }
+
+    #[test]
+    fn truncated_json_prefix_repair_prevents_oversized_json_attack_bypass() {
+        let balanced = EnginePool::default()
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Balanced))
+                    .collect(),
+                BTreeMap::from([(934180, RuleOverride::Enabled)]),
+            )
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+        // Attack in earlier field followed by truncated 64 KiB trailing padding must still trigger.
+        let mut ssti_padded = br#"{"template":"{% sample %}","pad":""#.to_vec();
+        ssti_padded.resize(64 * 1024, b'a');
+        let ssti_req = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/v1/chat/completions".into(),
+            body: ssti_padded,
+            ..RequestContext::default()
+        };
+        assert!(balanced
+            .inspect(&ssti_req, &headers, Version::HTTP_2, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 934180));
+
+        // Cut inside an incomplete key, after ':', or inside a '\u12' escape still preserves earlier fields.
+        for suffix in [
+            br#","incomplete_k"#.as_slice(),
+            br#","next":"#.as_slice(),
+            br#","text":"abc\u12"#.as_slice(),
+            br#","text":"abc\"#.as_slice(),
+        ] {
+            let mut body = br#"{"template":"{% sample %}""#.to_vec();
+            body.extend_from_slice(suffix);
+            let req = RequestContext {
+                body,
+                ..ssti_req.clone()
+            };
+            assert!(
+                balanced
+                    .inspect(&req, &headers, Version::HTTP_11, true)
+                    .unwrap()
+                    .iter()
+                    .any(|rule| rule.id == 934180),
+                "expected 934180 for truncated JSON suffix {suffix:?}"
+            );
+        }
+
+        // Clean truncated UTF-8 JSON remains clean with no false positives.
+        let mut clean_utf8 = r#"{"messages":[{"role":"user","content":"中文内容"#
+            .as_bytes()
+            .to_vec();
+        while clean_utf8.len() + 3 <= 64 * 1024 {
+            clean_utf8.extend_from_slice("测试".as_bytes());
+        }
+        clean_utf8.extend_from_slice(&"测".as_bytes()[..2]);
+        let clean_req = RequestContext {
+            body: clean_utf8,
+            ..ssti_req
+        };
+        assert!(balanced
+            .inspect(&clean_req, &headers, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
     }
 }
