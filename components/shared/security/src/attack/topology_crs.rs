@@ -311,6 +311,8 @@ pub fn build_topology_manifest(rules: Vec<RuleSpec>) -> TopologyManifest {
         families: crs_families(),
         rules,
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     }
 }
 

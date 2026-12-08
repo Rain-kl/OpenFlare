@@ -1,9 +1,9 @@
 //! Protected evidence patterns, standalone rule contribution audit, and publish feasibility gate (§6.2, §6.7).
 
-use super::aggregator::ScefAggregator;
+use super::aggregator::{relation_satisfied, ScefAggregator};
 use super::evidence::{RuleAction, SCOPE_REQUEST};
 use super::policy::Decision;
-use super::topology::{Aggregation, CompiledTopology};
+use super::topology::{Aggregation, CombinationRelation, CompiledTopology};
 use crate::error::SecurityError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,6 +27,20 @@ fn default_scope() -> String {
 pub enum PatternRelation {
     #[default]
     RequestCooccurrence,
+    SameLogicalField,
+    CompatibleView,
+    OrderedPosition,
+}
+
+impl From<PatternRelation> for CombinationRelation {
+    fn from(rel: PatternRelation) -> Self {
+        match rel {
+            PatternRelation::RequestCooccurrence => CombinationRelation::RequestCooccurrence,
+            PatternRelation::SameLogicalField => CombinationRelation::SameLogicalField,
+            PatternRelation::CompatibleView => CombinationRelation::CompatibleView,
+            PatternRelation::OrderedPosition => CombinationRelation::OrderedPosition,
+        }
+    }
 }
 
 /// Approved evidence pattern contract that must continue triggering `required_action` (§6.7).
@@ -55,6 +69,7 @@ pub(crate) struct CompiledRequiredGroup {
 pub(crate) struct CompiledProtectedPattern {
     pub id: String,
     pub required_groups: Vec<CompiledRequiredGroup>,
+    pub required_relation: PatternRelation,
 }
 
 /// Per-rule standalone effective contribution compiled under full family caps and weak budgets (§6.2).
@@ -81,14 +96,32 @@ pub struct CompiledProtection {
 
 impl CompiledProtection {
     /// Returns the IDs of all compiled protected patterns satisfied by `aggregator`'s complete evidence.
-    pub fn matched_patterns(&self, aggregator: &ScefAggregator<'_>) -> Vec<String> {
+    pub fn matched_patterns(
+        &self,
+        topology: &CompiledTopology,
+        aggregator: &ScefAggregator<'_>,
+    ) -> Vec<String> {
         self.compiled_patterns
             .iter()
             .filter(|pattern| {
-                pattern
+                let steps: Vec<Vec<usize>> = pattern
                     .required_groups
                     .iter()
-                    .all(|rg| aggregator.slot_units(rg.slot_idx) >= rg.min_units)
+                    .map(|rg| vec![rg.slot_idx])
+                    .collect();
+                let min_units: Vec<u64> = pattern
+                    .required_groups
+                    .iter()
+                    .map(|rg| rg.min_units)
+                    .collect();
+                relation_satisfied(
+                    topology,
+                    &steps,
+                    aggregator.slot_max(),
+                    aggregator.slot_instances(),
+                    Some(&min_units),
+                    pattern.required_relation.into(),
+                )
             })
             .map(|pattern| pattern.id.clone())
             .collect()
@@ -194,6 +227,7 @@ impl ProtectionCompiler {
             compiled_patterns.push(CompiledProtectedPattern {
                 id: pattern.id.clone(),
                 required_groups: compiled_groups,
+                required_relation: pattern.required_relation,
             });
         }
 

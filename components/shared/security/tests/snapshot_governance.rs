@@ -90,6 +90,8 @@ fn sample_topology() -> TopologyManifest {
             },
         ],
         combinations: Vec::new(),
+        combination_family_caps: Default::default(),
+        compatible_view_groups: Vec::new(),
     }
 }
 

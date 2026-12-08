@@ -139,6 +139,7 @@ fn full_256_rule_crs_topology_and_protected_patterns_verify_cleanly() {
             rule_id: item.rule_id,
             logical_field: None,
             view_id: None,
+            position: None,
             summary: None,
             phase: InspectionPhase::FullRequest,
         })

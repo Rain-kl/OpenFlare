@@ -229,6 +229,7 @@ pub struct AssessmentResult {
     pub actual_action: Decision,
     pub decision_branch: DecisionBranch,
     pub raw_units: u64,
+    pub combination_boost: u64,
     pub raw_block_boundary: u64,
     pub display_score: Option<f64>,
     pub score_complete: bool,
@@ -284,6 +285,7 @@ impl PolicyEvaluator {
         });
 
         let raw_units = aggregator.raw_units()?;
+        let combination_boost = aggregator.combination_boost();
         let boundary = snapshot.raw_block_boundary.unwrap_or(0);
         let mut score_complete = matches!(
             status,
@@ -377,7 +379,9 @@ impl PolicyEvaluator {
         let display_score =
             ScorePresenter::present(&snapshot.display_scale, raw_units, score_complete);
         let protected_patterns_matched = if score_complete {
-            snapshot.protection.matched_patterns(&aggregator)
+            snapshot
+                .protection
+                .matched_patterns(&snapshot.topology, &aggregator)
         } else {
             Vec::new()
         };
@@ -413,6 +417,7 @@ impl PolicyEvaluator {
             actual_action,
             decision_branch,
             raw_units,
+            combination_boost,
             raw_block_boundary: boundary,
             display_score,
             score_complete,

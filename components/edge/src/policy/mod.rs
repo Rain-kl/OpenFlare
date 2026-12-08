@@ -2124,6 +2124,8 @@ mod tests {
                     source: RuleSource::Custom,
                 }],
                 combinations: Vec::new(),
+                combination_family_caps: Default::default(),
+                compatible_view_groups: Vec::new(),
             },
             protected_patterns: Vec::new(),
             resource_limits: ResourceLimitsSpec::from(&ResourceLimits::default()),
