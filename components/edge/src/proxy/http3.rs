@@ -122,15 +122,20 @@ pub(super) struct DrainControl {
 }
 
 impl DrainControl {
-    pub(super) async fn drain(mut self) {
-        // This is invoked before Pingora receives its shutdown signal.
-        // New H3 requests stop first; the existing HTTPS relay stays alive
-        // until all H3 connections have drained (bounded by SHUTDOWN_DRAIN).
+    // SIGQUIT must stop admitting new QUIC connections *before* Pingora
+    // transfers the TCP listener FDs, without delaying that transfer.
+    pub(super) fn begin_drain(&self) {
         if let Ok(mut stop) = self.stop.lock() {
             if let Some(sender) = stop.take() {
                 let _ = sender.send(());
             }
         }
+    }
+
+    pub(super) async fn drain(mut self) {
+        // SIGTERM waits for the bounded QUIC drain before stopping Pingora,
+        // keeping the loopback HTTPS relay available to in-flight requests.
+        self.begin_drain();
         while !*self.done.borrow() {
             if self.done.changed().await.is_err() {
                 break;
@@ -811,69 +816,59 @@ async fn forward(
     // consumed, before the H3 peer finishes its stream. Keep a separate
     // receiver task and require its final trailers check before committing
     // any response to the client. A bounded channel keeps relay backpressure.
-    let mut body_validation = None;
+    // JoinSet aborts its children if the parent H3 request is cancelled.
+    let mut body_validation = JoinSet::new();
     if let Some(body) = buffered.filter(|_| !bodyless) {
         proxy = proxy.body(body);
     } else if !bodyless {
         let (body_tx, body_rx) = tokio::sync::mpsc::channel::<Bytes>(2);
-        let (stop_forwarding_tx, mut stop_forwarding_rx) = watch::channel(false);
-        body_validation = Some((
-            tokio::spawn(async move {
-                let mut seen = 0usize;
-                let mut forwarding = true;
-                let mut body_tx = Some(body_tx);
-                loop {
-                    let chunk =
-                        match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
-                            Ok(Ok(chunk)) => chunk,
-                            Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
-                            Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
-                        };
-                    let Some(mut chunk) = chunk else { break };
-                    let len = chunk.remaining();
-                    seen = seen
-                        .checked_add(len)
-                        .filter(|sum| *sum <= MAX_REQUEST_BODY)
-                        .ok_or(http::StatusCode::PAYLOAD_TOO_LARGE)?;
-                    if declared_size.is_some_and(|size| seen as u64 > size) {
-                        return Err(http::StatusCode::BAD_REQUEST);
-                    }
-                    while chunk.has_remaining() && forwarding {
-                        let piece = chunk.copy_to_bytes(chunk.remaining().min(STAGING_UNIT));
-                        let sender = body_tx.as_ref().expect("forwarding channel exists");
-                        tokio::select! {
-                            _ = stop_forwarding_rx.changed() => {
-                                if *stop_forwarding_rx.borrow() {
-                                    forwarding = false;
-                                }
-                            }
-                            result = sender.send(piece) => {
-                                if result.is_err() {
-                                    forwarding = false;
-                                }
-                            }
-                        }
-                    }
-                    if !forwarding {
-                        body_tx.take();
-                    }
-                }
-                if declared_size.is_some_and(|expected| expected != seen as u64) {
+        body_validation.spawn(async move {
+            let mut seen = 0usize;
+            let mut forwarding = true;
+            let mut body_tx = Some(body_tx);
+            loop {
+                let chunk = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
+                    Ok(Ok(chunk)) => chunk,
+                    Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
+                    Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
+                };
+                let Some(mut chunk) = chunk else { break };
+                let len = chunk.remaining();
+                seen = seen
+                    .checked_add(len)
+                    .filter(|sum| *sum <= MAX_REQUEST_BODY)
+                    .ok_or(http::StatusCode::PAYLOAD_TOO_LARGE)?;
+                if declared_size.is_some_and(|size| seen as u64 > size) {
                     return Err(http::StatusCode::BAD_REQUEST);
                 }
-                let trailers =
-                    match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await {
-                        Ok(Ok(value)) => value,
-                        Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
-                        Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
-                    };
-                if trailers.is_some() {
-                    return Err(http::StatusCode::BAD_REQUEST);
+                while chunk.has_remaining() && forwarding {
+                    let piece = chunk.copy_to_bytes(chunk.remaining().min(STAGING_UNIT));
+                    let sender = body_tx.as_ref().expect("forwarding channel exists");
+                    // An early H2 response does not imply the origin is
+                    // finished reading upload DATA. Only stop forwarding
+                    // when its request-body receiver actually closes.
+                    if sender.send(piece).await.is_err() {
+                        forwarding = false;
+                    }
                 }
-                Ok(())
-            }),
-            stop_forwarding_tx,
-        ));
+                if !forwarding {
+                    body_tx.take();
+                }
+            }
+            if declared_size.is_some_and(|expected| expected != seen as u64) {
+                return Err(http::StatusCode::BAD_REQUEST);
+            }
+            let trailers = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await
+            {
+                Ok(Ok(value)) => value,
+                Ok(Err(_)) => return Err(http::StatusCode::BAD_REQUEST),
+                Err(_) => return Err(http::StatusCode::REQUEST_TIMEOUT),
+            };
+            if trailers.is_some() {
+                return Err(http::StatusCode::BAD_REQUEST);
+            }
+            Ok(())
+        });
         let body = futures_util::stream::unfold(body_rx, |mut rx| async move {
             rx.recv()
                 .await
@@ -881,37 +876,29 @@ async fn forward(
         });
         proxy = proxy.body(reqwest::Body::wrap_stream(body));
     }
-    let result = tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, proxy.send()).await;
-    if let Some((mut task, stop_forwarding)) = body_validation {
-        // The origin may have responded early and stopped consuming the body.
-        // Keep draining and validating the H3 client without waiting for an
-        // origin that no longer reads its request body.
-        let _ = stop_forwarding.send(true);
-        match tokio::time::timeout(BODY_IDLE_TIMEOUT, &mut task).await {
-            Ok(Ok(Ok(()))) => (),
-            Ok(Ok(Err(status))) => return send_status(&mut send, status).await,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "HTTP/3 stream validator failed");
-                return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
-            }
-            Err(_) => {
-                task.abort();
-                return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await;
-            }
-        }
-    }
-    let result = match result {
-        Ok(result) => result,
-        Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
-    };
-    drop(staged_permit);
-    let mut response = match result {
-        Ok(response) => response,
-        Err(error) => {
+    let mut response = match tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, proxy.send()).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
             tracing::warn!(%error, "HTTP/3 local HTTPS relay failed");
             return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
         }
+        Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
     };
+    if !body_validation.is_empty() {
+        // H2 response HEADERS may precede the remaining request DATA. Wait
+        // for H3 FIN and trailer validation without stopping the sender.
+        match tokio::time::timeout(BODY_IDLE_TIMEOUT, body_validation.join_next()).await {
+            Ok(Some(Ok(Ok(())))) => (),
+            Ok(Some(Ok(Err(status)))) => return send_status(&mut send, status).await,
+            Ok(Some(Err(error))) => {
+                tracing::warn!(%error, "HTTP/3 stream validator failed");
+                return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
+            }
+            Ok(None) => return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await,
+            Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
+        }
+    }
+    drop(staged_permit);
     let mut header = http::Response::builder().status(response.status());
     for (name, value) in response.headers() {
         if !hop_by_hop(name) {

@@ -90,9 +90,13 @@ struct EdgeShutdownWatch {
 impl ShutdownSignalWatch for EdgeShutdownWatch {
     async fn recv(&self) -> ShutdownSignal {
         let signal = self.inner.recv().await;
-        if matches!(signal, ShutdownSignal::GracefulTerminate) {
-            if let Some(control) = &self.http3 {
-                control.clone().drain().await;
+        if let Some(control) = &self.http3 {
+            match signal {
+                ShutdownSignal::GracefulTerminate => control.clone().drain().await,
+                // Do not block Pingora's TCP FD handoff while QUIC drains.
+                // The old QUIC endpoint stops admission immediately.
+                ShutdownSignal::GracefulUpgrade => control.begin_drain(),
+                ShutdownSignal::FastShutdown => (),
             }
         }
         signal

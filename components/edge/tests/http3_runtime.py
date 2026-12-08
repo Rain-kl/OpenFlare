@@ -52,6 +52,20 @@ class InspectOrigin(Controller):
         super().do_GET()
 
     def do_POST(self):
+        if self.path == "/early-h3-headers":
+            # Flush 200 response HEADERS before reading the rest of the H1
+            # request body. This models H2 origins that reply early but still
+            # require all upload DATA to be forwarded.
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.flush()
+            self.server.early_h3_headers_marker.write_text("origin response headers sent")
+            length = int(self.headers["Content-Length"])
+            self.server.early_h3_received = self.rfile.read(length)
+            self.wfile.write(b"ok")
+            self.wfile.flush()
+            return
         self.server.forwarded_private_header.append(
             self.headers.get("x-openflare-internal-h3-auth") is not None
             or self.headers.get("x-openflare-internal-h3-ip") is not None
@@ -92,6 +106,8 @@ def main(edge_binary: str, h3_binary: str):
     try:
         with tempfile.TemporaryDirectory(prefix="openflare-http3-full-") as temp:
             root = Path(temp)
+            origin.early_h3_headers_marker = root / "early-h3-headers.marker"
+            origin.early_h3_received = None
             state = root / "state"
             state.mkdir()
             token = root / "token"
@@ -155,7 +171,8 @@ def main(edge_binary: str, h3_binary: str):
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
-                      listen=None, timeout_seconds=8, trailers=(), response_before_finish=False):
+                      listen=None, timeout_seconds=8, trailers=(), response_before_finish=False,
+                      resume_body_after_marker=None, trailers_after_marker=None):
                 target_port = udp_port if listen is None else listen
                 command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
@@ -172,6 +189,10 @@ def main(edge_binary: str, h3_binary: str):
                     command.extend(["--header", header])
                 for trailer in trailers:
                     command.extend(["--trailer", trailer])
+                if resume_body_after_marker is not None:
+                    command.extend(["--resume-body-after-marker", str(resume_body_after_marker)])
+                if trailers_after_marker is not None:
+                    command.extend(["--trailers-after-marker", str(trailers_after_marker)])
                 if body is not None:
                     command.extend(["--body", body])
                 if body_file is not None:
@@ -352,6 +373,26 @@ def main(edge_binary: str, h3_binary: str):
                     large_response = probe(path="/large-h3-response")
                     assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
                     print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
+                    # Origin response headers are flushed while only the
+                    # first upload DATA chunk has arrived. The origin still
+                    # needs the remainder: it must not be silently truncated.
+                    early_marker = origin.early_h3_headers_marker
+                    early_marker.unlink(missing_ok=True)
+                    early = probe(path="/early-h3-headers", method="POST",
+                                  body_file=body_path, headers=[f"content-length: {len(large_body)}"],
+                                  resume_body_after_marker=early_marker, timeout_seconds=18)
+                    assert early["status"] == 200 and early["body"] == "ok", early
+                    assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
+                    print("PASS early H2 origin response does not truncate pending H3 upload DATA", flush=True)
+                    early_marker.unlink()
+                    early_with_trailers = probe(path="/early-h3-headers", method="POST",
+                        body_file=body_path, headers=[f"content-length: {len(large_body)}"],
+                        trailers=["x-late: one", "x-late: two"],
+                        resume_body_after_marker=early_marker,
+                        trailers_after_marker=early_marker, timeout_seconds=18)
+                    assert early_with_trailers["status"] == 400, early_with_trailers
+                    assert early_marker.is_file()
+                    print("PASS trailers arriving after an early origin response still reject H3 success", flush=True)
                     # Even if the origin answers as soon as Content-Length DATA
                     # arrives, reject unsupported trailing fields before
                     # committing a successful H3 response to the client.

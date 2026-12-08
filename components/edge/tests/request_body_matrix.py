@@ -8,6 +8,7 @@ import http.client
 import http.server
 import json
 from pathlib import Path
+import socket
 import socketserver
 import subprocess
 import sys
@@ -115,10 +116,22 @@ def _start_compute_unix_echo(scratch_dir: Path):
         def log_message(self, *_):
             pass
 
+        def do_GET(self):
+            if self.path != "/__barrier":
+                self.send_error(404)
+                return
+            if not self.server.wait_for_prior_requests(self.request):
+                self.send_error(503)
+                return
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_POST(self):
             # Record headers before consuming the body: a reset must not hide
             # requests that were partially delivered to Compute.
             attempts.append(self.path)
+            self.server.mark_request_seen(self.request)
             if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
                 chunks = []
                 while True:
@@ -152,6 +165,40 @@ def _start_compute_unix_echo(scratch_dir: Path):
     class UnixEchoServer(socketserver.ThreadingUnixStreamServer):
         request_queue_size = 128
         daemon_threads = True
+
+        def __init__(self, *args):
+            self.request_lock = threading.Lock()
+            self.accepted_requests = []
+            super().__init__(*args)
+
+        def process_request(self, request, client_address):
+            # Registered in accept order, before a worker thread starts.
+            with self.request_lock:
+                self.accepted_requests.append((request, threading.Event()))
+            super().process_request(request, client_address)
+
+        def mark_request_seen(self, request):
+            with self.request_lock:
+                events = [event for stream, event in self.accepted_requests if stream is request]
+            for event in events:
+                event.set()
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                # A connection closed before parsing POST cannot hide a later
+                # worker thread behind the acceptance barrier.
+                self.mark_request_seen(request)
+
+        def wait_for_prior_requests(self, barrier_request):
+            with self.request_lock:
+                prior = []
+                for request, event in self.accepted_requests:
+                    if request is barrier_request:
+                        break
+                    prior.append(event)
+            return all(event.wait(timeout=5) for event in prior)
 
     server = UnixEchoServer(str(sock_path), ComputeHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -666,9 +713,17 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             else:
                 assert st_h2 == 413
             assert len(compute_hits) == before
-            # The chunked HTTP/1.1 path may have already streamed a prefix
-            # before exceeding the limit; check only the H2 reset path here.
-            time.sleep(0.1)
+            # Synchronize with the UNIX server's accept queue and every
+            # earlier request-handler thread. Unlike a fixed sleep, this
+            # covers headers delivered before the H2 reset but parsed later.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+                barrier.settimeout(8)
+                barrier.connect(str(compute_server.server_address))
+                barrier.sendall(b"GET /__barrier HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
+                answer = barrier.recv(256)
+                assert b" 204 " in answer, answer
+            # The chunked HTTP/1.1 path may already have reached Compute;
+            # compare only attempts since the start of the oversized H2 case.
             assert len(compute_attempts) == before_h2_attempts
         else:
             st_cl, _, _, _ = smoke.raw_h1(

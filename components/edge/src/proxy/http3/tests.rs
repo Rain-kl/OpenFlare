@@ -8,6 +8,31 @@ use openssl::{
 };
 use sha2::Digest;
 
+#[tokio::test]
+async fn upgrade_stops_quic_admission_without_waiting_for_drain() -> Result<()> {
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let (done_tx, done_rx) = watch::channel(false);
+    let control = DrainControl {
+        stop: Arc::new(Mutex::new(Some(stop_tx))),
+        done: done_rx,
+    };
+    control.begin_drain();
+    // SIGQUIT hands Pingora its TCP listeners immediately, without waiting
+    // for the active QUIC streams to finish draining.
+    tokio::time::timeout(Duration::from_secs(1), stop_rx).await??;
+    assert!(!*control.done.borrow());
+    control.begin_drain(); // repeat signalling is harmless
+    let mut draining = tokio::spawn(control.drain());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), &mut draining)
+            .await
+            .is_err()
+    );
+    done_tx.send(true)?;
+    draining.await?;
+    Ok(())
+}
+
 #[test]
 fn remote_client_ip_is_trusted_only_from_authenticated_loopback() {
     let check = |secret, remote, token, ip| authenticated_client_ip(secret, remote, token, ip);

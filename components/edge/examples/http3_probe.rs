@@ -57,6 +57,12 @@ struct Options {
     hold_before_finish_ms: u64,
     #[arg(long)]
     before_finish_marker: Option<PathBuf>,
+    /// Pause a streamed upload after its first DATA chunk until origin HEADERS are sent.
+    #[arg(long)]
+    resume_body_after_marker: Option<PathBuf>,
+    /// Send request trailers only after the origin has emitted its response HEADERS.
+    #[arg(long)]
+    trailers_after_marker: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +86,10 @@ async fn main() -> Result<()> {
         "timeout must be 1..60 seconds"
     );
     anyhow::ensure!(
+        opt.trailers_after_marker.is_none() || !opt.trailer.is_empty(),
+        "--trailers-after-marker requires --trailer"
+    );
+    anyhow::ensure!(
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
     );
@@ -93,6 +103,17 @@ async fn main() -> Result<()> {
         .await
         .context("HTTP/3 test client timed out")??;
     println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+
+async fn wait_for_test_marker(path: &std::path::Path) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("test marker not received: {}", path.display()))?;
     Ok(())
 }
 
@@ -157,8 +178,13 @@ async fn run(opt: Options) -> Result<Reply> {
         } else if let Some(path) = &opt.body_file {
             let data = std::fs::read(path)?;
             anyhow::ensure!(data.len() <= 2 * 1024 * 1024, "test body file too large");
-            for chunk in data.chunks(16 * 1024) {
+            for (index, chunk) in data.chunks(16 * 1024).enumerate() {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
+                if index == 0 {
+                    if let Some(marker) = &opt.resume_body_after_marker {
+                        wait_for_test_marker(marker).await?;
+                    }
+                }
             }
         }
         if opt.hold_before_finish_ms > 0 {
@@ -180,10 +206,13 @@ async fn run(opt: Options) -> Result<Reply> {
                 let (name, value) = field
                     .split_once(':')
                     .context("--trailer must use Name: Value")?;
-                trailer_fields.insert(
+                trailer_fields.append(
                     http::header::HeaderName::from_bytes(name.as_bytes())?,
                     http::header::HeaderValue::from_str(value.trim())?,
                 );
+            }
+            if let Some(marker) = &opt.trailers_after_marker {
+                wait_for_test_marker(marker).await?;
             }
             stream.send_trailers(trailer_fields).await?;
             stream.finish().await?;
