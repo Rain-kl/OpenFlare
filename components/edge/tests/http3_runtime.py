@@ -533,13 +533,17 @@ def main(edge_binary: str, h3_binary: str):
                     edge.wait(timeout=12)
                     assert edge.returncode is not None
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
-                    wait_for(lambda: probe("basic.edge.test", "/after-restart", ca=rotated_cert)["status"] == 401,
+                    # Confirm the restarted QUIC listener using another SNI.
+                    # The HTTP/2 relay client pool is keyed by SNI, so this
+                    # leaves basic.edge.test without a preexisting H2 channel.
+                    wait_for(lambda: probe("pow.edge.test", "/after-restart", ca=rotated_cert)["status"] == 200,
                              seconds=25)
                     print("PASS active H3 request survives SIGTERM and UDP listener restarts on same port", flush=True)
                     # edge.test intentionally has H3 disabled at this point;
                     # use the still-enabled, authenticated basic.edge.test.
-                    # Keep the H3 POST waiting on FIN when SIGTERM arrives,
-                    # then let the local H2 relay process it during the drain.
+                    # Keep the H3 POST waiting on FIN when SIGTERM arrives.
+                    # The first basic.edge.test H2 connection is made only
+                    # after FIN, while Edge is draining its accepted H3 work.
                     marker = root / "h3-before-finish.marker"
                     delayed = subprocess.Popen([
                         h3_binary, "--listen", f"127.0.0.1:{udp_port}",
@@ -568,7 +572,7 @@ def main(edge_binary: str, h3_binary: str):
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
                     wait_for(lambda: probe("basic.edge.test", "/late-restart", ca=rotated_cert)["status"] == 401,
                              seconds=25)
-                    print("PASS accepted H3 POST resumes through loopback H2 relay after SIGTERM during QUIC drain", flush=True)
+                    print("PASS accepted H3 POST establishes fresh SNI-scoped H2 relay after SIGTERM", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
                 except Exception:
