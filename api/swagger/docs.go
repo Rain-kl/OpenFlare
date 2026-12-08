@@ -5920,101 +5920,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease": {
-            "post": {
-                "security": [
-                    {
-                        "AgentTokenAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-agent"
-                ],
-                "summary": "申请 Pages 整包区域预热租约",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Pages 项目 ID",
-                        "name": "project_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "description": "当前部署 ID",
-                        "name": "deployment_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "OFPD 文件 SHA-256 强 ETag",
-                        "name": "If-Match",
-                        "in": "header",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "是否获得整包预热租约",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/apps_openflare_agent.archiveSeedResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "参数错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Token 无效",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "节点或项目不在授权范围",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "部署产物不可用",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "412": {
-                        "description": "版本校验失败",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/agent/pages/projects/{project_id}/latest/hash": {
             "get": {
                 "security": [
@@ -39458,6 +39363,55 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/remote-exec/status": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "返回服务端启动配置是否允许远程命令执行以及当前是否处于只读演示模式，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-exec"
+                ],
+                "summary": "获取远程执行功能状态",
+                "responses": {
+                    "200": {
+                        "description": "远程执行状态",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_exec.StatusView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/remote-exec/tasks": {
             "get": {
                 "security": [
@@ -39476,7 +39430,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "返回数量上限（默认 50，最大 200）",
+                        "description": "返回数量上限（默认 20，最大 20）",
                         "name": "limit",
                         "in": "query"
                     }
@@ -49374,14 +49328,6 @@ const docTemplate = `{
                 }
             }
         },
-        "apps_openflare_agent.archiveSeedResponse": {
-            "type": "object",
-            "properties": {
-                "granted": {
-                    "type": "boolean"
-                }
-            }
-        },
         "apps_openflare_agent.computeHeartbeatInput": {
             "type": "object",
             "required": [
@@ -56403,6 +56349,17 @@ const docTemplate = `{
                 },
                 "task_id": {
                     "type": "string"
+                }
+            }
+        },
+        "apps_openflare_exec.StatusView": {
+            "type": "object",
+            "properties": {
+                "demo_mode": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
                 }
             }
         },
@@ -67803,9 +67760,6 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCLinkObservation": {
             "type": "object",
             "properties": {
-                "backbone": {
-                    "type": "boolean"
-                },
                 "connection_id": {
                     "type": "string"
                 },
@@ -67815,30 +67769,27 @@ const docTemplate = `{
                 "node_id": {
                     "type": "string"
                 },
-                "probe": {
-                    "type": "boolean"
-                },
                 "rtt_micros": {
                     "type": "integer"
                 },
                 "sent_packets": {
                     "type": "integer"
-                },
-                "staging": {
-                    "type": "boolean"
                 }
             }
         },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement": {
             "type": "object",
             "properties": {
-                "backbone_supported": {
-                    "type": "boolean"
-                },
                 "certificate": {
                     "type": "string"
                 },
                 "compute_supported": {
+                    "type": "boolean"
+                },
+                "grpc_port": {
+                    "type": "integer"
+                },
+                "grpc_supported": {
                     "type": "boolean"
                 },
                 "links": {
@@ -67850,16 +67801,13 @@ const docTemplate = `{
                 "port": {
                     "type": "integer"
                 },
-                "probe_supported": {
+                "quic_v2_supported": {
                     "type": "boolean"
                 },
-                "three_hop_supported": {
+                "spf_supported": {
                     "type": "boolean"
                 },
-                "topology_graph_supported": {
-                    "type": "boolean"
-                },
-                "topology_supported": {
+                "tunnel_supported": {
                     "type": "boolean"
                 }
             }
@@ -67911,6 +67859,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "expires_at": {
+                    "type": "integer"
+                },
+                "ttl_sec": {
                     "type": "integer"
                 },
                 "url": {

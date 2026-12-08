@@ -652,4 +652,136 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
+
+    #[tokio::test]
+    async fn enforces_max_request_body_limit_with_413_for_oversized_and_streaming_bodies() {
+        use http_body_util::BodyExt;
+        use hyper::server::conn::http1 as server_http1;
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_addr = origin_listener.local_addr().unwrap();
+        let origin_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let origin_hits_srv = origin_hits.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Ok((stream, _)) = origin_listener.accept().await {
+                    let hits = origin_hits_srv.clone();
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let _ = server_http1::Builder::new()
+                            .serve_connection(
+                                io,
+                                service_fn(move |req: Request<Incoming>| {
+                                    let hits = hits.clone();
+                                    async move {
+                                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                        let body = req.collect().await?.to_bytes();
+                                        Ok::<_, hyper::Error>(
+                                            Response::builder()
+                                                .status(StatusCode::OK)
+                                                .body(full_body(body.to_vec()))
+                                                .unwrap(),
+                                        )
+                                    }
+                                }),
+                            )
+                            .await;
+                    });
+                }
+            }
+        });
+
+        let state = Arc::new(IngressState::new().unwrap());
+        state
+            .update_config(&TunnelConnectorConfigResponse {
+                enabled: true,
+                routes: vec![TunnelHTTPRouteRule {
+                    route_id: 11,
+                    site_name: "app".into(),
+                    domains: vec!["app.example.com".into()],
+                    target_addr: origin_addr.to_string(),
+                    target_protocol: "http".into(),
+                    origin_host: String::new(),
+                    options_json: "{}".into(),
+                }],
+                allowed_target_cidrs: vec!["127.0.0.0/8".into()],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let gw_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gw_addr = gw_listener.local_addr().unwrap();
+        let st = state.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Ok((stream, _)) = gw_listener.accept().await {
+                    let st = st.clone();
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let _ = http1::Builder::new()
+                            .timer(TokioTimer::new())
+                            .serve_connection(
+                                io,
+                                service_fn(move |req| {
+                                    let st = st.clone();
+                                    async move {
+                                        Ok::<_, hyper::Error>(handle_request(st, req).await)
+                                    }
+                                }),
+                            )
+                            .await;
+                    });
+                }
+            }
+        });
+
+        let client = reqwest::Client::new();
+        // 1. Body above 64 KiB (128 KiB) passes through intact.
+        let payload_128k = vec![b'x'; 128 * 1024];
+        let resp = client
+            .post(format!("http://{gw_addr}/echo"))
+            .header(HEADER_OPENFLARE_ROUTE_ID, "11")
+            .body(payload_128k.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.bytes().await.unwrap().len(), payload_128k.len());
+        assert_eq!(origin_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 2. Declared Content-Length above MAX_REQUEST_BODY_BYTES returns 413 immediately.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut raw = tokio::net::TcpStream::connect(gw_addr).await.unwrap();
+        let req_head = format!(
+            "POST /too-big HTTP/1.1\r\nHost: app.example.com\r\nX-OpenFlare-Route-Id: 11\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            MAX_REQUEST_BODY_BYTES + 1
+        );
+        raw.write_all(req_head.as_bytes()).await.unwrap();
+        let mut head_buf = vec![0u8; 512];
+        let n = raw.read(&mut head_buf).await.unwrap();
+        let head_text = String::from_utf8_lossy(&head_buf[..n]);
+        assert!(head_text.starts_with("HTTP/1.1 413 "), "{head_text}");
+        assert_eq!(origin_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 3. Chunked stream exceeding MAX_REQUEST_BODY_BYTES triggers Limited -> 413.
+        let mut chunked_stream = tokio::net::TcpStream::connect(gw_addr).await.unwrap();
+        let chunked_head = "POST /chunked-too-big HTTP/1.1\r\nHost: app.example.com\r\nX-OpenFlare-Route-Id: 11\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+        chunked_stream.write_all(chunked_head.as_bytes()).await.unwrap();
+        let chunk_16m = vec![b'z'; 16 * 1024 * 1024];
+        let chunk_hdr = format!("{:x}\r\n", chunk_16m.len());
+        for _ in 0..4 {
+            if chunked_stream.write_all(chunk_hdr.as_bytes()).await.is_err()
+                || chunked_stream.write_all(&chunk_16m).await.is_err()
+                || chunked_stream.write_all(b"\r\n").await.is_err()
+            {
+                break;
+            }
+        }
+        let _ = chunked_stream.write_all(b"1\r\n!\r\n0\r\n\r\n").await;
+        let mut chunked_resp = vec![0u8; 512];
+        let n = chunked_stream.read(&mut chunked_resp).await.unwrap();
+        let chunked_text = String::from_utf8_lossy(&chunked_resp[..n]);
+        assert!(chunked_text.starts_with("HTTP/1.1 413 "), "{chunked_text}");
+    }
 }

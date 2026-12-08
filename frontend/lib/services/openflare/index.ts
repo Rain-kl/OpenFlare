@@ -62,6 +62,7 @@ export type {
   PingTaskType,
   ExecRunPayload,
   ExecRunResponse,
+  ExecStatus,
   ExecTask,
   ExecTaskResult,
   ProxyRouteConfigSection,

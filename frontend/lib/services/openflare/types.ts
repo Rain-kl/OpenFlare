@@ -283,6 +283,11 @@ export interface NodePingRecords {
   records: PingRecord[];
 }
 
+export interface ExecStatus {
+  enabled: boolean;
+  demo_mode: boolean;
+}
+
 export interface ExecTaskResult {
   id?: number;
   task_id: string;

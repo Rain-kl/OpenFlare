@@ -17,7 +17,6 @@ import (
 
 	"gorm.io/gorm"
 
-	ofexec "github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -98,7 +97,7 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 		return nil, err
 	}
 	pushHistoryCount := cleanupNotificationHistory(ctx)
-	taskLogStats := cleanupLogsAndExec(ctx)
+	taskLogStats := cleanupLogs(ctx)
 
 	msg := fmt.Sprintf("System cleanup completed. Removed %d/%d unused uploads, %d notification audit records and %d task execution logs.",
 		totalDeleted,
@@ -205,7 +204,7 @@ func cleanupNotificationHistory(ctx context.Context) int64 {
 	return pushHistoryCount
 }
 
-func cleanupLogsAndExec(ctx context.Context) model.TaskExecutionCleanupStats {
+func cleanupLogs(ctx context.Context) model.TaskExecutionCleanupStats {
 	task.AppendLog(ctx, "Cleaning up task execution logs: retaining 3 days for high-frequency tasks and 30 days for low-frequency tasks...")
 	taskLogStats, err := task.CleanupTaskExecutionLogs(ctx, time.Now())
 	if err != nil {
@@ -231,11 +230,5 @@ func cleanupLogsAndExec(ctx context.Context) model.TaskExecutionCleanupStats {
 		task.AppendLog(ctx, "Log cleanup completed: access log retention %d days, metric retention %d days, deleted %d records", summary.RetentionDays, summary.MetricRetentionDays, summary.Deleted)
 	}
 
-	if execDeleted, execErr := ofexec.CleanupExpired(ctx); execErr != nil {
-		logger.ErrorF(ctx, "Failed to clean up expired remote execution tasks: %v", execErr)
-		task.AppendLog(ctx, "Failed to clean up expired remote execution tasks: %v", execErr)
-	} else if execDeleted > 0 {
-		task.AppendLog(ctx, "Cleaned up %d expired remote execution records", execDeleted)
-	}
 	return taskLogStats
 }
