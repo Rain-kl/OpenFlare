@@ -93,9 +93,17 @@ impl ShutdownSignalWatch for EdgeShutdownWatch {
         if let Some(control) = &self.http3 {
             match signal {
                 ShutdownSignal::GracefulTerminate => control.clone().drain().await,
-                // Do not block Pingora's TCP FD handoff while QUIC drains.
-                // The old QUIC endpoint stops admission immediately.
-                ShutdownSignal::GracefulUpgrade => control.begin_drain(),
+                // Wait only until the separate QUIC accept loop has stopped,
+                // not until in-flight requests finish. On failed admission
+                // acknowledgement, fail closed with graceful termination
+                // rather than transferring TCP while QUIC can still admit.
+                ShutdownSignal::GracefulUpgrade => {
+                    if let Err(error) = control.clone().stop_admission().await {
+                        tracing::error!(%error, "HTTP/3 admission not stopped; aborting TCP hot upgrade");
+                        control.clone().drain().await;
+                        return ShutdownSignal::GracefulTerminate;
+                    }
+                }
                 ShutdownSignal::FastShutdown => (),
             }
         }

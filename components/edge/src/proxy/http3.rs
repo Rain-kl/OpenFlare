@@ -52,6 +52,7 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const ORIGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(8);
+const SHUTDOWN_ADMISSION_ACK: Duration = Duration::from_secs(3);
 const RELAY_CLIENT_CAPACITY: usize = 128;
 
 // A client is isolated by its SNI and the exact installed leaf identity.
@@ -118,6 +119,7 @@ impl ResolvesServerCert for H3Certificates {
 #[derive(Clone)]
 pub(super) struct DrainControl {
     stop: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    admission_stopped: watch::Receiver<bool>,
     done: watch::Receiver<bool>,
 }
 
@@ -130,6 +132,23 @@ impl DrainControl {
                 let _ = sender.send(());
             }
         }
+    }
+
+    pub(super) async fn stop_admission(mut self) -> Result<()> {
+        self.begin_drain();
+        // Sending the signal is not enough: the independent QUIC task must
+        // leave endpoint.accept() before Pingora hands off TCP descriptors.
+        tokio::time::timeout(SHUTDOWN_ADMISSION_ACK, async {
+            while !*self.admission_stopped.borrow() {
+                self.admission_stopped
+                    .changed()
+                    .await
+                    .context("HTTP/3 admission task stopped without acknowledgement")?;
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .context("HTTP/3 admission stop acknowledgement timed out")?
     }
 
     pub(super) async fn drain(mut self) {
@@ -212,6 +231,7 @@ pub(super) fn start(
     transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
     let (stop_tx, stop_rx) = oneshot::channel();
+    let (admission_tx, admission_rx) = watch::channel(false);
     let (done_tx, done_rx) = watch::channel(false);
     let handle = thread::Builder::new()
         .name("openflare-http3".into())
@@ -242,7 +262,16 @@ pub(super) fn start(
                         ready.store(true, std::sync::atomic::Ordering::Release);
                         tracing::info!(%udp, "HTTP/3 UDP listener active");
                         let _ = ready_tx.send(Ok(()));
-                        serve(endpoint, target, secret, state, clients(), stop_rx).await;
+                        serve(
+                            endpoint,
+                            target,
+                            secret,
+                            state,
+                            clients(),
+                            stop_rx,
+                            admission_tx,
+                        )
+                        .await;
                     }
                     Err(error) => {
                         let _ = ready_tx.send(Err(error.into()));
@@ -254,6 +283,7 @@ pub(super) fn start(
     let guard = ServerGuard {
         control: DrainControl {
             stop: Arc::new(Mutex::new(Some(stop_tx))),
+            admission_stopped: admission_rx,
             done: done_rx,
         },
         thread: Some(handle),
@@ -301,6 +331,7 @@ async fn serve(
     state: SnapshotStore,
     relay_clients: RelayClients,
     mut stop: oneshot::Receiver<()>,
+    admission_stopped: watch::Sender<bool>,
 ) {
     let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let shared = Arc::new(IngressContext {
@@ -348,7 +379,11 @@ async fn serve(
     // Stop taking new requests but retain existing QUIC connections while
     // their active HTTP streams finish. GOAWAY is sent per H3 connection.
     let _ = draining_tx.send(true);
+    // The accept loop is stopped and existing H3 sessions have received
+    // their drain signal. Log this transition before the acknowledgement,
+    // so Pingora's SIGQUIT handoff cannot overtake the stop-admission event.
     tracing::info!("HTTP/3 draining active connections");
+    let _ = admission_stopped.send(true);
     if tokio::time::timeout(SHUTDOWN_DRAIN, async {
         while let Some(outcome) = connections.join_next().await {
             if let Err(error) = outcome {
@@ -886,6 +921,7 @@ async fn forward(
         }
         Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
     };
+    tracing::debug!("HTTP/3 local relay response headers received");
     if !body_validation.is_empty() {
         // H2 response HEADERS may precede the remaining request DATA. Wait
         // for H3 FIN and trailer validation without stopping the sender.

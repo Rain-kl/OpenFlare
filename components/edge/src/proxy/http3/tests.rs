@@ -11,15 +11,23 @@ use sha2::Digest;
 #[tokio::test]
 async fn upgrade_stops_quic_admission_without_waiting_for_drain() -> Result<()> {
     let (stop_tx, stop_rx) = oneshot::channel();
+    let (admission_tx, admission_rx) = watch::channel(false);
     let (done_tx, done_rx) = watch::channel(false);
     let control = DrainControl {
         stop: Arc::new(Mutex::new(Some(stop_tx))),
+        admission_stopped: admission_rx,
         done: done_rx,
     };
-    control.begin_drain();
-    // SIGQUIT hands Pingora its TCP listeners immediately, without waiting
-    // for the active QUIC streams to finish draining.
+    let mut upgrade = tokio::spawn(control.clone().stop_admission());
     tokio::time::timeout(Duration::from_secs(1), stop_rx).await??;
+    // Signal delivery cannot be mistaken for acceptance-loop shutdown.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), &mut upgrade)
+            .await
+            .is_err()
+    );
+    admission_tx.send(true)?;
+    upgrade.await??;
     assert!(!*control.done.borrow());
     control.begin_drain(); // repeat signalling is harmless
     let mut draining = tokio::spawn(control.drain());
@@ -30,6 +38,22 @@ async fn upgrade_stops_quic_admission_without_waiting_for_drain() -> Result<()> 
     );
     done_tx.send(true)?;
     draining.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_rejects_quic_admission_without_acknowledgement() -> Result<()> {
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let (admission_tx, admission_rx) = watch::channel(false);
+    let (_, done_rx) = watch::channel(false);
+    let control = DrainControl {
+        stop: Arc::new(Mutex::new(Some(stop_tx))),
+        admission_stopped: admission_rx,
+        done: done_rx,
+    };
+    drop(admission_tx);
+    assert!(control.stop_admission().await.is_err());
+    tokio::time::timeout(Duration::from_secs(1), stop_rx).await??;
     Ok(())
 }
 

@@ -10,6 +10,7 @@ import hashlib
 import http.server
 import json
 import os
+import signal
 import socket
 from pathlib import Path
 import subprocess
@@ -167,7 +168,8 @@ def main(edge_binary: str, h3_binary: str):
                     "--http3-listen", f"127.0.0.1:{udp_port}",
                     "--http3-advertise-port", "443", "--ofc-peer-port", "0",
                     "--offline-tls-key-file", str(offline_key)]
-            env = {**os.environ, "NO_PROXY": "*", "no_proxy": "*", "RUST_LOG": "info"}
+            env = {**os.environ, "NO_PROXY": "*", "no_proxy": "*",
+                   "RUST_LOG": "openflare_edge::proxy::http3=debug,info"}
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
@@ -397,14 +399,33 @@ def main(edge_binary: str, h3_binary: str):
                     assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
                     print("PASS early H2 origin response does not truncate pending H3 upload DATA", flush=True)
                     early_marker.unlink()
-                    early_with_trailers = probe(path="/early-h3-headers", method="POST",
-                        body_file=body_path, headers=[f"content-length: {len(large_body)}"],
-                        trailers=["x-late: one", "x-late: two"],
-                        resume_body_after_marker=early_marker,
-                        trailers_after_marker=early_marker, timeout_seconds=18)
+                    relay_marker = root / "h3-relay-response-headers.marker"
+                    relay_marker.unlink(missing_ok=True)
+                    log_offset = logfile.stat().st_size
+                    with ThreadPoolExecutor(max_workers=1) as clients:
+                        pending = clients.submit(probe, path="/early-h3-headers", method="POST",
+                            body_file=body_path, headers=[f"content-length: {len(large_body)}"],
+                            trailers=["x-late: one", "x-late: two"],
+                            resume_body_after_marker=early_marker,
+                            trailers_after_marker=relay_marker, timeout_seconds=18)
+                        try:
+                            # Origin flush alone does not establish that the
+                            # local H2 relay has received response HEADERS.
+                            # Hold H3 trailers until proxy.send() has returned.
+                            def relay_received_headers():
+                                return (b"HTTP/3 local relay response headers received" in
+                                        logfile.read_bytes()[log_offset:]) or pending.done()
+                            wait_for(relay_received_headers, seconds=12)
+                            assert not pending.done(), pending.result()
+                            assert early_marker.is_file(), "origin did not send early HEADERS"
+                            relay_marker.write_text("H2 relay received response HEADERS")
+                            early_with_trailers = pending.result(timeout=12)
+                        finally:
+                            # Keep test failure cleanup bounded if the relay
+                            # stalls; the probe will still report its failure.
+                            relay_marker.write_text("release test probe")
                     assert early_with_trailers["status"] == 400, early_with_trailers
-                    assert early_marker.is_file()
-                    print("PASS trailers arriving after an early origin response still reject H3 success", flush=True)
+                    print("PASS H3 trailers after confirmed local H2 response HEADERS reject success", flush=True)
                     # Even if the origin answers as soon as Content-Length DATA
                     # arrives, reject unsupported trailing fields before
                     # committing a successful H3 response to the client.
@@ -574,9 +595,7 @@ def main(edge_binary: str, h3_binary: str):
                             origin.slow_h3_release.set()
                     edge.wait(timeout=12)
                     assert edge.returncode is not None
-                    edge = subprocess.Popen(
-                        args, env={**env, "RUST_LOG": "openflare_edge::proxy::http3=debug,info"},
-                        stdout=log, stderr=subprocess.STDOUT)
+                    edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
                     # Confirm the restarted QUIC listener using another SNI.
                     # The HTTP/2 relay client pool is keyed by SNI, so this
                     # leaves basic.edge.test without a preexisting H2 channel.
@@ -630,6 +649,36 @@ def main(edge_binary: str, h3_binary: str):
                     print("PASS accepted H3 POST establishes fresh SNI-scoped H2 relay after SIGTERM", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
+                    if sys.platform == "linux":
+                        # Exercise the real Pingora SIGQUIT path. QUIC must
+                        # stop accepting before Pingora attempts TCP FD handoff,
+                        # without waiting for an existing H3 request to finish.
+                        origin.slow_h3_entered.clear()
+                        origin.slow_h3_release.clear()
+                        with ThreadPoolExecutor(max_workers=1) as clients:
+                            active = clients.submit(probe, "basic.edge.test", "/slow-h3",
+                                ca=rotated_cert, headers=[f"authorization: Basic {auth}"],
+                                timeout_seconds=18)
+                            try:
+                                wait_for(origin.slow_h3_entered.is_set, seconds=8)
+                                quit_log = logfile.stat().st_size
+                                edge.send_signal(signal.SIGQUIT)
+                                def quic_before_tcp_handoff():
+                                    events = logfile.read_bytes()[quit_log:]
+                                    return (b"SIGQUIT received, sending socks" in events) or active.done()
+                                wait_for(quic_before_tcp_handoff, seconds=9)
+                                events = logfile.read_bytes()[quit_log:]
+                                stopped = events.index(b"HTTP/3 draining active connections")
+                                handoff = events.index(b"SIGQUIT received, sending socks")
+                                assert stopped < handoff, "Pingora began FD handoff before QUIC stopped accepting"
+                                assert not active.done(), "SIGQUIT waited for active H3 request to finish"
+                                origin.slow_h3_release.set()
+                                response = active.result(timeout=12)
+                                assert response["status"] == 200 and response["body"] == "slow-origin-ok", response
+                            finally:
+                                origin.slow_h3_release.set()
+                        edge.wait(timeout=17)
+                        print("PASS SIGQUIT QUIC admission acknowledgement precedes TCP handoff while H3 drains", flush=True)
                 except Exception:
                     sys.stderr.write(logfile.read_text()[-16000:])
                     raise
