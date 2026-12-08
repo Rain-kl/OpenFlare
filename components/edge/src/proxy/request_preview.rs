@@ -191,6 +191,7 @@ mod tests {
             &req,
             br#"{"password":"top-secret","message":"hello"}"#,
             true,
+            req.version,
         );
         assert!(!preview.body_omitted);
         assert!(!preview.truncated);
@@ -201,7 +202,7 @@ mod tests {
         bin_req
             .insert_header(CONTENT_TYPE, "application/octet-stream")
             .unwrap();
-        let bin_preview = capture(&bin_req, b"\x89PNG\r\n\x1a\n\x00\x00", true);
+        let bin_preview = capture(&bin_req, b"\x89PNG\r\n\x1a\n\x00\x00", true, bin_req.version);
         assert!(bin_preview.body_omitted);
         assert!(!bin_preview.truncated);
 
@@ -210,13 +211,13 @@ mod tests {
             .insert_header(CONTENT_TYPE, "application/json")
             .unwrap();
         gz_req.insert_header(CONTENT_ENCODING, "gzip").unwrap();
-        let gz_preview = capture(&gz_req, b"\x1f\x8b\x08\x00", true);
+        let gz_preview = capture(&gz_req, b"\x1f\x8b\x08\x00", true, gz_req.version);
         assert!(gz_preview.body_omitted);
 
         let big = serde_json::json!({ "message": "a".repeat(12 * 1024) })
             .to_string()
             .into_bytes();
-        let big_preview = capture(&req, &big, true);
+        let big_preview = capture(&req, &big, true, req.version);
         assert!(big_preview.truncated);
         assert!(!big_preview.body_omitted);
         assert!(big_preview.message.len() <= super::MAX_PREVIEW_BYTES);

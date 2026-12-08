@@ -566,6 +566,7 @@ mod tests {
             flow_node_id: String::new(),
             attack_group_id: None,
             attack_group_name: String::new(),
+            anomaly_score: 0,
             rules: Vec::new(),
             request: None,
         });

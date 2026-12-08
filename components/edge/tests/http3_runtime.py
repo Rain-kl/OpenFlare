@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 
-from runtime_smoke import Controller, binary_version, make_pages, release, route, start_controller, unused_port, wait_for
+from smoke_harness import Controller, binary_version, make_pages, release, route, start_controller, unused_port, wait_for
 
 
 class InspectOrigin(Controller):
