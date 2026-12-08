@@ -7,13 +7,11 @@ package router
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/health"
@@ -33,7 +31,7 @@ import (
 const httpReadHeaderTimeout = 10 * time.Second
 
 // Serve 启动 HTTP API 服务。onStarted 仅会在 HTTP 地址成功绑定后调用。
-func Serve(onStarted func()) {
+func Serve(ctx context.Context, onStarted func()) error {
 	if config.Config.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -56,26 +54,30 @@ func Serve(onStarted func()) {
 	}
 	srv.RegisterOnShutdown(lifecycle.BeginShutdown)
 
-	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", config.Config.App.Addr)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", config.Config.App.Addr)
 	if err != nil {
-		log.Fatalf("[API] server failed to listen on %s: %v\n", config.Config.App.Addr, err)
+		return fmt.Errorf("listen on %s: %w", config.Config.App.Addr, err)
 	}
 	if onStarted != nil {
 		onStarted()
 	}
 
+	serveErr := make(chan error, 1)
 	util.Go(func() {
 		log.Printf("[API] server listening on %s\n", config.Config.App.Addr)
-		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("[API] server failed: %v\n", err)
-		}
+		serveErr <- srv.Serve(listener)
 	})
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve API: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(config.Config.App.GracefulShutdownTimeout)*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(config.Config.App.GracefulShutdownTimeout)*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -83,6 +85,7 @@ func Serve(onStarted func()) {
 	}
 
 	log.Println("[API] server exited")
+	return nil
 }
 
 func isOperationalProbePath(path string) bool {

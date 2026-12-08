@@ -4,7 +4,10 @@
 package worker
 
 import (
+	"context"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
@@ -25,4 +28,41 @@ func TestBuildQueuesFromConfig(t *testing.T) {
 		{Name: "ignored_zero", Priority: 0},
 	}
 	assert.Equal(t, map[string]int{"critical": 6, "default": 3}, buildQueuesFromConfig())
+}
+
+// shutdownRecorder models the Asynq Stop/Shutdown lifecycle without a broker.
+type shutdownRecorder struct {
+	calls chan string
+}
+
+func (r *shutdownRecorder) Stop()     { r.calls <- "stop" }
+func (r *shutdownRecorder) Shutdown() { r.calls <- "shutdown" }
+
+func expectWorkerCall(t *testing.T, events <-chan string, expected string) {
+	t.Helper()
+	select {
+	case got := <-events:
+		if got != expected {
+			t.Fatalf("worker call = %q, want %q", got, expected)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for worker %s", expected)
+	}
+}
+
+func TestWorkerContextCancellationShutsDownWithoutSIGTSTP(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	recorder := &shutdownRecorder{calls: make(chan string, 2)}
+	done := make(chan struct{})
+	go func() {
+		waitForWorkerShutdown(ctx, recorder, make(chan os.Signal))
+		close(done)
+	}()
+	cancel()
+	expectWorkerCall(t, recorder.calls, "shutdown")
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled worker did not exit")
+	}
 }

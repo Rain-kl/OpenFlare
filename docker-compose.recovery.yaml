@@ -1,0 +1,33 @@
+# Opt-in recovery for the dedicated broker in docker-compose.yaml.
+# Build the matching Control Plane from this checkout; never mix the
+# destructive-recovery wrapper with an older server or a shared broker.
+x-rotation: &rotation
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+services:
+  openflare:
+    image: openflare-server-recovery:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    command: ["all", "--recover-valkey"]
+    logging: *rotation
+    stop_grace_period: 4m
+  postgres:
+    logging: *rotation
+  redis:
+    image: openflare-valkey-recovery:8.0.11
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.valkey
+    command: ["valkey-lifecycle"]
+    logging: *rotation
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "valkey-lifecycle", "healthcheck"]
+      start_period: 120s

@@ -27,6 +27,7 @@ use std::sync::{
 struct DynamicCertificateCallback {
     state: SnapshotStore,
     keys: CertificateKeyRing,
+    offline_tls: Option<crate::offline_tls::OfflineTls>,
 }
 
 #[async_trait]
@@ -48,6 +49,10 @@ impl TlsAccept for DynamicCertificateCallback {
             tracing::warn!(sni, "no TLS certificate matches SNI");
             return;
         };
+        if self.offline_tls.as_ref().is_some_and(|offline| !offline.allowed(&config, certificate)) {
+            tracing::warn!(sni, "TLS authorization missing or expired");
+            return;
+        }
         let Some(private_key) = self.keys.get(cert_id, &certificate.cert_sha256) else {
             tracing::warn!(
                 sni,
@@ -84,6 +89,7 @@ pub fn run_server(
         access_logs,
     } = state;
     let pid_file = state_dir.join("openflare-edge.pid");
+    let offline_tls = control.offline_tls();
     let geo_ip = control.geo_ip();
     let pages_releases = control.pages_releases();
     let performance = control.performance();
@@ -145,6 +151,7 @@ pub fn run_server(
             pow: Default::default(),
             geo_ip,
             access_logs,
+            offline_tls: offline_tls.clone(),
             performance: performance.clone(),
             tunnel_routing,
             tunnel_ingress: control.tunnel_ingress(),
@@ -186,7 +193,13 @@ pub fn run_server(
         let mut settings = TlsSettings::with_callbacks(Box::new(DynamicCertificateCallback {
             state: shared.clone(),
             keys,
+            offline_tls: offline_tls.clone(),
         }))?;
+        if offline_tls.is_some() {
+            settings.set_session_cache_mode(pingora::tls::ssl::SslSessionCacheMode::OFF);
+            settings.set_options(pingora::tls::ssl::SslOptions::NO_TICKET);
+            settings.set_num_tickets(0)?;
+        }
         let alpn_config = shared.clone();
         settings.set_alpn_select_callback(move |ssl, offered| {
             let allow_h2 = ssl.servername(NameType::HOST_NAME).is_some_and(|sni| {

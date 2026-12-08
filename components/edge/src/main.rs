@@ -7,6 +7,7 @@ mod compute;
 mod config;
 mod control;
 mod geoip;
+mod offline_tls;
 mod pages;
 mod policy;
 mod protocol;
@@ -60,6 +61,12 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Independently provisioned 32-byte encryption key for optional offline TLS.
+        #[arg(long)]
+        offline_tls_key_file: Option<PathBuf>,
+        /// Maximum offline trust interval in seconds (default: one hour).
+        #[arg(long, default_value_t = 3600)]
+        offline_tls_lease_secs: u64,
         /// Initial Edge mesh UDP port before the controller sends the node policy.
         #[arg(long, default_value_t = 19943)]
         ofc_peer_port: u16,
@@ -138,6 +145,8 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            offline_tls_key_file,
+            offline_tls_lease_secs,
             ofc_peer_port,
             compute_control_socket,
             compute_invoke_socket,
@@ -152,6 +161,12 @@ fn main() -> Result<()> {
                 anyhow::bail!("cannot upgrade without restoring an active configuration");
             }
             let keys = config::CertificateKeyRing::new();
+            let offline_tls = offline_tls::OfflineTls::open(
+                &state_dir,
+                offline_tls_key_file.as_deref(),
+                offline_tls_lease_secs,
+                &server_url,
+            )?;
             let listeners = runtime::Listeners::new(&http_listen, tls_listen.as_deref())?;
             let spool = telemetry::AccessLogSpool::persistent(&state_dir);
             let control = control::Runtime::new(
@@ -164,6 +179,7 @@ fn main() -> Result<()> {
                 listeners.clone(),
             )?
             .with_key_ring(keys.clone())
+            .with_offline_tls(offline_tls)
             .with_initial_ofc_port(ofc_peer_port)
             .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;

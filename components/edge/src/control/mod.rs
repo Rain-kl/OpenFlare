@@ -60,6 +60,7 @@ pub struct Runtime {
     cache_peers: CachePeers,
     block_cache: Arc<openflare_ofc::Cache>,
     keys: CertificateKeyRing,
+    offline_tls: Option<crate::offline_tls::OfflineTls>,
     client: Client,
     access_logs: AccessLogSpool,
     listeners: Listeners,
@@ -167,7 +168,6 @@ struct NodePayload<'a> {
     telemetry: Option<HostTelemetry>,
 }
 
-
 #[derive(Debug, Deserialize)]
 struct Registration {
     node_id: String,
@@ -273,6 +273,7 @@ impl Runtime {
             cache_peers,
             block_cache,
             keys: CertificateKeyRing::new(),
+            offline_tls: None,
             client,
             access_logs,
             listeners,
@@ -295,6 +296,18 @@ impl Runtime {
     pub fn with_key_ring(mut self, keys: CertificateKeyRing) -> Self {
         self.keys = keys;
         self
+    }
+
+    pub(crate) fn with_offline_tls(
+        mut self,
+        offline_tls: Option<crate::offline_tls::OfflineTls>,
+    ) -> Self {
+        self.offline_tls = offline_tls;
+        self
+    }
+
+    pub(crate) fn offline_tls(&self) -> Option<crate::offline_tls::OfflineTls> {
+        self.offline_tls.clone()
     }
 
     pub(crate) fn with_initial_ofc_port(mut self, port: u16) -> Self {
@@ -388,6 +401,16 @@ impl Runtime {
             }
         };
         self.state.recover_latest(&self.state_dir);
+        if let (Some(offline), Some(active), Ok(Some(identity))) = (
+            &self.offline_tls,
+            self.state.current(),
+            load_identity(&self.state_dir),
+        ) {
+            if let Err(error) = offline.restore(&active, &identity.node_id, &self.keys) {
+                tracing::warn!(%error, "offline TLS state unavailable; controller hydration required");
+                self.keys.clear();
+            }
+        }
         tokio::join!(
             self.node_ip.initialize(),
             self.hydrate_persisted_keys(),
@@ -495,6 +518,7 @@ impl Runtime {
                     &authenticated.client,
                     &wake,
                     &authenticated.keys,
+                    authenticated.offline_tls.as_ref(),
                     authenticated.mesh.get().map(Arc::as_ref),
                 ),
                 async {
@@ -629,6 +653,39 @@ impl Runtime {
                 executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
+            if let (Some(offline), Some(active), Some(resource)) = (
+                &self.offline_tls,
+                self.state.current(),
+                manifest.resources.get(config_sync::SITE_KEY),
+            ) {
+                if active.version == resource.revision
+                    && active.payload_checksum == resource.sha256
+                    && offline.due(&active)
+                {
+                    match offline.stage(&active, node_id, &self.keys) {
+                        Ok(grant) => {
+                            if let Err(error) = offline.activate(grant) {
+                                tracing::warn!(%error, "offline TLS authorization not activated");
+                            }
+                        }
+                        Err(error) if config::is_disk_pressure(&error) => {
+                            tracing::warn!(%error, "TLS offline seal failed; renewing authenticated online keys");
+                            match offline
+                                .authorize_online(&active, &self.keys)
+                                .and_then(|grant| offline.activate(grant))
+                            {
+                                Ok(()) => (),
+                                Err(error) => {
+                                    tracing::warn!(%error, "online TLS authorization not refreshed")
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "offline TLS authorization not refreshed");
+                        }
+                    }
+                }
+            }
             let pages_update = match manifest.resources.get(pages_sync::KEY) {
                 Some(resource) => pages_sync::Update::Catalog(resource.clone()),
                 None if manifest.pages_delivery_supported => pages_sync::Update::Unavailable,
@@ -873,6 +930,7 @@ impl Runtime {
             .json(&payload)
             .send()
             .await?;
+        self.clear_keys_if_revoked(&response);
         let registration: Registration = decode_response(response).await?;
         if registration.node_id.trim().is_empty() || registration.agent_token.trim().is_empty() {
             anyhow::bail!("registration response is missing node identity");
@@ -1033,6 +1091,9 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
+            if let Some(offline) = &self.offline_tls {
+                offline.revoke();
+            }
             self.compute_routes.replace(Vec::new(), None);
             if let Some(mesh) = self.mesh.get() {
                 mesh.revoke();
@@ -1099,6 +1160,7 @@ impl Runtime {
             keys: std::collections::HashMap<String, String>,
         }
 
+        let generation = self.keys.generation()?;
         let missing = self.keys.missing_for(config);
         if missing.is_empty() {
             return Ok(());
@@ -1159,12 +1221,16 @@ impl Runtime {
                 let loaded_cert = config.certificate_by_id(*cert_id).ok_or_else(|| {
                     anyhow::anyhow!("snapshot certificate {cert_id} disappeared during key install")
                 })?;
-                self.keys.install(*cert_id, loaded_cert, key_pem)?;
+                self.keys.install(generation, *cert_id, loaded_cert, key_pem)?;
             }
             for (_, mut leftover) in data.keys.drain() {
                 zeroize::Zeroize::zeroize(&mut leftover);
             }
         }
+        anyhow::ensure!(
+            self.keys.generation()? == generation,
+            "TLS key hydration invalidated by key ring clear"
+        );
         Ok(())
     }
 }
@@ -1198,7 +1264,6 @@ impl BackgroundService for Runtime {
         }
     }
 }
-
 
 fn identity_path(state_dir: &Path) -> PathBuf {
     state_dir.join("identity.json")

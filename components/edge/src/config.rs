@@ -33,16 +33,17 @@ pub fn certificate_pem_digest(cert_pem: &str) -> String {
     format!("{:x}", Sha256::digest(normalized.as_bytes()))
 }
 
-#[derive(Clone)]
-struct LoadedPrivateKey {
-    cert_sha256: String,
-    key: PKey<Private>,
+#[derive(Default)]
+struct KeyRingState {
+    generation: u64,
+    keys: HashMap<(u64, String), PKey<Private>>,
 }
 
 /// Thread-safe in-memory store holding TLS private keys hydrated from the control plane.
+/// A candidate certificate must not replace the active digest before snapshot commit.
 #[derive(Clone, Default)]
 pub struct CertificateKeyRing {
-    inner: std::sync::Arc<std::sync::RwLock<HashMap<u64, LoadedPrivateKey>>>,
+    inner: Arc<RwLock<KeyRingState>>,
 }
 
 impl CertificateKeyRing {
@@ -50,33 +51,32 @@ impl CertificateKeyRing {
         Self::default()
     }
 
+    pub fn generation(&self) -> Result<u64> {
+        self.inner
+            .read()
+            .map(|guard| guard.generation)
+            .map_err(|_| anyhow::anyhow!("certificate key ring lock poisoned"))
+    }
+
     pub fn get(&self, cert_id: u64, expected_sha256: &str) -> Option<PKey<Private>> {
         let guard = self.inner.read().ok()?;
-        let entry = guard.get(&cert_id)?;
-        if !entry.cert_sha256.eq_ignore_ascii_case(expected_sha256) {
-            return None;
-        }
-        Some(entry.key.clone())
+        guard.keys.get(&(cert_id, expected_sha256.to_ascii_lowercase())).cloned()
     }
 
     pub fn missing_for(&self, config: &AppliedConfig) -> Vec<(u64, String)> {
         let Ok(guard) = self.inner.read() else {
             return config.certificate_digests();
         };
-        let mut missing = Vec::new();
-        for (cert_id, expected_sha256) in config.certificate_digests() {
-            let matched = guard
-                .get(&cert_id)
-                .is_some_and(|entry| entry.cert_sha256.eq_ignore_ascii_case(&expected_sha256));
-            if !matched {
-                missing.push((cert_id, expected_sha256));
-            }
-        }
-        missing
+        config
+            .certificate_digests()
+            .into_iter()
+            .filter(|identity| !guard.keys.contains_key(identity))
+            .collect()
     }
 
     pub fn install(
         &self,
+        generation: u64,
         cert_id: u64,
         cert: &LoadedCertificate,
         key_pem: zeroize::Zeroizing<String>,
@@ -90,30 +90,27 @@ impl CertificateKeyRing {
             .inner
             .write()
             .map_err(|_| anyhow::anyhow!("certificate key ring lock poisoned"))?;
-        guard.insert(
-            cert_id,
-            LoadedPrivateKey {
-                cert_sha256: cert.cert_sha256.clone(),
-                key,
-            },
+        anyhow::ensure!(
+            guard.generation == generation,
+            "TLS key hydration invalidated by key ring clear"
         );
+        guard.keys.insert((cert_id, cert.cert_sha256.clone()), key);
         Ok(())
     }
 
     pub fn retain_for(&self, config: &AppliedConfig) {
         let expected: HashMap<u64, String> = config.certificate_digests().into_iter().collect();
         if let Ok(mut guard) = self.inner.write() {
-            guard.retain(|cert_id, entry| {
-                expected
-                    .get(cert_id)
-                    .is_some_and(|sha| entry.cert_sha256.eq_ignore_ascii_case(sha))
+            guard.keys.retain(|(cert_id, digest), _| {
+                expected.get(cert_id).is_some_and(|sha| sha == digest)
             });
         }
     }
 
     pub fn clear(&self) {
         if let Ok(mut guard) = self.inner.write() {
-            guard.clear();
+            guard.generation = guard.generation.wrapping_add(1);
+            guard.keys.clear();
         }
     }
 
@@ -121,7 +118,7 @@ impl CertificateKeyRing {
     pub fn is_empty(&self) -> bool {
         self.inner
             .read()
-            .map(|guard| guard.is_empty())
+            .map(|guard| guard.keys.is_empty())
             .unwrap_or(true)
     }
 }
@@ -558,6 +555,25 @@ impl SnapshotStore {
     }
 }
 
+pub(crate) fn is_disk_pressure(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind;
+
+    error.chain().any(|cause| {
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+            .or_else(|| {
+                cause
+                    .downcast_ref::<serde_json::Error>()
+                    .and_then(serde_json::Error::io_error_kind)
+            });
+        matches!(
+            kind,
+            Some(ErrorKind::StorageFull | ErrorKind::QuotaExceeded)
+        )
+    })
+}
+
 pub fn persist_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let parent = path
         .parent()
@@ -854,13 +870,14 @@ mod tests {
         let second = decode("v2", "c2", 2, &digest2, &payload2).unwrap();
 
         let ring = CertificateKeyRing::new();
+        let generation = ring.generation().unwrap();
         assert_eq!(ring.missing_for(&first), vec![(10, sha1.clone())]);
 
         let loaded1 = first.certificate_by_id(10).unwrap();
         assert!(ring
-            .install(10, loaded1, zeroize::Zeroizing::new(key2.clone()))
+            .install(generation, 10, loaded1, zeroize::Zeroizing::new(key2.clone()))
             .is_err());
-        ring.install(10, loaded1, zeroize::Zeroizing::new(key1))
+        ring.install(generation, 10, loaded1, zeroize::Zeroizing::new(key1))
             .unwrap();
         assert!(ring.get(10, &sha1).is_some());
         assert!(ring.missing_for(&first).is_empty());
@@ -872,11 +889,41 @@ mod tests {
         assert!(ring.is_empty());
 
         let loaded2 = second.certificate_by_id(10).unwrap();
-        ring.install(10, loaded2, zeroize::Zeroizing::new(key2))
+        ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2.clone()))
             .unwrap();
         assert!(ring.get(10, &sha2).is_some());
         ring.clear();
         assert!(ring.is_empty());
+        assert!(ring.get(10, &sha2).is_none());
+        assert!(ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2)).is_err());
+    }
+
+    #[test]
+    fn failed_rotation_preserves_active_certificate_key() {
+        let (cert1, key1) = test_cert_and_key();
+        let sha1 = certificate_pem_digest(&cert1);
+        let payload1 = payload_with_cert(10, &cert1, &sha1);
+        let first = decode("v1", "c1", 1, &format!("{:x}", Sha256::digest(payload1.as_bytes())), &payload1).unwrap();
+        let (cert2, key2) = test_cert_and_key();
+        let sha2 = certificate_pem_digest(&cert2);
+        let payload2 = payload_with_cert(10, &cert2, &sha2);
+        let second = decode("v2", "c2", 2, &format!("{:x}", Sha256::digest(payload2.as_bytes())), &payload2).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::default();
+        store.commit(dir.path(), first.clone()).unwrap();
+        let ring = CertificateKeyRing::new();
+        let generation = ring.generation().unwrap();
+        ring.install(generation, 10, first.certificate_by_id(10).unwrap(), zeroize::Zeroizing::new(key1)).unwrap();
+        ring.install(generation, 10, second.certificate_by_id(10).unwrap(), zeroize::Zeroizing::new(key2)).unwrap();
+
+        // Simulate persistence failure at the previous-snapshot replacement.
+        std::fs::create_dir(dir.path().join("snapshot.previous.json")).unwrap();
+        assert!(store.commit(dir.path(), second).is_err());
+        assert_eq!(store.current().unwrap().version, "v1");
+        assert!(ring.get(10, &sha1).is_some(), "staging a rotation must preserve the active HTTPS key");
+        ring.retain_for(&store.current().unwrap());
+        assert!(ring.get(10, &sha1).is_some());
         assert!(ring.get(10, &sha2).is_none());
     }
 

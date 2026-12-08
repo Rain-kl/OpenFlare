@@ -1,6 +1,6 @@
 # Deploy OpenFlare Edge
 
-OpenFlare Edge (`openflare-edge`) is OpenFlare's edge proxy and security gateway for Linux `amd64`/`arm64` hosts and Docker containers. For the dual-process model, in-memory TLS keys, configuration sync, and self-update internals, see [OpenFlare Edge Architecture Design](../design/pingora-edge-design.md).
+OpenFlare Edge (`openflare-edge`) is OpenFlare's edge proxy and security gateway for Linux `amd64`/`arm64` hosts and Docker containers. For the dual-process model, default in-memory TLS keys, optional encrypted offline recovery, configuration sync, and self-update internals, see [OpenFlare Edge Architecture Design](../design/pingora-edge-design.md).
 
 ## Prerequisites
 
@@ -51,7 +51,26 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 | `--tls-listen ADDR` | HTTPS/TLS listen address (`none` disables TLS) | `0.0.0.0:443` |
 | `--install-dir DIR` | Binary installation directory | `/opt/openflare-edge` |
 | `--state-dir DIR` | State and snapshot directory | `/var/lib/openflare-edge` |
+| `--offline-tls-key-file PATH` | Opt in to sealed offline HTTPS using a separate 32-byte key file | Disabled |
+| `--offline-tls-lease-secs SEC` | Offline trust lease (1–604800 seconds), requires key file | `3600` |
 | `--no-service` | Install files without creating systemd units | `false` |
+
+## Optional offline HTTPS after a cold start
+
+This mode is disabled unless an independent key file is supplied. The key must contain exactly 32 random **binary** bytes; it must not be derived from the node/discovery token or kept inside the Edge state directory. Create one unique key per node, provision it through a separate protected read-only mount, and grant read access only to the Edge service account. For example, on a dedicated Linux host after the unprivileged service account has been created:
+
+```bash
+sudo install -d -o openflare -g openflare -m 0750 /etc/openflare-edge
+sudo sh -c 'umask 077; openssl rand 32 > /etc/openflare-edge/offline-tls.key'
+sudo chown openflare:openflare /etc/openflare-edge/offline-tls.key
+sudo chmod 0400 /etc/openflare-edge/offline-tls.key
+```
+
+Then use the normal installer with `--offline-tls-key-file /etc/openflare-edge/offline-tls.key --offline-tls-lease-secs 3600`, or add these two arguments to an existing managed Edge service using the operator's approved systemd procedure. The update script retains the systemd ExecStart arguments. Do not copy this credential into the node state volume, the Git repository, environment values or logs.
+
+Authorization expires at the earliest of: its persisted expiration; the last successful authenticated Controller authorization plus the local configured lease; and the active certificate's NotAfter. Restart does not renew the lease. A shorter local lease applies immediately; a longer value requires a fresh authenticated Controller response. After expiry, the Edge rejects new TLS handshakes and HTTPS requests; already active streams are not terminated. TLS session resumption is disabled when sealed offline mode is active.
+
+Quarantine or an explicitly invalid node token revokes cached authorization and removes encrypted bundles when disk writes permit. No offline node can learn about a new remote revocation until it reconnects or its lease expires. Offline key custody, host clock/storage rollback, and durable revocation under read-only/full disk remain operator trust boundaries; a separate monotonic hardware trust source would be needed to guarantee resistance to simultaneous clock and disk rollback. To disable the mode, remove the key file argument and retire the separately provisioned key; the memory-only default remains unchanged.
 
 ## Docker container deployment
 
@@ -72,6 +91,7 @@ Container options:
 
 - **Keep `--cap-add=NET_RAW`**: Required for the isolated probe worker to run native ICMP ping and traceroute checks.
 - **Mounted token file**: Set `OPENFLARE_EDGE_TOKEN_FILE` (default `/run/secrets/openflare-edge-token`, readable by UID `10001`) instead of `OPENFLARE_EDGE_TOKEN`. The two are mutually exclusive.
+- **Optional offline TLS**: Mount a separate read-only 32-byte file readable by container UID 10001, and set `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE=/run/secrets/openflare-edge-offline-tls` plus optional `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS=3600`. Both values are forwarded to Edge CLI. No additional credential is created by the entrypoint.
 - **Listeners and state path**: Override `OPENFLARE_EDGE_HTTP_LISTEN` (`0.0.0.0:8080`), `OPENFLARE_EDGE_TLS_LISTEN` (`0.0.0.0:8443`, or `none` to disable TLS), and `OPENFLARE_EDGE_STATE_DIR` (`/var/lib/openflare-edge`) as needed; mount a volume at `/var/lib/openflare-edge` to persist identity and snapshots.
 
 ## Verification and uninstallation

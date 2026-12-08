@@ -2185,6 +2185,7 @@ dependencies = [
  "rand 0.8.8",
  "regex",
  "reqwest",
+ "rustix",
  "rustls 0.23.46",
  "same-file",
  "semver",

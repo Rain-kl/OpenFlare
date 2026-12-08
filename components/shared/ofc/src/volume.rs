@@ -14,7 +14,7 @@ pub struct VolumeLedger(Arc<Mutex<HashMap<u64, Weak<Pending>>>>);
 #[derive(Clone)]
 pub(crate) struct Volume(Arc<Pending>);
 
-pub(crate) struct Reservation {
+pub struct Reservation {
     volume: Volume,
     remaining: u64,
 }

@@ -62,6 +62,17 @@ impl PagesReleases {
     pub(crate) async fn replace(&self, releases: HashMap<u64, String>) -> anyhow::Result<()> {
         let state = self.clone();
         tokio::task::spawn_blocking(move || {
+            // Refresh only the retiring release's metadata before changing
+            // the pointer, without allocating an extra marker file/inode.
+            let old = state.releases.read().expect("Pages release lock poisoned").clone();
+            for (project, previous) in &old {
+                if releases.get(project) != Some(previous) {
+                    super::record_release_retirement(
+                        state.path.parent().expect("Pages release state directory"),
+                        *project, previous,
+                    )?;
+                }
+            }
             crate::config::persist_private_json(&state.path, &releases)?;
             *state.releases.write().expect("Pages release lock poisoned") = releases;
             Ok(())

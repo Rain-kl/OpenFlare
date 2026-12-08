@@ -24,6 +24,7 @@ hex = "0.4"
 lru = "0.18"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 socket2 = "0.6"
+rustix = { version = "1.1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 openssl = "0.10"
 zstd = "0.14"

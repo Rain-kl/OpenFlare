@@ -46,6 +46,9 @@ struct LegacyReclaim {
     // None means all materialized releases for the project have been reclaimed.
     due: HashMap<u64, Option<Instant>>,
     next: Option<Instant>,
+    cleanup_due: HashMap<u64, Instant>,
+    next_cleanup: Option<Instant>,
+    last_cleanup_project: Option<u64>,
 }
 
 enum PreparedPages {
@@ -61,6 +64,7 @@ impl Runtime {
             self.token.clone(),
             self.client.clone(),
             self.state_dir.join("pages"),
+            self.block_cache.clone(),
         );
         let mut retry_after = HashMap::new();
         let mut legacy = LegacyReclaim::default();
@@ -160,7 +164,7 @@ impl Runtime {
         legacy: &mut LegacyReclaim,
     ) {
         let mut projects = HashSet::new();
-        let deployments = config
+        let mut deployments = config
             .routes()
             .filter(|route| route.is_pages())
             .filter_map(|route| {
@@ -170,8 +174,19 @@ impl Runtime {
                     .filter(|deployment| projects.insert(deployment.project_id))
             })
             .collect::<Vec<_>>();
+        // Rotate the serial traversal after the last cleaned project. A fixed
+        // order would always give the first project the global cleanup slot.
+        if let Some(last) = legacy.last_cleanup_project {
+            if let Some(index) = deployments.iter().position(|item| item.project_id == last) {
+                let size = deployments.len();
+                deployments.rotate_left((index + 1) % size);
+            }
+        }
         retry_after.retain(|project, _| projects.contains(project));
         legacy.due.retain(|project, _| projects.contains(project));
+        legacy
+            .cleanup_due
+            .retain(|project, _| projects.contains(project));
         if let Err(error) = self.pages_ofpd.retain_projects(&projects).await {
             tracing::warn!(%error, "could not prune OFPD release pointers");
         }
@@ -227,6 +242,22 @@ impl Runtime {
                 Err(error) => {
                     retry_after.insert(project_id, Instant::now() + Duration::from_secs(30));
                     tracing::warn!(project_id, %error, "could not prepare Pages release");
+                    // A low-space admission failure must not prevent reclaiming
+                    // retired releases that would free space for the retry.
+                    if let Some(published) = releases.get(&project_id) {
+                        if legacy.cleanup_ready(project_id, Instant::now()) {
+                            if let Err(cleanup_error) = syncer
+                                .reclaim_obsolete_release(
+                                    project_id,
+                                    published,
+                                    config.pages_releases.get(&project_id).map(String::as_str),
+                                )
+                                .await
+                            {
+                                tracing::warn!(project_id, %cleanup_error, "could not retire Pages release after failed preparation");
+                            }
+                        }
+                    }
                     continue;
                 }
             };
@@ -240,13 +271,16 @@ impl Runtime {
                     if dirty {
                         dirty = self.publish_pages_releases(&releases).await.is_err();
                     }
-                    if !dirty {
-                        if let Err(error) = syncer.prune_legacy_releases(project_id, &hash).await {
-                            tracing::warn!(
+                    if !dirty && legacy.cleanup_ready(project_id, Instant::now()) {
+                        if let Err(error) = syncer
+                            .reclaim_obsolete_release(
                                 project_id,
-                                %error,
-                                "could not prune superseded Pages legacy releases"
-                            );
+                                releases.get(&project_id).map_or("", String::as_str),
+                                config.pages_releases.get(&project_id).map(String::as_str),
+                            )
+                            .await
+                        {
+                            tracing::warn!(project_id, %error, "could not retire obsolete Pages release");
                         }
                     }
                 }
@@ -350,6 +384,19 @@ impl Runtime {
 }
 
 impl LegacyReclaim {
+    fn cleanup_ready(&mut self, project: u64, now: Instant) -> bool {
+        if self.next_cleanup.is_some_and(|due| now < due)
+            || self.cleanup_due.get(&project).is_some_and(|due| now < *due)
+        {
+            return false;
+        }
+        self.cleanup_due
+            .insert(project, now + Duration::from_secs(60));
+        self.next_cleanup = Some(now + LEGACY_RECLAIM_INTERVAL);
+        self.last_cleanup_project = Some(project);
+        true
+    }
+
     fn defer(&mut self, project: u64, now: Instant, delay: Duration) {
         self.due.insert(project, Some(now + delay));
     }
@@ -367,6 +414,38 @@ impl LegacyReclaim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_cleanup_rate_limits_scans_and_rotates_projects() {
+        let start = Instant::now();
+        let mut schedule = LegacyReclaim::default();
+        assert!(schedule.cleanup_ready(1, start));
+        assert!(!schedule.cleanup_ready(2, start));
+        assert!(!schedule.cleanup_ready(1, start + Duration::from_secs(6)));
+        assert!(schedule.cleanup_ready(2, start + Duration::from_secs(6)));
+        assert!(!schedule.cleanup_ready(1, start + Duration::from_secs(59)));
+        assert!(schedule.cleanup_ready(1, start + Duration::from_secs(61)));
+    }
+
+    #[test]
+    fn cleanup_rotates_project_order_across_heartbeat_cycles() {
+        let now = Instant::now();
+        let mut legacy = LegacyReclaim::default();
+        let mut projects = vec![1u64, 2, 3];
+        for (elapsed, expected) in [(0, 1), (60, 2), (120, 3), (180, 1)] {
+            if let Some(last) = legacy.last_cleanup_project {
+                let index = projects.iter().position(|id| *id == last).unwrap();
+                let len = projects.len();
+                projects.rotate_left((index + 1) % len);
+            }
+            let current = now + Duration::from_secs(elapsed);
+            let cleaned = projects
+                .iter()
+                .copied()
+                .find(|id| legacy.cleanup_ready(*id, current));
+            assert_eq!(cleaned, Some(expected));
+        }
+    }
 
     #[test]
     fn legacy_reclamation_waits_for_drain_and_limits_removal_rate() {
