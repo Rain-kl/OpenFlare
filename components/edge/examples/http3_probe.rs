@@ -98,6 +98,16 @@ async fn main() -> Result<()> {
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
     );
+    if opt.resume_body_after_marker.is_some() {
+        let path = opt
+            .body_file
+            .as_ref()
+            .context("--resume-body-after-marker requires a nonempty --body-file")?;
+        anyhow::ensure!(
+            std::fs::metadata(path)?.len() > 0,
+            "--resume-body-after-marker requires a nonempty --body-file"
+        );
+    }
     anyhow::ensure!(
         opt.before_finish_marker.is_some() == opt.before_finish_release_marker.is_some(),
         "before-finish marker and release marker must be supplied together"
@@ -186,7 +196,7 @@ async fn run(opt: Options) -> Result<Reply> {
                 .await?;
         } else if let Some(path) = &opt.body_file {
             let data = std::fs::read(path)?;
-            anyhow::ensure!(data.len() <= 2 * 1024 * 1024, "test body file too large");
+            anyhow::ensure!(data.len() <= 16 * 1024 * 1024, "test body file too large");
             for (index, chunk) in data.chunks(16 * 1024).enumerate() {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
                 if index == 0 {
@@ -262,7 +272,7 @@ async fn run(opt: Options) -> Result<Reply> {
         let mut body = Vec::new();
         while let Some(mut chunk) = stream.recv_data().await? {
             anyhow::ensure!(
-                body.len() + chunk.remaining() < 1_048_576,
+                body.len() + chunk.remaining() < 40 * 1_048_576,
                 "test response too large"
             );
             let len = chunk.remaining();

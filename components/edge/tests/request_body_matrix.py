@@ -696,11 +696,11 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             # HTTP/2 peers can reset an oversized upload before curl sees the
             # 413 response headers. Either outcome must reject the upload;
             # a reset must not hide a partial Compute invocation.
-            before_h2_attempts = len(compute_attempts)
+            h2_overflow_path = "/echo-body?oversized-h2-only=1"
             try:
                 st_h2, _, _, _ = smoke.request(
                     "compute-limit.edge.test",
-                    "/echo-body",
+                    h2_overflow_path,
                     data=c_over,
                     headers=json_hdr,
                     use_http2=True,
@@ -720,11 +720,13 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
                 barrier.settimeout(8)
                 barrier.connect(str(compute_server.server_address))
                 barrier.sendall(b"GET /__barrier HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
-                answer = barrier.recv(256)
-                assert b" 204 " in answer, answer
-            # The chunked HTTP/1.1 path may already have reached Compute;
-            # compare only attempts since the start of the oversized H2 case.
-            assert len(compute_attempts) == before_h2_attempts
+                result = http.client.HTTPResponse(barrier)
+                result.begin()  # Read the full status line before asserting.
+                assert result.status == 204, result.status
+                assert result.read() == b""
+            # Earlier chunked H1 requests may be recorded late; identify this
+            # H2 attempt by path rather than relying on a global count.
+            assert h2_overflow_path not in compute_attempts, compute_attempts
         else:
             st_cl, _, _, _ = smoke.raw_h1(
                 "compute-limit.edge.test",

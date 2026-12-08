@@ -24,6 +24,7 @@ use rustls::{
 };
 use std::{
     fmt,
+    io::SeekFrom,
     net::{IpAddr, SocketAddr},
     num::NonZeroUsize,
     sync::{mpsc, Arc, Mutex},
@@ -31,6 +32,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     sync::{oneshot, watch},
     task::JoinSet,
 };
@@ -54,6 +56,11 @@ const ORIGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(8);
 const SHUTDOWN_ADMISSION_ACK: Duration = Duration::from_secs(3);
 const RELAY_CLIENT_CAPACITY: usize = 128;
+// Only responses received *before* an H3 upload is validated need spooling.
+// A bounded, anonymous file avoids a read-window deadlock without buffering
+// untrusted response bodies in the QUIC worker's heap.
+const EARLY_RESPONSE_SPOOL_LIMIT: usize = 64 * 1024 * 1024;
+const MAX_CONCURRENT_EARLY_SPOOLS: usize = 4;
 
 // A client is isolated by its SNI and the exact installed leaf identity.
 // Publishing a rotated certificate allocates a different connection pool,
@@ -62,6 +69,7 @@ type ClientKey = (String, String);
 struct RelayShared {
     pool: Mutex<LruCache<ClientKey, reqwest::Client>>,
     staged_bytes: Arc<tokio::sync::Semaphore>,
+    early_response_spools: Arc<tokio::sync::Semaphore>,
 }
 type RelayClients = Arc<RelayShared>;
 
@@ -71,6 +79,7 @@ fn clients() -> RelayClients {
             NonZeroUsize::new(RELAY_CLIENT_CAPACITY).unwrap(),
         )),
         staged_bytes: Arc::new(tokio::sync::Semaphore::new(STAGING_BUDGET)),
+        early_response_spools: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_EARLY_SPOOLS)),
     })
 }
 
@@ -932,23 +941,91 @@ async fn forward(
         Ok(Ok(response)) => response,
         Ok(Err(error)) => {
             tracing::warn!(%error, "HTTP/3 local HTTPS relay failed");
+            // A completed stream validator has a more specific client-error
+            // result than a secondary local H2 relay failure. Never wait for
+            // a still-uploading *valid* body when the relay has already failed.
+            if let Some(Ok(Err(status))) = body_validation.try_join_next() {
+                return send_status(&mut send, status).await;
+            }
             return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
         }
         Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
     };
     tracing::debug!("HTTP/3 local relay response headers received");
+    let mut early_body = None;
+    let mut early_body_len = 0usize;
+    let mut response_complete = false;
+    let mut spool_slot = None;
     if !body_validation.is_empty() {
-        // H2 response HEADERS may precede the remaining request DATA. Wait
-        // for H3 FIN and trailer validation without stopping the sender.
-        match tokio::time::timeout(BODY_IDLE_TIMEOUT, body_validation.join_next()).await {
-            Ok(Some(Ok(Ok(())))) => (),
-            Ok(Some(Ok(Err(status)))) => return send_status(&mut send, status).await,
-            Ok(Some(Err(error))) => {
-                tracing::warn!(%error, "HTTP/3 stream validator failed");
-                return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
+        // HTTP/2 flow control must continue advancing while the H3 upload is
+        // being checked. Otherwise an origin that writes a large early body
+        // can block Pingora's request-body reader, and H3 FIN is never seen.
+        // Do not expose response HEADERS or DATA to the client before FIN and
+        // trailers validation. Buffer early DATA in a bounded anonymous file.
+        let validation = tokio::time::timeout(BODY_IDLE_TIMEOUT, body_validation.join_next());
+        tokio::pin!(validation);
+        loop {
+            tokio::select! {
+                biased;
+                outcome = &mut validation => {
+                    match outcome {
+                        Ok(Some(Ok(Ok(())))) => break,
+                        Ok(Some(Ok(Err(status)))) => return send_status(&mut send, status).await,
+                        Ok(Some(Err(error))) => {
+                            tracing::warn!(%error, "HTTP/3 stream validator failed");
+                            return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
+                        }
+                        Ok(None) => return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await,
+                        Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
+                    }
+                }
+                next = response.chunk(), if !response_complete => {
+                    let chunk = match next {
+                        Ok(value) => value,
+                        Err(error) => {
+                            tracing::warn!(%error, "HTTP/3 early relay response failed");
+                            return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await;
+                        }
+                    };
+                    let Some(chunk) = chunk else {
+                        response_complete = true;
+                        continue;
+                    };
+                    let Some(size) = early_body_len.checked_add(chunk.len()).filter(|size| *size <= EARLY_RESPONSE_SPOOL_LIMIT) else {
+                        tracing::warn!("HTTP/3 early response exceeded bounded spool capacity");
+                        return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                    };
+                    if early_body.is_none() {
+                        spool_slot = match relay_clients.early_response_spools.clone().try_acquire_owned() {
+                            Ok(slot) => Some(slot),
+                            Err(_) => return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await,
+                        };
+                        let file = match tempfile::tempfile() {
+                            Ok(file) => file,
+                            Err(error) => {
+                                tracing::warn!(%error, "HTTP/3 early response temporary file unavailable");
+                                return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                            }
+                        };
+                        early_body = Some(tokio::fs::File::from_std(file));
+                    }
+                    if let Err(error) = early_body.as_mut().expect("spool file is initialized").write_all(&chunk).await {
+                        tracing::warn!(%error, "HTTP/3 early response spool write failed");
+                        return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                    }
+                    early_body_len = size;
+                }
             }
-            Ok(None) => return send_status(&mut send, http::StatusCode::BAD_GATEWAY).await,
-            Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
+        }
+        if let Some(file) = early_body.as_mut() {
+            if let Err(error) = file.flush().await {
+                tracing::warn!(%error, "HTTP/3 early response spool flush failed");
+                return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+            }
+            if let Err(error) = file.seek(SeekFrom::Start(0)).await {
+                tracing::warn!(%error, "HTTP/3 early response spool rewind failed");
+                return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+            }
         }
     }
     drop(staged_permit);
@@ -959,14 +1036,33 @@ async fn forward(
         }
     }
     send.send_response(header.body(())?).await?;
-    loop {
-        let chunk = tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, response.chunk())
+    if let Some(mut file) = early_body {
+        let mut buffer = vec![0u8; STAGING_UNIT];
+        while early_body_len > 0 {
+            let read = file
+                .read(&mut buffer[..early_body_len.min(STAGING_UNIT)])
+                .await?;
+            anyhow::ensure!(read != 0, "HTTP/3 early response spool truncated");
+            early_body_len -= read;
+            tokio::time::timeout(
+                ORIGIN_IDLE_TIMEOUT,
+                send.send_data(Bytes::copy_from_slice(&buffer[..read])),
+            )
             .await
-            .map_err(|_| anyhow!("HTTP/3 origin response stream stalled"))??;
-        let Some(chunk) = chunk else { break };
-        tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, send.send_data(chunk))
-            .await
-            .map_err(|_| anyhow!("HTTP/3 client stopped reading response"))??;
+            .map_err(|_| anyhow!("HTTP/3 client stopped reading staged response"))??;
+        }
+    }
+    drop(spool_slot);
+    if !response_complete {
+        loop {
+            let chunk = tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, response.chunk())
+                .await
+                .map_err(|_| anyhow!("HTTP/3 origin response stream stalled"))??;
+            let Some(chunk) = chunk else { break };
+            tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, send.send_data(chunk))
+                .await
+                .map_err(|_| anyhow!("HTTP/3 client stopped reading response"))??;
+        }
     }
     send.finish().await?;
     tracing::debug!("HTTP/3 response stream finished");

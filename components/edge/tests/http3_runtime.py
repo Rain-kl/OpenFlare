@@ -53,6 +53,23 @@ class InspectOrigin(Controller):
         super().do_GET()
 
     def do_POST(self):
+        if self.path in ("/early-large-response", "/early-overflow-response"):
+            # The origin sends its response before reading remaining H3 DATA.
+            # Test both a full-duplex 32 MiB reply and a reply that exceeds
+            # the bounded 64 MiB staging allowance before H3 request FIN.
+            size = (32 if self.path == "/early-large-response" else 68) * 1024 * 1024
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            self.wfile.flush()
+            self.server.early_h3_headers_marker.write_text("origin early response headers")
+            try:
+                self.wfile.write(b"R" * size)
+                self.wfile.flush()
+                self.server.early_large_received = self.rfile.read(int(self.headers["Content-Length"]))
+            except OSError:
+                self.server.early_large_received = None
+            return
         if self.path == "/early-h3-headers":
             # Flush 200 response HEADERS before reading the rest of the H1
             # request body. This models H2 origins that reply early but still
@@ -403,6 +420,28 @@ def main(edge_binary: str, h3_binary: str):
                     assert early["status"] == 200 and early["body"] == "ok", early
                     assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
                     print("PASS early H2 origin response does not truncate pending H3 upload DATA", flush=True)
+                    # The origin sends its 32 MiB response before it consumes
+                    # the remainder of an 8 MiB H3 upload. This exercises H2
+                    # bidirectional flow control rather than only small buffers.
+                    upload = b"post-stream-" * 720000
+                    upload_path = root / "early-large-upload.bin"
+                    upload_path.write_bytes(upload)
+                    early_marker.unlink(missing_ok=True)
+                    early_large = probe(path="/early-large-response", method="POST",
+                        body_file=upload_path, headers=[f"content-length: {len(upload)}"],
+                        resume_body_after_marker=early_marker, timeout_seconds=50)
+                    assert early_large["status"] == 200 and len(early_large["body"]) == 32 * 1024 * 1024
+                    assert origin.early_large_received == upload
+                    print("PASS early 32MiB origin response during 8MiB streaming H3 upload", flush=True)
+                    # No FIN is sent while the origin produces a response
+                    # larger than the 64 MiB spool cap. The relay must reject
+                    # bounded resource exhaustion, not stall waiting for H3 FIN.
+                    early_marker.unlink(missing_ok=True)
+                    over_limit = probe(path="/early-overflow-response", method="POST",
+                        body_file=body_path, headers=[f"content-length: {len(large_body)}"],
+                        response_before_finish=True, timeout_seconds=26)
+                    assert over_limit["status"] == 503, over_limit["status"]
+                    print("PASS bounded early-response spool rejects excess bytes before H3 FIN", flush=True)
                     early_marker.unlink()
                     relay_marker = root / "h3-relay-response-headers.marker"
                     relay_marker.unlink(missing_ok=True)

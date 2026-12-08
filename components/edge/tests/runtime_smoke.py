@@ -414,7 +414,10 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     policy["cache_max_object_mib"] = 1
     policy["ofc_memory_capacity_mib"] = 1
     server.performance = policy
-    server.heartbeat_interval = 10_000
+    # Keep periodic reconciliation outside this fixture's runtime. The
+    # hot-update assertions below must be satisfied by config_changed wakes,
+    # not by a periodic heartbeat whose 10-second timer is nearly elapsed.
+    server.heartbeat_interval = 300_000
     smoke.wake()
 
     def has_worker_threads(expected):
@@ -479,9 +482,8 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
         "upstream_alpn": "h2h1",
     }
     smoke.wake()
-    # The change is delivered via WebSocket and reconciled by an asynchronous
-    # heartbeat. Allow bounded local scheduling latency, but finish before the
-    # 10-second periodic heartbeat could hide a dropped config_changed wake.
+    # The WebSocket wake triggers an asynchronous heartbeat and reconciliation.
+    # With a five-minute periodic interval, it cannot satisfy this 8s barrier.
     wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=8)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
     assert_ws_echo(smoke.tls_port, "ws.edge.test")
@@ -568,10 +570,11 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         heartbeat_count = len(server.heartbeats)
         pull_count = server.pulls.count("sites.v1")
         failure_count = failed_attempts()
-        # Exercise four ordinary (non-forced) control-plane cycles explicitly.
-        # A periodic timer and a config_changed wake both run SiteSync with
-        # force=False. The fifth heartbeat confirms reconciliation of the
-        # fourth completed: heartbeat reception precedes SiteSync processing.
+        # Request five ordinary (non-forced) control-plane cycles, checking
+        # that the failed revision is never retried. Recorded heartbeats are
+        # response attempts, not acknowledgements of completed SiteSync work;
+        # the count alone cannot guarantee successful reconciliation if a
+        # heartbeat response is lost.
         for step in range(1, 6):
             smoke.wake()
             wait_for(lambda: len(server.heartbeats) >= heartbeat_count + step)
