@@ -642,15 +642,24 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
                 chunked=True,
             )
             assert st_ch == 413
-            st_h2, _, _, _ = smoke.request(
-                "compute-limit.edge.test",
-                "/echo-body",
-                data=c_over,
-                headers=json_hdr,
-                use_http2=True,
-                allow_stream_abort=True,
-            )
-            assert st_h2 == 413
+            # HTTP/2 peers can reset an oversized upload before curl sees the
+            # 413 response headers. Both outcomes must fail closed, and neither
+            # may deliver a partial request body to the Compute origin.
+            try:
+                st_h2, _, _, _ = smoke.request(
+                    "compute-limit.edge.test",
+                    "/echo-body",
+                    data=c_over,
+                    headers=json_hdr,
+                    use_http2=True,
+                    allow_stream_abort=True,
+                )
+            except AssertionError as error:
+                assert "curl aborted without HTTP response status" in str(error) and (
+                    "Stream error in the HTTP/2 framing layer" in str(error)
+                ), error
+            else:
+                assert st_h2 == 413
             assert len(compute_hits) == before
         else:
             st_cl, _, _, _ = smoke.raw_h1(

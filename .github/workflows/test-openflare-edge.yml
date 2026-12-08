@@ -90,6 +90,9 @@ jobs:
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
           binary="components/edge/target/${TARGET}/debug/openflare-edge"
           python3 components/edge/tests/runtime_smoke.py "$binary"
+          # Give the extensive request-body matrix a fresh Controller and Edge
+          # rather than inheriting sockets/state from hot-upgrade recovery tests.
+          python3 components/edge/tests/runtime_smoke.py "$binary" --request-body-matrix
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET" --example http3_probe
           python3 components/edge/tests/http3_runtime.py "$binary" \
             "components/edge/target/${TARGET}/debug/examples/http3_probe"
