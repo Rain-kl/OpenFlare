@@ -117,7 +117,8 @@ OpenFlare Edge 采用与 Server、Relay 及 DNS 解耦的独立发布线（`edge
 | `components/edge/src/control/` | 节点注册与 `identity.json` 持久化、心跳、WebSocket 事件消费、`config_sync`、`node_ip` 探测与三槽位自更新 |
 | `components/edge/src/config.rs` | 候选快照校验、本地冷恢复、`CertificateKeyRing` 全内存私钥管理与原子切换 |
 | `components/edge/src/proxy/` | Pingora 监听与 2s 优雅退出、TLS SNI/ALPN、请求管线、直连与 `tunnel-routing.v1` 回源、TinyUFO 缓存与源站错误页 |
-| `components/edge/src/policy/` | 站点认证、Basic Auth、PoW 校验、WAF DAG 与 `zentinel-modsec` CRS 执行、限流与 Service Worker |
+| `components/edge/src/policy/` | 站点认证、Basic Auth、PoW 校验、WAF DAG 编排、限流与 Service Worker（安全检测与 SCEF 评分委派 `openflare-security`） |
 | `components/edge/src/pages/`、`geoip.rs`、`telemetry/` | Pages 拉取校验与 Range/ETag 服务、GeoIP MMDB 自动更新、`AccessLogBuffer`/`AccessLogSpool`、`HostCollector` 与实时日志流 |
 | `components/shared/probe/` | `ProbeSupervisor` 与 `probe-worker` 隔离探测执行器、双向 SSRF 校验及发包预算 |
+| `components/shared/security/` | `openflare-security` 公共检测与风险评估库：策略模式 `DetectionEngine` 抽象（`ZentinelEngine` / `CompositeEngine` / `FixtureEngine`）、vendored OWASP CRS 4.30、有界请求体预处理、脱敏请求预览、IP/UA/路径特征原语及 SCEF v2.1 P0 四层证据评分策略引擎 |
 | `internal/openflare/edgeconfig/`、`internal/apps/openflare/agent/` | 控制面快照编译、`/tls/keys` 私钥下发与 `config_sync v1` 资源提供者 |

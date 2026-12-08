@@ -30,7 +30,6 @@ openssl = "0.10"
 zstd = "0.14"
 same-file = "1.0.6"
 flate2 = "1"
-brotli = "3.5"
 bzip2 = "0.4"
 xz2 = "0.1"
 sevenz-rust = "0.6"
@@ -56,9 +55,9 @@ bytes = "1"
 openflare-probe = { path = "../shared/probe" }
 openflare-mesh = { path = "../shared/mesh" }
 openflare-ofc = { path = "../shared/ofc" }
+openflare-security = { path = "../shared/security" }
 sysinfo = "0.37"
 zeroize = "1"
-zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "5affe2fa601134676fe73901299a50bbf2fb6654" }
 openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
 openflare-rathole-client = { path = "../shared/rathole-client" }
 openflare-relay = { path = "../tunnel/relay" }

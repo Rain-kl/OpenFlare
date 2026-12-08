@@ -1872,6 +1872,9 @@
               "action": {
                 "type": "string"
               },
+              "actual_action": {
+                "type": "string"
+              },
               "anomaly_score": {
                 "type": "integer"
               },
@@ -1881,6 +1884,35 @@
               "attack_group_name": {
                 "type": "string"
               },
+              "calibration_status": {
+                "type": "string"
+              },
+              "candidate_decision": {
+                "type": "string"
+              },
+              "decision_branch": {
+                "type": "string"
+              },
+              "decision_reason": {
+                "type": "string"
+              },
+              "display_score": {
+                "type": "number"
+              },
+              "family_contributions": {
+                "items": {
+                  "properties": {
+                    "family_id": {
+                      "type": "string"
+                    },
+                    "units": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "flow_id": {
                 "type": "integer"
               },
@@ -1889,6 +1921,9 @@
               },
               "flow_node_id": {
                 "type": "string"
+              },
+              "group_count": {
+                "type": "integer"
               },
               "host": {
                 "type": "string"
@@ -1900,8 +1935,20 @@
                 "example": "0",
                 "type": "string"
               },
+              "inspection_capability": {
+                "type": "string"
+              },
+              "inspection_failure_reason": {
+                "type": "string"
+              },
+              "inspection_status": {
+                "type": "string"
+              },
               "logged_at": {
                 "type": "string"
+              },
+              "max_evidence_weight": {
+                "type": "integer"
               },
               "method": {
                 "type": "string"
@@ -1911,6 +1958,24 @@
               },
               "path": {
                 "type": "string"
+              },
+              "policy_id": {
+                "type": "string"
+              },
+              "protected_patterns_matched": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "protection_contract_version": {
+                "type": "string"
+              },
+              "raw_block_boundary": {
+                "type": "integer"
+              },
+              "raw_units": {
+                "type": "integer"
               },
               "reason": {
                 "type": "string"
@@ -1940,6 +2005,15 @@
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "scale_id": {
+                "type": "string"
+              },
+              "score_complete": {
+                "type": "boolean"
+              },
+              "snapshot_id": {
+                "type": "string"
               },
               "status_code": {
                 "type": "integer"

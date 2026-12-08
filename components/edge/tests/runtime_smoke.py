@@ -310,7 +310,15 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     blocked_audit = wait_for(lambda: audit_for("strict.edge.test", "blocked", 934180))
     observed_audit = wait_for(lambda: audit_for("observe.edge.test", "observed", 934180))
     assert blocked_audit["attack_group_id"] == 12 and blocked_audit["flow_node_id"] == "inspect"
-    assert blocked_audit["anomaly_score"] == 5 and "anomaly_score" not in observed_audit
+    # 934180 (70) + 942432 (35) = 105 raw units under strict SQLi + overridden SSTI.
+    assert blocked_audit["anomaly_score"] == 105 and "anomaly_score" not in observed_audit
+    assert blocked_audit["raw_units"] == 105
+    assert blocked_audit["raw_block_boundary"] == 70
+    assert blocked_audit["display_score"] > 70.0
+    assert blocked_audit["inspection_status"] == "complete"
+    assert blocked_audit["decision_branch"] == "scoring"
+    assert blocked_audit["calibration_status"] == "uncalibrated_preset"
+    assert blocked_audit["score_complete"] is True
     assert blocked_audit["rules"][0] == {
         "id": 934180,
         "category": "template_injection",
@@ -336,7 +344,7 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     sqli_body = json.dumps({"query": "1' OR '1'='1"})
     assert request("strict.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 403
     assert request("observe.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 200
-    # Single WARNING (920190, score 3 < 5) stays non-blocking (observed), while correlated WARNINGs block (3 + 3 = 6 >= 5).
+    # Single WARNING (920190, SCEF weight 40 < 70) stays non-blocking (observed), while correlated WARNINGs block (40 + 35 = 75 >= 70).
     single_warning_headers = ("Range: bytes=9-0",)
     correlated_headers = ("Range: bytes=9-0", "Request-Range: bytes=0-1")
     assert request("strict.edge.test", "/ok", headers=single_warning_headers, use_http2=True)[0] == 200
@@ -361,6 +369,10 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     )
     assert deferred_audit["action"] == "blocked"
     assert deferred_audit["request"]["truncated"]
+    assert deferred_audit["inspection_status"] == "partial"
+    assert deferred_audit["inspection_failure_reason"] == "body_truncated"
+    assert deferred_audit["score_complete"] is False
+    assert "display_score" not in deferred_audit
     assert any(rule["id"] == 934180 for rule in deferred_audit["rules"])
     assert request("observe.edge.test", headers=correlated_headers, use_http2=True)[0] == 200
     wait_for(lambda: audit_for("strict.edge.test", "observed", 920190))
@@ -480,7 +492,7 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     assert_ws_echo(smoke.tls_port, "ws.edge.test")
     assert smoke.ws_origin_state["alpn"][-1] == "http/1.1", smoke.ws_origin_state["alpn"]
 
-    server.performance = {**policy, "read_timeout": 1}
+    server.performance = policy
     smoke.wake()
     wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=3)
 

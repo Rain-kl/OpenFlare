@@ -2198,7 +2198,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "brotli",
  "bytes",
  "bzip2",
  "clap 4.6.8",
@@ -2218,6 +2217,7 @@ dependencies = [
  "openflare-probe",
  "openflare-rathole-client",
  "openflare-relay",
+ "openflare-security",
  "openflare-tunnel-common",
  "openssl",
  "pingora",
@@ -2247,7 +2247,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "xz2",
- "zentinel-modsec",
  "zeroize",
  "zip",
  "zstd",
@@ -2352,6 +2351,25 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
+]
+
+[[package]]
+name = "openflare-security"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "brotli",
+ "flate2",
+ "http 1.5.0",
+ "include_dir",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "zentinel-modsec",
+ "zstd",
 ]
 
 [[package]]

@@ -145,7 +145,7 @@ impl ProxyService {
             match config.waf.precheck(
                 &config.config.waf,
                 route,
-                waf_request(session, &context, ctx.https),
+                waf_request(session, &context, ctx.https, false),
                 pow_session.is_some(),
             ) {
                 Ok(policy::WafPrecheck::Complete(decision, audit)) => {
@@ -179,7 +179,7 @@ impl ProxyService {
             None => match config.waf.execute(
                 &config.config.waf,
                 route,
-                waf_request(session, &context, ctx.https),
+                waf_request(session, &context, ctx.https, body_truncated),
                 pow_session.is_some(),
             ) {
                 Ok((decision, audit)) => {
@@ -403,12 +403,14 @@ fn waf_request<'a>(
     session: &'a Session,
     context: &'a RequestContext,
     https: bool,
+    body_truncated: bool,
 ) -> policy::WafRequest<'a> {
     policy::WafRequest {
         context,
         headers: &session.req_header().headers,
         version: session.req_header().version,
         https,
+        body_truncated,
     }
 }
 
@@ -470,7 +472,7 @@ fn finish_deferred_waf(
     let Some(route) = snapshot.route_for_host(&ctx.host) else {
         return Err(Error::explain(HTTPStatus(503), "configuration is not ready").into_down());
     };
-    let request = waf_request(session, &pending.context, ctx.https);
+    let request = waf_request(session, &pending.context, ctx.https, truncated);
     let (decision, audit) = match snapshot.waf.execute(
         &snapshot.config.waf,
         route,

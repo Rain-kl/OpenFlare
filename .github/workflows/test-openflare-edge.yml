@@ -7,6 +7,7 @@ on:
       - components/shared/probe/**
       - components/shared/compute-call/**
       - components/shared/edgeassets/**
+      - components/shared/security/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   push:
@@ -17,6 +18,7 @@ on:
       - components/shared/probe/**
       - components/shared/compute-call/**
       - components/shared/edgeassets/**
+      - components/shared/security/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   workflow_dispatch:
@@ -67,10 +69,19 @@ jobs:
       - name: Cache test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: components/edge
+          workspaces: |
+            components/edge
+            components/shared/security
           shared-key: openflare-edge-test-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+
+      - name: Run shared security unit tests
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo test --manifest-path components/shared/security/Cargo.toml --no-default-features --target "$TARGET"
+          cargo test --manifest-path components/shared/security/Cargo.toml --target "$TARGET"
 
       - name: Run unit tests
         env:

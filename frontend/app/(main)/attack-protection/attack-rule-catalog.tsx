@@ -141,7 +141,10 @@ function AttackRuleCatalogContent({
       <DialogHeader className='pr-6'>
         <DialogTitle>{t('catalog.title')}</DialogTitle>
         <DialogDescription>
-          {t('catalog.version', { version: catalog.crs_version })}
+          {t('catalog.version', {
+            version: catalog.crs_version,
+            boundary: catalog.default_block_boundary,
+          })}
           {category && ` · ${t(`categories.${category}`)}`}
         </DialogDescription>
         {editor && (

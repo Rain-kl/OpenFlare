@@ -75,7 +75,7 @@ it('lets editors override individual rules and save them with the category level
   expect(dialog.getByText('11071')).toBeVisible();
   expect(dialog.getByText('扩展规则')).toBeVisible();
   expect(dialog.queryByText('PLnull')).not.toBeInTheDocument();
-  expect(dialog.getByText('严重 · +5')).toBeVisible();
+  expect(dialog.getByText('严重 · +80')).toBeVisible();
   expect(
     dialog.queryByRole('combobox', { name: '规则 934110 的应用状态' }),
   ).not.toBeInTheDocument();

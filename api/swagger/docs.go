@@ -62084,6 +62084,9 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "actual_action": {
+                    "type": "string"
+                },
                 "anomaly_score": {
                     "type": "integer"
                 },
@@ -62093,6 +62096,27 @@ const docTemplate = `{
                 "attack_group_name": {
                     "type": "string"
                 },
+                "calibration_status": {
+                    "type": "string"
+                },
+                "candidate_decision": {
+                    "type": "string"
+                },
+                "decision_branch": {
+                    "type": "string"
+                },
+                "decision_reason": {
+                    "type": "string"
+                },
+                "display_score": {
+                    "type": "number"
+                },
+                "family_contributions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution"
+                    }
+                },
                 "flow_id": {
                     "type": "integer"
                 },
@@ -62101,6 +62125,9 @@ const docTemplate = `{
                 },
                 "flow_node_id": {
                     "type": "string"
+                },
+                "group_count": {
+                    "type": "integer"
                 },
                 "host": {
                     "type": "string"
@@ -62112,8 +62139,20 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "inspection_capability": {
+                    "type": "string"
+                },
+                "inspection_failure_reason": {
+                    "type": "string"
+                },
+                "inspection_status": {
+                    "type": "string"
+                },
                 "logged_at": {
                     "type": "string"
+                },
+                "max_evidence_weight": {
+                    "type": "integer"
                 },
                 "method": {
                     "type": "string"
@@ -62123,6 +62162,24 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                },
+                "policy_id": {
+                    "type": "string"
+                },
+                "protected_patterns_matched": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "protection_contract_version": {
+                    "type": "string"
+                },
+                "raw_block_boundary": {
+                    "type": "integer"
+                },
+                "raw_units": {
+                    "type": "integer"
                 },
                 "reason": {
                     "type": "string"
@@ -62138,6 +62195,15 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFRuleMatch"
                     }
+                },
+                "scale_id": {
+                    "type": "string"
+                },
+                "score_complete": {
+                    "type": "boolean"
+                },
+                "snapshot_id": {
+                    "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
@@ -65562,6 +65628,9 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "actual_action": {
+                    "type": "string"
+                },
                 "anomaly_score": {
                     "type": "integer"
                 },
@@ -65571,6 +65640,27 @@ const docTemplate = `{
                 "attack_group_name": {
                     "type": "string"
                 },
+                "calibration_status": {
+                    "type": "string"
+                },
+                "candidate_decision": {
+                    "type": "string"
+                },
+                "decision_branch": {
+                    "type": "string"
+                },
+                "decision_reason": {
+                    "type": "string"
+                },
+                "display_score": {
+                    "type": "number"
+                },
+                "family_contributions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution"
+                    }
+                },
                 "flow_id": {
                     "type": "integer"
                 },
@@ -65579,6 +65669,9 @@ const docTemplate = `{
                 },
                 "flow_node_id": {
                     "type": "string"
+                },
+                "group_count": {
+                    "type": "integer"
                 },
                 "host": {
                     "type": "string"
@@ -65590,8 +65683,20 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "inspection_capability": {
+                    "type": "string"
+                },
+                "inspection_failure_reason": {
+                    "type": "string"
+                },
+                "inspection_status": {
+                    "type": "string"
+                },
                 "logged_at": {
                     "type": "string"
+                },
+                "max_evidence_weight": {
+                    "type": "integer"
                 },
                 "method": {
                     "type": "string"
@@ -65601,6 +65706,24 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                },
+                "policy_id": {
+                    "type": "string"
+                },
+                "protected_patterns_matched": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "protection_contract_version": {
+                    "type": "string"
+                },
+                "raw_block_boundary": {
+                    "type": "integer"
+                },
+                "raw_units": {
+                    "type": "integer"
                 },
                 "reason": {
                     "type": "string"
@@ -65616,6 +65739,15 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFRuleMatch"
                     }
+                },
+                "scale_id": {
+                    "type": "string"
+                },
+                "score_complete": {
+                    "type": "boolean"
+                },
+                "snapshot_id": {
+                    "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
@@ -68661,6 +68793,9 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "actual_action": {
+                    "type": "string"
+                },
                 "anomaly_score": {
                     "type": "integer"
                 },
@@ -68669,6 +68804,27 @@ const docTemplate = `{
                 },
                 "attack_group_name": {
                     "type": "string"
+                },
+                "calibration_status": {
+                    "type": "string"
+                },
+                "candidate_decision": {
+                    "type": "string"
+                },
+                "decision_branch": {
+                    "type": "string"
+                },
+                "decision_reason": {
+                    "type": "string"
+                },
+                "display_score": {
+                    "type": "number"
+                },
+                "family_contributions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution"
+                    }
                 },
                 "flow_id": {
                     "type": "integer"
@@ -68679,11 +68835,44 @@ const docTemplate = `{
                 "flow_node_id": {
                     "type": "string"
                 },
+                "group_count": {
+                    "type": "integer"
+                },
                 "https": {
                     "type": "boolean"
                 },
+                "inspection_capability": {
+                    "type": "string"
+                },
+                "inspection_failure_reason": {
+                    "type": "string"
+                },
+                "inspection_status": {
+                    "type": "string"
+                },
+                "max_evidence_weight": {
+                    "type": "integer"
+                },
                 "method": {
                     "type": "string"
+                },
+                "policy_id": {
+                    "type": "string"
+                },
+                "protected_patterns_matched": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "protection_contract_version": {
+                    "type": "string"
+                },
+                "raw_block_boundary": {
+                    "type": "integer"
+                },
+                "raw_units": {
+                    "type": "integer"
                 },
                 "reason": {
                     "type": "string"
@@ -68696,6 +68885,26 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFRuleMatch"
                     }
+                },
+                "scale_id": {
+                    "type": "string"
+                },
+                "score_complete": {
+                    "type": "boolean"
+                },
+                "snapshot_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution": {
+            "type": "object",
+            "properties": {
+                "family_id": {
+                    "type": "string"
+                },
+                "units": {
+                    "type": "integer"
                 }
             }
         },
