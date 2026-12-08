@@ -277,6 +277,12 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	if sqliteDB.Migrator().HasTable("of_node_edge_health") {
 		t.Error("Migrate() should have dropped of_node_edge_health")
 	}
+	if sqliteDB.Migrator().HasTable("of_exec_tasks") {
+		t.Error("Migrate() should have dropped of_exec_tasks")
+	}
+	if sqliteDB.Migrator().HasTable("of_exec_task_results") {
+		t.Error("Migrate() should have dropped of_exec_task_results")
+	}
 	for _, col := range []string{
 		"client_region", "ip_family", "stats_version", "rtt_hist",
 		"prefix_sketch", "distinct_prefix_count", "client_lat", "client_lon",

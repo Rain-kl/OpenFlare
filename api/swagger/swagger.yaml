@@ -909,11 +909,6 @@ definitions:
       node_id:
         type: string
     type: object
-  apps_openflare_agent.archiveSeedResponse:
-    properties:
-      granted:
-        type: boolean
-    type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:
       compute_capacity:
@@ -5783,6 +5778,13 @@ definitions:
         type: array
       task_id:
         type: string
+    type: object
+  apps_openflare_exec.StatusView:
+    properties:
+      demo_mode:
+        type: boolean
+      enabled:
+        type: boolean
     type: object
   apps_openflare_exec.TaskResultView:
     properties:
@@ -13315,30 +13317,26 @@ definitions:
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCLinkObservation:
     properties:
-      backbone:
-        type: boolean
       connection_id:
         type: string
       lost_packets:
         type: integer
       node_id:
         type: string
-      probe:
-        type: boolean
       rtt_micros:
         type: integer
       sent_packets:
         type: integer
-      staging:
-        type: boolean
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement:
     properties:
-      backbone_supported:
-        type: boolean
       certificate:
         type: string
       compute_supported:
+        type: boolean
+      grpc_port:
+        type: integer
+      grpc_supported:
         type: boolean
       links:
         items:
@@ -13346,13 +13344,11 @@ definitions:
         type: array
       port:
         type: integer
-      probe_supported:
+      quic_v2_supported:
         type: boolean
-      three_hop_supported:
+      spf_supported:
         type: boolean
-      topology_graph_supported:
-        type: boolean
-      topology_supported:
+      tunnel_supported:
         type: boolean
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.PagesOFPDDescriptor:
@@ -13386,6 +13382,8 @@ definitions:
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.PagesOrigin:
     properties:
       expires_at:
+        type: integer
+      ttl_sec:
         type: integer
       url:
         type: string
@@ -18474,65 +18472,6 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 读取固定 Pages 部署的 OFPD 区间
-      tags:
-      - openflare-agent
-  /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease:
-    post:
-      parameters:
-      - description: Pages 项目 ID
-        in: path
-        name: project_id
-        required: true
-        type: integer
-      - description: 当前部署 ID
-        in: path
-        name: deployment_id
-        required: true
-        type: integer
-      - description: OFPD 文件 SHA-256 强 ETag
-        in: header
-        name: If-Match
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 是否获得整包预热租约
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/apps_openflare_agent.archiveSeedResponse'
-              type: object
-        "400":
-          description: 参数错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "401":
-          description: Token 无效
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "403":
-          description: 节点或项目不在授权范围
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "404":
-          description: 部署产物不可用
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "412":
-          description: 版本校验失败
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      security:
-      - AgentTokenAuth: []
-      summary: 申请 Pages 整包区域预热租约
       tags:
       - openflare-agent
   /api/v1/agent/pages/projects/{project_id}/latest/hash:
@@ -39635,11 +39574,39 @@ paths:
       summary: 下发远程执行命令
       tags:
       - openflare-exec
+  /api/v1/d/remote-exec/status:
+    get:
+      description: 返回服务端启动配置是否允许远程命令执行以及当前是否处于只读演示模式，需要管理员权限
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 远程执行状态
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_exec.StatusView'
+              type: object
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取远程执行功能状态
+      tags:
+      - openflare-exec
   /api/v1/d/remote-exec/tasks:
     get:
       description: 返回最近的远程执行任务及各节点执行结果，需要管理员权限
       parameters:
-      - description: 返回数量上限（默认 50，最大 200）
+      - description: 返回数量上限（默认 20，最大 20）
         in: query
         name: limit
         type: integer

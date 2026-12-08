@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/performance"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
@@ -233,7 +234,7 @@ func resourceFailure(ctx context.Context, operation string, err error) *operatio
 		return invalidArguments(wafValidation)
 	}
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound),
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, exec.ErrTaskNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound),
 		errors.Is(err, cpcompute.ErrNotFound), errors.Is(err, cpcompute.ErrSourceAsset):
 		return &operationError{http.StatusNotFound, errCodeNotFound, "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
 	case errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute):

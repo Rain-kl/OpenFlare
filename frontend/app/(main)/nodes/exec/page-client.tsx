@@ -19,7 +19,14 @@ import {
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import { ConfirmDialog } from '@/components/common';
+import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorDisplay,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -43,6 +50,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import type { ExecTask, ExecTaskResult } from '@/lib/services/openflare';
 import { ExecService, NodeService } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
@@ -52,6 +60,7 @@ import { getErrorMessage } from '../components/node-utils';
 import { ExecHistoryList } from './components/exec-history-list';
 import { ExecResultCard } from './components/exec-result-card';
 
+const execStatusQueryKey = ['openflare', 'exec-status'];
 const execTasksQueryKey = ['openflare', 'exec-tasks'];
 const TIMEOUT_OPTIONS = [30, 60, 120, 300, 600];
 
@@ -59,6 +68,9 @@ export function NodeExecPageClient() {
   const t = useTranslations('nodeExec');
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
+  const { config: publicConfig, loading: publicConfigLoading } =
+    usePublicConfig();
+  const isDemoMode = publicConfig?.demo_mode === 'true';
 
   const [command, setCommand] = useState('');
   const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
@@ -88,14 +100,28 @@ export function NodeExecPageClient() {
 
   useEffect(() => clearPolling, [clearPolling]);
 
+  const statusQuery = useQuery({
+    queryKey: execStatusQueryKey,
+    queryFn: () => ExecService.getStatus(),
+    enabled: !publicConfigLoading && !isDemoMode,
+  });
+
+  const isWebShellEnabled =
+    !publicConfigLoading &&
+    !isDemoMode &&
+    statusQuery.data?.enabled === true &&
+    !statusQuery.data?.demo_mode;
+
   const nodesQuery = useQuery({
     queryKey: ['openflare', 'nodes', 'all'],
     queryFn: () => NodeService.listNodes(),
+    enabled: isWebShellEnabled,
   });
 
   const historyQuery = useQuery({
     queryKey: execTasksQueryKey,
-    queryFn: () => ExecService.listTasks(30),
+    queryFn: () => ExecService.listTasks(20),
+    enabled: isWebShellEnabled,
   });
 
   const pollTask = useCallback(
@@ -223,6 +249,92 @@ export function NodeExecPageClient() {
     }
   };
 
+  if (publicConfigLoading || (!isDemoMode && statusQuery.isLoading)) {
+    return (
+      <PageContainer>
+        <PageHeader icon={Terminal} title={t('title')} />
+        <LoadingStateWithBorder icon={Terminal} description={t('loading')} />
+      </PageContainer>
+    );
+  }
+
+  if (!isDemoMode && statusQuery.isError && !statusQuery.data) {
+    return (
+      <PageContainer>
+        <PageHeader icon={Terminal} title={t('title')} />
+        <ErrorDisplay
+          error={statusQuery.error}
+          onRetry={() => void statusQuery.refetch()}
+        />
+      </PageContainer>
+    );
+  }
+
+  if (!isWebShellEnabled) {
+    const showDemoModeNote = isDemoMode || statusQuery.data?.demo_mode === true;
+    return (
+      <PageContainer>
+        <PageHeader icon={Terminal} title={t('title')} />
+        <EmptyStateWithBorder
+          icon={Terminal}
+          title={t('disabled.title')}
+          description={t('disabled.description')}
+          action={
+            <div className='flex w-full max-w-lg flex-col items-center gap-3'>
+              <div className='flex w-full flex-col gap-2 rounded-lg border border-dashed bg-background px-4 py-3 text-left'>
+                <p className='text-xs font-medium text-foreground'>
+                  {t('disabled.howToEnableTitle')}
+                </p>
+                <ul
+                  role='list'
+                  className='flex flex-col gap-1.5 text-xs text-muted-foreground'
+                >
+                  <li className='flex flex-wrap items-baseline gap-1.5'>
+                    <span>{t('disabled.yamlLabel')}</span>
+                    <code className='rounded bg-muted px-1.5 py-0.5 font-mono text-foreground'>
+                      enable_webshell: true
+                    </code>
+                  </li>
+                  <li className='flex flex-wrap items-baseline gap-1.5'>
+                    <span>{t('disabled.envLabel')}</span>
+                    <code className='rounded bg-muted px-1.5 py-0.5 font-mono text-foreground'>
+                      ENABLE_WEBSHELL=true
+                    </code>
+                  </li>
+                </ul>
+                <p className='text-xs text-muted-foreground'>
+                  {t('disabled.restartNote')}
+                </p>
+                {showDemoModeNote ? (
+                  <p className='border-t border-dashed pt-2 text-xs text-warning'>
+                    {t('disabled.demoModeNote')}
+                  </p>
+                ) : null}
+              </div>
+              {!isDemoMode ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={statusQuery.isFetching}
+                  onClick={() => void statusQuery.refetch()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'size-3.5',
+                      statusQuery.isFetching && 'animate-spin',
+                    )}
+                  />
+                  {t('disabled.recheck')}
+                </Button>
+              ) : null}
+            </div>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
   const nodes = nodesQuery.data ?? [];
   const history = historyQuery.data ?? [];
   const completedCount = results.filter(
@@ -230,30 +342,26 @@ export function NodeExecPageClient() {
   ).length;
 
   return (
-    <div className='w-full py-6 px-1 space-y-6'>
-      <div className='flex flex-wrap items-center justify-between gap-4'>
-        <div className='flex items-center gap-2'>
-          <Terminal className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() => {
-            void nodesQuery.refetch();
-            void historyQuery.refetch();
-          }}
-        >
-          <RefreshCw className='mr-1.5 size-3.5' />
-          {t('refresh')}
-        </Button>
-      </div>
-
-      <p className='text-sm text-muted-foreground'>{t('description')}</p>
+    <PageContainer>
+      <PageHeader
+        icon={Terminal}
+        title={t('title')}
+        description={t('description')}
+        actions={
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => {
+              void nodesQuery.refetch();
+              void historyQuery.refetch();
+            }}
+          >
+            <RefreshCw className='size-3.5' />
+            {t('refresh')}
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader className='pb-3'>
@@ -279,7 +387,7 @@ export function NodeExecPageClient() {
               onKeyDown={handleKeyDown}
               placeholder={t('composer.commandPlaceholder')}
               rows={4}
-              className='font-mono text-xs leading-relaxed'
+              className='font-mono text-xs leading-6'
             />
           </div>
 
@@ -342,9 +450,9 @@ export function NodeExecPageClient() {
               onClick={handleExecute}
             >
               {runMutation.isPending ? (
-                <Loader2 className='mr-1.5 size-4 animate-spin' />
+                <Loader2 className='size-4 animate-spin' />
               ) : (
-                <Play className='mr-1.5 size-4' />
+                <Play className='size-4' />
               )}
               {runMutation.isPending
                 ? t('composer.executing')
@@ -384,7 +492,7 @@ export function NodeExecPageClient() {
                 size='sm'
                 onClick={clearPolling}
               >
-                <Square className='mr-1.5 size-3' />
+                <Square className='size-3' />
                 {t('result.stopPolling')}
               </Button>
             ) : null}
@@ -422,6 +530,6 @@ export function NodeExecPageClient() {
           }
         }}
       />
-    </div>
+    </PageContainer>
   );
 }

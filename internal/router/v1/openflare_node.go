@@ -70,6 +70,7 @@ func registerOpenFlareNodeRoutes(apiGroup *gin.RouterGroup) {
 	execRoute.Use(openFlareAdminMiddlewares()...)
 	{
 		httpx.RegisterCollection(execRoute, "POST", ofexec.ExecuteHandler)
+		execRoute.GET("/status", ofexec.StatusHandler)
 		execRoute.GET("/tasks", ofexec.ListTasksHandler)
 		execRoute.GET("/tasks/:task_id", ofexec.GetTaskHandler)
 		execRoute.POST("/tasks/:task_id/delete", ofexec.DeleteTaskHandler)

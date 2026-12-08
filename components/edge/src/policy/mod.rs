@@ -1334,4 +1334,265 @@ mod tests {
             WafPrecheck::NeedsBody
         );
     }
+
+    #[test]
+    fn waf_precheck_skips_body_for_binary_uploads_and_supports_deferred_pow_takeover() {
+        let route = route();
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 406, "response_body": "custom-block"}),
+            next: HashMap::new(),
+        };
+        let pow = WafNode {
+            node_type: "pow".into(),
+            config: serde_json::json!({
+                "difficulty": 1,
+                "algorithm": "fast",
+                "session_ttl": 600,
+                "challenge_ttl": 300
+            }),
+            next: HashMap::from([("next".into(), "allow".into())]),
+        };
+        let attack_to_block = crate::protocol::config::WafRuleGroup {
+            id: 1,
+            name: "strict-custom".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 11,
+                                "name": "strict",
+                                "levels": {"sql_injection": "strict", "malformed_http": "balanced"},
+                                "rule_overrides": {"934180": "enabled"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                    ("block".into(), block),
+                ]),
+            },
+        };
+        let observe_group = crate::protocol::config::WafRuleGroup {
+            id: 2,
+            name: "observe".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 12,
+                                "name": "observe",
+                                "levels": {"malformed_http": "observe"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "allow".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                ]),
+            },
+        };
+        let attack_to_pow = crate::protocol::config::WafRuleGroup {
+            id: 3,
+            name: "pow-fallback".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 13,
+                                "name": "ssti",
+                                "levels": {},
+                                "rule_overrides": {"934180": "enabled"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "pow".into()),
+                            ]),
+                        },
+                    ),
+                    ("pow".into(), pow),
+                    ("allow".into(), allow),
+                ]),
+            },
+        };
+        let mut document = WafDocument {
+            rule_groups: vec![attack_to_block, observe_group, attack_to_pow],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let req_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/upload".into(),
+            ..context()
+        };
+
+        // 1. Explicit binary Content-Type completes in precheck without buffering body.
+        let mut bin_headers = http::HeaderMap::new();
+        bin_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/octet-stream"),
+        );
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &bin_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::Complete(WafDecision::Allow, None)
+        );
+
+        // 2. Binary Content-Type with query injection still blocks immediately in precheck.
+        let bad_query_ctx = RequestContext {
+            query: "id=1'%20UNION%20SELECT%201,2--".into(),
+            ..req_ctx.clone()
+        };
+        match waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &bad_query_ctx,
+                    headers: &bin_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+        {
+            WafPrecheck::Complete(WafDecision::Block { status: 406, body }, _) => {
+                assert_eq!(body, "custom-block");
+            }
+            other => panic!("expected 406 custom-block on binary upload with bad query, got {other:?}"),
+        }
+
+        // 3. Observe-only group with binary Content-Type records header observation without NeedsBody.
+        document.bindings[0].rule_group_ids = vec![2];
+        let mut bad_range_headers = bin_headers.clone();
+        bad_range_headers.insert("range", http::HeaderValue::from_static("bytes=9-0"));
+        match waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &bad_range_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+        {
+            WafPrecheck::Complete(WafDecision::Allow, Some(audit)) => {
+                assert_eq!(audit.action, "observed");
+                assert!(audit.rules.iter().any(|r| r.id == 920190));
+            }
+            other => panic!("expected observed allow on binary upload in observe mode, got {other:?}"),
+        }
+
+        // 4. Structured image/svg+xml still asks for body inspection.
+        let mut svg_headers = http::HeaderMap::new();
+        svg_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("image/svg+xml"),
+        );
+        document.bindings[0].rule_group_ids = vec![1];
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &svg_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::NeedsBody
+        );
+
+        // 5. attack_protection -> pow requires body in precheck and triggers Takeover on execute.
+        document.bindings[0].rule_group_ids = vec![3];
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::NeedsBody
+        );
+        let mut json_headers = http::HeaderMap::new();
+        json_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+        let attack_ctx = RequestContext {
+            body: br#"{"template":"{% sample %}"}"#.to_vec(),
+            ..req_ctx
+        };
+        let (decision, _) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &attack_ctx,
+                    headers: &json_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Takeover(_)));
+    }
 }
