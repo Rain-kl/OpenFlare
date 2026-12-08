@@ -49,8 +49,11 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if git diff --quiet "$BEFORE" "$source_sha" -- \
               components/edge/Cargo.toml components/edge/Cargo.lock components/edge/.cargo \
-              components/shared/probe/Cargo.toml components/shared/compute-call/Cargo.toml \
-              components/shared/security/Cargo.toml \
+              components/shared/probe/Cargo.toml components/shared/mesh/Cargo.toml \
+              components/shared/ofc/Cargo.toml components/shared/security/Cargo.toml \
+              components/shared/compute-call/Cargo.toml components/shared/rathole-client/Cargo.toml \
+              components/tunnel/Cargo.toml components/tunnel/common/Cargo.toml \
+              components/tunnel/relay/Cargo.toml \
               .cargo rust-toolchain rust-toolchain.toml components/edge/rust-toolchain.toml \
               .github/workflows/build-release-openflare-edge.yml; then
               exit 0
@@ -82,11 +85,13 @@ jobs:
               if git diff --quiet "$BEFORE" "$source_sha" -- \
                 components/edge/ \
                 components/shared/probe/ \
+                components/shared/mesh/ \
+                components/shared/ofc/ \
                 components/shared/security/ \
                 components/shared/compute-call/ \
                 components/shared/rathole-client/ \
-                components/tunnel/ \
                 components/shared/edgeassets/ \
+                components/tunnel/ \
                 docker/Dockerfile.edge \
                 docker/entrypoints/edge-entrypoint.sh \
                 scripts/install-openflare-edge.sh \

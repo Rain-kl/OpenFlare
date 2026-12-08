@@ -2,23 +2,33 @@ name: Test OpenFlare Edge
 
 on:
   pull_request:
+    # Keep in sync with the local path dependencies in components/edge/Cargo.toml.
     paths:
       - components/edge/**
       - components/shared/probe/**
-      - components/shared/compute-call/**
-      - components/shared/edgeassets/**
+      - components/shared/mesh/**
+      - components/shared/ofc/**
       - components/shared/security/**
+      - components/shared/compute-call/**
+      - components/shared/rathole-client/**
+      - components/shared/edgeassets/**
+      - components/tunnel/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   push:
     branches: [main, canary]
     tags: ["edge-v*"]
+    # Keep in sync with the local path dependencies in components/edge/Cargo.toml.
     paths:
       - components/edge/**
       - components/shared/probe/**
-      - components/shared/compute-call/**
-      - components/shared/edgeassets/**
+      - components/shared/mesh/**
+      - components/shared/ofc/**
       - components/shared/security/**
+      - components/shared/compute-call/**
+      - components/shared/rathole-client/**
+      - components/shared/edgeassets/**
+      - components/tunnel/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   workflow_dispatch:
