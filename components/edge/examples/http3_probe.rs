@@ -63,6 +63,11 @@ struct Options {
     /// Send request trailers only after the origin has emitted its response HEADERS.
     #[arg(long)]
     trailers_after_marker: Option<PathBuf>,
+    /// Pause response reads until the test harness observes the completed H3 response.
+    #[arg(long)]
+    before_response_read_marker: Option<PathBuf>,
+    #[arg(long)]
+    before_response_read_release_marker: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -96,6 +101,11 @@ async fn main() -> Result<()> {
     anyhow::ensure!(
         opt.before_finish_marker.is_some() == opt.before_finish_release_marker.is_some(),
         "before-finish marker and release marker must be supplied together"
+    );
+    anyhow::ensure!(
+        opt.before_response_read_marker.is_some()
+            == opt.before_response_read_release_marker.is_some(),
+        "before-response-read marker and release marker must be supplied together"
     );
     let deadline = Duration::from_secs(opt.timeout_seconds);
     let result = tokio::time::timeout(deadline, run(opt))
@@ -217,6 +227,13 @@ async fn run(opt: Options) -> Result<Reply> {
             }
             stream.send_trailers(trailer_fields).await?;
             stream.finish().await?;
+        }
+        if let (Some(marker), Some(release)) = (
+            &opt.before_response_read_marker,
+            &opt.before_response_read_release_marker,
+        ) {
+            std::fs::write(marker, b"request finished; client response read pending")?;
+            wait_for_test_marker(release).await?;
         }
         let response = if opt.response_before_finish {
             tokio::time::timeout(Duration::from_secs(3), stream.recv_response())

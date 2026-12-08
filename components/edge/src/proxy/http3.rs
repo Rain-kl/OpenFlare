@@ -414,6 +414,10 @@ async fn serve_connection(
     mut draining: watch::Receiver<bool>,
 ) -> Result<()> {
     let conn = incoming.await.context("QUIC handshake")?;
+    // The h3::server::Connection destructor sends H3_NO_ERROR. Keep the
+    // underlying QUIC connection alive during a drain until the peer closes
+    // after receiving its response, or until serve()'s global drain deadline.
+    let peer = conn.clone();
     let sni = conn
         .handshake_data()
         .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
@@ -426,11 +430,13 @@ async fn serve_connection(
         .await
         .context("HTTP/3 control streams")?;
     let mut active_requests = JoinSet::new();
+    let mut graceful_drain = false;
     loop {
         tokio::select! {
             biased;
             _ = draining.changed() => {
                 let _ = h3.shutdown(0).await;
+                graceful_drain = true;
                 break;
             },
             result = h3.accept() => {
@@ -468,6 +474,15 @@ async fn serve_connection(
             tracing::warn!(%error, "HTTP/3 draining request failed");
         }
     }
+    if graceful_drain {
+        // RequestStream::finish() queues QUIC response bytes, but does not
+        // guarantee the remote client has received them. Dropping h3 here
+        // would send H3_NO_ERROR and can discard an in-flight response.
+        // The parent serve() aborts this task at SHUTDOWN_DRAIN if the peer
+        // keeps the connection open instead of closing after its response.
+        let _ = peer.closed().await;
+    }
+    tracing::debug!("HTTP/3 connection drain completed");
     Ok(())
 }
 
@@ -954,6 +969,7 @@ async fn forward(
             .map_err(|_| anyhow!("HTTP/3 client stopped reading response"))??;
     }
     send.finish().await?;
+    tracing::debug!("HTTP/3 response stream finished");
     Ok(())
 }
 

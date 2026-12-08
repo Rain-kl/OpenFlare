@@ -174,7 +174,8 @@ def main(edge_binary: str, h3_binary: str):
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
                       listen=None, timeout_seconds=8, trailers=(), response_before_finish=False,
-                      resume_body_after_marker=None, trailers_after_marker=None):
+                      resume_body_after_marker=None, trailers_after_marker=None,
+                      before_response_read_marker=None, before_response_read_release_marker=None):
                 target_port = udp_port if listen is None else listen
                 command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
@@ -195,6 +196,10 @@ def main(edge_binary: str, h3_binary: str):
                     command.extend(["--resume-body-after-marker", str(resume_body_after_marker)])
                 if trailers_after_marker is not None:
                     command.extend(["--trailers-after-marker", str(trailers_after_marker)])
+                if before_response_read_marker is not None:
+                    command.extend(["--before-response-read-marker", str(before_response_read_marker)])
+                if before_response_read_release_marker is not None:
+                    command.extend(["--before-response-read-release-marker", str(before_response_read_release_marker)])
                 if body is not None:
                     command.extend(["--body", body])
                 if body_file is not None:
@@ -655,12 +660,18 @@ def main(edge_binary: str, h3_binary: str):
                         # without waiting for an existing H3 request to finish.
                         origin.slow_h3_entered.clear()
                         origin.slow_h3_release.clear()
+                        read_marker = root / "h3-before-response-read.marker"
+                        read_release = root / "h3-before-response-read.release"
+                        read_marker.unlink(missing_ok=True)
+                        read_release.unlink(missing_ok=True)
                         with ThreadPoolExecutor(max_workers=1) as clients:
                             active = clients.submit(probe, "basic.edge.test", "/slow-h3",
                                 ca=rotated_cert, headers=[f"authorization: Basic {auth}"],
-                                timeout_seconds=18)
+                                timeout_seconds=18, before_response_read_marker=read_marker,
+                                before_response_read_release_marker=read_release)
                             try:
                                 wait_for(origin.slow_h3_entered.is_set, seconds=8)
+                                wait_for(lambda: read_marker.is_file(), seconds=8)
                                 quit_log = logfile.stat().st_size
                                 edge.send_signal(signal.SIGQUIT)
                                 def quic_before_tcp_handoff():
@@ -673,10 +684,26 @@ def main(edge_binary: str, h3_binary: str):
                                 assert stopped < handoff, "Pingora began FD handoff before QUIC stopped accepting"
                                 assert not active.done(), "SIGQUIT waited for active H3 request to finish"
                                 origin.slow_h3_release.set()
+                                # The response was already emitted by Edge, but
+                                # the client has not consumed it. Premature H3
+                                # connection close discards pending QUIC frames.
+                                wait_for(lambda: b"HTTP/3 response stream finished" in
+                                    logfile.read_bytes()[quit_log:] or active.done(), seconds=8)
+                                assert not active.done(), "client read gate unexpectedly released"
+                                # Simulate a client that consumes buffered H3
+                                # response frames after a short scheduling gap.
+                                # Ordering was already fixed by the response
+                                # completion event above, not by this hold.
+                                threading.Event().wait(0.35)
+                                assert b"HTTP/3 connection drain completed" not in logfile.read_bytes()[quit_log:], (
+                                    "H3 connection closed before client consumed response"
+                                )
+                                read_release.write_text("read completed H3 response")
                                 response = active.result(timeout=12)
                                 assert response["status"] == 200 and response["body"] == "slow-origin-ok", response
                             finally:
                                 origin.slow_h3_release.set()
+                                read_release.write_text("release paused client on failure")
                         edge.wait(timeout=17)
                         print("PASS SIGQUIT QUIC admission acknowledgement precedes TCP handoff while H3 drains", flush=True)
                 except Exception:
