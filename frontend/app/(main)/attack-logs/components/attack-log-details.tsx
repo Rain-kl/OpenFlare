@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useFormatter, useTranslations } from 'next-intl';
 
+import { StatusBadge, type StatusTone } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,6 +27,15 @@ export function useAttackReason() {
       : t('reasons.block');
   };
 }
+
+const INSPECTION_STATUS_TONES: Record<string, StatusTone> = {
+  complete: 'success',
+  early_blocked: 'success',
+  partial: 'warning',
+  unsupported: 'warning',
+  timeout: 'destructive',
+  failed: 'destructive',
+};
 
 export function AttackLogDetails({
   log,
@@ -53,7 +64,11 @@ export function AttackLogDetails({
     retry: false,
   });
   const preview = request.data?.request;
-  const details = [
+  const hasScef =
+    log.inspection_status !== undefined ||
+    log.raw_block_boundary !== undefined ||
+    log.raw_units !== undefined;
+  const details: { label: string; value: ReactNode }[] = [
     { label: t('reason'), value: reason(log) },
     {
       label: t('sourceIP'),
@@ -66,22 +81,111 @@ export function AttackLogDetails({
     { label: t('flow'), value: log.flow_name || String(log.flow_id) },
     { label: t('flowNode'), value: log.flow_node_id },
     { label: t('group'), value: log.attack_group_name || t('emptyValue') },
-    ...(log.reason === 'attack_protection' ||
-    log.anomaly_score !== undefined ||
-    log.rules?.length
+    ...(hasScef
       ? [
-          {
-            label: t('anomalyScore'),
-            value:
-              typeof log.anomaly_score === 'number'
-                ? t('anomalyScoreValue', {
-                    score: log.anomaly_score,
-                    threshold: 5,
-                  })
-                : t('emptyValue'),
-          },
+          ...(typeof log.raw_block_boundary === 'number' &&
+          log.raw_block_boundary > 0
+            ? [
+                {
+                  label: t('riskIndex'),
+                  value:
+                    log.score_complete !== false &&
+                    typeof log.display_score === 'number' ? (
+                      <span className='tabular-nums'>
+                        {t('riskIndexValue', {
+                          score: log.display_score.toFixed(1),
+                        })}
+                      </span>
+                    ) : (
+                      t('incompleteScore')
+                    ),
+                },
+                {
+                  label: t('rawEvidence'),
+                  value: (
+                    <span className='tabular-nums'>
+                      {t('anomalyScoreValue', {
+                        score: log.raw_units ?? 0,
+                        threshold: log.raw_block_boundary,
+                      })}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
+          ...(log.inspection_status
+            ? [
+                {
+                  label: t('inspectionStatus'),
+                  value: (
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <StatusBadge
+                        tone={
+                          INSPECTION_STATUS_TONES[log.inspection_status] ??
+                          'neutral'
+                        }
+                      >
+                        {t.has(`inspectionStatuses.${log.inspection_status}`)
+                          ? t(`inspectionStatuses.${log.inspection_status}`)
+                          : log.inspection_status}
+                      </StatusBadge>
+                      {log.inspection_failure_reason ? (
+                        <span className='text-xs text-muted-foreground'>
+                          {t.has(
+                            `failureReasons.${log.inspection_failure_reason}`,
+                          )
+                            ? t(
+                                `failureReasons.${log.inspection_failure_reason}`,
+                              )
+                            : log.inspection_failure_reason}
+                        </span>
+                      ) : null}
+                    </div>
+                  ),
+                },
+              ]
+            : []),
+          ...(log.decision_branch
+            ? [
+                {
+                  label: t('decisionBranch'),
+                  value: t.has(`decisionBranches.${log.decision_branch}`)
+                    ? t(`decisionBranches.${log.decision_branch}`)
+                    : log.decision_branch,
+                },
+              ]
+            : []),
+          ...(log.calibration_status
+            ? [
+                {
+                  label: t('calibrationStatus'),
+                  value: t.has(`calibrationStatuses.${log.calibration_status}`)
+                    ? t(`calibrationStatuses.${log.calibration_status}`)
+                    : log.calibration_status,
+                },
+              ]
+            : []),
         ]
-      : []),
+      : log.reason === 'attack_protection' ||
+          log.anomaly_score !== undefined ||
+          log.rules?.length
+        ? [
+            {
+              label: t('anomalyScore'),
+              value:
+                typeof log.anomaly_score === 'number' ? (
+                  <span className='tabular-nums'>
+                    {t('anomalyScoreValue', {
+                      score: log.anomaly_score,
+                      threshold: 5,
+                    })}
+                  </span>
+                ) : (
+                  t('emptyValue')
+                ),
+            },
+          ]
+        : []),
     { label: t('status'), value: log.status_code || t('emptyValue') },
     {
       label: t('time'),
@@ -118,6 +222,28 @@ export function AttackLogDetails({
             </div>
           ))}
         </dl>
+        {!!log.family_contributions?.length && (
+          <section className='space-y-3'>
+            <h2 className='text-sm font-semibold'>
+              {t('familyContributions')}
+            </h2>
+            <ul className='grid gap-2 sm:grid-cols-2'>
+              {log.family_contributions.map((item) => (
+                <li
+                  key={item.family_id}
+                  className='flex items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2 text-sm'
+                >
+                  <code className='truncate font-mono text-xs'>
+                    {item.family_id}
+                  </code>
+                  <Badge variant='outline' className='shrink-0 tabular-nums'>
+                    +{item.units}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {!!log.rules?.length && (
           <section className='space-y-3'>
             <h2 className='text-sm font-semibold'>{t('matchedRules')}</h2>

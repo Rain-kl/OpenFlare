@@ -1,11 +1,10 @@
-mod attack;
 mod auth;
 mod limits;
 mod pow;
 mod service_worker;
 mod waf;
 
-pub(crate) use attack::attack_rule_catalog;
+pub(crate) use openflare_security::attack::attack_rule_catalog;
 pub use auth::{basic_auth, site_auth, site_auth_login, strip_site_auth_cookie, SITE_AUTH_PATH};
 pub use limits::{
     request_rate_limit, request_rate_limit_with_burst, ConcurrencyLimiter, RateLimiter,
@@ -25,9 +24,10 @@ pub use waf::{
 use crate::geoip::GeoResult;
 use std::{
     collections::HashMap,
-    net::IpAddr,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+pub(super) const EDGE_INTERNAL_COOKIES: [&str; 2] = [auth::SITE_AUTH_COOKIE, pow::POW_COOKIE];
 
 pub(super) fn is_edge_internal_cookie(name: &str) -> bool {
     matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
@@ -81,136 +81,8 @@ fn with_brand_mark(html: &str) -> String {
     )
 }
 
-pub fn normalize_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
-        IpAddr::V4(v4) => IpAddr::V4(v4),
-    }
-}
-
-pub fn parse_normalized_ip(raw: &str) -> Option<IpAddr> {
-    raw.trim().parse::<IpAddr>().ok().map(normalize_ip)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IpCidr {
-    V4 { network: u32, mask: u32 },
-    V6 { network: u128, mask: u128 },
-}
-
-impl IpCidr {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        let (network, prefix) = raw.trim().split_once('/')?;
-        let addr = network.trim().parse::<IpAddr>().ok()?;
-        let prefix = prefix.trim().parse::<u32>().ok()?;
-        match addr {
-            IpAddr::V4(v4) => (prefix <= 32).then(|| {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix)
-                };
-                Self::V4 {
-                    network: u32::from(v4) & mask,
-                    mask,
-                }
-            }),
-            IpAddr::V6(v6) => {
-                if let Some(mapped) = v6.to_ipv4_mapped() {
-                    if (96..=128).contains(&prefix) {
-                        let v4_prefix = prefix - 96;
-                        let mask = if v4_prefix == 0 {
-                            0
-                        } else {
-                            u32::MAX << (32 - v4_prefix)
-                        };
-                        return Some(Self::V4 {
-                            network: u32::from(mapped) & mask,
-                            mask,
-                        });
-                    }
-                }
-                (prefix <= 128).then(|| {
-                    let mask = if prefix == 0 {
-                        0
-                    } else {
-                        u128::MAX << (128 - prefix)
-                    };
-                    Self::V6 {
-                        network: u128::from(v6) & mask,
-                        mask,
-                    }
-                })
-            }
-        }
-    }
-
-    pub(crate) fn contains(self, ip: IpAddr) -> bool {
-        match (self, normalize_ip(ip)) {
-            (Self::V4 { network, mask }, IpAddr::V4(v4)) => (u32::from(v4) & mask) == network,
-            (Self::V6 { network, mask }, IpAddr::V6(v6)) => (u128::from(v6) & mask) == network,
-            _ => false,
-        }
-    }
-}
-
-pub fn ip_in_cidr(ip: &str, cidr: &str) -> bool {
-    let Some(ip) = parse_normalized_ip(ip) else {
-        return false;
-    };
-    IpCidr::parse(cidr).is_some_and(|parsed| parsed.contains(ip))
-}
-
-fn has_unsafe_path_component(path: &str) -> bool {
-    path.contains('\\')
-        || path.contains('\0')
-        || path.split('/').any(|segment| {
-            let base = segment.split(';').next().unwrap_or(segment);
-            base == "." || base == ".."
-        })
-}
-
-fn percent_decode_path_once(input: &str) -> Option<String> {
-    if !input.contains('%') {
-        return None;
-    }
-    let bytes = input.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut decoded = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 2 < bytes.len()
-            && bytes[i] == b'%'
-            && bytes[i + 1..i + 3].iter().all(u8::is_ascii_hexdigit)
-        {
-            if let Ok(byte) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
-                output.push(byte);
-                decoded = true;
-                i += 3;
-                continue;
-            }
-        }
-        output.push(bytes[i]);
-        i += 1;
-    }
-    decoded.then(|| String::from_utf8_lossy(&output).into_owned())
-}
-
-pub(super) fn is_safe_whitelist_path(path: &str) -> bool {
-    if has_unsafe_path_component(path) {
-        return false;
-    }
-    let Some(once) = percent_decode_path_once(path) else {
-        return true;
-    };
-    if has_unsafe_path_component(&once) {
-        return false;
-    }
-    match percent_decode_path_once(&once) {
-        Some(twice) => !has_unsafe_path_component(&twice),
-        None => true,
-    }
-}
+pub use openflare_security::features::{ip_in_cidr, normalize_ip, parse_normalized_ip};
+pub(super) use openflare_security::features::is_safe_whitelist_path;
 
 pub fn cookie_values<'a>(cookie: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     cookie.split(';').filter_map(move |part| {
@@ -502,6 +374,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_11,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1012,6 +885,7 @@ mod tests {
                         headers,
                         version: http::Version::HTTP_2,
                         https: true,
+                        body_truncated: false,
                     },
                     false,
                 )
@@ -1056,6 +930,7 @@ mod tests {
                     headers: &warning_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1191,6 +1066,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1338,6 +1214,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1363,6 +1240,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1510,6 +1388,7 @@ mod tests {
                     headers: &bin_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1531,6 +1410,7 @@ mod tests {
                     headers: &bin_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1555,6 +1435,7 @@ mod tests {
                     headers: &bad_range_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1583,6 +1464,7 @@ mod tests {
                     headers: &svg_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1601,6 +1483,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1625,6 +1508,7 @@ mod tests {
                     headers: &json_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1703,6 +1587,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1858,6 +1743,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 pow_valid,
             )
@@ -1991,6 +1877,7 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -2082,13 +1969,18 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )
             .unwrap();
         assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
         let audit = audit.unwrap();
-        assert_eq!(audit.anomaly_score, 5);
+        assert_eq!(audit.anomaly_score, 80);
+        let scef = audit.scef.as_ref().unwrap();
+        assert_eq!(scef.raw_units, 80);
+        assert_eq!(scef.raw_block_boundary, 70);
+        assert!(scef.display_score.is_some_and(|score| score > 70.0));
         assert!(audit.rules.iter().any(|r| r.id == 11071 && r.level == "balanced"));
 
         let balanced_rce_ctx = RequestContext {
@@ -2106,6 +1998,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )
@@ -2129,6 +2022,7 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )

@@ -69,7 +69,7 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 | 组件 | 核心职责 | 设计参考 |
 | --- | --- | --- |
 | **OpenFlare Server** | 控制台 UI/API、状态持久化、站点与隧道清单编译同步、DNS 账号与多云指向调度、SmartDNS 快照与网络质量矩阵、Pages 存储、访问日志聚合、Uptime Kuma 同步与登录验证码 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) / [SmartDNS 系统架构设计](./smartdns-design.md) / [多云 DNS 指向与故障切换设计](./cloudflare-pointing.md) / [边缘可观测性与流量统计架构](./observability-design.md) / [Uptime Kuma 监控同步设计](./kuma-design.md) / [登录验证码设计](./login-captcha.md) |
-| **OpenFlare Edge** | 承载代理与安全管线：TLS 终结、WAF DAG 规则与 CRS 检测、PoW 挑战、站点认证、TinyUFO 缓存、Pages 服务、源站错误页与主动探测 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) / [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) / [边缘缓存策略设计](./edge-cache-design.md) / [Pages 静态托管设计](./pages-design.md) / [源站错误页设计](./origin-error-page.md) |
+| **OpenFlare Edge** | 承载代理与安全管线：TLS 终结、WAF DAG 规则与 `openflare-security`（CRS 检测及 SCEF v2.1 风险评估）、PoW 挑战、站点认证、TinyUFO 缓存、Pages 服务、源站错误页与主动探测 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) / [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) / [边缘缓存策略设计](./edge-cache-design.md) / [Pages 静态托管设计](./pages-design.md) / [源站错误页设计](./origin-error-page.md) |
 | **OpenFlare DNS** | 基于 `hickory-server` 与 `zen-engine` 的独立权威解析节点，支持 ECS 感知、RRL 限流、离线快照与网络质量加权选点 | [SmartDNS 系统架构设计](./smartdns-design.md) / [网络情报与链路质量感知架构](./network-quality-design.md) |
 | **OpenFlare Relay** | 公网中继进程，内嵌 `rathole` 服务端与 Relay Gateway（`:8443`），处理 L4/L7 转发、同机共置、排水迁移与热更新 | [内网穿透隧道设计](./tunnel-design.md) |
 | **OpenFlared** | 内网连接器，执行多中继 RTT 探测、Closest-K 可用区调度、Make-Before-Break 切换与 CIDR SSRF 防护 | [内网穿透隧道设计](./tunnel-design.md) |

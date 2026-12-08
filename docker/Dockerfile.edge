@@ -5,10 +5,10 @@ WORKDIR /build/edge
 RUN apk add --no-cache build-base ca-certificates cmake git perl pkgconf
 COPY components/edge/Cargo.toml components/edge/Cargo.lock ./
 COPY components/edge/src/ src/
-COPY components/edge/vendor/ vendor/
 COPY components/shared/probe/ /build/shared/probe/
 COPY components/shared/mesh/ /build/shared/mesh/
 COPY components/shared/ofc/ /build/shared/ofc/
+COPY components/shared/security/ /build/shared/security/
 COPY components/shared/compute-call/ /build/shared/compute-call/
 COPY components/shared/rathole-client/ /build/shared/rathole-client/
 COPY components/tunnel/ /build/tunnel/

@@ -36,6 +36,8 @@ it('shows the HTTP request preview as text and handles historical records', asyn
       request: { message, truncated: true, body_omitted: false },
     })
     .mockResolvedValueOnce({ request: null })
+    .mockResolvedValueOnce({ request: null })
+    .mockResolvedValueOnce({ request: null })
     .mockResolvedValueOnce({ request: null });
   const client = new QueryClient();
   const details = (entry: AttackLog) => (
@@ -81,4 +83,49 @@ it('shows the HTTP request preview as text and handles historical records', asyn
   expect(screen.getByText('异常评分')).toBeVisible();
   expect(screen.getByText('5 / 5')).toBeVisible();
   expect(screen.getByText('11071')).toBeVisible();
+
+  rerender(
+    details({
+      ...log,
+      id: '128401926193680391',
+      reason: 'attack_protection',
+      anomaly_score: 75,
+      raw_units: 75,
+      raw_block_boundary: 70,
+      display_score: 71.42857142857143,
+      inspection_status: 'complete',
+      calibration_status: 'uncalibrated_preset',
+      decision_branch: 'scoring',
+      score_complete: true,
+      family_contributions: [{ family_id: 'http.protocol.range', units: 75 }],
+    }),
+  );
+  expect(screen.getByText('风险指数')).toBeVisible();
+  expect(screen.getByText('71.4 / 100')).toBeVisible();
+  expect(screen.getByText('证据权重')).toBeVisible();
+  expect(screen.getByText('75 / 70')).toBeVisible();
+  expect(screen.getByText('完整检测')).toBeVisible();
+  expect(screen.getByText('证据评分')).toBeVisible();
+  expect(screen.getByText('未校准预设策略')).toBeVisible();
+  expect(screen.getByText('http.protocol.range')).toBeVisible();
+  expect(screen.getByText('+75')).toBeVisible();
+
+  rerender(
+    details({
+      ...log,
+      id: '128401926193680392',
+      reason: 'attack_protection',
+      anomaly_score: 80,
+      raw_units: 80,
+      raw_block_boundary: 70,
+      inspection_status: 'partial',
+      inspection_failure_reason: 'body_truncated',
+      calibration_status: 'uncalibrated_preset',
+      decision_branch: 'scoring',
+      score_complete: false,
+    }),
+  );
+  expect(screen.getByText('检测未完整，未计算展示指数')).toBeVisible();
+  expect(screen.getByText('部分检测')).toBeVisible();
+  expect(screen.getByText('请求体超出检测上限已截断')).toBeVisible();
 });
