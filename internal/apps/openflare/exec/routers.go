@@ -13,7 +13,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func handleLogicError(c *gin.Context, err error) bool {
@@ -25,13 +24,27 @@ func handleLogicError(c *gin.Context, err error) bool {
 		response.AbortBadRequest(c, ve.Error())
 		return true
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrTaskNotFound) {
 		response.AbortNotFound(c, errExecTaskNotFound)
 		return true
 	}
 	logger.ErrorF(c.Request.Context(), "[Exec] API failed: %v", err)
 	response.AbortInternal(c, errExecOperationFailed)
 	return true
+}
+
+// StatusHandler reports whether remote shell command dispatch is enabled on this server.
+// @Summary 获取远程执行功能状态
+// @Description 返回服务端启动配置是否允许远程命令执行以及当前是否处于只读演示模式，需要管理员权限
+// @Tags openflare-exec
+// @Produce json
+// @Security SessionCookie
+// @Success 200 {object} response.Any{data=exec.StatusView} "远程执行状态"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限"
+// @Router /api/v1/d/remote-exec/status [get]
+func StatusHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, response.OK(GetStatus()))
 }
 
 // ExecuteHandler dispatches a remote command to one or more edge nodes.
@@ -72,7 +85,7 @@ func ExecuteHandler(c *gin.Context) {
 // @Tags openflare-exec
 // @Produce json
 // @Security SessionCookie
-// @Param limit query int false "返回数量上限（默认 50，最大 200）"
+// @Param limit query int false "返回数量上限（默认 20，最大 20）"
 // @Success 200 {object} response.Any{data=[]exec.TaskView} "远程执行任务列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"

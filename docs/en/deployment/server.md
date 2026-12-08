@@ -249,7 +249,7 @@ The Server listens on `:3000` by default (configurable via `app.addr` or `APP_AD
 > [!WARNING]
 > Change the default password under account security settings immediately after signing in.
 
-Node remote execution is disabled by default. To allow dispatching shell commands from the console, CLI, or MCP, set `enable_webshell: true` at the top level of `config.yaml` or `ENABLE_WEBSHELL=true` and restart all Server instances; when disabled, historical execution logs remain readable.
+Node remote execution is disabled by default. When disabled, the console Remote Execution page shows a disabled prompt with startup configuration instructions. To allow dispatching shell commands from the console, CLI, or MCP, set `enable_webshell: true` at the top level of `config.yaml` or `ENABLE_WEBSHELL=true` and restart all Server instances. Execution history is stored only in Redis (capped at the 20 most recent tasks, with no relational database tables); existing Redis history remains queryable and deletable via CLI/API when `enable_webshell` is disabled (unless blocked by `demo_mode`).
 
 ## Source builds and process separation
 

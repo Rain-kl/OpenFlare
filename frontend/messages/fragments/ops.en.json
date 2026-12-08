@@ -886,6 +886,17 @@
     "title": "Remote Execution",
     "description": "Dispatch shell commands to online edge nodes over persistent control-plane connections and inspect per-node exit codes and outputs.",
     "refresh": "Refresh History",
+    "loading": "Checking remote execution status…",
+    "disabled": {
+      "title": "Remote Execution Disabled",
+      "description": "Remote shell command dispatch across the console, CLI, and MCP is disabled by default at server startup for security.",
+      "howToEnableTitle": "To enable remote execution, apply either setting below and restart all Server instances:",
+      "yamlLabel": "Top-level config.yaml:",
+      "envLabel": "Startup environment variable:",
+      "restartNote": "This switch is read only at process startup and cannot be changed dynamically from the console. Multi-instance deployments require updating and restarting every instance.",
+      "demoModeNote": "Read-only demo mode is active (demo_mode: true / DEMO_MODE=true), which forces remote execution off. Disable demo mode and restart the server before enabling it.",
+      "recheck": "Check Status"
+    },
     "composer": {
       "title": "Command Composer",
       "description": "Enter a shell command and select target edge nodes for execution.",
@@ -913,7 +924,7 @@
     },
     "history": {
       "title": "Execution History",
-      "description": "Select a task to review per-node outputs and exit codes.",
+      "description": "Retains up to the 20 most recent remote execution tasks in Redis. Select a task to review per-node outputs and exit codes.",
       "empty": "No remote execution tasks have been recorded.",
       "progress": "Completed {finished} / {total}",
       "failedCount": "{count} failed",
