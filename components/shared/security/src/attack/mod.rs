@@ -523,6 +523,75 @@ impl AttackEnginePool {
         self.compiled.insert(key, Arc::clone(&bundle));
         Ok(AttackDetector { group, bundle })
     }
+
+    /// Compiles a verified immutable [`crate::snapshot::CompiledSignedSnapshot`] into an
+    /// active [`AttackDetector`] bound atomically to the snapshot's rules, topology, and policy (§13.1).
+    pub fn compile_verified_snapshot(
+        &mut self,
+        verified: &crate::snapshot::CompiledSignedSnapshot,
+        group: Option<(u64, String)>,
+    ) -> Result<AttackDetector, SecurityError> {
+        let mut active_rule_ids = BTreeSet::new();
+        let mut hard_block_rule_ids = BTreeSet::new();
+        let mut rule_entries: HashMap<u32, (RuleMatch, u64)> = HashMap::new();
+        let mut checks_csrf = false;
+
+        for rule in &verified.signed.payload.topology.rules {
+            active_rule_ids.insert(rule.id);
+            if rule.category == "csrf" || rule.id == 11151 || rule.id == 11152 {
+                checks_csrf = true;
+            }
+            if rule.action == RuleAction::HardBlock {
+                hard_block_rule_ids.insert(rule.id);
+            }
+            let level = match rule.action {
+                RuleAction::Score => "enabled",
+                RuleAction::Monitor => "observe",
+                RuleAction::HardBlock => "hard_block",
+            };
+            rule_entries.insert(
+                rule.id,
+                (
+                    RuleMatch {
+                        id: rule.id,
+                        category: rule.category.clone(),
+                        message: rule.message.clone(),
+                        level: level.to_owned(),
+                    },
+                    rule.weight,
+                ),
+            );
+        }
+
+        let engine_spec = CompiledEngineSpec {
+            active_rule_ids,
+            hard_block_rule_ids,
+            engine_options: BTreeMap::new(),
+        };
+        let detector = self.engine.compile(&engine_spec)?;
+        let can_block = verified.policy.mode == Mode::Enforce
+            && (verified.policy.raw_block_boundary.is_some()
+                || verified
+                    .signed
+                    .payload
+                    .topology
+                    .rules
+                    .iter()
+                    .any(|r| r.action == RuleAction::HardBlock));
+        let active = !verified.signed.payload.topology.rules.is_empty();
+
+        Ok(AttackDetector {
+            group,
+            bundle: Arc::new(CompiledPolicyBundle {
+                detector,
+                snapshot: (*verified.policy).clone(),
+                rule_entries,
+                checks_csrf,
+                can_block,
+                active,
+            }),
+        })
+    }
 }
 
 /// Builds the full SCEF-annotated CRS 4.30 rule catalog using the provided [`DetectionEngine`].
