@@ -186,7 +186,7 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 	} {
 		level := scenario.level
 		group.Levels["sql_injection"] = level
-		group.Levels["csrf"] = level
+		group.Levels["generic_injection"] = level
 		_, err := waf.SaveAttackGroup(ctx, group.ID, waf.AttackGroupInput{
 			Name: group.Name, Levels: group.Levels, RuleOverrides: scenario.ruleOverrides,
 		})
@@ -198,6 +198,19 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 		require.Equal(t, waf.RuleNodeType("attack_protection"), node.Type)
 		compiled, err := json.Marshal(node.Config)
 		require.NoError(t, err)
-		require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":%q,"csrf":%q}%s}`, group.ID, level, level, scenario.expectedOverrides), string(compiled))
+		require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":%q,"generic_injection":%q}%s}`, group.ID, level, level, scenario.expectedOverrides), string(compiled))
 	}
+
+	// Legacy groups containing retired categories or rule overrides still resolve cleanly.
+	require.NoError(t, cpsecurity.SaveAttackGroup(ctx, &cpsecurity.AttackGroup{
+		ID:            group.ID,
+		Name:          group.Name,
+		Levels:        map[string]string{"sql_injection": "essential", "xxe": "strict", "csrf": "balanced", "asp_injection": "strict"},
+		RuleOverrides: map[string]string{"942100": "observe", "11071": "enabled", "11151": "observe"},
+	}))
+	snapshot, err := buildSnapshotWAFDocument(ctx, nil)
+	require.NoError(t, err)
+	compiled, err := json.Marshal(snapshot.RuleGroups[0].Graph.Nodes["inspect"].Config)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":"essential"},"rule_overrides":{"942100":"observe"}}`, group.ID), string(compiled))
 }

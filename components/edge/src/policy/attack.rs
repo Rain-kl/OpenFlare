@@ -9,12 +9,19 @@ use std::{
     io::Read,
     sync::Arc,
 };
-use zentinel_modsec::{variables::MutableCollection, CompiledRuleset, ModSecurity};
+use zentinel_modsec::{variables::Collection, CompiledRuleset, ModSecurity};
 
 const MAX_DECOMPRESSED_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONTENT_ENCODINGS: usize = 2;
+const ANOMALY_BLOCK_THRESHOLD: u32 = 5;
+const INBOUND_ANOMALY_SCORE_KEYS: [&str; 4] = [
+    "inbound_anomaly_score_pl1",
+    "inbound_anomaly_score_pl2",
+    "inbound_anomaly_score_pl3",
+    "inbound_anomaly_score_pl4",
+];
 
-const CATEGORIES: [&str; 17] = [
+const CATEGORIES: [&str; 15] = [
     "sql_injection",
     "xss",
     "malicious_upload",
@@ -22,17 +29,19 @@ const CATEGORIES: [&str; 17] = [
     "file_inclusion",
     "command_injection",
     "ssrf",
-    "xxe",
     "crlf_injection",
     "java_injection",
     "java_deserialization",
     "php_injection",
     "php_deserialization",
-    "asp_injection",
     "template_injection",
-    "csrf",
+    "generic_injection",
     "malformed_http",
 ];
+
+// Preserved across upgrades from releases that carried custom OpenFlare categories/rules.
+pub(super) const RETIRED_CATEGORIES: [&str; 3] = ["xxe", "asp_injection", "csrf"];
+pub(super) const RETIRED_RULE_IDS: &[u32] = &[11071, 11072, 11131, 11132, 11151, 11152];
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -85,8 +94,6 @@ pub struct LegacyConfig {
     #[serde(default)]
     ssrf: bool,
     #[serde(default)]
-    xxe: bool,
-    #[serde(default)]
     crlf_injection: bool,
 }
 
@@ -100,7 +107,6 @@ impl LegacyConfig {
             ("file_inclusion", self.file_inclusion),
             ("command_injection", self.command_injection),
             ("ssrf", self.ssrf),
-            ("xxe", self.xxe),
             ("crlf_injection", self.crlf_injection),
         ]
         .into_iter()
@@ -118,10 +124,22 @@ pub struct RuleMatch {
     pub level: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct InspectionResult {
+    pub matches: Vec<RuleMatch>,
+    pub blocked: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub score: u32,
+}
+
+struct CompiledRuleEntry {
+    rule: RuleMatch,
+    score: u16,
+}
+
 struct Engine {
     modsec: ModSecurity,
-    rules: HashMap<String, RuleMatch>,
-    checks_csrf: bool,
+    rules: HashMap<String, CompiledRuleEntry>,
     can_block: bool,
 }
 
@@ -146,12 +164,14 @@ impl EnginePool {
         &mut self,
         group: Option<(u64, String)>,
         levels: HashMap<String, Level>,
-        rule_overrides: RuleOverrides,
+        mut rule_overrides: RuleOverrides,
     ) -> Result<Detector> {
         ensure!(
-            levels.keys().all(|key| CATEGORIES.contains(&key.as_str())),
+            levels.keys().all(|key| CATEGORIES.contains(&key.as_str())
+                || RETIRED_CATEGORIES.contains(&key.as_str())),
             "unknown attack protection category"
         );
+        rule_overrides.retain(|id, _| !RETIRED_RULE_IDS.contains(id));
         let key = (
             CATEGORIES.map(|category| levels.get(category).copied().unwrap_or_default()),
             rule_overrides,
@@ -171,8 +191,7 @@ impl EnginePool {
                     };
                 let engine = Arc::new(Engine {
                     modsec: ModSecurity::new(ruleset),
-                    checks_csrf: rules.contains_key("11151") || rules.contains_key("11152"),
-                    can_block: rules.values().any(|rule| rule.level != "observe"),
+                    can_block: rules.values().any(|entry| entry.rule.level != "observe"),
                     rules,
                 });
                 self.engines.insert(key, Arc::clone(&engine));
@@ -200,9 +219,9 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
-        https: bool,
-    ) -> Result<Vec<RuleMatch>> {
-        self.inspect_phase(context, headers, version, https, Some(&context.body))
+        _https: bool,
+    ) -> Result<InspectionResult> {
+        self.inspect_phase(context, headers, version, Some(&context.body))
     }
 
     pub fn inspect_headers(
@@ -210,9 +229,9 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
-        https: bool,
-    ) -> Result<Vec<RuleMatch>> {
-        self.inspect_phase(context, headers, version, https, None)
+        _https: bool,
+    ) -> Result<InspectionResult> {
+        self.inspect_phase(context, headers, version, None)
     }
 
     fn inspect_phase(
@@ -220,22 +239,12 @@ impl Detector {
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
-        https: bool,
         body: Option<&[u8]>,
-    ) -> Result<Vec<RuleMatch>> {
+    ) -> Result<InspectionResult> {
         if !self.active() {
-            return Ok(Vec::new());
+            return Ok(InspectionResult::default());
         }
         let mut tx = self.compiled.modsec.new_transaction();
-        if let Some(source) = self
-            .compiled
-            .checks_csrf
-            .then(|| csrf_context(context, headers, https))
-            .flatten()
-        {
-            tx.tx_mut()
-                .set("openflare_csrf_context".into(), source.into());
-        }
         tx.set_client_addr(&context.remote_addr, 0);
         tx.set_server_name(&context.host);
         let uri = format!("{}{}", context.path, super::query_suffix(&context.query));
@@ -275,15 +284,37 @@ impl Detector {
             }
         }
         tx.process_request_body()?;
-        let mut matches: Vec<_> = tx
+        let score: u32 = INBOUND_ANOMALY_SCORE_KEYS
+            .iter()
+            .filter_map(|key| {
+                tx.tx()
+                    .get(key)
+                    .and_then(|values| values.first().copied())
+                    .and_then(|value| value.parse::<u32>().ok())
+            })
+            .sum();
+        let mut entries: Vec<_> = tx
             .matched_rules()
             .iter()
             .filter_map(|id| self.compiled.rules.get(id))
             .collect();
-        matches.sort_unstable_by_key(|matched| (matched.level == "observe", matched.id));
-        matches.dedup_by_key(|matched| matched.id);
-        matches.truncate(16);
-        Ok(matches.into_iter().cloned().collect())
+        entries.sort_unstable_by_key(|entry| {
+            (
+                entry.rule.level == "observe",
+                std::cmp::Reverse(entry.score),
+                entry.rule.id,
+            )
+        });
+        entries.dedup_by_key(|entry| entry.rule.id);
+        entries.truncate(16);
+        let matches: Vec<RuleMatch> = entries.into_iter().map(|entry| entry.rule.clone()).collect();
+        let blocked = score >= ANOMALY_BLOCK_THRESHOLD
+            && matches.iter().any(|matched| matched.level != "observe");
+        Ok(InspectionResult {
+            matches,
+            blocked,
+            score,
+        })
     }
 }
 
@@ -597,53 +628,6 @@ fn decode_body_for_inspection<'a>(headers: &http::HeaderMap, body: &'a [u8]) -> 
     current
 }
 
-fn csrf_context(
-    context: &RequestContext,
-    headers: &http::HeaderMap,
-    https: bool,
-) -> Option<&'static str> {
-    if matches!(
-        context.method.as_str(),
-        "GET" | "HEAD" | "OPTIONS" | "TRACE"
-    ) || !headers
-        .get_all(http::header::COOKIE)
-        .iter()
-        .any(|value| !value.as_bytes().is_empty())
-    {
-        return None;
-    }
-    let scheme = if https { "https" } else { "http" };
-    let authority = if context.authority.is_empty() {
-        &context.host
-    } else {
-        &context.authority
-    };
-    let target = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
-    if let Some(value) = headers.get(http::header::ORIGIN) {
-        let origin = value
-            .to_str()
-            .ok()
-            .and_then(|value| url::Url::parse(value).ok());
-        return (!origin.is_some_and(|origin| origin.origin() == target.origin()))
-            .then_some("cross_origin");
-    }
-    if let Some(referer) = headers
-        .get(http::header::REFERER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| url::Url::parse(value).ok())
-    {
-        return (referer.origin() != target.origin()).then_some("cross_origin");
-    }
-    match headers
-        .get("sec-fetch-site")
-        .and_then(|value| value.to_str().ok())
-    {
-        Some("same-origin") => None,
-        Some("cross-site" | "same-site") => Some("cross_origin"),
-        _ => Some("missing_origin"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,7 +643,18 @@ mod tests {
 
     #[test]
     fn compiles_every_category_and_accepts_ordinary_requests() {
-        let detector = EnginePool::default()
+        let mut pool = EnginePool::default();
+        let essential = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Essential))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+        let strict = pool
             .compile(
                 None,
                 CATEGORIES
@@ -669,12 +664,19 @@ mod tests {
                 Default::default(),
             )
             .unwrap();
-        assert!(CATEGORIES.iter().all(|category| detector
-            .compiled
-            .rules
-            .values()
-            .any(|rule| rule.category == *category)));
-        assert!(detector.compiled.rules.len() > 100);
+        for (name, detector) in [("essential", &essential), ("strict", &strict)] {
+            for category in CATEGORIES {
+                assert!(
+                    detector
+                        .compiled
+                        .rules
+                        .values()
+                        .any(|entry| entry.rule.category == category),
+                    "category {category} has no rules in {name} preset"
+                );
+            }
+        }
+        assert!(strict.compiled.rules.len() > 100);
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let request = RequestContext {
@@ -686,10 +688,9 @@ mod tests {
             body: br#"{"title":"Quarterly plan","items":["design","review"]}"#.to_vec(),
             ..RequestContext::default()
         };
-        assert!(detector
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
+        let result = strict.inspect(&request, &headers, Version::HTTP_2, true).unwrap();
+        assert!(result.matches.is_empty());
+        assert!(!result.blocked);
     }
 
     #[test]
@@ -703,12 +704,12 @@ mod tests {
             ..RequestContext::default()
         };
         let mut pool = EnginePool::default();
-        for (level, expected) in [
-            (Level::Off, None),
-            (Level::Essential, None),
-            (Level::Balanced, None),
-            (Level::Observe, Some("observe")),
-            (Level::Strict, Some("strict")),
+        for (level, expected, blocked) in [
+            (Level::Off, None, false),
+            (Level::Essential, None, false),
+            (Level::Balanced, None, false),
+            (Level::Observe, Some("observe"), false),
+            (Level::Strict, Some("strict"), true),
         ] {
             let detector = pool
                 .compile(
@@ -717,11 +718,12 @@ mod tests {
                     Default::default(),
                 )
                 .unwrap();
-            let matches = detector
+            let result = detector
                 .inspect(&request, &headers, Version::HTTP_11, true)
                 .unwrap();
+            assert_eq!(result.blocked, blocked);
             assert_eq!(
-                matches.first().map(|matched| (
+                result.matches.first().map(|matched| (
                     matched.id,
                     matched.message.as_str(),
                     matched.level.as_str()
@@ -729,10 +731,10 @@ mod tests {
                 expected.map(|name| (934180, "SSTI Attack", name))
             );
         }
-        for (level, action, expected) in [
-            (Level::Strict, RuleOverride::Off, None),
-            (Level::Strict, RuleOverride::Observe, Some("observe")),
-            (Level::Off, RuleOverride::Enabled, Some("enabled")),
+        for (level, action, expected, blocked) in [
+            (Level::Strict, RuleOverride::Off, None, false),
+            (Level::Strict, RuleOverride::Observe, Some("observe"), false),
+            (Level::Off, RuleOverride::Enabled, Some("enabled"), true),
         ] {
             let detector = pool
                 .compile(
@@ -741,11 +743,15 @@ mod tests {
                     BTreeMap::from([(934180, action)]),
                 )
                 .unwrap();
-            let matches = detector
+            let result = detector
                 .inspect(&request, &headers, Version::HTTP_11, true)
                 .unwrap();
+            assert_eq!(result.blocked, blocked);
             assert_eq!(
-                matches.first().map(|rule| (rule.id, rule.level.as_str())),
+                result
+                    .matches
+                    .first()
+                    .map(|rule| (rule.id, rule.level.as_str())),
                 expected.map(|level| (934180, level))
             );
         }
@@ -778,20 +784,25 @@ mod tests {
             body: br#"{"reference":"array_push"}"#.to_vec(),
             ..RequestContext::default()
         };
-        let matches = detector
+        let result = detector
             .inspect(&request, &headers, Version::HTTP_11, true)
             .unwrap();
-        assert!(!matches.iter().any(|rule| rule.id == 933150));
+        assert!(!result.matches.iter().any(|rule| rule.id == 933150));
 
         request.body = br#"{"reference":"array_push()","template":"{% sample %}"}"#.to_vec();
-        let matches = detector
+        let result = detector
             .inspect(&request, &headers, Version::HTTP_11, true)
             .unwrap();
+        assert!(result.blocked);
+        assert_eq!(result.score, 5);
         assert_eq!(
-            matches.first().map(|rule| (rule.id, rule.level.as_str())),
+            result
+                .matches
+                .first()
+                .map(|rule| (rule.id, rule.level.as_str())),
             Some((934180, "strict"))
         );
-        assert!(matches.iter().any(|rule| rule.id == 933150
+        assert!(result.matches.iter().any(|rule| rule.id == 933150
             && rule.level == "observe"
             && rule.message == "PHP Injection Attack: High-Risk PHP Function Name Found"));
     }
@@ -806,16 +817,10 @@ mod tests {
     }
 
     #[test]
-    fn lighter_profiles_allow_ordinary_json_without_using_keyword_heuristics() {
+    fn lighter_profiles_block_real_attacks_and_avoid_keyword_false_positives() {
         let mut pool = EnginePool::default();
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        let request = RequestContext {
-            method: "POST".into(),
-            path: "/v1/notes".into(),
-            body: br#"{"message":"Where is the order from and what is in the package?"}"#.to_vec(),
-            ..RequestContext::default()
-        };
         let compile = |pool: &mut EnginePool, level| {
             pool.compile(
                 None,
@@ -839,28 +844,114 @@ mod tests {
             .rules
             .keys()
             .all(|id| balanced.compiled.rules.contains_key(id)));
+
+        // Ordinary English prose, UI markup, and non-attack JSON must not trigger Essential/Balanced.
+        for body in [
+            br#"{"message":"Where is the order from and what is in the package?"}"#.as_slice(),
+            br#"{"note":"We should act as admin from home before the HTTP/2 rollout"}"#.as_slice(),
+            br#"{"ui":"<img src=logo.png>","cmd":"Get-Date","path":"/bin/assets/app.js"}"#.as_slice(),
+        ] {
+            let clean = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/v1/notes".into(),
+                body: body.to_vec(),
+                ..RequestContext::default()
+            };
+            for detector in [&essential, &balanced] {
+                let res = detector.inspect(&clean, &headers, Version::HTTP_2, true).unwrap();
+                assert!(
+                    res.matches.is_empty(),
+                    "unexpected FP on lighter profile for {:?}: {:?}",
+                    String::from_utf8_lossy(body),
+                    res.matches
+                );
+            }
+        }
+        let mut text_headers = HeaderMap::new();
+        text_headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        let truncated_text = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/v1/notes".into(),
+            body: b"Summary line.\n".repeat(4682)[..MAX_DECOMPRESSED_BODY_BYTES].to_vec(),
+            ..RequestContext::default()
+        };
         for detector in [&essential, &balanced] {
-            assert!(detector.compiled.rules.contains_key("942270"));
-            assert!(detector
-                .inspect(&request, &headers, Version::HTTP_2, true)
-                .unwrap()
-                .is_empty());
+            let res = detector
+                .inspect(&truncated_text, &text_headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                res.matches.is_empty(),
+                "unexpected FP on multi-line text/plain for lighter profile: {:?}",
+                res.matches
+            );
         }
-        for (detector, level) in [(&strict, "strict"), (&observe, "observe")] {
-            assert!(detector
-                .inspect(&request, &headers, Version::HTTP_2, true)
-                .unwrap()
-                .iter()
-                .any(|rule| rule.id == 942100 && rule.level == level));
+
+        // Essential itself detects real SQLi, XSS, shell RCE, backslash traversal, SSTI, and SSRF.
+        for (query, expected_cat) in [
+            ("id=' OR '1'='1", "sql_injection"),
+            ("q=1' UNION SELECT 1,2,3--", "sql_injection"),
+            ("x=<script>alert(1)</script>", "xss"),
+            ("cmd=;whoami", "command_injection"),
+            ("sh=$(id)", "command_injection"),
+            ("file=..\\..\\etc\\passwd", "path_traversal"),
+            ("t={{''.__class__}}", "template_injection"),
+            ("u=http://169.254.169.254/latest/meta-data/", "ssrf"),
+            ("p=__proto__", "generic_injection"),
+        ] {
+            let req = RequestContext {
+                method: "GET".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/search".into(),
+                query: query.into(),
+                ..RequestContext::default()
+            };
+            let res = essential
+                .inspect(&req, &HeaderMap::new(), Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                res.blocked && res.matches.iter().any(|rule| rule.category == expected_cat),
+                "essential failed to block {expected_cat} ({query}): {res:?}"
+            );
         }
+
+        // Strict catches noisy heuristics (e.g., 942360 / 932160) while Observe keeps score 0.
+        let strict_only_req = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/v1/notes".into(),
+            body: br#"{"note":"act as admin from home"}"#.to_vec(),
+            ..RequestContext::default()
+        };
+        let strict_res = strict
+            .inspect(&strict_only_req, &headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(strict_res.blocked && strict_res.matches.iter().any(|rule| rule.id == 942360));
+        let obs_res = observe
+            .inspect(&strict_only_req, &headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(!obs_res.blocked && obs_res.score == 0);
+        assert!(obs_res
+            .matches
+            .iter()
+            .any(|rule| rule.id == 942360 && rule.level == "observe"));
     }
 
     #[test]
-    fn protocol_rules_report_the_crs_id() {
-        let detector = EnginePool::default()
+    fn anomaly_scoring_correlates_signals_and_isolates_observe_rules() {
+        let mut pool = EnginePool::default();
+        let detector = pool
             .compile(
                 None,
-                HashMap::from([("malformed_http".into(), Level::Balanced)]),
+                HashMap::from([
+                    ("malformed_http".into(), Level::Balanced),
+                    ("sql_injection".into(), Level::Observe),
+                ]),
                 Default::default(),
             )
             .unwrap();
@@ -869,109 +960,77 @@ mod tests {
             path: "/fixture".into(),
             host: "example.test".into(),
             authority: "example.test".into(),
+            query: "id=1'%20OR%20'1'%3D'1".into(),
             ..RequestContext::default()
         };
+
+        // Observe-only SQLi adds 0 blocking score; valid Range header passes clean.
         let mut headers = HeaderMap::new();
         headers.insert("range", HeaderValue::from_static("bytes=0-9"));
-        assert!(detector
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
-        headers.insert("range", HeaderValue::from_static("bytes=9-0"));
-        let matched = detector
+        let obs_only = detector
             .inspect(&request, &headers, Version::HTTP_2, true)
             .unwrap();
-        assert!(matched
-            .iter()
-            .any(|rule| rule.id == 920190 && rule.category == "malformed_http"));
+        assert!(!obs_only.blocked);
+        assert_eq!(obs_only.score, 0);
+        assert!(obs_only.matches.iter().any(|rule| rule.level == "observe"));
+
+        // Single WARNING (920190, score 3) stays non-blocking even alongside an Observe CRITICAL hit.
+        headers.insert("range", HeaderValue::from_static("bytes=9-0"));
+        let single_warning = detector
+            .inspect(&request, &headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(!single_warning.blocked);
+        assert_eq!(single_warning.score, 3);
+        assert_eq!(single_warning.matches.first().map(|r| r.id), Some(920190));
+
+        // Correlating two WARNING rules (920190 + 920660 = 6 >= 5) reaches the blocking threshold.
+        headers.insert("request-range", HeaderValue::from_static("bytes=0-1"));
+        let correlated = detector
+            .inspect(&request, &headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(correlated.blocked);
+        assert_eq!(correlated.score, 6);
+        assert!(correlated.matches.iter().any(|r| r.id == 920190));
+        assert!(correlated.matches.iter().any(|r| r.id == 920660));
     }
 
     #[test]
-    fn csrf_levels_check_credentialed_write_request_origins() {
+    fn retired_categories_and_rule_ids_remain_backward_compatible() {
         let mut pool = EnginePool::default();
-        let balanced = pool
+        let detector = pool
             .compile(
                 None,
-                HashMap::from([("csrf".into(), Level::Balanced)]),
+                HashMap::from([
+                    ("xxe".into(), Level::Essential),
+                    ("asp_injection".into(), Level::Strict),
+                    ("csrf".into(), Level::Balanced),
+                    ("sql_injection".into(), Level::Essential),
+                ]),
+                BTreeMap::from([
+                    (11071, RuleOverride::Enabled),
+                    (11151, RuleOverride::Observe),
+                ]),
+            )
+            .unwrap();
+        assert!(detector.active());
+        assert!(detector.can_block());
+
+        // Legacy security_check JSON containing removed `xxe` deserializes without error.
+        let legacy: LegacyConfig =
+            serde_json::from_str(r#"{"xxe":true,"sql_injection":true}"#).unwrap();
+        assert_eq!(
+            legacy.levels(),
+            HashMap::from([("sql_injection".into(), Level::Strict)])
+        );
+
+        // Truly unknown category still fails compilation.
+        assert!(pool
+            .compile(
+                None,
+                HashMap::from([("not_a_real_category".into(), Level::Essential)]),
                 Default::default(),
             )
-            .unwrap();
-        let strict = pool
-            .compile(
-                None,
-                HashMap::from([("csrf".into(), Level::Strict)]),
-                Default::default(),
-            )
-            .unwrap();
-        let missing_origin_only = pool
-            .compile(
-                None,
-                HashMap::new(),
-                BTreeMap::from([(11152, RuleOverride::Observe)]),
-            )
-            .unwrap();
-        let mut request = RequestContext {
-            method: "POST".into(),
-            path: "/fixture".into(),
-            host: "example.test".into(),
-            authority: "example.test:443".into(),
-            ..RequestContext::default()
-        };
-        let mut headers = HeaderMap::new();
-        headers.insert("origin", HeaderValue::from_static("https://other.test"));
-        assert!(balanced
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
-        headers.insert("cookie", HeaderValue::from_static("fixture=guest"));
-        let matched = balanced
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap();
-        assert_eq!(
-            matched.iter().map(|rule| rule.id).collect::<Vec<_>>(),
-            [11151]
-        );
-        headers.insert("origin", HeaderValue::from_static("https://EXAMPLE.test"));
-        assert!(strict
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
-        headers.remove("origin");
-        assert!(balanced
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
-        let matched = strict
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap();
-        assert_eq!(
-            matched.iter().map(|rule| rule.id).collect::<Vec<_>>(),
-            [11152]
-        );
-        let matched = missing_origin_only
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap();
-        assert_eq!(
-            matched
-                .iter()
-                .map(|rule| (rule.id, rule.level.as_str()))
-                .collect::<Vec<_>>(),
-            [(11152, "observe")]
-        );
-        headers.insert(
-            "referer",
-            HeaderValue::from_static("https://example.test/form"),
-        );
-        assert!(strict
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
-        headers.remove("referer");
-        request.method = "GET".into();
-        assert!(strict
-            .inspect(&request, &headers, Version::HTTP_2, true)
-            .unwrap()
-            .is_empty());
+            .is_err());
     }
 
     #[test]
@@ -995,8 +1054,6 @@ mod tests {
                 HashMap::from([
                     ("sql_injection".into(), Level::Observe),
                     ("malformed_http".into(), Level::Balanced),
-                    ("csrf".into(), Level::Balanced),
-                    ("xxe".into(), Level::Essential),
                 ]),
                 BTreeMap::from([(934180, RuleOverride::Enabled)]),
             )
@@ -1005,8 +1062,6 @@ mod tests {
 
         let mut headers = HeaderMap::new();
         headers.insert("range", HeaderValue::from_static("bytes=9-0"));
-        headers.insert("cookie", HeaderValue::from_static("session=abc"));
-        headers.insert("origin", HeaderValue::from_static("https://other.test"));
         let header_request = RequestContext {
             method: "POST".into(),
             path: "/v1/chat/completions".into(),
@@ -1014,11 +1069,25 @@ mod tests {
             authority: "example.test".into(),
             ..RequestContext::default()
         };
-        let header_matches = mixed
+        let header_result = mixed
             .inspect_headers(&header_request, &headers, Version::HTTP_2, true)
             .unwrap();
-        assert!(header_matches.iter().any(|rule| rule.id == 920190));
-        assert!(header_matches.iter().any(|rule| rule.id == 11151));
+        assert!(!header_result.blocked);
+        assert_eq!(header_result.score, 3);
+        assert!(header_result.matches.iter().any(|rule| rule.id == 920190));
+
+        // Phase 1 CRITICAL rule (920170 GET with body Content-Length) blocks at threshold >= 5.
+        let mut get_body_headers = HeaderMap::new();
+        get_body_headers.insert(http::header::CONTENT_LENGTH, HeaderValue::from_static("12"));
+        let get_body_req = RequestContext {
+            method: "GET".into(),
+            ..header_request.clone()
+        };
+        let get_body_res = mixed
+            .inspect_headers(&get_body_req, &get_body_headers, Version::HTTP_11, true)
+            .unwrap();
+        assert!(get_body_res.blocked && get_body_res.score >= 5);
+        assert!(get_body_res.matches.iter().any(|rule| rule.id == 920170));
 
         // Truncated >64 KiB JSON prefix (missing closing brace) must neither error nor false-positive.
         let mut json_headers = HeaderMap::new();
@@ -1036,22 +1105,22 @@ mod tests {
         assert!(mixed
             .inspect(&truncated_req, &json_headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
 
-        // Attack payload inside an inspected 64 KiB prefix still triggers detection.
-        let mut xxe_headers = HeaderMap::new();
-        xxe_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
-        let mut xxe_prefix = br#"<!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><root>"#.to_vec();
-        xxe_prefix.resize(64 * 1024, b'x');
-        let xxe_req = RequestContext {
-            body: xxe_prefix,
+        // Attack payload inside an inspected 64 KiB XML prefix still triggers detection.
+        let mut xml_headers = HeaderMap::new();
+        xml_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+        let mut xml_prefix = br#"<root><note>{% sample %}</note><pad>"#.to_vec();
+        xml_prefix.resize(64 * 1024, b'x');
+        let xml_req = RequestContext {
+            body: xml_prefix,
             ..truncated_req.clone()
         };
         assert!(mixed
-            .inspect(&xxe_req, &xxe_headers, Version::HTTP_11, true)
+            .inspect(&xml_req, &xml_headers, Version::HTTP_11, true)
             .unwrap()
-            .iter()
-            .any(|rule| rule.id == 11071));
+            .blocked);
 
         let mut form_headers = HeaderMap::new();
         form_headers.insert(
@@ -1067,6 +1136,7 @@ mod tests {
         assert!(mixed
             .inspect(&form_req, &form_headers, Version::HTTP_11, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 934180));
     }
@@ -1097,12 +1167,12 @@ mod tests {
                 query: query.into(),
                 ..RequestContext::default()
             };
-            let matches = strict
+            let result = strict
                 .inspect_headers(&req, &empty, Version::HTTP_2, true)
                 .unwrap();
             assert!(
-                matches.iter().any(|rule| rule.level == "strict"),
-                "expected Phase 2 block for query {query}, got {matches:?}"
+                result.blocked && result.matches.iter().any(|rule| rule.level == "strict"),
+                "expected Phase 2 block for query {query}, got {result:?}"
             );
         }
 
@@ -1115,12 +1185,16 @@ mod tests {
             path: "/v1/chat".into(),
             ..RequestContext::default()
         };
-        let cookie_matches = strict
+        let cookie_result = strict
             .inspect_headers(&cookie_req, &cookie_headers, Version::HTTP_2, true)
             .unwrap();
         assert!(
-            cookie_matches.iter().any(|rule| rule.level == "strict"),
-            "expected Phase 2 cookie block, got {cookie_matches:?}"
+            cookie_result.blocked
+                && cookie_result
+                    .matches
+                    .iter()
+                    .any(|rule| rule.level == "strict"),
+            "expected Phase 2 cookie block, got {cookie_result:?}"
         );
 
         for content_type in [
@@ -1141,7 +1215,8 @@ mod tests {
             };
             let matches = strict
                 .inspect_headers(&clean, &headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 matches.is_empty(),
                 "unexpected empty-body Phase 2 matches for {content_type}: {matches:?}"
@@ -1169,7 +1244,8 @@ mod tests {
             };
             let matches = strict
                 .inspect_headers(&req, headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 matches.is_empty(),
                 "unexpected match on internal path {method} {path}: {matches:?}"
@@ -1232,7 +1308,8 @@ mod tests {
             };
             let matches = detector
                 .inspect(&req, &headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 matches.iter().any(|rule| rule.id == 934180),
                 "expected 934180 for Content-Encoding={encoding}, got {matches:?}"
@@ -1257,6 +1334,7 @@ mod tests {
         assert!(detector
             .inspect(&bomb_req, &headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
 
         // Truncated >64 KiB gzip stream still exposes its decompressed attack prefix.
@@ -1280,7 +1358,8 @@ mod tests {
         };
         let matches = detector
             .inspect(&truncated_req, &truncated_headers, Version::HTTP_2, true)
-            .unwrap();
+            .unwrap()
+            .matches;
         assert!(matches.iter().any(|rule| rule.id == 934180));
     }
 
@@ -1324,7 +1403,8 @@ mod tests {
             };
             let matches = strict
                 .inspect(&clean, &headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 matches.is_empty(),
                 "binary Content-Type {content_type} should not trip body rules: {matches:?}"
@@ -1337,7 +1417,8 @@ mod tests {
             };
             let query_matches = strict
                 .inspect(&bad_query, &headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 query_matches.iter().any(|rule| rule.level == "strict"),
                 "query injection must still be caught for {content_type}"
@@ -1348,7 +1429,7 @@ mod tests {
         for (content_type, payload) in [
             (
                 "image/svg+xml",
-                br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+                br#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>"#.to_vec(),
             ),
             (
                 "application/problem+json",
@@ -1367,7 +1448,8 @@ mod tests {
             };
             let matches = strict
                 .inspect(&req, &headers, Version::HTTP_2, true)
-                .unwrap();
+                .unwrap()
+                .matches;
             assert!(
                 !matches.is_empty(),
                 "{content_type} must remain body-inspected"
@@ -1395,6 +1477,7 @@ mod tests {
         assert!(!strict
             .inspect(&bypass_attempt, &duplicate, Version::HTTP_11, true)
             .unwrap()
+            .matches
             .is_empty());
 
         // Missing Content-Type allows binary payloads, handles truncated UTF-8 safely, and blocks UTF-8 attacks.
@@ -1406,6 +1489,7 @@ mod tests {
         assert!(strict
             .inspect(&no_ct_binary, &no_ct, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
 
         // Valid UTF-8 text truncated mid-multibyte sequence at 64 KiB must still be inspected, not skipped.
@@ -1421,6 +1505,7 @@ mod tests {
         assert!(strict
             .inspect(&truncated_utf8_req, &no_ct, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 934180));
 
@@ -1437,6 +1522,7 @@ mod tests {
         assert!(strict
             .inspect(&form_nul, &form_headers, Version::HTTP_11, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 920270));
     }
@@ -1461,6 +1547,10 @@ mod tests {
             CONTENT_TYPE,
             HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")).unwrap(),
         );
+        mp_headers.insert(
+            http::header::TRANSFER_ENCODING,
+            HeaderValue::from_static("chunked"),
+        );
         let mut mp_clean = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nQuarterly report\r\n\
              --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blob.bin\"\r\n\
@@ -1477,10 +1567,31 @@ mod tests {
             body: mp_clean,
             ..RequestContext::default()
         };
-        assert!(balanced
+        let mp_clean_res = balanced
             .inspect(&mp_req, &mp_headers, Version::HTTP_11, true)
+            .unwrap();
+        assert!(
+            mp_clean_res.matches.is_empty(),
+            "clean multipart binary upload should not match rules: {:?}",
+            mp_clean_res.matches
+        );
+
+        // Malicious multipart MIME charset header must be caught by CRS 922110.
+        let mp_bad_charset = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\n\
+             Content-Type: text/plain; charset=utf-7\r\n\r\nhello\r\n--{boundary}--\r\n"
+        )
+        .into_bytes();
+        let mp_bad_charset_req = RequestContext {
+            body: mp_bad_charset,
+            ..mp_req.clone()
+        };
+        assert!(balanced
+            .inspect(&mp_bad_charset_req, &mp_headers, Version::HTTP_11, true)
             .unwrap()
-            .is_empty());
+            .matches
+            .iter()
+            .any(|rule| rule.id == 922110));
 
         // Malicious text field inside multipart form must still be blocked.
         let mp_attack = format!(
@@ -1495,6 +1606,7 @@ mod tests {
         assert!(balanced
             .inspect(&mp_attack_req, &mp_headers, Version::HTTP_11, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 934180));
 
@@ -1510,6 +1622,7 @@ mod tests {
         assert!(balanced
             .inspect(&xml_req, &xml_headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
 
         // Clean plain-text prompt passes cleanly, while template injection is caught.
@@ -1522,6 +1635,7 @@ mod tests {
         assert!(balanced
             .inspect(&text_clean, &text_headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
         let text_attack = RequestContext {
             body: b"template={% sample %}".to_vec(),
@@ -1530,6 +1644,7 @@ mod tests {
         assert!(balanced
             .inspect(&text_attack, &text_headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 934180));
     }
@@ -1563,6 +1678,7 @@ mod tests {
         assert!(balanced
             .inspect(&ssti_req, &headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .iter()
             .any(|rule| rule.id == 934180));
 
@@ -1583,6 +1699,7 @@ mod tests {
                 balanced
                     .inspect(&req, &headers, Version::HTTP_11, true)
                     .unwrap()
+                    .matches
                     .iter()
                     .any(|rule| rule.id == 934180),
                 "expected 934180 for truncated JSON suffix {suffix:?}"
@@ -1604,6 +1721,7 @@ mod tests {
         assert!(balanced
             .inspect(&clean_req, &headers, Version::HTTP_2, true)
             .unwrap()
+            .matches
             .is_empty());
     }
 }

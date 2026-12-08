@@ -6,15 +6,13 @@ export const attackCategories = [
   'file_inclusion',
   'command_injection',
   'ssrf',
-  'xxe',
   'crlf_injection',
   'java_injection',
   'java_deserialization',
   'php_injection',
   'php_deserialization',
-  'asp_injection',
   'template_injection',
-  'csrf',
+  'generic_injection',
   'malformed_http',
 ] as const;
 

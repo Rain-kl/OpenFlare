@@ -24,11 +24,16 @@ const (
 
 var attackCategories = map[string]struct{}{
 	"sql_injection": {}, "xss": {}, "malicious_upload": {}, "path_traversal": {},
-	"file_inclusion": {}, "command_injection": {}, "ssrf": {}, "xxe": {}, "crlf_injection": {},
+	"file_inclusion": {}, "command_injection": {}, "ssrf": {}, "crlf_injection": {},
 	"java_injection": {}, "java_deserialization": {}, "php_injection": {},
-	"php_deserialization": {}, "asp_injection": {}, "template_injection": {},
-	"csrf": {}, "malformed_http": {},
+	"php_deserialization": {}, "template_injection": {}, "generic_injection": {},
+	"malformed_http": {},
 }
+
+var (
+	retiredAttackCategories = []string{"xxe", "asp_injection", "csrf"}
+	retiredAttackRuleIDs    = []string{"11071", "11072", "11131", "11132", "11151", "11152"}
+)
 
 // AttackGroupView defines a group's name, category levels, and per-rule overrides.
 type AttackGroupView = cpsecurity.AttackGroup // @name model.OpenFlareAttackGroup
@@ -153,14 +158,19 @@ func ResolveAttackGroups(ctx context.Context, graphs ...RuntimeRuleGraph) error 
 			if cfg, ok := node.Config.(SecurityCheckConfig); ok && cfg.AttackGroupID != nil {
 				group := groups[*cfg.AttackGroupID]
 				levels := maps.Clone(group.Levels)
-				for _, category := range []string{"csrf", "malformed_http"} {
-					if levels[category] == attackLevelOff {
-						delete(levels, category)
-					}
+				for _, category := range retiredAttackCategories {
+					delete(levels, category)
+				}
+				if levels["malformed_http"] == attackLevelOff {
+					delete(levels, "malformed_http")
+				}
+				ruleOverrides := maps.Clone(group.RuleOverrides)
+				for _, ruleID := range retiredAttackRuleIDs {
+					delete(ruleOverrides, ruleID)
 				}
 				node.Type = "attack_protection"
 				node.Config = runtimeAttackGroup{
-					ID: group.ID, Name: group.Name, Levels: levels, RuleOverrides: group.RuleOverrides,
+					ID: group.ID, Name: group.Name, Levels: levels, RuleOverrides: ruleOverrides,
 				}
 				graph.Nodes[id] = node
 			}

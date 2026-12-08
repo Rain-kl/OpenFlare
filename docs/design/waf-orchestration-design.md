@@ -9,7 +9,7 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 `openflare-edge` 在进入限流、缓存、回源或 Pages 静态服务前按固定顺序执行防护检查：
 
 1. **内部 PoW 资源与校验端点**：命中独立 PoW 或 WAF 兼容 PoW 路由的 `/.within.website/x/cmd/anubis/{static,api}/...` 直接在边缘响应，避免查询参数（如 `id`）与严格 RCE 规则冲突。
-2. **全局请求白名单（`waf-request-whitelist-v1`）**：控制面将全局白名单随快照下发，边缘预编译精确、前缀、后缀与正则路径规则（按精确域名与单层 `*.suffix` 匹配 Host）。匹配前先拒绝包含 `.`、`..`、`\` 或 `\0`（含两次以内百分号解码后）的不安全路径，防止路径遍历绕过；命中请求白名单时直接跳过全部 WAF 规则流及请求体检测。
+2. **全局请求白名单（`waf-request-whitelist-v1`）**：控制面将全局白名单随快照下发，边缘预编译精确、前缀、后缀与整段锚定（`\A(?:...)\z`）的 RE2 正则路径规则（按精确域名与单层 `*.suffix` 匹配 Host）。匹配前先拒绝包含 `.`、`..`、`\` 或 `\0`（含两次以内百分号解码后）的不安全路径，防止路径遍历绕过；命中请求白名单时仅免除攻击防护（`attack_protection`）及对应请求体攻击检测，规则流中的 `ip_match`、`geo_match`、`ua_check` 与 `pow` 仍继续生效。
 3. **全局 WAF 规则组**：所有启用中的全局规则固定最先执行，不参与路由级排序。
 4. **路由绑定 WAF 规则组**：按站点的绑定顺序依次执行。
    * 单条规则抵达「阻止」节点时立即输出配置的 HTTP 状态码与响应体并终止请求，同时记录 `WafAudit`（自定义响应体设置 `Content-Type: text/html; charset=utf-8` 并在 `HEAD` 请求下省略响应体）；
@@ -36,12 +36,12 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 | **阻止 (`block`)** | 可多个 | `>= 1` | 无 | HTTP 状态码（默认 `403`）与可选 HTML 响应体 |
 | **IP 匹配 (`ip_match`)** | 可多个 | `>= 1` | `true`、`false` | 配置直填 IP、CIDR 与引用 IP 组 ID（匹配为 `true` 或按连线决定拦截/放行） |
 | **地域匹配 (`geo_match`)** | 可多个 | `>= 1` | `true`、`false` | 国家代码与 ISO 3166-2 一级行政区代码 |
-| **UA 检查 (`ua_check`)** | 可多个 | `>= 1` | `true`、`false` | 求值顺序：要求携带 UA → 屏蔽爬虫/非正常 UA/自定义子串 → 浏览器/OS 白名单（`and`/`or`） |
-| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 17 类 OWASP CRS 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 对 URI、请求头及前 `64 KiB` 请求体执行两阶段或有界流式检测；仅观察模式走 `true` 并记审计日志，命中拦截条件走 `false` |
+| **UA 检查 (`ua_check`)** | 可多个 | `>= 1` | `true`、`false` | 求值顺序：要求携带 UA → 屏蔽爬虫/非正常 UA/RE2 自定义正则（`RegexSet`）→ 浏览器/OS 白名单（`and`/`or`），解析浏览器与 OS 前优先识别机器人关键字 |
+| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 15 类 OWASP CRS 4.30 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 对 URI、请求头及前 `64 KiB` 请求体执行两阶段或有界流式检测并按 CRS 异常评分累计（`CRITICAL=5`、`ERROR=4`、`WARNING=3`、`NOTICE=2`，阈值 `5`；`observe` 项计 `0` 阻塞分）；未达阈值走 `true`（有命中则记审计日志），达到阈值走 `false` |
 | **旧 PoW（兼容）** | 保留已有节点 | `>= 1` | `next` | 算法、难度、会话 TTL、挑战 TTL；已配置独立站点 PoW 时自动跳过 |
 
 > [!NOTE]
-> `attack_protection` 加载请求阶段规则（映射至 OpenFlare 17 个类别），不启用响应体检测或 CRS 异常评分累计模式，并补充 XXE 与 ASP 代码注入检测规则。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检在 `request_filter` 执行前置节点与请求头/URI/查询参数/Cookie 的 Phase 1 与空体 Phase 2 规则；仅当命中未短路的活跃检测节点且存在非豁免请求体时读取载荷——不含 `Transfer-Encoding`、不存在冲突 `Content-Length` 且 `Content-Length <= 64 KiB` 的请求同步读取并交由 Pingora 重试缓冲回放，其余请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后流式转发剩余字节至路由请求体上限；若请求携带 `Content-Encoding`（`gzip`/`x-gzip`/`deflate`/`zstd`，最多 2 层），先执行有界（`64 KiB` 上限）解压再喂给引擎检测，同时保留原始压缩载荷回源。WebSocket 头部与站点登录凭证剔除仅作用于回源请求头（`prepare_upstream_request`），保持延迟 WAF 与审计预览只读一致。
+> `attack_protection` 加载 OWASP CRS 4.30 请求阶段规则（映射至 OpenFlare 15 个类别，已移除旧版自定义 `11xxx` 规则及 `xxe`/`asp_injection`/`csrf` 分类并保留读取兼容），启用 CRS 异常评分累计模式（单条低严重度告警不直接拦截，需多条关联信号或高危规则累计达到阈值 `5` 才阻断）且不启用响应体检测。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检在 `request_filter` 执行前置节点与请求头/URI/查询参数/Cookie 的 Phase 1 与空体 Phase 2 规则；仅当命中未短路的活跃检测节点且存在非豁免请求体时读取载荷——不含 `Transfer-Encoding`、不存在冲突 `Content-Length` 且 `Content-Length <= 64 KiB` 的请求同步读取并交由 Pingora 重试缓冲回放，其余请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后流式转发剩余字节至路由请求体上限；若请求携带 `Content-Encoding`（`gzip`/`x-gzip`/`deflate`/`zstd`，最多 2 层），先执行有界（`64 KiB` 上限）解压再喂给引擎检测，同时保留原始压缩载荷回源。WebSocket 头部与站点登录凭证剔除仅作用于回源请求头（`prepare_upstream_request`），保持延迟 WAF 与审计预览只读一致。
 
 ---
 

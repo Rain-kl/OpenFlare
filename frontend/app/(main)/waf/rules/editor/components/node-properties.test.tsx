@@ -76,6 +76,26 @@ it('hides match and block until UA check is enabled', () => {
     screen.getByRole('switch', { name: /屏蔽自定义/ }),
   ).toBeInTheDocument();
   expect(screen.getAllByLabelText('说明').length).toBeGreaterThan(0);
+
+  rerender(
+    <NextIntlClientProvider
+      locale='zh-CN'
+      messages={messages}
+      timeZone='Asia/Shanghai'
+    >
+      <NodeProperties
+        node={{
+          ...node,
+          config: { ...node.config, require_ua: true, block_custom_ua: true },
+        }}
+        ipGroups={[]}
+        onChange={onChange}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByLabelText(/自定义 UA 正则/, { selector: 'textarea' }),
+  ).toHaveAttribute('placeholder', 'python-requests/[0-9]+\n^curl/');
 });
 
 it('edits display name for configurable nodes', () => {

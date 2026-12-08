@@ -43,6 +43,28 @@ type CatalogEditor = Preferences & {
   onRuleChange: (id: number, action: AttackRuleAction | undefined) => void;
 };
 
+const activeCategorySet = new Set<string>(attackCategories);
+const activeRuleIdSet = new Set<number>(catalog.rules.map((rule) => rule.id));
+
+export function sanitizeAttackGroupPreferences(
+  group?: Partial<Preferences>,
+): Preferences {
+  const levels: AttackGroupInput['levels'] = {};
+  for (const [category, level] of Object.entries(group?.levels ?? {})) {
+    if (activeCategorySet.has(category) && level) {
+      levels[category as AttackCategory] = level;
+    }
+  }
+  const rule_overrides: Partial<Record<number, AttackRuleAction>> = {};
+  for (const [id, action] of Object.entries(group?.rule_overrides ?? {})) {
+    const numeric = Number(id);
+    if (activeRuleIdSet.has(numeric) && action) {
+      rule_overrides[numeric] = action;
+    }
+  }
+  return { levels, rule_overrides };
+}
+
 function defaultAction(rule: Rule, level: AttackLevel): AttackRuleAction {
   if (
     level === 'off' ||
@@ -102,10 +124,9 @@ function AttackRuleCatalogContent({
   const keyword = query.trim().toLowerCase();
   const rules = catalog.rules.flatMap((rule) => {
     if (selected !== 'all' && rule.category !== selected) return [];
-    const message =
-      !rule.paranoia && logs.has(`rules.${rule.id}`)
-        ? logs(`rules.${rule.id}`)
-        : rule.message;
+    const message = logs.has(`rules.${rule.id}`)
+      ? logs(`rules.${rule.id}`)
+      : rule.message;
     if (
       !String(rule.id).includes(keyword) &&
       !rule.message.toLowerCase().includes(keyword) &&
@@ -185,15 +206,16 @@ function AttackRuleCatalogContent({
                 <TableCell className='align-top pl-3'>
                   <div className='flex flex-col items-start gap-1'>
                     <code className='tabular-nums'>{rule.id}</code>
-                    <Badge variant='outline'>
-                      {rule.paranoia
-                        ? `PL${rule.paranoia}`
-                        : t('catalog.supplemental')}
-                    </Badge>
-                    <Badge variant='secondary'>
-                      {t(
-                        `levels.${rule.essential ? 'essential' : rule.balanced ? 'balanced' : 'strict'}`,
-                      )}
+                    <div className='flex flex-wrap items-center gap-1'>
+                      <Badge variant='outline'>PL{rule.paranoia}</Badge>
+                      <Badge variant='secondary'>
+                        {t(
+                          `levels.${rule.essential ? 'essential' : rule.balanced ? 'balanced' : 'strict'}`,
+                        )}
+                      </Badge>
+                    </div>
+                    <Badge variant='outline' className='tabular-nums'>
+                      {t(`severities.${rule.severity}`)} · +{rule.score}
                     </Badge>
                   </div>
                 </TableCell>

@@ -723,7 +723,7 @@ def attack_flow(group_id, level):
                         "name": level,
                         "levels": {
                             "template_injection": "off" if level == "strict" else "strict",
-                            "csrf": level,
+                            "sql_injection": level,
                             "malformed_http": level,
                         },
                         "rule_overrides": {"934180": "enabled" if level == "strict" else "observe"},

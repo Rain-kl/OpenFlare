@@ -103,24 +103,28 @@ func validateWhitelistPath(mode, path string) error {
 }
 
 func whitelistRegex(path string) (string, error) {
-	expr, err := syntax.Parse(path, syntax.Perl)
+	return compileEdgeRegex(path, whitelistRegexBudget, errors.New(errWhitelistRegex), errors.New(errWhitelistRegexComplex))
+}
+
+func compileEdgeRegex(pattern string, budget int, invalidErr, complexErr error) (string, error) {
+	expr, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return "", errors.New(errWhitelistRegex)
+		return "", invalidErr
 	}
 	program, err := syntax.Compile(expr.Simplify())
 	if err != nil {
-		return "", errors.New(errWhitelistRegex)
+		return "", invalidErr
 	}
 	// Bound the expanded program before distributing it to the Edge compiler.
-	budget := whitelistRegexBudget
+	remaining := budget
 	for _, instruction := range program.Inst {
-		budget -= 1 + len(instruction.Rune)
-		if budget < 0 {
-			return "", errors.New(errWhitelistRegexComplex)
+		remaining -= 1 + len(instruction.Rune)
+		if remaining < 0 {
+			return "", complexErr
 		}
 		for _, r := range instruction.Rune {
 			if !utf8.ValidRune(r) {
-				return "", errors.New(errWhitelistRegex)
+				return "", invalidErr
 			}
 		}
 	}

@@ -43,8 +43,15 @@ it('lets editors override individual rules and save them with the category level
   const stored = {
     id: 42,
     name: '平衡',
-    levels: { csrf: 'balanced' as const },
-    rule_overrides: { 11151: 'observe' as const },
+    levels: {
+      generic_injection: 'balanced' as const,
+      // Retired fields from earlier releases must be stripped cleanly when re-saved.
+      ...({ csrf: 'balanced' } as Record<string, unknown>),
+    },
+    rule_overrides: {
+      934100: 'observe' as const,
+      11151: 'enabled' as const,
+    },
     updated_at: '2026-11-20T08:00:00Z',
   };
   vi.spyOn(WafService, 'listAttackGroups').mockResolvedValue([stored]);
@@ -61,7 +68,9 @@ it('lets editors override individual rules and save them with the category level
   await user.click(dialog.getByRole('textbox'));
   await user.paste('934110');
   expect(dialog.getByText('934110')).toBeVisible();
+  expect(dialog.getByText(messages.attackLogs.rules['934110'])).toBeVisible();
   expect(dialog.getByText('服务端请求伪造（SSRF）')).toBeVisible();
+  expect(dialog.getByText('严重 · +5')).toBeVisible();
   expect(
     dialog.queryByRole('combobox', { name: '规则 934110 的应用状态' }),
   ).not.toBeInTheDocument();
@@ -79,11 +88,11 @@ it('lets editors override individual rules and save them with the category level
     'href',
     '/attack-protection',
   );
-  await user.click(screen.getByRole('button', { name: '1 条运行中' }));
+  await user.click(screen.getByRole('button', { name: '5 条运行中' }));
   dialog = within(screen.getByRole('dialog'));
-  const base = dialog.getByRole('combobox', { name: '规则 11151 的应用状态' });
+  const base = dialog.getByRole('combobox', { name: '规则 934100 的应用状态' });
   const extended = dialog.getByRole('combobox', {
-    name: '规则 11152 的应用状态',
+    name: '规则 934101 的应用状态',
   });
   expect(base).toHaveTextContent('记录');
   expect(extended).toHaveTextContent('关闭');
@@ -100,18 +109,18 @@ it('lets editors override individual rules and save them with the category level
   await user.keyboard('{Enter}');
   await user.click(screen.getByRole('option', { name: '开启' }));
   await user.keyboard('{Escape}');
-  expect(screen.getByRole('button', { name: '2 条运行中' })).toBeVisible();
-  const csrf = screen.getByRole('combobox', { name: '跨站请求伪造（CSRF）' });
-  csrf.focus();
+  expect(screen.getByRole('button', { name: '6 条运行中' })).toBeVisible();
+  const category = screen.getByRole('combobox', { name: '通用代码与注入' });
+  category.focus();
   await user.keyboard('{Enter}');
   await user.click(screen.getByRole('option', { name: '必要防护' }));
-  expect(screen.getByRole('button', { name: '1 条运行中' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '5 条运行中' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: '保存' }));
   expect(save).toHaveBeenCalledWith(
     {
       name: '平衡',
-      levels: { csrf: 'essential' },
-      rule_overrides: { 11152: 'enabled' },
+      levels: { generic_injection: 'essential' },
+      rule_overrides: { 934101: 'enabled' },
     },
     42,
   );

@@ -291,6 +291,11 @@ function validateNodeConfig(node: WAFRuleNode): string | undefined {
           value0: node.id,
         });
       try {
+        if (hasUnsupportedRE2Construct(pattern)) {
+          return runtimeText('node_value0_has_an_invalid_custom_ua_c47ffd0d', {
+            value0: node.id,
+          });
+        }
         void new RegExp(pattern);
       } catch {
         return runtimeText('node_value0_has_an_invalid_custom_ua_c47ffd0d', {
@@ -307,6 +312,41 @@ function validateNodeConfig(node: WAFRuleNode): string | undefined {
       });
   }
   return undefined;
+}
+
+function hasUnsupportedRE2Construct(pattern: string): boolean {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (!inClass && next !== undefined && next >= '1' && next <= '9') {
+        return true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === ']' && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (!inClass && ch === '(' && pattern[i + 1] === '?') {
+      const rest = pattern.slice(i + 2);
+      if (
+        rest.startsWith('=') ||
+        rest.startsWith('!') ||
+        rest.startsWith('<=') ||
+        rest.startsWith('<!')
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isIntegerInRange(

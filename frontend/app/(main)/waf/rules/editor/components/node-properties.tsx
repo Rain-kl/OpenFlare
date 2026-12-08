@@ -275,7 +275,7 @@ function PropertyFields({
                     id={`${node.id}-custom-patterns`}
                     rows={4}
                     value={node.config.custom_ua_patterns.join('\n')}
-                    placeholder={'python%-requests\ncurl/'}
+                    placeholder={'python-requests/[0-9]+\n^curl/'}
                     onChange={(event) =>
                       onChange({
                         ...node,
