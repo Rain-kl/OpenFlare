@@ -9551,6 +9551,8 @@ definitions:
     properties:
       action:
         type: string
+      anomaly_score:
+        type: integer
       attack_group_id:
         type: integer
       attack_group_name:
@@ -11860,6 +11862,8 @@ definitions:
     properties:
       action:
         type: string
+      anomaly_score:
+        type: integer
       attack_group_id:
         type: integer
       attack_group_name:
@@ -13904,6 +13908,8 @@ definitions:
     properties:
       action:
         type: string
+      anomaly_score:
+        type: integer
       attack_group_id:
         type: integer
       attack_group_name:

@@ -3,6 +3,46 @@
   "rules": [
     {
       "balanced": true,
+      "category": "xxe",
+      "essential": true,
+      "id": 11071,
+      "message": "XML external entity or SYSTEM DTD declaration",
+      "paranoia": null,
+      "score": 5,
+      "severity": "critical"
+    },
+    {
+      "balanced": false,
+      "category": "xxe",
+      "essential": false,
+      "id": 11072,
+      "message": "Non-standard XML PUBLIC DTD declaration",
+      "paranoia": null,
+      "score": 5,
+      "severity": "critical"
+    },
+    {
+      "balanced": true,
+      "category": "csrf",
+      "essential": true,
+      "id": 11151,
+      "message": "Cross-origin request with cookies and an unsafe method",
+      "paranoia": null,
+      "score": 5,
+      "severity": "critical"
+    },
+    {
+      "balanced": false,
+      "category": "csrf",
+      "essential": false,
+      "id": 11152,
+      "message": "Request with cookies and an unsafe method has no verifiable origin",
+      "paranoia": null,
+      "score": 5,
+      "severity": "critical"
+    },
+    {
+      "balanced": true,
       "category": "malformed_http",
       "essential": false,
       "id": 920100,
@@ -842,7 +882,7 @@
       "severity": "critical"
     },
     {
-      "balanced": false,
+      "balanced": true,
       "category": "command_injection",
       "essential": false,
       "id": 932236,

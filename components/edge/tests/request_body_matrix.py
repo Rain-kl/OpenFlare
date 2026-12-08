@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+import http.client
 import http.server
 import json
 from pathlib import Path
@@ -31,7 +32,9 @@ ALL_CATEGORIES = (
     "file_inclusion",
     "command_injection",
     "ssrf",
+    "xxe",
     "crlf_injection",
+    "csrf",
     "java_injection",
     "java_deserialization",
     "php_injection",
@@ -45,6 +48,22 @@ INSPECT_LIMIT = 64 * 1024
 COMPUTE_LIMIT = 1 << 20
 LOGIN_LIMIT = 8192
 SITE_MAX_BODY = 64 * 1024 * 1024
+
+
+def _brotli_uncompressed(data: bytes) -> bytes:
+    if not data:
+        return b"\x06"
+    out = bytearray()
+    for offset in range(0, len(data), 65536):
+        chunk = data[offset:offset + 65536]
+        if offset == 0:
+            header = ((len(chunk) - 1) << 4) | (1 << 20)
+        else:
+            header = ((len(chunk) - 1) << 3) | (1 << 19)
+        out.extend(header.to_bytes(3, "little"))
+        out.extend(chunk)
+    out.append(0x03)
+    return bytes(out)
 
 
 def _all_levels(level):
@@ -187,7 +206,7 @@ def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
     origin = smoke.origin
     extra_routes = [
         route(origin, 20, "no-waf.edge.test"),
-        route(origin, 21, "essential.edge.test"),
+        route(origin, 21, "essential.edge.test", redirect_http=False),
         route(origin, 22, "balanced-all.edge.test"),
         route(origin, 23, "full-strict.edge.test"),
         route(origin, 24, "observe-all.edge.test"),
@@ -347,6 +366,7 @@ def _build_matrix_release(smoke: SmokeEdge, seq: int, *, ws_matrix_origin: str):
         extra_groups=extra_groups,
         extra_bindings=extra_bindings,
         extra_whitelist=extra_whitelist,
+        trusted_proxy_cidrs=("127.0.0.1/32",),
     )
 
 
@@ -814,6 +834,139 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
         _assert_rejected_no_origin(
             smoke, "full-strict.edge.test", 403, deflate_attack, headers=(*json_hdr, "Content-Encoding: deflate"), framing="h1_cl"
         )
+
+        # Content-Encoding: br (clean large -> 200, attack -> 403, stacked gzip,br -> 403, bomb -> 200)
+        br_clean = _brotli_uncompressed(_json_padded_payload(96 * 1024, {"kind": "brotli-clean"}))
+        assert smoke.raw_h1(
+            "full-strict.edge.test",
+            "POST",
+            "/echo-body",
+            headers=(*json_hdr, "Content-Encoding: br"),
+            body=br_clean,
+        )[0] == 200
+        br_attack = _brotli_uncompressed(b'{"template":"{% sample %}"}')
+        _assert_rejected_no_origin(
+            smoke, "full-strict.edge.test", 403, br_attack, headers=(*json_hdr, "Content-Encoding: br"), framing="h1_cl"
+        )
+        _assert_rejected_no_origin(
+            smoke,
+            "full-strict.edge.test",
+            403,
+            _brotli_uncompressed(gzip.compress(b'{"template":"{% sample %}"}')),
+            headers=(*json_hdr, "Content-Encoding: gzip, br"),
+            framing="h1_cl",
+        )
+        br_bomb = _brotli_uncompressed(_json_padded_payload(256 * 1024, {"kind": "br-bomb"}))
+        assert smoke.raw_h1(
+            "full-strict.edge.test",
+            "POST",
+            "/echo-body",
+            headers=(*json_hdr, "Content-Encoding: br"),
+            body=br_bomb,
+        )[0] == 200
+
+        # Hardened XXE + truncated XML attribute/CDATA repair across 64 KiB
+        _assert_rejected_no_origin(
+            smoke,
+            "essential.edge.test",
+            403,
+            b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>',
+            headers=xml_hdr,
+            framing="h1_cl",
+        )
+        _assert_rejected_no_origin(
+            smoke,
+            "essential.edge.test",
+            403,
+            b'<!DOCTYPE foo SYSTEM "http://evil.example/a.dtd"><foo/>',
+            headers=xml_hdr,
+            framing="h1_cl",
+        )
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>',
+            headers=xml_hdr,
+            framing="h1_cl",
+        )
+        custom_public_xml = b'<!DOCTYPE evil PUBLIC "-//Custom//Evil//EN" "http://evil.example/e.dtd"><evil/>'
+        _assert_echo_200(smoke, "essential.edge.test", custom_public_xml, headers=xml_hdr, framing="h1_cl")
+        _assert_rejected_no_origin(smoke, "full-strict.edge.test", 403, custom_public_xml, headers=xml_hdr, framing="h1_cl")
+        _assert_rejected_no_origin(
+            smoke,
+            "full-strict.edge.test",
+            403,
+            b'<doc><t>{% sample %}</t><item note="' + (b"b" * (70 * 1024)) + b'"/></doc>',
+            headers=xml_hdr,
+            framing="h1_chunked",
+        )
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"<doc><msg><![CDATA[hello" + (b"c" * (70 * 1024)) + b"]]></msg></doc>",
+            headers=xml_hdr,
+            framing="h1_chunked",
+        )
+
+        # Strict multiline and >64 KiB word-split plain text must not false-block on 921150 / 932340.
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"First paragraph line.\nSecond paragraph line.",
+            headers=text_hdr,
+            framing="h1_cl",
+        )
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"Summary line.\n" * 5000,
+            headers=text_hdr,
+            framing="h1_chunked",
+        )
+
+        # Multi-parameter single WARNING (942432) deduplicates to score 3 (< 5) and allows in Strict.
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"{}",
+            headers=json_hdr,
+            path="/echo-body?start=10:20:30&end=11:30:40",
+            framing="h2_cl",
+        )
+
+        # Hardened CSRF: Sec-Fetch-Site precedence, internal Edge cookies ignored, trusted_proxy X-Forwarded-Proto.
+        _assert_rejected_no_origin(
+            smoke,
+            "essential.edge.test",
+            403,
+            b"{}",
+            headers=(*json_hdr, "Cookie: sid=user123", "Sec-Fetch-Site: cross-site", "Origin: https://essential.edge.test"),
+            framing="h1_cl",
+        )
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"{}",
+            headers=(*json_hdr, "Cookie: sid=user123", "Sec-Fetch-Site: same-origin"),
+            framing="h1_cl",
+        )
+        _assert_echo_200(
+            smoke,
+            "full-strict.edge.test",
+            b"{}",
+            headers=(*json_hdr, "Cookie: __openflare_pow=tok; __Host-openflare_site_auth=sig"),
+            framing="h1_cl",
+        )
+        for proto_hdrs, expected_status in [
+            ({"Host": "essential.edge.test", "Content-Type": "application/json", "Cookie": "sid=user123", "Origin": "https://essential.edge.test"}, 403),
+            ({"Host": "essential.edge.test", "Content-Type": "application/json", "Cookie": "sid=user123", "Origin": "https://essential.edge.test", "X-Forwarded-Proto": "https"}, 200),
+        ]:
+            conn = http.client.HTTPConnection("127.0.0.1", smoke.http_port, timeout=3)
+            try:
+                conn.request("POST", "/echo-body", body=b"{}", headers=proto_hdrs)
+                assert conn.getresponse().status == expected_status, proto_hdrs
+            finally:
+                conn.close()
 
         # Malformed / smuggling framing headers: conflicting or non-numeric CL must 400 (no origin hit),
         # while RFC 9112 §6.3 TE+CL strips Content-Length, disables keepalive, and forwards exact chunked payload.

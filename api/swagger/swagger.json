@@ -62077,6 +62077,9 @@
                 "action": {
                     "type": "string"
                 },
+                "anomaly_score": {
+                    "type": "integer"
+                },
                 "attack_group_id": {
                     "type": "integer"
                 },
@@ -65552,6 +65555,9 @@
                 "action": {
                     "type": "string"
                 },
+                "anomaly_score": {
+                    "type": "integer"
+                },
                 "attack_group_id": {
                     "type": "integer"
                 },
@@ -68647,6 +68653,9 @@
             "properties": {
                 "action": {
                     "type": "string"
+                },
+                "anomaly_score": {
+                    "type": "integer"
                 },
                 "attack_group_id": {
                     "type": "integer"

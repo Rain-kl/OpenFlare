@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	whitelistRegexMatch  = "regex"
-	whitelistPathLimit   = 1024
-	whitelistRegexBudget = 8192
+	whitelistRegexMatch    = "regex"
+	whitelistPathLimit     = 1024
+	whitelistRegexBudget   = 8192
+	maxUACustomRegexBudget = 3 * whitelistRegexBudget
 )
 
 // Keep literal "\\" intact via leftmost-longest match before "\b"/"\B" so escaped backslashes (e.g. `\\b`) are preserved.
@@ -103,35 +104,62 @@ func validateWhitelistPath(mode, path string) error {
 }
 
 func whitelistRegex(path string) (string, error) {
-	return compileEdgeRegex(path, whitelistRegexBudget, errors.New(errWhitelistRegex), errors.New(errWhitelistRegexComplex))
+	compiled, _, err := compileEdgeRegex(path, whitelistRegexBudget, errors.New(errWhitelistRegex), errors.New(errWhitelistRegexComplex))
+	return compiled, err
 }
 
-func compileEdgeRegex(pattern string, budget int, invalidErr, complexErr error) (string, error) {
+func compileUACustomPatterns(patterns []string, nodeID string) ([]string, error) {
+	compiled := make([]string, 0, len(patterns))
+	totalCost := 0
+	for _, pattern := range patterns {
+		invalidErr := fmt.Errorf("invalid custom User-Agent pattern: %s", pattern)
+		complexErr := fmt.Errorf("custom User-Agent pattern is too complex: %s", pattern)
+		if nodeID != "" {
+			invalidErr = fmt.Errorf("invalid custom User-Agent pattern in node %s: %s", nodeID, pattern)
+			complexErr = fmt.Errorf("custom User-Agent pattern in node %s is too complex: %s", nodeID, pattern)
+		}
+		normalized, cost, err := compileEdgeRegex(pattern, whitelistRegexBudget, invalidErr, complexErr)
+		if err != nil {
+			return nil, err
+		}
+		totalCost += cost
+		if totalCost > maxUACustomRegexBudget {
+			if nodeID != "" {
+				return nil, fmt.Errorf("custom User-Agent patterns in node %s exceed total complexity limit", nodeID)
+			}
+			return nil, errors.New("custom User-Agent patterns exceed total complexity limit")
+		}
+		compiled = append(compiled, normalized)
+	}
+	return compiled, nil
+}
+
+func compileEdgeRegex(pattern string, budget int, invalidErr, complexErr error) (string, int, error) {
 	expr, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return "", invalidErr
+		return "", 0, invalidErr
 	}
 	program, err := syntax.Compile(expr.Simplify())
 	if err != nil {
-		return "", invalidErr
+		return "", 0, invalidErr
 	}
 	// Bound the expanded program before distributing it to the Edge compiler.
-	remaining := budget
+	used := 0
 	for _, instruction := range program.Inst {
-		remaining -= 1 + len(instruction.Rune)
-		if remaining < 0 {
-			return "", complexErr
+		used += 1 + len(instruction.Rune)
+		if used > budget {
+			return "", 0, complexErr
 		}
 		for _, r := range instruction.Rune {
 			if !utf8.ValidRune(r) {
-				return "", invalidErr
+				return "", 0, invalidErr
 			}
 		}
 	}
 	// Canonical syntax expands character classes. The Edge needs no capture names
 	// and must use Go's ASCII word boundary semantics.
 	clearCaptureNames(expr)
-	return whitelistRegexEscapes.Replace(expr.String()), nil
+	return whitelistRegexEscapes.Replace(expr.String()), used, nil
 }
 
 func clearCaptureNames(expr *syntax.Regexp) {

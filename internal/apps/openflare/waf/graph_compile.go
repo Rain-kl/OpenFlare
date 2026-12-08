@@ -97,18 +97,9 @@ func compileRuleNodeConfig(node RuleNode) (any, error) {
 		}
 		config.Browsers = sortedUnique(config.Browsers)
 		config.OperatingSystems = sortedUnique(config.OperatingSystems)
-		patterns := make([]string, 0, len(config.CustomUAPatterns))
-		for _, pattern := range config.CustomUAPatterns {
-			compiled, err := compileEdgeRegex(
-				pattern,
-				whitelistRegexBudget,
-				fmt.Errorf("invalid custom User-Agent pattern: %s", pattern),
-				fmt.Errorf("custom User-Agent pattern is too complex: %s", pattern),
-			)
-			if err != nil {
-				return nil, err
-			}
-			patterns = append(patterns, compiled)
+		patterns, err := compileUACustomPatterns(config.CustomUAPatterns, "")
+		if err != nil {
+			return nil, err
 		}
 		config.CustomUAPatterns = sortedUnique(patterns)
 		if config.MatchMode == "" {

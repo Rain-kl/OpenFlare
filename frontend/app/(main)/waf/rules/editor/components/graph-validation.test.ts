@@ -263,8 +263,8 @@ describe('validateGraph', () => {
     }
   });
 
-  it('rejects RE2-incompatible lookarounds and backreferences in custom UA regexes', () => {
-    for (const pattern of ['python(?=[0-9])', '(bot)\\1']) {
+  it('validates custom UA regexes using Go RE2 syntax instead of JS RegExp', () => {
+    const withCustomUA = (pattern: string) => {
       const graph = validGraph();
       graph.nodes = graph.nodes.map((node) =>
         node.type === 'ip_match'
@@ -284,7 +284,87 @@ describe('validateGraph', () => {
             }
           : node,
       );
-      expect(validateGraph(graph)).toContainEqual(
+      return graph;
+    };
+
+    for (const validPattern of [
+      '(?i)curl',
+      '(?m)^bot',
+      '(?imsU:foo)',
+      '(?P<name>bot)',
+      '(?<name>bot)',
+      '[]a]',
+      '[]a(?=b)]',
+      '[^]]',
+      '[[]',
+      '[a-b-c]',
+      '[--z]',
+      '[\\d-a]',
+      '[[:alpha:]]',
+      '[[:^alpha:]]',
+      '\\pL',
+      '\\P{N}',
+      '\\p{Latin}',
+      '\\p{Any}',
+      '[\\p{Latin}]',
+      '\\Qfoo[0](?=bar)\\E',
+      '\\x41',
+      '\\x{10FFFF}',
+      '\\077',
+      '\\10',
+      '\\A*',
+      '^*',
+      'a??',
+      'a{0}',
+      'a{1000}',
+      'a{2,foo}',
+      'a{,2}',
+      '{foo}',
+    ]) {
+      expect(
+        validateGraph(withCustomUA(validPattern)),
+        `expected valid RE2 pattern ${validPattern}`,
+      ).toEqual([]);
+    }
+
+    for (const invalidPattern of [
+      'python(?=[0-9])',
+      'python(?![0-9])',
+      '(?<=Mozilla/)5\\.0',
+      '(?<!Mozilla/)curl',
+      '(bot)\\1',
+      '(?P<name>bot)\\k<name>',
+      '\\p{Alpha}',
+      '\\u0041',
+      '\\cA',
+      '\\g{1}',
+      '\\N{SPACE}',
+      '\\Z',
+      '(?#comment)',
+      '(?-)',
+      '(?x)foo',
+      'a++',
+      'a*+',
+      'a{2,1}',
+      'a{1001}',
+      '(?i)*',
+      '[z-a]',
+      '[a-\\d]',
+      '[a--z]',
+      '[\\b]',
+      '[\\Q]\\E]',
+      '[[:foo:]]',
+      '\\x{110000}',
+      '\\7',
+      '[a\\]](?=b)',
+      '[]',
+      '[^]',
+      '(',
+    ]) {
+      expect(
+        validateGraph(withCustomUA(invalidPattern)),
+        `expected invalid RE2 pattern ${invalidPattern}`,
+      ).toContainEqual(
         expect.objectContaining({ code: 'invalid_config', nodeId: 'match' }),
       );
     }

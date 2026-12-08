@@ -37,11 +37,11 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 | **IP 匹配 (`ip_match`)** | 可多个 | `>= 1` | `true`、`false` | 配置直填 IP、CIDR 与引用 IP 组 ID（匹配为 `true` 或按连线决定拦截/放行） |
 | **地域匹配 (`geo_match`)** | 可多个 | `>= 1` | `true`、`false` | 国家代码与 ISO 3166-2 一级行政区代码 |
 | **UA 检查 (`ua_check`)** | 可多个 | `>= 1` | `true`、`false` | 求值顺序：要求携带 UA → 屏蔽爬虫/非正常 UA/RE2 自定义正则（`RegexSet`）→ 浏览器/OS 白名单（`and`/`or`），解析浏览器与 OS 前优先识别机器人关键字 |
-| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 15 类 OWASP CRS 4.30 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 对 URI、请求头及前 `64 KiB` 请求体执行两阶段或有界流式检测并按 CRS 异常评分累计（`CRITICAL=5`、`ERROR=4`、`WARNING=3`、`NOTICE=2`，阈值 `5`；`observe` 项计 `0` 阻塞分）；未达阈值走 `true`（有命中则记审计日志），达到阈值走 `false` |
+| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 17 类 OWASP CRS 4.30 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 对 URI、请求头及前 `64 KiB` 请求体执行两阶段或有界流式检测，并按去重后的规则严重度累计异常评分（`CRITICAL=5`、`ERROR=4`、`WARNING=3`、`NOTICE=2`，阈值 `5`；`observe` 项计 `0` 阻塞分）；未达阈值走 `true`（有命中则记审计日志，即使后续节点触发 PoW 也保留请求头观察记录），达到阈值走 `false` |
 | **旧 PoW（兼容）** | 保留已有节点 | `>= 1` | `next` | 算法、难度、会话 TTL、挑战 TTL；已配置独立站点 PoW 时自动跳过 |
 
 > [!NOTE]
-> `attack_protection` 加载 OWASP CRS 4.30 请求阶段规则（映射至 OpenFlare 15 个类别，已移除旧版自定义 `11xxx` 规则及 `xxe`/`asp_injection`/`csrf` 分类并保留读取兼容），启用 CRS 异常评分累计模式（单条低严重度告警不直接拦截，需多条关联信号或高危规则累计达到阈值 `5` 才阻断）且不启用响应体检测。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检在 `request_filter` 执行前置节点与请求头/URI/查询参数/Cookie 的 Phase 1 与空体 Phase 2 规则；仅当命中未短路的活跃检测节点且存在非豁免请求体时读取载荷——不含 `Transfer-Encoding`、不存在冲突 `Content-Length` 且 `Content-Length <= 64 KiB` 的请求同步读取并交由 Pingora 重试缓冲回放，其余请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后流式转发剩余字节至路由请求体上限；若请求携带 `Content-Encoding`（`gzip`/`x-gzip`/`deflate`/`zstd`，最多 2 层），先执行有界（`64 KiB` 上限）解压再喂给引擎检测，同时保留原始压缩载荷回源。WebSocket 头部与站点登录凭证剔除仅作用于回源请求头（`prepare_upstream_request`），保持延迟 WAF 与审计预览只读一致。
+> `attack_protection` 加载 OWASP CRS 4.30 请求阶段规则与加固后的 XXE（`11071`/`11072`，豁免 W3C/OASIS 等标准 `PUBLIC` DTD）/ CSRF（`11151`/`11152`，优先校验 `Sec-Fetch-Site`，并在匹配 `trusted_proxy_cidrs` 时采信 `X-Forwarded-Proto` 且忽略站点内置 PoW/鉴权 Cookie）规则（共 17 个活跃类别，仅退役 `asp_injection` 及 `11131`/`11132` 并保留读取兼容），在引擎按规则 ID 去重后累计异常评分（阈值 `>= 5`），避免同一低严重度规则多参数自累加误杀；同时通过 `SETUP`（`100001`）在 `text/plain` 下豁免 `921150` 并裁剪截断边界单词，避免多行与大文本纯文本正文在 `Strict` 下误报。请求预检在 `request_filter` 执行前置节点、激活或仅观察节点的请求头/URI/查询参数/Cookie 检测；仅当命中活跃拦截节点且存在非豁免请求体时读取前 `64 KiB` 载荷——若携带 `Content-Encoding`（`gzip`/`x-gzip`/`deflate`/`zstd`/`br`，最多 2 层），先有界解压前 `64 KiB`，并对超长截断 JSON/XML 前缀安全闭合后再送检，同时保留原始压缩载荷回源。控制面亦在 `ua_check` 与全局白名单校验中复用 RE2 编译预算限制（单条 `8192` 指令、单个 `ua_check` 节点累计 `24576` 指令），旧版内联 `security_check` 开关统一映射为 `Balanced` 档位。WebSocket 头部与站点登录凭证剔除仅作用于回源请求头（`prepare_upstream_request`），保持延迟 WAF 与审计预览只读一致。
 
 ---
 
@@ -66,4 +66,4 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 ## 4. API 与编辑器要点
 
 * 管理端入口与接口位于 `internal/apps/openflare/waf/`：规则元数据、图保存（`revision` 防覆盖）、路由绑定（有序规则 ID 数组）、全局白名单、攻击防护规则组与 IP 组 CRUD/手动同步各自独立操作。
-* 编辑器画布基于 React Flow 提供缩放、平移、框选、自动布局、节点删除级联清理关联边与未保存离开提醒；地域匹配属性使用可搜索的国家与 ISO 3166-2 行政区选择器；审计明细随访问日志写入 `of_node_access_logs`（`waf_action` 与 `waf_audit` 列）。
+* 编辑器画布基于 React Flow 提供缩放、平移、框选、自动布局、节点删除级联清理关联边与未保存离开提醒，并在前端按 Go RE2（`regexp/syntax.Perl`）语法实时校验 `ua_check` 自定义正则；地域匹配属性使用可搜索的国家与 ISO 3166-2 行政区选择器；审计明细（含 `action`、`reason`、`anomaly_score`、`rules` 与请求报文预览）随访问日志写入 `of_node_access_logs`（`waf_action` 与 `waf_audit` 列）。

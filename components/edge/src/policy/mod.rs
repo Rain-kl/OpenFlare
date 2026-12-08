@@ -29,14 +29,17 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) fn is_edge_internal_cookie(name: &str) -> bool {
+    matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
+}
+
 pub(crate) fn strip_compute_credentials<'a>(cookies: impl Iterator<Item = &'a str>) -> String {
     cookies
         .flat_map(|value| value.split(';'))
         .map(str::trim)
         .filter(|part| {
-            part.split_once('=').is_some_and(|(name, _)| {
-                !matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
-            })
+            part.split_once('=')
+                .is_some_and(|(name, _)| !is_edge_internal_cookie(name))
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -58,6 +61,7 @@ pub struct RequestContext {
     pub accept_language: String,
     pub authority: String,
     pub geo: Option<GeoResult>,
+    pub trusted_https: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,6 +361,7 @@ mod tests {
             origin_header: None,
             accept_language: String::new(),
             authority: "example.com".into(),
+            trusted_https: false,
             geo: None,
         }
     }
@@ -1896,6 +1901,239 @@ mod tests {
         assert_eq!(
             eval(&near_match, true).1.unwrap().reason,
             "attack_protection"
+        );
+    }
+
+    #[test]
+    fn waf_observe_header_audit_survives_downstream_pow_takeover() {
+        let route = route();
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "observe-then-pow".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "inspect".into(),
+                    nodes: HashMap::from([
+                        (
+                            "inspect".into(),
+                            WafNode {
+                                node_type: "attack_protection".into(),
+                                config: serde_json::json!({
+                                    "id": 77,
+                                    "name": "observe-sqli",
+                                    "levels": {"sql_injection": "observe"}
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "pow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "pow".into(),
+                            WafNode {
+                                node_type: "pow".into(),
+                                config: serde_json::json!({
+                                    "difficulty": 1,
+                                    "algorithm": "fast",
+                                    "session_ttl": 600,
+                                    "challenge_ttl": 300
+                                }),
+                                next: HashMap::from([("next".into(), "allow".into())]),
+                            },
+                        ),
+                        (
+                            "block".into(),
+                            WafNode {
+                                node_type: "block".into(),
+                                config: serde_json::json!({"status_code": 403}),
+                                next: HashMap::new(),
+                            },
+                        ),
+                        (
+                            "allow".into(),
+                            WafNode {
+                                node_type: "allow".into(),
+                                config: serde_json::Value::Null,
+                                next: HashMap::new(),
+                            },
+                        ),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+        let ctx = RequestContext {
+            method: "POST".into(),
+            path: "/submit".into(),
+            query: "id=1'%20OR%20'1'%3D'1".into(),
+            ..context()
+        };
+        let precheck = waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap();
+        match precheck {
+            WafPrecheck::Complete(WafDecision::Takeover(_), Some(audit)) => {
+                assert_eq!(audit.action, "observed");
+                assert_eq!(audit.reason, "attack_protection");
+                assert_eq!(audit.anomaly_score, 0);
+                assert!(audit.rules.iter().all(|rule| rule.level == "observe"));
+                assert!(!audit.rules.is_empty());
+            }
+            other => panic!("expected PoW Takeover with observed audit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn legacy_security_check_config_uses_balanced_level() {
+        let route = route();
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "legacy-attack".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "inspect".into(),
+                    nodes: HashMap::from([
+                        (
+                            "inspect".into(),
+                            WafNode {
+                                node_type: "security_check".into(),
+                                config: serde_json::json!({
+                                    "xxe": true,
+                                    "command_injection": true
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "allow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "block".into(),
+                            WafNode {
+                                node_type: "block".into(),
+                                config: serde_json::json!({"status_code": 403}),
+                                next: HashMap::new(),
+                            },
+                        ),
+                        (
+                            "allow".into(),
+                            WafNode {
+                                node_type: "allow".into(),
+                                config: serde_json::Value::Null,
+                                next: HashMap::new(),
+                            },
+                        ),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/xml"),
+        );
+
+        // Essential/Balanced XXE (11071) and Balanced RCE (932236) block; Strict-only 11072 does not.
+        let entity_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ..context()
+        };
+        let (decision, audit) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &entity_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
+        let audit = audit.unwrap();
+        assert_eq!(audit.anomaly_score, 5);
+        assert!(audit.rules.iter().any(|r| r.id == 11071 && r.level == "balanced"));
+
+        let balanced_rce_ctx = RequestContext {
+            method: "GET".into(),
+            path: "/run".into(),
+            query: "cmd=echo%20pwned%7Csh".into(),
+            ..context()
+        };
+        let (rce_decision, rce_audit) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &balanced_rce_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(rce_decision, WafDecision::Block { status: 403, .. }));
+        assert!(rce_audit.unwrap().rules.iter().any(|r| r.id == 932236 && r.level == "balanced"));
+
+        let strict_only_public_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE evil PUBLIC "-//Custom//Evil//EN" "http://evil.example/e.dtd"><evil/>"#
+                .to_vec(),
+            ..context()
+        };
+        assert_eq!(
+            waf.execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &strict_only_public_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap(),
+            (WafDecision::Allow, None)
         );
     }
 }

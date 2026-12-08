@@ -24,15 +24,15 @@ const (
 
 var attackCategories = map[string]struct{}{
 	"sql_injection": {}, "xss": {}, "malicious_upload": {}, "path_traversal": {},
-	"file_inclusion": {}, "command_injection": {}, "ssrf": {}, "crlf_injection": {},
-	"java_injection": {}, "java_deserialization": {}, "php_injection": {},
-	"php_deserialization": {}, "template_injection": {}, "generic_injection": {},
-	"malformed_http": {},
+	"file_inclusion": {}, "command_injection": {}, "ssrf": {}, "xxe": {},
+	"crlf_injection": {}, "csrf": {}, "java_injection": {},
+	"java_deserialization": {}, "php_injection": {}, "php_deserialization": {},
+	"template_injection": {}, "generic_injection": {}, "malformed_http": {},
 }
 
 var (
-	retiredAttackCategories = []string{"xxe", "asp_injection", "csrf"}
-	retiredAttackRuleIDs    = []string{"11071", "11072", "11131", "11132", "11151", "11152"}
+	retiredAttackCategories = []string{"asp_injection"}
+	retiredAttackRuleIDs    = []string{"11131", "11132"}
 )
 
 // AttackGroupView defines a group's name, category levels, and per-rule overrides.

@@ -527,14 +527,28 @@ fn request_content_length(headers: &http::HeaderMap) -> Option<u64> {
     parsed
 }
 
-fn resolve_remote_addr(session: &Session, peer_ip: &str, config: &AppliedConfig) -> String {
-    let headers = &session.req_header().headers;
-    let is_trusted = config
+fn is_trusted_proxy(peer_ip: &str, config: &AppliedConfig) -> bool {
+    config
         .config
         .trusted_proxy_cidrs
         .iter()
-        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr));
-    if is_trusted {
+        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr))
+}
+
+fn forwarded_proto_is_https(headers: &http::HeaderMap) -> bool {
+    headers
+        .get_all("x-forwarded-proto")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .find(|token| !token.is_empty())
+        .is_some_and(|proto| proto.eq_ignore_ascii_case("https"))
+}
+
+fn resolve_remote_addr(session: &Session, peer_ip: &str, config: &AppliedConfig) -> String {
+    let headers = &session.req_header().headers;
+    if is_trusted_proxy(peer_ip, config) {
         headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok())
@@ -592,6 +606,7 @@ fn build_request_context(
         .map(str::to_owned)
         .unwrap_or_default();
     let headers = &session.req_header().headers;
+    let trusted_https = is_trusted_proxy(peer_ip, config) && forwarded_proto_is_https(headers);
     let remote_addr = resolve_remote_addr(session, peer_ip, config);
     let geo = geo_ip.lookup(&remote_addr);
     let authority = session
@@ -617,6 +632,7 @@ fn build_request_context(
         authority,
         accept_language,
         geo,
+        trusted_https,
     })
 }
 

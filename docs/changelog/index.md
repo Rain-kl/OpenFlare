@@ -46,7 +46,7 @@ sidebar: false
 - **修复 OFC 并发写盘锁争用与慢客户端阻塞共享配额隐患**：分离磁盘重试状态锁与位置写 I/O（`write_all_at`）并跟踪写盘中段以防误删、修正冷块占满 probation 队列却仍有剩余容量时的静默丢写、在 `Fill::drop` 时确定性清理失败/中止的 Singleflight 挂载记录，并将反向代理与 Pages OFPD 的信号量及块固定（pin）作用域收敛至元数据查询与单块读取阶段，防止慢客户端长时间占用并发配额。
 
 - **修复边缘 Mesh 中继与 Pingora 隧道代理稳定性隐患**：禁止非 WebSocket 的 Mesh 隧道 `CustomL4` 请求复用带 `fd = -1` 的 Pingora 空闲连接池、改用感知 `STOP_SENDING` 的双向中继泵及时回收本地句柄与并发配额，并在 `TunnelIngress` 监听探测前释放互斥锁、在节点启动端口短暂占用时重试绑定以及在控制面拉取瞬时失败时延续现有 Mesh 租约而不误清空活跃拓扑。
-- **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及未校验压缩请求体（`gzip`/`deflate`/`zstd`）等安全缺口；同步规范化 IPv4-mapped IPv6 与 IPv6 文本匹配并预编译 WAF IP 组集合以消除热路径线性扫描，修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。
+- **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则（并在观察模式接入下游 PoW 接管时保留请求头审计）、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及压缩请求体未解压检测等缺口，现支持 `gzip`/`deflate`/`zstd`/`br`（Brotli）有界解压以及超长截断 JSON/XML 请求体前部安全闭合；按规则 ID 去重计算 CRS 异常评分防止多参数请求自累加误拦，并在攻击日志详情展示 `anomaly_score`；恢复并加固 `xxe`（`11071`/`11072`，豁免常见标准 `PUBLIC` DTD）与 `csrf`（`11151`/`11152`，优先校验 `Sec-Fetch-Site`、采信 `trusted_proxy_cidrs` 转发协议头并忽略站点内置 Cookie）两类防护，修复均衡档命令注入（`932236`）与严格档多行/长纯文本误拦，统一前后端 Go RE2 `ua_check` 正则语法校验与累计复杂度预算，并将旧版 `security_check` 节点兼容映射至均衡档位；同时修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。
 
 ### 💄 其他
 
