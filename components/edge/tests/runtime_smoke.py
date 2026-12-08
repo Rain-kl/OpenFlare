@@ -465,7 +465,7 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     # A peer-only change takes effect without restarting the worker runtime.
     server.performance = {**policy, "read_timeout": 1}
     smoke.wake()
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["read_timeout"] == 1, seconds=3)
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["read_timeout"] == 1, seconds=8)
     wait_for(lambda: request("edge.test", "/slow-origin")[0] != 200, seconds=5)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
     assert "performance.v1" not in server.pulls
@@ -479,14 +479,17 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
         "upstream_alpn": "h2h1",
     }
     smoke.wake()
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=3)
+    # The change is delivered via WebSocket and reconciled by an asynchronous
+    # heartbeat. Allow bounded local scheduling latency, but finish before the
+    # 10-second periodic heartbeat could hide a dropped config_changed wake.
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=8)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
     assert_ws_echo(smoke.tls_port, "ws.edge.test")
     assert smoke.ws_origin_state["alpn"][-1] == "http/1.1", smoke.ws_origin_state["alpn"]
 
     server.performance = {**policy, "read_timeout": 1}
     smoke.wake()
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=3)
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=8)
 
     server.performance = {
         **server.performance,
@@ -565,7 +568,13 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         heartbeat_count = len(server.heartbeats)
         pull_count = server.pulls.count("sites.v1")
         failure_count = failed_attempts()
-        wait_for(lambda: len(server.heartbeats) >= heartbeat_count + 4)
+        # Exercise four ordinary (non-forced) control-plane cycles explicitly.
+        # A periodic timer and a config_changed wake both run SiteSync with
+        # force=False. The fifth heartbeat confirms reconciliation of the
+        # fourth completed: heartbeat reception precedes SiteSync processing.
+        for step in range(1, 6):
+            smoke.wake()
+            wait_for(lambda: len(server.heartbeats) >= heartbeat_count + step)
         assert server.pulls.count("sites.v1") == pull_count
         assert failed_attempts() == failure_count
 
@@ -637,9 +646,18 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         shutil.copy2(smoke.binary, staged)
         before_trial = len(server.heartbeats)
         server.wait_for_control_ws = True
-        smoke.edge = smoke.launch("--token-type", "node", env=systemd)
-        wait_for(lambda: active.exists() and json.loads(smoke.ready.read_text())["pid"] == smoke.edge.pid)
-        server.wait_for_control_ws = False
+        try:
+            smoke.edge = smoke.launch("--token-type", "node", env=systemd)
+            # This update uses exec twice. The first process may spend up to
+            # 9 seconds resolving its public node IP before staging the binary;
+            # the trial then performs its own startup. Verify each transition
+            # rather than imposing one 12-second deadline on all of them.
+            wait_for(lambda: trial.exists() or active.exists(), seconds=22)
+            wait_for(lambda: server.config_ws is not None, seconds=15)
+            wait_for(lambda: active.exists() and json.loads(smoke.ready.read_text())["pid"] == smoke.edge.pid,
+                     seconds=12)
+        finally:
+            server.wait_for_control_ws = False
         assert smoke.notify.recv(4096).startswith(b"READY=1\n")
         assert os.path.abspath(running_argv0(smoke.edge.pid)) == os.path.abspath(trial)
         assert not trial.exists() and not staged.exists()
