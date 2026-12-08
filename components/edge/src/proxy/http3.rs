@@ -348,6 +348,7 @@ async fn serve(
     // Stop taking new requests but retain existing QUIC connections while
     // their active HTTP streams finish. GOAWAY is sent per H3 connection.
     let _ = draining_tx.send(true);
+    tracing::info!("HTTP/3 draining active connections");
     if tokio::time::timeout(SHUTDOWN_DRAIN, async {
         while let Some(outcome) = connections.join_next().await {
             if let Err(error) = outcome {
@@ -412,6 +413,7 @@ async fn serve_connection(
                     }
                     continue;
                 };
+                tracing::debug!(%peer_ip, "HTTP/3 request admitted");
                 active_requests.spawn(async move {
                     let _permit = permit;
                     if let Err(error) = forward(resolver, peer_ip, target, secret, state, sni, relay_clients).await {

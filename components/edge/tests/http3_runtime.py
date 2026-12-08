@@ -205,6 +205,18 @@ def main(edge_binary: str, h3_binary: str):
                 )
                 return json.loads(completed.stdout)
 
+            def probe_with_tls_startup_retry(host, path, *, ca):
+                if edge.poll() is not None:
+                    return None
+                try:
+                    return probe(host, path, ca=ca)
+                except AssertionError as error:
+                    # A newly bound UDP socket may precede authorized TLS key
+                    # rehydration. Do not retry other TLS/protocol failures.
+                    if "no server certificate chain resolved" in str(error):
+                        return None
+                    raise
+
             def tcp_fallback(protocol="--http2"):
                 command = ["curl", "--noproxy", "*", "-sS", "--max-time", "4", "--cacert", str(certificate),
                            "--resolve", f"edge.test:{tls_port}:127.0.0.1", protocol,
@@ -537,19 +549,8 @@ def main(edge_binary: str, h3_binary: str):
                         edge.wait(timeout=5)
                     controller.offline = True
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
-                    def probe_after_offline_restart():
-                        if edge.poll() is not None:
-                            return None
-                        try:
-                            return probe("basic.edge.test", "/offline", ca=rotated_cert)
-                        except AssertionError as error:
-                            # UDP is bound before offline snapshot certificates
-                            # finish rehydrating. Only this known startup race
-                            # is retried; incorrect certificates still fail.
-                            if "no server certificate chain resolved" in str(error):
-                                return None
-                            raise
-                    offline_h3 = wait_for(probe_after_offline_restart, seconds=25)
+                    offline_h3 = wait_for(lambda: probe_with_tls_startup_retry(
+                        "basic.edge.test", "/offline", ca=rotated_cert), seconds=25)
                     assert offline_h3["status"] == 401, offline_h3
                     assert edge.poll() is None
                     print("PASS HTTP/3 offline cold start rehydrates authorized TLS keys without Controller", flush=True)
@@ -573,12 +574,15 @@ def main(edge_binary: str, h3_binary: str):
                             origin.slow_h3_release.set()
                     edge.wait(timeout=12)
                     assert edge.returncode is not None
-                    edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    edge = subprocess.Popen(
+                        args, env={**env, "RUST_LOG": "openflare_edge::proxy::http3=debug,info"},
+                        stdout=log, stderr=subprocess.STDOUT)
                     # Confirm the restarted QUIC listener using another SNI.
                     # The HTTP/2 relay client pool is keyed by SNI, so this
                     # leaves basic.edge.test without a preexisting H2 channel.
-                    wait_for(lambda: probe("pow.edge.test", "/after-restart", ca=rotated_cert)["status"] == 200,
-                             seconds=25)
+                    wait_for(lambda: (ready := probe_with_tls_startup_retry(
+                        "pow.edge.test", "/after-restart", ca=rotated_cert)) is not None
+                        and ready["status"] == 200, seconds=25)
                     print("PASS active H3 request survives SIGTERM and UDP listener restarts on same port", flush=True)
                     # edge.test intentionally has H3 disabled at this point;
                     # use the still-enabled, authenticated basic.edge.test.
@@ -586,21 +590,30 @@ def main(edge_binary: str, h3_binary: str):
                     # The first basic.edge.test H2 connection is made only
                     # after FIN, while Edge is draining its accepted H3 work.
                     marker = root / "h3-before-finish.marker"
+                    release_marker = root / "h3-before-finish.release"
+                    marker.unlink(missing_ok=True)
+                    release_marker.unlink(missing_ok=True)
+                    log_offset = logfile.stat().st_size
                     delayed = subprocess.Popen([
                         h3_binary, "--listen", f"127.0.0.1:{udp_port}",
                         "--ca", str(rotated_cert), "--sni", "basic.edge.test", "--host", "basic.edge.test",
                         "--method", "POST", "--path", "/waf-body-fixture",
                         "--body", "late-relay", "--header", "content-length: 10",
                         "--header", f"authorization: Basic {auth}",
-                        "--timeout-seconds", "20", "--hold-before-finish-ms", "2500",
-                        "--before-finish-marker", str(marker),
+                        "--timeout-seconds", "20", "--before-finish-marker", str(marker),
+                        "--before-finish-release-marker", str(release_marker),
                     ], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     try:
                         wait_for(lambda: marker.is_file() or delayed.poll() is not None, seconds=9)
                         if not marker.is_file():
                             early_out, early_err = delayed.communicate(timeout=3)
                             raise AssertionError(("H3 fixture exited before DATA marker", delayed.returncode, early_out, early_err))
+                        wait_for(lambda: b"HTTP/3 request admitted" in logfile.read_bytes()[log_offset:],
+                                 seconds=8)
                         edge.terminate()
+                        wait_for(lambda: b"HTTP/3 draining active connections" in
+                                 logfile.read_bytes()[log_offset:], seconds=8)
+                        release_marker.write_text("SIGTERM drain started; send FIN")
                         delayed_out, delayed_err = delayed.communicate(timeout=19)
                         assert delayed.returncode == 0, (delayed.returncode, delayed_err)
                         delayed_result = json.loads(delayed_out)
@@ -611,8 +624,9 @@ def main(edge_binary: str, h3_binary: str):
                             delayed.wait(timeout=4)
                     edge.wait(timeout=12)
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
-                    wait_for(lambda: probe("basic.edge.test", "/late-restart", ca=rotated_cert)["status"] == 401,
-                             seconds=25)
+                    wait_for(lambda: (ready := probe_with_tls_startup_retry(
+                        "basic.edge.test", "/late-restart", ca=rotated_cert)) is not None
+                        and ready["status"] == 401, seconds=25)
                     print("PASS accepted H3 POST establishes fresh SNI-scoped H2 relay after SIGTERM", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"

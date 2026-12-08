@@ -53,10 +53,10 @@ struct Options {
     /// Wait for the server response while the request send-side is still open.
     #[arg(long)]
     response_before_finish: bool,
-    #[arg(long, default_value_t = 0)]
-    hold_before_finish_ms: u64,
     #[arg(long)]
     before_finish_marker: Option<PathBuf>,
+    #[arg(long)]
+    before_finish_release_marker: Option<PathBuf>,
     /// Pause a streamed upload after its first DATA chunk until origin HEADERS are sent.
     #[arg(long)]
     resume_body_after_marker: Option<PathBuf>,
@@ -93,10 +93,9 @@ async fn main() -> Result<()> {
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
     );
-    anyhow::ensure!(opt.hold_before_finish_ms <= 5_000, "hold exceeds 5000ms");
     anyhow::ensure!(
-        opt.before_finish_marker.is_none() || opt.hold_before_finish_ms > 0,
-        "marker requires a nonzero hold"
+        opt.before_finish_marker.is_some() == opt.before_finish_release_marker.is_some(),
+        "before-finish marker and release marker must be supplied together"
     );
     let deadline = Duration::from_secs(opt.timeout_seconds);
     let result = tokio::time::timeout(deadline, run(opt))
@@ -187,11 +186,13 @@ async fn run(opt: Options) -> Result<Reply> {
                 }
             }
         }
-        if opt.hold_before_finish_ms > 0 {
-            if let Some(marker) = &opt.before_finish_marker {
-                std::fs::write(marker, b"DATA sent; request FIN pending")?;
-            }
-            tokio::time::sleep(Duration::from_millis(opt.hold_before_finish_ms)).await;
+        if let (Some(marker), Some(release)) =
+            (&opt.before_finish_marker, &opt.before_finish_release_marker)
+        {
+            std::fs::write(marker, b"DATA sent; request FIN pending")?;
+            // Explicit release occurs only after the Edge accepted this
+            // stream and emitted the QUIC drain notification on SIGTERM.
+            wait_for_test_marker(release).await?;
         }
         if opt.response_before_finish {
             anyhow::ensure!(
