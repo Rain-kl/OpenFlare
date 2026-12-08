@@ -334,50 +334,69 @@ impl ProxyService {
         }
         Ok(false)
     }
+}
 
-    pub(super) fn filter_request_body_waf(
-        &self,
-        session: &mut Session,
-        body: &mut Option<bytes::Bytes>,
-        end: bool,
-        ctx: &mut RequestLogContext,
-    ) -> Result<()> {
-        let Some(pending) = ctx.deferred_waf.as_mut() else {
-            return Ok(());
-        };
-        let incoming = body.as_deref().unwrap_or(&[]);
-        let total_len = pending.buffer.len().saturating_add(incoming.len());
-        if !end && total_len < MAX_INSPECTED_BODY_BYTES {
-            pending.buffer.extend_from_slice(incoming);
-            *body = Some(bytes::Bytes::new());
-            return Ok(());
-        }
-        let mut pending = ctx.deferred_waf.take().expect("checked deferred_waf");
-        let mut buffered = std::mem::take(&mut pending.buffer);
-        let truncated = total_len > MAX_INSPECTED_BODY_BYTES || !end;
-        let from_buffered = buffered.len().min(MAX_INSPECTED_BODY_BYTES);
-        pending
-            .context
-            .body
-            .extend_from_slice(&buffered[..from_buffered]);
-        let remaining = MAX_INSPECTED_BODY_BYTES - from_buffered;
-        let from_incoming = incoming.len().min(remaining);
-        pending
-            .context
-            .body
-            .extend_from_slice(&incoming[..from_incoming]);
-        if let Err(err) = finish_deferred_waf(session, pending, truncated, ctx) {
-            *body = None;
-            return Err(err);
-        }
-        if !buffered.is_empty() {
-            if !incoming.is_empty() {
-                buffered.extend_from_slice(incoming);
-            }
-            *body = Some(bytes::Bytes::from(buffered));
-        }
-        Ok(())
+pub(super) fn filter_request_body(
+    session: &Session,
+    body: &mut Option<bytes::Bytes>,
+    end: bool,
+    ctx: &mut RequestLogContext,
+) -> Result<()> {
+    ctx.request_bytes = ctx
+        .request_bytes
+        .saturating_add(body.as_ref().map_or(0, |chunk| chunk.len() as u64));
+    if ctx.request_limit != 0 && ctx.request_bytes > ctx.request_limit {
+        ctx.deferred_waf = None;
+        return Err(Error::explain(
+            HTTPStatus(413),
+            "request body exceeds the configured limit",
+        )
+        .into_down());
     }
+    filter_request_body_waf(session, body, end, ctx)
+}
+
+fn filter_request_body_waf(
+    session: &Session,
+    body: &mut Option<bytes::Bytes>,
+    end: bool,
+    ctx: &mut RequestLogContext,
+) -> Result<()> {
+    let Some(pending) = ctx.deferred_waf.as_mut() else {
+        return Ok(());
+    };
+    let incoming = body.as_deref().unwrap_or(&[]);
+    let total_len = pending.buffer.len().saturating_add(incoming.len());
+    if !end && total_len < MAX_INSPECTED_BODY_BYTES {
+        pending.buffer.extend_from_slice(incoming);
+        *body = Some(bytes::Bytes::new());
+        return Ok(());
+    }
+    let mut pending = ctx.deferred_waf.take().expect("checked deferred_waf");
+    let mut buffered = std::mem::take(&mut pending.buffer);
+    let truncated = total_len > MAX_INSPECTED_BODY_BYTES || !end;
+    let from_buffered = buffered.len().min(MAX_INSPECTED_BODY_BYTES);
+    pending
+        .context
+        .body
+        .extend_from_slice(&buffered[..from_buffered]);
+    let remaining = MAX_INSPECTED_BODY_BYTES - from_buffered;
+    let from_incoming = incoming.len().min(remaining);
+    pending
+        .context
+        .body
+        .extend_from_slice(&incoming[..from_incoming]);
+    if let Err(err) = finish_deferred_waf(session, pending, truncated, ctx) {
+        *body = None;
+        return Err(err);
+    }
+    if !buffered.is_empty() {
+        if !incoming.is_empty() {
+            buffered.extend_from_slice(incoming);
+        }
+        *body = Some(bytes::Bytes::from(buffered));
+    }
+    Ok(())
 }
 
 fn waf_request<'a>(
@@ -630,11 +649,15 @@ pub(super) fn request_cookie_header(headers: &http::HeaderMap) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{request_content_length, request_cookie_header};
+    use super::{
+        request_content_length, request_cookie_header, AppliedConfig, HTTPStatus, RequestContext,
+        Session,
+    };
     use http::{
         header::{CONTENT_LENGTH, COOKIE},
         HeaderMap, HeaderValue,
     };
+    use std::sync::Arc;
 
     #[test]
     fn request_content_length_parses_single_and_rejects_conflicting_headers() {
@@ -693,5 +716,253 @@ mod tests {
         empty.append(COOKIE, HeaderValue::from_static(""));
         empty.append(COOKIE, HeaderValue::from_static("   \t "));
         assert_eq!(request_cookie_header(&empty), "");
+    }
+
+    async fn test_h1_session(raw_request: &[u8]) -> (Session, tokio::io::DuplexStream) {
+        use tokio::io::AsyncWriteExt;
+        let (mut client, server) = tokio::io::duplex(4096);
+        client.write_all(raw_request).await.unwrap();
+        let mut session = Session::new_h1(Box::new(server));
+        assert!(session.read_request().await.unwrap());
+        (session, client)
+    }
+
+    fn test_waf_snapshot(rule_groups: Vec<serde_json::Value>) -> Arc<AppliedConfig> {
+        let payload = serde_json::json!({
+            "schema_version": 1,
+            "contract_version": crate::config::CONTRACT_VERSION,
+            "required_capabilities": [
+                "tls-sni-h2-v1",
+                "policy-runtime-v1",
+                "shared-snapshot-v1",
+                "tls-memory-keys-v1",
+            ],
+            "snapshot": {
+                "routes": [{
+                    "id": 1,
+                    "site_name": "ai.example.test",
+                    "domains": ["ai.example.test"],
+                    "domain_cert_ids": [0],
+                    "origin_url": "http://127.0.0.1:9080",
+                    "enabled": true,
+                    "enable_https": false,
+                    "enable_http2": false,
+                    "redirect_http": false
+                }],
+                "openresty_config": {},
+                "waf": {
+                    "rule_groups": rule_groups,
+                    "bindings": [{"route_id": 1, "rule_group_ids": [1]}]
+                }
+            },
+            "assets": {"certificates": {}}
+        })
+        .to_string();
+        use sha2::{Digest, Sha256};
+        let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
+        Arc::new(crate::config::decode("v1", "chk", 1, &digest, &payload).unwrap())
+    }
+
+    fn strict_block_group(status_code: u16, response_body: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": 1,
+            "name": "strict-body",
+            "enabled": true,
+            "is_global": false,
+            "graph": {
+                "entry": "attack",
+                "nodes": {
+                    "attack": {
+                        "type": "attack_protection",
+                        "config": {
+                            "id": 11,
+                            "name": "strict",
+                            "levels": {"sql_injection": "strict"},
+                            "rule_overrides": {"934180": "enabled"}
+                        },
+                        "next": {"true": "allow", "false": "block"}
+                    },
+                    "allow": {"type": "allow"},
+                    "block": {
+                        "type": "block",
+                        "config": {"status_code": status_code, "response_body": response_body}
+                    }
+                }
+            }
+        })
+    }
+
+    fn deferred_ctx(
+        snapshot: Arc<AppliedConfig>,
+        request_limit: u64,
+        content_type: &str,
+    ) -> super::RequestLogContext {
+        super::RequestLogContext {
+            host: "ai.example.test".into(),
+            path: "/v1/chat/completions".into(),
+            https: true,
+            request_limit,
+            snapshot: Some(snapshot.clone()),
+            deferred_waf: Some(super::DeferredWaf {
+                context: RequestContext {
+                    method: "POST".into(),
+                    host: "ai.example.test".into(),
+                    authority: "ai.example.test".into(),
+                    path: "/v1/chat/completions".into(),
+                    remote_addr: "203.0.113.5".into(),
+                    content_type: content_type.into(),
+                    ..RequestContext::default()
+                },
+                pow_valid: false,
+                buffer: Vec::new(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn filter_request_body_buffers_multi_chunk_boundaries_and_streams_clean_payloads() {
+        let raw_req = b"POST /v1/chat/completions HTTP/1.1\r\nHost: ai.example.test\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let (session, _guard) = test_h1_session(raw_req).await;
+        let snapshot = test_waf_snapshot(vec![strict_block_group(403, "blocked")]);
+
+        // 1. Multiple chunks totaling < 64 KiB stay held until end=true, then release together.
+        let mut ctx = deferred_ctx(snapshot.clone(), 0, "application/json");
+        let part1 = br#"{"messages":[{"role":"user","content":""#.to_vec();
+        let part2 = vec![b'a'; 16 * 1024];
+        let mut part3 = vec![b'b'; 16 * 1024];
+        part3.extend_from_slice(br#""}]}"#);
+
+        let mut c1 = Some(bytes::Bytes::from(part1.clone()));
+        super::filter_request_body(&session, &mut c1, false, &mut ctx).unwrap();
+        assert_eq!(c1.as_ref().map(|b| b.len()), Some(0));
+        assert!(ctx.deferred_waf.is_some());
+
+        let mut c2 = Some(bytes::Bytes::from(part2.clone()));
+        super::filter_request_body(&session, &mut c2, false, &mut ctx).unwrap();
+        assert_eq!(c2.as_ref().map(|b| b.len()), Some(0));
+
+        let mut c3 = Some(bytes::Bytes::from(part3.clone()));
+        super::filter_request_body(&session, &mut c3, true, &mut ctx).unwrap();
+        assert!(ctx.deferred_waf.is_none());
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&part1);
+        expected.extend_from_slice(&part2);
+        expected.extend_from_slice(&part3);
+        assert_eq!(c3.unwrap().as_ref(), expected.as_slice());
+
+        // 2. Chunks crossing exact 64 KiB boundary release buffered prefix and pass trailing chunks.
+        let mut ctx = deferred_ctx(snapshot.clone(), 128 * 1024, "application/json");
+        let prefix = br#"{"messages":[{"content":""#;
+        let mut chunk_a = prefix.to_vec();
+        chunk_a.resize(32 * 1024, b'x');
+        let chunk_b = vec![b'y'; 16 * 1024];
+        let chunk_c = vec![b'z'; 24 * 1024]; // 48K + 24K = 72K > 64K
+        let tail = br#""}]}"#.to_vec();
+
+        let mut fa = Some(bytes::Bytes::from(chunk_a.clone()));
+        super::filter_request_body(&session, &mut fa, false, &mut ctx).unwrap();
+        assert!(fa.unwrap().is_empty());
+
+        let mut fb = Some(bytes::Bytes::from(chunk_b.clone()));
+        super::filter_request_body(&session, &mut fb, false, &mut ctx).unwrap();
+        assert!(fb.unwrap().is_empty());
+
+        let mut fc = Some(bytes::Bytes::from(chunk_c.clone()));
+        super::filter_request_body(&session, &mut fc, false, &mut ctx).unwrap();
+        assert!(ctx.deferred_waf.is_none());
+        let mut forwarded = fc.unwrap().to_vec();
+
+        let mut fd = Some(bytes::Bytes::from(tail.clone()));
+        super::filter_request_body(&session, &mut fd, true, &mut ctx).unwrap();
+        forwarded.extend_from_slice(fd.unwrap().as_ref());
+
+        let mut full_expected = chunk_a;
+        full_expected.extend_from_slice(&chunk_b);
+        full_expected.extend_from_slice(&chunk_c);
+        full_expected.extend_from_slice(&tail);
+        assert_eq!(forwarded, full_expected);
+    }
+
+    #[tokio::test]
+    async fn filter_request_body_handles_split_attack_deferred_pow_and_exact_413_limit() {
+        let raw_req = b"POST /v1/chat/completions HTTP/1.1\r\nHost: ai.example.test\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let (session, _guard) = test_h1_session(raw_req).await;
+
+        // 1. Attack split across chunks triggers deferred custom 406 Block with Downstream source.
+        let custom_block = test_waf_snapshot(vec![strict_block_group(406, "deferred-406")]);
+        let mut ctx = deferred_ctx(custom_block, 0, "application/json");
+        let mut split1 = Some(bytes::Bytes::from_static(br#"{"template":"{%"#));
+        super::filter_request_body(&session, &mut split1, false, &mut ctx).unwrap();
+        assert!(split1.unwrap().is_empty());
+
+        let mut split2 = Some(bytes::Bytes::from_static(br#" sample %}"}"#));
+        let err = super::filter_request_body(&session, &mut split2, true, &mut ctx).unwrap_err();
+        assert!(split2.is_none());
+        assert_eq!(err.etype(), &HTTPStatus(406));
+        assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
+        assert!(matches!(
+            ctx.deferred_waf_response,
+            Some(super::DeferredWafResponse::Block {
+                status: 406,
+                ref body,
+            }) if body == "deferred-406"
+        ));
+        assert_eq!(ctx.waf.as_ref().map(|a| a.action.as_str()), Some("blocked"));
+
+        // 2. Deferred Takeover (attack_protection -> pow) emits Downstream HTTPStatus(200) and clears body.
+        let pow_snapshot = test_waf_snapshot(vec![serde_json::json!({
+            "id": 1,
+            "name": "pow-body",
+            "enabled": true,
+            "is_global": false,
+            "graph": {
+                "entry": "attack",
+                "nodes": {
+                    "attack": {
+                        "type": "attack_protection",
+                        "config": {"id": 11, "name": "ssti", "levels": {}, "rule_overrides": {"934180": "enabled"}},
+                        "next": {"true": "allow", "false": "pow"}
+                    },
+                    "pow": {
+                        "type": "pow",
+                        "config": {"difficulty": 1, "algorithm": "fast", "session_ttl": 600, "challenge_ttl": 300},
+                        "next": {"next": "allow"}
+                    },
+                    "allow": {"type": "allow"}
+                }
+            }
+        })]);
+        let mut pow_ctx = deferred_ctx(pow_snapshot, 0, "application/json");
+        let mut attack_chunk = Some(bytes::Bytes::from_static(br#"{"template":"{% sample %}"}"#));
+        let err = super::filter_request_body(&session, &mut attack_chunk, true, &mut pow_ctx)
+            .unwrap_err();
+        assert_eq!(err.etype(), &HTTPStatus(200));
+        assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
+        match pow_ctx.deferred_waf_response {
+            Some(super::DeferredWafResponse::Takeover { context, .. }) => {
+                assert!(context.body.is_empty());
+            }
+            other => panic!("expected deferred Takeover, got {other:?}"),
+        }
+
+        // 3. Streaming request_limit allows exact limit and rejects limit + 1 with Downstream 413.
+        let ok_snapshot = test_waf_snapshot(vec![strict_block_group(403, "blocked")]);
+        let mut limit_ok = deferred_ctx(ok_snapshot.clone(), 1024, "application/json");
+        let mut c1 = Some(bytes::Bytes::from(vec![b'{'; 512]));
+        super::filter_request_body(&session, &mut c1, false, &mut limit_ok).unwrap();
+        let mut c2 = Some(bytes::Bytes::from(vec![b' '; 512]));
+        super::filter_request_body(&session, &mut c2, true, &mut limit_ok).unwrap();
+        assert_eq!(limit_ok.request_bytes, 1024);
+
+        let mut limit_exceeded = deferred_ctx(ok_snapshot, 1024, "application/json");
+        let mut e1 = Some(bytes::Bytes::from(vec![b'a'; 512]));
+        super::filter_request_body(&session, &mut e1, false, &mut limit_exceeded).unwrap();
+        let mut e2 = Some(bytes::Bytes::from(vec![b'a'; 513]));
+        let err = super::filter_request_body(&session, &mut e2, true, &mut limit_exceeded)
+            .unwrap_err();
+        assert_eq!(err.etype(), &HTTPStatus(413));
+        assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
+        assert!(limit_exceeded.deferred_waf.is_none());
     }
 }

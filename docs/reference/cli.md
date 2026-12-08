@@ -129,7 +129,9 @@ make build-edge
 cargo fmt --manifest-path components/edge/Cargo.toml --check
 cargo clippy --manifest-path components/edge/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path components/edge/Cargo.toml --locked
-python3 components/edge/tests/runtime_smoke.py
+python3 components/edge/tests/runtime_smoke.py components/edge/target/release/openflare-edge
+# 单独运行 Edge 请求体、状态码与 WAF 流式矩阵测试
+python3 components/edge/tests/request_body_matrix.py components/edge/target/release/openflare-edge
 ```
 
 ---

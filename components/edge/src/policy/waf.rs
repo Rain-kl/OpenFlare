@@ -585,9 +585,10 @@ fn execute_graph(
                 }
             }
             CompiledNode::Attack(detector) if !inspect_body => {
+                let skip_body = super::attack::skips_body_for_content_type(request.headers);
                 if !detector.active() {
                     "true"
-                } else if !detector.can_block() {
+                } else if !detector.can_block() && !skip_body {
                     observed_needs_body = true;
                     "true"
                 } else {
@@ -595,11 +596,15 @@ fn execute_graph(
                         .inspect_headers(context, request.headers, request.version, request.https)
                         .map_err(|error| format!("attack detection failed: {error}"))?;
                     let blocked = matches.first().is_some_and(|rule| rule.level != "observe");
-                    if blocked {
+                    if !matches.is_empty() && (blocked || detection.is_none()) {
                         detection = Some(attack_audit(
-                            request, group, current, detector, matches, true,
+                            request, group, current, detector, matches, blocked,
                         ));
+                    }
+                    if blocked {
                         "false"
+                    } else if skip_body {
+                        "true"
                     } else {
                         return Ok(GraphOutcome::NeedsBody);
                     }

@@ -353,18 +353,7 @@ impl ProxyHttp for ProxyService {
         if session.was_upgraded() {
             return Ok(());
         }
-        ctx.request_bytes = ctx
-            .request_bytes
-            .saturating_add(body.as_ref().map_or(0, |chunk| chunk.len() as u64));
-        if ctx.request_limit != 0 && ctx.request_bytes > ctx.request_limit {
-            ctx.deferred_waf = None;
-            return Err(Error::explain(
-                HTTPStatus(413),
-                "request body exceeds the configured limit",
-            )
-            .into_down());
-        }
-        self.filter_request_body_waf(session, body, end, ctx)
+        request::filter_request_body(session, body, end, ctx)
     }
 
     async fn response_filter(
