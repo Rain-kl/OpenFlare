@@ -136,6 +136,12 @@ impl ResourceLimits {
         Ok(())
     }
 
+    // Best-effort work must leave a physical worker available for production
+    // even if the configured shadow concurrency exceeds the shared pool size.
+    fn effective_shadow_concurrency(&self) -> usize {
+        self.max_shadow_concurrency.min(self.worker_threads.saturating_sub(1))
+    }
+
     /// Projects request-layer budgets to [`crate::engine::InspectionBudget`].
     pub fn to_inspection_budget(&self) -> crate::engine::InspectionBudget {
         crate::engine::InspectionBudget {
@@ -277,6 +283,16 @@ impl AdmissionController {
         scope: &AdmissionScope,
         bytes: usize,
     ) -> Result<BufferReservation, AdmissionRejection> {
+        let new_reservation = || BufferReservation {
+            controller: self.clone(),
+            scope: scope.clone(),
+            bytes,
+        };
+        // Edge starts a streaming reservation before its first chunk arrives.
+        // Until it grows there is no occupancy to record or release.
+        if bytes == 0 {
+            return Ok(new_reservation());
+        }
         if bytes > self.inner.limits.max_body_bytes {
             let mut guard = self.inner.state.lock().expect("admission mutex poisoned");
             if scope.is_shadow() {
@@ -334,11 +350,7 @@ impl AdmissionController {
             }
         }
 
-        Ok(BufferReservation {
-            controller: self.clone(),
-            scope: scope.clone(),
-            bytes,
-        })
+        Ok(new_reservation())
     }
 
     /// Acquires a bounded queue slot PRIOR to enqueueing CPU work.
@@ -365,7 +377,9 @@ impl AdmissionController {
                 guard.tenants.entry(tenant_key.clone()).or_default().queued += 1;
             }
             AdmissionScope::Shadow { .. } => {
-                if guard.metrics.shadow_queued >= self.inner.limits.max_shadow_queue_len {
+                if self.inner.limits.effective_shadow_concurrency() == 0
+                    || guard.metrics.shadow_queued >= self.inner.limits.max_shadow_queue_len
+                {
                     guard.metrics.shadow_queue_rejections += 1;
                     return Err(AdmissionRejection::ShadowQueueFull);
                 }
@@ -391,7 +405,7 @@ impl AdmissionController {
                     && guard.metrics.prod_active < self.inner.limits.max_node_concurrency
             }
             AdmissionScope::Shadow { .. } => {
-                guard.metrics.shadow_active < self.inner.limits.max_shadow_concurrency
+                guard.metrics.shadow_active < self.inner.limits.effective_shadow_concurrency()
             }
         };
         if !can_run {
@@ -1163,5 +1177,32 @@ fn worker_loop(inner: Arc<ExecutorInner>) {
             // `_buffer_guard` and `_exec_guard` drop here ONLY after work exits and buffers free.
         }
         inner.wake.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_reservation_tracks_only_tenants_with_live_bytes() {
+        let admission = AdmissionController::new(ResourceLimits::default()).unwrap();
+        for tenant in 0..64 {
+            drop(
+                admission
+                    .reserve_buffer(&AdmissionScope::production(tenant.to_string()), 0)
+                    .unwrap(),
+            );
+        }
+        let mut reservation = admission
+            .reserve_buffer(&AdmissionScope::production("active"), 0)
+            .unwrap();
+        let tracked = || admission.inner.state.lock().unwrap().tenants.len();
+        assert_eq!(tracked(), 0);
+        reservation.try_grow(16).unwrap();
+        assert_eq!(tracked(), 1);
+        assert_eq!(admission.metrics().prod_buffer_bytes, 16);
+        drop(reservation);
+        assert_eq!(tracked(), 0);
     }
 }

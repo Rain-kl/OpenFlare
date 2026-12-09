@@ -16,7 +16,6 @@ import (
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"gorm.io/gorm"
 )
 
 const wafIPGroupChecksumHexLength = 64
@@ -56,7 +55,10 @@ func CompileSiteSnapshot(ctx context.Context, routes []edgeconfig.WAFBinding) (C
 		if err = json.Unmarshal([]byte(group.Graph), &editorGraph); err != nil {
 			return CompiledSiteSnapshot{}, fmt.Errorf("invalid graph data for WAF rule %s: %w", group.Name, err)
 		}
-		if err = ValidateRuleGraph(ctx, editorGraph, snapshotWAFIPGroupExists); err != nil {
+		if err = validateRuleGraph(editorGraph, func(_ string, id uint) error {
+			referencedIPGroupIDs[id] = struct{}{}
+			return nil
+		}); err != nil {
 			return CompiledSiteSnapshot{}, fmt.Errorf("invalid graph for WAF rule %s: %w", group.Name, err)
 		}
 		runtimeGraph, compileErr := CompileRuleGraph(editorGraph)
@@ -68,9 +70,6 @@ func CompileSiteSnapshot(ctx context.Context, routes []edgeconfig.WAFBinding) (C
 			ID: group.ID, Name: group.Name, Enabled: group.Enabled, IsGlobal: group.IsGlobal, Graph: runtimeGraph,
 		})
 		enabledRuleIDs[group.ID] = struct{}{}
-		for _, id := range ReferencedIPGroupIDs(editorGraph) {
-			referencedIPGroupIDs[id] = struct{}{}
-		}
 	}
 	if err = ResolveAttackGroups(ctx, graphs...); err != nil {
 		return CompiledSiteSnapshot{}, err
@@ -182,14 +181,6 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 		return nil, err
 	}
 	return snapshots, nil
-}
-
-func snapshotWAFIPGroupExists(ctx context.Context, id uint) (bool, error) {
-	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	return group != nil, err
 }
 
 func decodeIPList(raw string) ([]string, error) {
