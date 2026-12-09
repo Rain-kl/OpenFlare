@@ -43,7 +43,7 @@ const copy = {
     featuresIntro: '控制面负责协调，SmartDNS 负责择优引流，边缘节点负责服务流量。',
     features: [
       {
-        title: 'Pingora 边缘引擎与热同步',
+        title: '边缘引擎与热同步',
         text: '纯 Rust 驱动的 OpenFlare Edge 数据面，支持版本化配置无感热同步、自动 ACME 证书与内存/磁盘两级边缘缓存。',
         href: '/guide/proxy-config',
         icon: Network,
@@ -122,7 +122,7 @@ const copy = {
     featuresIntro: 'The control plane coordinates, SmartDNS steers, and edge nodes serve traffic.',
     features: [
       {
-        title: 'Pingora Edge & Hot Sync',
+        title: 'Edge & Hot Sync',
         text: 'Pure Rust OpenFlare Edge data plane with zero-reload versioned config sync, automated ACME TLS certificates, and two-tier memory/disk caching.',
         href: '/en/guide/proxy-config',
         icon: Network,
