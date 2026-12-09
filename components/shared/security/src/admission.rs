@@ -672,13 +672,11 @@ impl<T> ExecutionOutcome<T> {
     }
 }
 
+// There is one result consumer (the handle). Queue cleanup, cancellation and
+// worker completion may race, but only the first terminal transition counts.
 enum SlotState<T> {
-    Pending {
-        wakers: Vec<Waker>,
-    },
-    Ready(ExecutionOutcome<T>),
-    FrozenTimeout,
-    FrozenCancelled,
+    Pending(Option<Waker>),
+    Ready(Option<ExecutionOutcome<T>>),
 }
 
 struct SharedSlot<T> {
@@ -693,82 +691,42 @@ impl<T> SharedSlot<T> {
         Self {
             controller,
             cancel,
-            state: Mutex::new(SlotState::Pending { wakers: Vec::new() }),
+            state: Mutex::new(SlotState::Pending(None)),
             cv: Condvar::new(),
         }
     }
 
-    fn freeze_timeout(&self) -> ExecutionOutcome<T> {
-        self.cancel.cancel();
-        let mut guard = self.state.lock().expect("slot mutex poisoned");
-        match std::mem::replace(&mut *guard, SlotState::FrozenTimeout) {
-            SlotState::Ready(outcome) => outcome,
-            SlotState::FrozenTimeout => ExecutionOutcome::TimedOut,
-            SlotState::FrozenCancelled => ExecutionOutcome::Cancelled,
-            SlotState::Pending { wakers } => {
-                self.controller.record_timeout();
-                for waker in wakers {
-                    waker.wake();
-                }
-                self.cv.notify_all();
-                ExecutionOutcome::TimedOut
-            }
-        }
-    }
-
-    fn freeze_cancelled(&self) -> ExecutionOutcome<T> {
-        self.cancel.cancel();
-        let mut guard = self.state.lock().expect("slot mutex poisoned");
-        match std::mem::replace(&mut *guard, SlotState::FrozenCancelled) {
-            SlotState::Ready(out) => out,
-            SlotState::FrozenTimeout => {
-                *guard = SlotState::FrozenTimeout;
-                ExecutionOutcome::TimedOut
-            }
-            SlotState::FrozenCancelled => ExecutionOutcome::Cancelled,
-            SlotState::Pending { wakers } => {
-                self.controller.record_cancellation();
-                for waker in wakers {
-                    waker.wake();
-                }
-                self.cv.notify_all();
-                ExecutionOutcome::Cancelled
-            }
-        }
-    }
-
-    fn publish_worker_result(&self, outcome: ExecutionOutcome<T>) {
-        let mut guard = self.state.lock().expect("slot mutex poisoned");
-        match &mut *guard {
-            SlotState::Pending { .. } => {
-                if self.cancel.is_cancelled() {
-                    let is_timeout = Instant::now() >= self.cancel.deadline();
-                    let next = if is_timeout {
-                        self.controller.record_timeout();
-                        SlotState::FrozenTimeout
-                    } else {
-                        self.controller.record_cancellation();
-                        SlotState::FrozenCancelled
-                    };
-                    if let SlotState::Pending { wakers } = std::mem::replace(&mut *guard, next) {
-                        for waker in wakers {
-                            waker.wake();
-                        }
-                    }
-                    self.controller.record_late_discard();
-                } else if let SlotState::Pending { wakers } =
-                    std::mem::replace(&mut *guard, SlotState::Ready(outcome))
-                {
-                    for waker in wakers {
-                        waker.wake();
-                    }
-                }
-                self.cv.notify_all();
-            }
-            SlotState::FrozenTimeout | SlotState::FrozenCancelled | SlotState::Ready(_) => {
-                // Decision already frozen; discard late worker result.
+    // A worker supplies its result; cancellation or queue cleanup supplies None.
+    fn settle(&self, worker_result: Option<T>) {
+        let mut state = self.state.lock().expect("slot mutex poisoned");
+        let SlotState::Pending(waker) = &mut *state else {
+            if worker_result.is_some() {
                 self.controller.record_late_discard();
             }
+            return;
+        };
+        let waker = waker.take();
+        let outcome = match worker_result {
+            Some(value) if !self.cancel.is_cancelled() => ExecutionOutcome::Completed(value),
+            ref discarded => {
+                if discarded.is_some() {
+                    self.controller.record_late_discard();
+                }
+                self.cancel.cancel();
+                if Instant::now() >= self.cancel.deadline() {
+                    self.controller.record_timeout();
+                    ExecutionOutcome::TimedOut
+                } else {
+                    self.controller.record_cancellation();
+                    ExecutionOutcome::Cancelled
+                }
+            }
+        };
+        *state = SlotState::Ready(Some(outcome));
+        drop(state);
+        self.cv.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
         }
     }
 }
@@ -782,7 +740,7 @@ impl<T> ExecutionHandle<T> {
     /// Cancels execution immediately (if not yet completed) and freezes the state.
     pub fn cancel(&mut self) {
         if let Some(slot) = self.slot.as_ref() {
-            let _ = slot.freeze_cancelled();
+            slot.settle(None);
         }
     }
 
@@ -791,33 +749,22 @@ impl<T> ExecutionHandle<T> {
         let Some(slot) = self.slot.take() else {
             return ExecutionOutcome::Cancelled;
         };
-        let mut guard = slot.state.lock().expect("slot mutex poisoned");
+        let mut state = slot.state.lock().expect("slot mutex poisoned");
         loop {
-            match &*guard {
-                SlotState::Pending { .. } => {
-                    let remaining = slot.cancel.remaining();
-                    if remaining.is_zero() {
-                        drop(guard);
-                        return slot.freeze_timeout();
-                    }
-                    let (next_guard, wait_res) = slot
-                        .cv
-                        .wait_timeout(guard, remaining)
-                        .expect("slot mutex poisoned");
-                    guard = next_guard;
-                    if wait_res.timed_out() && matches!(&*guard, SlotState::Pending { .. }) {
-                        drop(guard);
-                        return slot.freeze_timeout();
-                    }
-                }
-                SlotState::Ready(_) => {
-                    return match std::mem::replace(&mut *guard, SlotState::FrozenCancelled) {
-                        SlotState::Ready(outcome) => outcome,
-                        _ => unreachable!(),
-                    };
-                }
-                SlotState::FrozenTimeout => return ExecutionOutcome::TimedOut,
-                SlotState::FrozenCancelled => return ExecutionOutcome::Cancelled,
+            if let SlotState::Ready(outcome) = &mut *state {
+                return outcome.take().expect("sole result consumer");
+            }
+            let remaining = slot.cancel.remaining();
+            if remaining.is_zero() {
+                drop(state);
+                slot.settle(None);
+                state = slot.state.lock().expect("slot mutex poisoned");
+            } else {
+                state = slot
+                    .cv
+                    .wait_timeout(state, remaining)
+                    .expect("slot mutex poisoned")
+                    .0;
             }
         }
     }
@@ -825,11 +772,7 @@ impl<T> ExecutionHandle<T> {
 
 impl<T> Drop for ExecutionHandle<T> {
     fn drop(&mut self) {
-        if let Some(slot) = self.slot.take() {
-            // Dropping an awaited handle freezes and cancels so late worker completion is discarded,
-            // while worker permits/buffers remain held until the worker returns.
-            let _ = slot.freeze_cancelled();
-        }
+        self.cancel();
     }
 }
 
@@ -840,38 +783,22 @@ impl<T> Future for ExecutionHandle<T> {
         let Some(slot) = self.slot.as_ref() else {
             return Poll::Ready(ExecutionOutcome::Cancelled);
         };
-        let mut guard = slot.state.lock().expect("slot mutex poisoned");
-        match &mut *guard {
-            SlotState::Pending { wakers } => {
-                if slot.cancel.is_cancelled() {
-                    drop(guard);
-                    let outcome = slot.freeze_timeout();
-                    self.slot = None;
-                    return Poll::Ready(outcome);
-                }
-                if !wakers.iter().any(|existing| existing.will_wake(cx.waker())) {
-                    wakers.push(cx.waker().clone());
+        if slot.cancel.is_cancelled() {
+            slot.settle(None);
+        }
+        let mut state = slot.state.lock().expect("slot mutex poisoned");
+        match &mut *state {
+            SlotState::Pending(waker) => {
+                if !waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                    *waker = Some(cx.waker().clone());
                 }
                 Poll::Pending
             }
-            SlotState::Ready(_) => {
-                let outcome = match std::mem::replace(&mut *guard, SlotState::FrozenCancelled) {
-                    SlotState::Ready(outcome) => outcome,
-                    _ => unreachable!(),
-                };
-                drop(guard);
+            SlotState::Ready(outcome) => {
+                let outcome = outcome.take().expect("sole result consumer");
+                drop(state);
                 self.slot = None;
                 Poll::Ready(outcome)
-            }
-            SlotState::FrozenTimeout => {
-                drop(guard);
-                self.slot = None;
-                Poll::Ready(ExecutionOutcome::TimedOut)
-            }
-            SlotState::FrozenCancelled => {
-                drop(guard);
-                self.slot = None;
-                Poll::Ready(ExecutionOutcome::Cancelled)
             }
         }
     }
@@ -883,7 +810,7 @@ struct QueuedJob {
     queue_permit: QueuePermit,
     buffer: Option<BufferReservation>,
     cancel: CancelToken,
-    on_abort: Box<dyn FnOnce(bool) + Send + 'static>,
+    on_abort: Box<dyn FnOnce() + Send + 'static>,
     run: WorkClosure,
 }
 
@@ -1075,15 +1002,9 @@ impl BoundedSecurityExecutor {
         let slot_for_abort = Arc::clone(&slot);
         let boxed: WorkClosure = Box::new(move |token: &CancelToken| {
             let value = work(token);
-            slot_for_worker.publish_worker_result(ExecutionOutcome::Completed(value));
+            slot_for_worker.settle(Some(value));
         });
-        let on_abort: Box<dyn FnOnce(bool) + Send + 'static> = Box::new(move |panicked| {
-            if panicked {
-                let _ = slot_for_abort.freeze_cancelled();
-            } else {
-                let _ = slot_for_abort.freeze_timeout();
-            }
-        });
+        let on_abort = Box::new(move || slot_for_abort.settle(None));
 
         let job = QueuedJob {
             queue_permit,
@@ -1114,7 +1035,7 @@ fn finish_expired_jobs(expired: Vec<QueuedJob>) {
     for mut job in expired {
         let _buffer_guard = job.buffer.take();
         drop(job.queue_permit);
-        (job.on_abort)(false);
+        (job.on_abort)();
     }
 }
 
@@ -1166,13 +1087,13 @@ fn worker_loop(inner: Arc<ExecutorInner>) {
             let _exec_guard = exec_permit;
             let _buffer_guard = job.buffer.take();
             if job.cancel.is_cancelled() {
-                (job.on_abort)(false);
+                (job.on_abort)();
             } else if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 (job.run)(&job.cancel);
             }))
             .is_err()
             {
-                (job.on_abort)(true);
+                (job.on_abort)();
             }
             // `_buffer_guard` and `_exec_guard` drop here ONLY after work exits and buffers free.
         }
@@ -1183,6 +1104,37 @@ fn worker_loop(inner: Arc<ExecutorInner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_and_cancellation_are_first_terminal_wins() {
+        let admission = AdmissionController::new(ResourceLimits::default()).unwrap();
+        let new_slot = || {
+            Arc::new(SharedSlot::new(
+                admission.clone(),
+                CancelToken::new(Instant::now() + Duration::from_secs(10)),
+            ))
+        };
+        let completed = new_slot();
+        let mut handle = ExecutionHandle {
+            slot: Some(completed.clone()),
+        };
+        completed.settle(Some(42));
+        handle.cancel();
+        assert_eq!(handle.wait_blocking(), ExecutionOutcome::Completed(42));
+
+        let cancelled = new_slot();
+        let mut handle = ExecutionHandle {
+            slot: Some(cancelled.clone()),
+        };
+        handle.cancel();
+        cancelled.settle(None); // queue cleanup after explicit cancellation
+        cancelled.settle(Some(10)); // late worker result
+        assert_eq!(handle.wait_blocking(), ExecutionOutcome::Cancelled);
+        let metrics = admission.metrics();
+        assert_eq!(metrics.timeouts, 0);
+        assert_eq!(metrics.cancellations, 1);
+        assert_eq!(metrics.late_results_discarded, 1);
+    }
 
     #[test]
     fn streaming_reservation_tracks_only_tenants_with_live_bytes() {
