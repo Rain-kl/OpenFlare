@@ -27,7 +27,17 @@ sidebar: false
 - **可选 HTTP/3（QUIC）边缘接入（实验）**：在同时配置 HTTPS 监听器 `--tls-listen` 时，通过 `openflare-edge run --http3-listen ADDR` 启用 UDP/TLS 1.3 的 `h3` 入站，按当前授权站点快照选择证书和内存私钥，禁用 0-RTT 与 QUIC 地址迁移；QUIC 请求通过 Pingora 原生 Custom Session 直接进入现有的路由、SCEF/WAF、认证、限流、Pages、缓存与源站连接池，不再二次建立本机 HTTPS/HTTP/2 连接，也不再需要本机中继能力令牌。继续按经过 QUIC 握手确认的真实客户端 IP 与 HTTP/3 协议版本审计请求，拒绝跨 SNI 域名、伪造的来源地址、HTTP/3 禁用头部、隐藏的 GET/HEAD 正文以及不支持的请求 trailers。声明长度的请求体最高 256 MiB 并按流转发；未声明长度的正文最多 8 MiB，受 32 MiB 全局暂存配额约束。仅 HTTPS/HTTP/2 允许的站点向客户端通告 `Alt-Svc`，支持 NAT/Docker 对外 UDP 端口映射且不影响原有 TCP HTTPS；关闭 QUIC 接入时撤销 `Alt-Svc`，SIGTERM/SIGQUIT 优雅排空请求并限制最长 8 秒，SIGINT 不等待排空。重叠进程的 `SO_REUSEPORT` UDP 监听不保证旧 QUIC 会话无损迁移。未实现 WebTransport/Extended CONNECT、H3 Datagram 或客户端请求 trailers；正式启用前仍须在 staging 验证公网 UDP、传输层互通、大请求与热升级。
 
 ### 🛠 修复
+
 - **HTTP/3 原生会话错误响应与写入超时**：当源站提前返回成功响应、随后流式上传超出 `Content-Length` 时，客户端现可收到明确的 HTTP 400，而不是请求流被意外重置。输入数据及 trailers 校验失败时正确丢弃暂存的成功响应；暂存文件不可用时在响应头发出前返回服务不可用，已发送响应遇到读取失败时重置流，避免客户端将不完整响应视为成功。同时对 HTTP/3 响应写入应用配置的超时，并拒绝在 HEADERS 之前写入 DATA；修复并发双向转发取消请求体读取时可能丢失已暂存响应头的竞态，使用独立且可等待的响应发送任务保持 HTTP/3 帧顺序，并在有界完成等待期间保留活动请求配额，避免过早结束热更新排空。
+
+- 调整边缘 WAF 执行调度，为生产检查预留工作线程，避免排队、超时与取消改变已确定的检查结果。
+- 修复 Compute 和 Tunnel 中继在跳数或往返延迟受限时漏掉可用路径的问题。
+- Pages 的跨节点缓存读统一使用一次超时预算，避免备用节点延长回源等待。
+
+### ⚡️ 优化与改进
+
+- WAF 发布时批量加载策略引用的 IP 组，边缘按预编译区间匹配 CIDR，减少数据库读和逐请求扫描。
+- 主控复用同一 Mesh 快照的邻居拓扑，边缘复用链路图和邻居索引，减少批量配置刷新和缓存选路的重复计算。
 
 ## [v4.3.5] - 2026-12-09
 

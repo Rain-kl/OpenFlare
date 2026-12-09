@@ -459,3 +459,58 @@ fn expired_queue_items_worker_panic_and_concurrent_clones_behave_cleanly() {
         t.join().unwrap();
     }
 }
+
+#[test]
+fn shadow_traffic_leaves_a_worker_for_production() {
+    let mut limits = test_limits();
+    limits.worker_threads = 2;
+    limits.max_shadow_concurrency = 8;
+    limits.max_shadow_queue_len = 4;
+    let executor = BoundedSecurityExecutor::new(limits).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Each shadow closure holds a receiver. Dropping its sender always releases
+    // the worker, including when an assertion unwinds the test.
+    let mut release = Vec::new();
+    let mut shadow = Vec::new();
+    for _ in 0..2 {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        release.push(tx);
+        shadow.push(
+            executor
+                .submit_with_resources(AdmissionScope::shadow("site"), deadline, None, move |_| {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                })
+                .unwrap(),
+        );
+    }
+    // Wait for at least one shadow to start before enqueuing production. Its
+    // sibling stays queued; admission must not give it the other physical slot.
+    let wait = Instant::now() + Duration::from_secs(2);
+    while executor.admission().metrics().shadow_active == 0 {
+        assert!(Instant::now() < wait);
+        thread::yield_now();
+    }
+    let production = executor
+        .submit_with_resources(
+            AdmissionScope::production("site"),
+            Instant::now() + Duration::from_secs(2),
+            None,
+            |_| 42,
+        )
+        .unwrap();
+    assert_eq!(production.wait_blocking(), ExecutionOutcome::Completed(42));
+    drop(release);
+    for handle in shadow {
+        assert_eq!(handle.wait_blocking(), ExecutionOutcome::Completed(()));
+    }
+    assert_eq!(executor.admission().metrics().peak_shadow_active, 1);
+
+    let mut single = test_limits();
+    single.worker_threads = 1;
+    let executor = BoundedSecurityExecutor::new(single).unwrap();
+    assert!(matches!(
+        executor.submit_with_resources(AdmissionScope::shadow("site"), deadline, None, |_| ()),
+        Err((AdmissionRejection::ShadowQueueFull, None))
+    ));
+    assert_eq!(executor.admission().metrics().shadow_queued, 0);
+}
