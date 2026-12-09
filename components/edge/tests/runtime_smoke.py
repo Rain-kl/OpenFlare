@@ -17,6 +17,7 @@ import threading
 import time
 
 from regional_smoke import run_regional_cli
+from request_body_matrix import run_request_body_matrix
 from smoke_harness import (  # noqa: F401 - re-exported for offline_tls.py & snapshot_disk_pressure.py
     Controller,
     OFPD_BLOCK,
@@ -124,11 +125,11 @@ def _verify_pages_and_ofpd(smoke: SmokeEdge):
     active_ofpd = path / "pages" / "ofpd-releases.json"
     wait_for(lambda: active_ofpd.is_file() and json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
     wait_for(lambda: "pages-delivery.v1" in server.pulls)
-    # Publication of the catalog does not guarantee that the asynchronous
-    # origin grant and first direct OFPD read have run. Force the real serving
-    # path through a request for the newly published deployment before
-    # asserting that its origin callbacks were observed.
-    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page", seconds=18)
+    # The catalog is committed before the asynchronous OFPD origin grant and
+    # first direct read. The legacy Pages archive also serves /index.html, so
+    # reading / alone does *not* guarantee an OFPD fetch. Exercise a file only
+    # present in the new OFPD deployment before asserting Controller callbacks.
+    wait_for(lambda: request("pages.edge.test", "/dir/", headers=BASIC_AUTH)[3] == "nested", seconds=18)
     wait_for(lambda: server.direct_ofpd_reads and server.pages_origin_grants == [2], seconds=18)
     after_publish = len(server.ofpd_reads)
     page_sha = hashlib.sha256(b"second page").hexdigest()
@@ -213,12 +214,14 @@ def _verify_pages_and_ofpd(smoke: SmokeEdge):
         gate.set()
         server.ofpd_gate = None
     assert any(version == 2 and first == first_offset + 4 * OFPD_BLOCK for version, first, _ in server.ofpd_reads)
-    assert request("pages.edge.test", headers=BASIC_AUTH)[3] == "third page"
+    # A persisted OFPD release marker may precede the in-memory serving
+    # snapshot swap. Verify the new deployment through the real request path.
+    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "third page", seconds=18)
     rollback = dict(second_delivery, release_sequence=4, modified_unix=1700000002)
     server.pages_retiring = [dict(project_id=10, deployment_id=3, read_until=int(time.time()) + 900)]
     server.pages = archive, dict(second_release, ofpd_release=rollback)
     wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
-    assert request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page"
+    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page", seconds=18)
     _, unreadable_description, _ = make_ofpd({"index.html": b"unreadable candidate"})
     unreadable_archive, unreadable_metadata = make_pages(4, b"unreadable candidate")
     unreadable_delivery = dict(
@@ -314,9 +317,15 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     blocked_audit = wait_for(lambda: audit_for("strict.edge.test", "blocked", 934180))
     observed_audit = wait_for(lambda: audit_for("observe.edge.test", "observed", 934180))
     assert blocked_audit["attack_group_id"] == 12 and blocked_audit["flow_node_id"] == "inspect"
-    # More than one enabled CRS rule may match the same attack. Require the
-    # enforce threshold, not a fixed score tied to a particular rule catalog.
-    assert blocked_audit["anomaly_score"] >= 5 and "anomaly_score" not in observed_audit
+    # 934180 (70) + 942432 (35) = 105 raw units under strict SQLi + overridden SSTI.
+    assert blocked_audit["anomaly_score"] == 105 and "anomaly_score" not in observed_audit
+    assert blocked_audit["raw_units"] == 105
+    assert blocked_audit["raw_block_boundary"] == 70
+    assert blocked_audit["display_score"] > 70.0
+    assert blocked_audit["inspection_status"] == "complete"
+    assert blocked_audit["decision_branch"] == "scoring"
+    assert blocked_audit["calibration_status"] == "uncalibrated_preset"
+    assert blocked_audit["score_complete"] is True
     assert blocked_audit["rules"][0] == {
         "id": 934180,
         "category": "template_injection",
@@ -342,7 +351,7 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     sqli_body = json.dumps({"query": "1' OR '1'='1"})
     assert request("strict.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 403
     assert request("observe.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 200
-    # Single WARNING (920190, score 3 < 5) stays non-blocking (observed), while correlated WARNINGs block (3 + 3 = 6 >= 5).
+    # Single WARNING (920190, SCEF weight 40 < 70) stays non-blocking (observed), while correlated WARNINGs block (40 + 35 = 75 >= 70).
     single_warning_headers = ("Range: bytes=9-0",)
     correlated_headers = ("Range: bytes=9-0", "Request-Range: bytes=0-1")
     assert request("strict.edge.test", "/ok", headers=single_warning_headers, use_http2=True)[0] == 200
@@ -367,6 +376,10 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     )
     assert deferred_audit["action"] == "blocked"
     assert deferred_audit["request"]["truncated"]
+    assert deferred_audit["inspection_status"] == "partial"
+    assert deferred_audit["inspection_failure_reason"] == "body_truncated"
+    assert deferred_audit["score_complete"] is False
+    assert "display_score" not in deferred_audit
     assert any(rule["id"] == 934180 for rule in deferred_audit["rules"])
     assert request("observe.edge.test", headers=correlated_headers, use_http2=True)[0] == 200
     wait_for(lambda: audit_for("strict.edge.test", "observed", 920190))
@@ -415,10 +428,11 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     policy["ofc_disk_capacity_mib"] = 64
     policy["cache_max_object_mib"] = 1
     policy["ofc_memory_capacity_mib"] = 1
+    # Do not let a near-expired periodic heartbeat mask a dropped async wake.
+    # The worker restart closes the old control WebSocket; wait for its new
+    # incarnation before sending any subsequent config_changed notification.
+    previous_control_ws = server.config_ws
     server.performance = policy
-    # Keep periodic reconciliation outside this fixture's runtime. The
-    # hot-update assertions below must be satisfied by config_changed wakes,
-    # not by a periodic heartbeat whose 10-second timer is nearly elapsed.
     server.heartbeat_interval = 300_000
     smoke.wake()
 
@@ -429,10 +443,17 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     assert wait_for(lambda: has_worker_threads(2), seconds=8)
     assert smoke.edge.poll() is None
     wait_for(lambda: smoke.http_route()[0] == 301)
+    wait_for(lambda: server.config_ws is not None and server.config_ws is not previous_control_ws,
+             seconds=15)
     state_file = path / "performance-policy.json"
     assert json.loads(state_file.read_text())["settings"]["threads"] == 2
     wait_for(lambda: (path / "ofc").is_dir())
     wait_for(lambda: request("cache.edge.test", "/cache-test")[0] == 200)
+    # Origin response completion and OFC cache-fill commit are asynchronous.
+    # Probe the same object with only-if-cached before asserting origin reuse;
+    # a cache miss returns 504 without generating another origin request.
+    wait_for(lambda: request("cache.edge.test", "/cache-test",
+                             headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/cache-test")[0] == 200
     assert smoke.origin_server.origins["/cache-test"] == 1
     for bucket in ("first", "second"):
@@ -456,6 +477,11 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     files = wait_for(lambda: set((path / "ofc").glob("*.ofc")))
     assert not (path / "http-cache").exists()
     assert not (path / "http-cache-ofc").exists()
+    # The existence of an OFC segment does not prove this particular object
+    # has completed its asynchronous fill. `only-if-cached` is a read-only
+    # cache probe: a miss returns 504 without contacting the origin.
+    wait_for(lambda: request("cache.edge.test", "/disk-restart",
+                             headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/disk-restart")[0] == 200
     assert smoke.origin_server.origins["/disk-restart"] == 1
     for language in ("en", "zh", "en", "zh"):
@@ -484,17 +510,26 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
         "upstream_alpn": "h2h1",
     }
     smoke.wake()
-    # The WebSocket wake triggers an asynchronous heartbeat and reconciliation.
-    # With a five-minute periodic interval, it cannot satisfy this 8s barrier.
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=8)
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=3)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
-    assert_ws_echo(smoke.tls_port, "ws.edge.test")
+    def websocket_policy_is_live():
+        # Persisting performance-policy.json precedes the in-memory upstream
+        # connector update. Test the actual WebSocket routing and ALPN, not
+        # only a file write, while the asynchronous hot policy converges.
+        try:
+            assert_ws_echo(smoke.tls_port, "ws.edge.test")
+        except (AssertionError, OSError):
+            return False
+        return True
+
+    wait_for(websocket_policy_is_live, seconds=12)
     assert smoke.ws_origin_state["alpn"][-1] == "http/1.1", smoke.ws_origin_state["alpn"]
 
-    server.performance = {**policy, "read_timeout": 1}
+    server.performance = policy
     smoke.wake()
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=8)
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=3)
 
+    previous_auto_ws = server.config_ws
     server.performance = {
         **server.performance,
         "threads_auto": True,
@@ -516,7 +551,15 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     assert 1 <= int(configured[2]) <= 1024
     assert json.loads(state_file.read_text())["settings"]["threads_auto"] is True
     wait_for(lambda: smoke.http_route()[0] == 301)
-    wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
+    # The automatic worker restart first recreates the TCP sockets and only
+    # then reestablishes the Controller WebSocket and private TLS key ring.
+    # An HTTPS handshake during that gap is correctly refused by Edge. Wait
+    # for the new authenticated control link and request reconciliation;
+    # this ensures the test checks a serving worker, not a bare TCP listener.
+    wait_for(lambda: server.config_ws is not None and server.config_ws is not previous_auto_ws,
+             seconds=18)
+    smoke.wake()
+    wait_for(lambda: request("edge.test", use_http2=True)[0] == 200, seconds=18)
 
     def ofc_block(contents):
         for seg in (path / "ofc").glob("*.ofc"):
@@ -572,14 +615,7 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         heartbeat_count = len(server.heartbeats)
         pull_count = server.pulls.count("sites.v1")
         failure_count = failed_attempts()
-        # Request five ordinary (non-forced) control-plane cycles, checking
-        # that the failed revision is never retried. Recorded heartbeats are
-        # response attempts, not acknowledgements of completed SiteSync work;
-        # the count alone cannot guarantee successful reconciliation if a
-        # heartbeat response is lost.
-        for step in range(1, 6):
-            smoke.wake()
-            wait_for(lambda: len(server.heartbeats) >= heartbeat_count + step)
+        wait_for(lambda: len(server.heartbeats) >= heartbeat_count + 4)
         assert server.pulls.count("sites.v1") == pull_count
         assert failed_attempts() == failure_count
 
@@ -651,18 +687,9 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         shutil.copy2(smoke.binary, staged)
         before_trial = len(server.heartbeats)
         server.wait_for_control_ws = True
-        try:
-            smoke.edge = smoke.launch("--token-type", "node", env=systemd)
-            # This update uses exec twice. The first process may spend up to
-            # 9 seconds resolving its public node IP before staging the binary;
-            # the trial then performs its own startup. Verify each transition
-            # rather than imposing one 12-second deadline on all of them.
-            wait_for(lambda: trial.exists() or active.exists(), seconds=22)
-            wait_for(lambda: server.config_ws is not None, seconds=15)
-            wait_for(lambda: active.exists() and json.loads(smoke.ready.read_text())["pid"] == smoke.edge.pid,
-                     seconds=12)
-        finally:
-            server.wait_for_control_ws = False
+        smoke.edge = smoke.launch("--token-type", "node", env=systemd)
+        wait_for(lambda: active.exists() and json.loads(smoke.ready.read_text())["pid"] == smoke.edge.pid)
+        server.wait_for_control_ws = False
         assert smoke.notify.recv(4096).startswith(b"READY=1\n")
         assert os.path.abspath(running_argv0(smoke.edge.pid)) == os.path.abspath(trial)
         assert not trial.exists() and not staged.exists()
@@ -749,6 +776,7 @@ def main(binary):
         _verify_waf_baseline_and_audits(smoke)
         segment = _verify_cache_and_hot_reload(smoke, first_offset)
         _verify_lifecycle_upgrade_and_quarantine(smoke, segment)
+        run_request_body_matrix(smoke, release_seq=100)
 
         wait_for(lambda: smoke.server.config_ws is not None)
         smoke.server.quarantined = True

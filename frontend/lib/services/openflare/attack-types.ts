@@ -52,6 +52,11 @@ export type RequestWhitelistInput = {
 };
 export type RequestWhitelistEntry = RequestWhitelistInput & { id: number };
 
+export type AttackFamilyContribution = {
+  family_id: string;
+  units: number;
+};
+
 export type AttackLog = {
   id: string;
   node_id: string;
@@ -71,6 +76,26 @@ export type AttackLog = {
   attack_group_id?: number;
   attack_group_name?: string;
   anomaly_score?: number;
+  snapshot_id?: string;
+  policy_id?: string;
+  scale_id?: string;
+  inspection_status?: string;
+  calibration_status?: string;
+  raw_units?: number;
+  raw_block_boundary?: number;
+  protection_contract_version?: string;
+  protected_patterns_matched?: string[];
+  inspection_capability?: string;
+  inspection_failure_reason?: string;
+  decision_branch?: string;
+  display_score?: number;
+  max_evidence_weight?: number;
+  group_count?: number;
+  family_contributions?: AttackFamilyContribution[];
+  candidate_decision?: string;
+  actual_action?: string;
+  decision_reason?: string;
+  score_complete?: boolean;
   rules?: {
     id: number;
     category: AttackCategory;

@@ -1,11 +1,10 @@
-mod attack;
 mod auth;
 mod limits;
 mod pow;
 mod service_worker;
 mod waf;
 
-pub(crate) use attack::attack_rule_catalog;
+pub(crate) use openflare_security::attack::attack_rule_catalog;
 pub use auth::{basic_auth, site_auth, site_auth_login, strip_site_auth_cookie, SITE_AUTH_PATH};
 pub use limits::{
     request_rate_limit, request_rate_limit_with_burst, ConcurrencyLimiter, RateLimiter,
@@ -17,7 +16,7 @@ pub use pow::{
     POW_STATIC_PREFIX,
 };
 pub(crate) use service_worker::select as service_worker;
-pub(crate) use waf::compile as compile_waf;
+pub(crate) use waf::{compile as compile_waf, sync_snapshot_registry};
 pub use waf::{
     has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafPrecheck, WafRequest, WafRequestPreview,
 };
@@ -25,9 +24,10 @@ pub use waf::{
 use crate::geoip::GeoResult;
 use std::{
     collections::HashMap,
-    net::IpAddr,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+pub(super) const EDGE_INTERNAL_COOKIES: [&str; 2] = [auth::SITE_AUTH_COOKIE, pow::POW_COOKIE];
 
 pub(super) fn is_edge_internal_cookie(name: &str) -> bool {
     matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
@@ -81,136 +81,8 @@ fn with_brand_mark(html: &str) -> String {
     )
 }
 
-pub fn normalize_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
-        IpAddr::V4(v4) => IpAddr::V4(v4),
-    }
-}
-
-pub fn parse_normalized_ip(raw: &str) -> Option<IpAddr> {
-    raw.trim().parse::<IpAddr>().ok().map(normalize_ip)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IpCidr {
-    V4 { network: u32, mask: u32 },
-    V6 { network: u128, mask: u128 },
-}
-
-impl IpCidr {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        let (network, prefix) = raw.trim().split_once('/')?;
-        let addr = network.trim().parse::<IpAddr>().ok()?;
-        let prefix = prefix.trim().parse::<u32>().ok()?;
-        match addr {
-            IpAddr::V4(v4) => (prefix <= 32).then(|| {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix)
-                };
-                Self::V4 {
-                    network: u32::from(v4) & mask,
-                    mask,
-                }
-            }),
-            IpAddr::V6(v6) => {
-                if let Some(mapped) = v6.to_ipv4_mapped() {
-                    if (96..=128).contains(&prefix) {
-                        let v4_prefix = prefix - 96;
-                        let mask = if v4_prefix == 0 {
-                            0
-                        } else {
-                            u32::MAX << (32 - v4_prefix)
-                        };
-                        return Some(Self::V4 {
-                            network: u32::from(mapped) & mask,
-                            mask,
-                        });
-                    }
-                }
-                (prefix <= 128).then(|| {
-                    let mask = if prefix == 0 {
-                        0
-                    } else {
-                        u128::MAX << (128 - prefix)
-                    };
-                    Self::V6 {
-                        network: u128::from(v6) & mask,
-                        mask,
-                    }
-                })
-            }
-        }
-    }
-
-    pub(crate) fn contains(self, ip: IpAddr) -> bool {
-        match (self, normalize_ip(ip)) {
-            (Self::V4 { network, mask }, IpAddr::V4(v4)) => (u32::from(v4) & mask) == network,
-            (Self::V6 { network, mask }, IpAddr::V6(v6)) => (u128::from(v6) & mask) == network,
-            _ => false,
-        }
-    }
-}
-
-pub fn ip_in_cidr(ip: &str, cidr: &str) -> bool {
-    let Some(ip) = parse_normalized_ip(ip) else {
-        return false;
-    };
-    IpCidr::parse(cidr).is_some_and(|parsed| parsed.contains(ip))
-}
-
-fn has_unsafe_path_component(path: &str) -> bool {
-    path.contains('\\')
-        || path.contains('\0')
-        || path.split('/').any(|segment| {
-            let base = segment.split(';').next().unwrap_or(segment);
-            base == "." || base == ".."
-        })
-}
-
-fn percent_decode_path_once(input: &str) -> Option<String> {
-    if !input.contains('%') {
-        return None;
-    }
-    let bytes = input.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut decoded = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 2 < bytes.len()
-            && bytes[i] == b'%'
-            && bytes[i + 1..i + 3].iter().all(u8::is_ascii_hexdigit)
-        {
-            if let Ok(byte) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
-                output.push(byte);
-                decoded = true;
-                i += 3;
-                continue;
-            }
-        }
-        output.push(bytes[i]);
-        i += 1;
-    }
-    decoded.then(|| String::from_utf8_lossy(&output).into_owned())
-}
-
-pub(super) fn is_safe_whitelist_path(path: &str) -> bool {
-    if has_unsafe_path_component(path) {
-        return false;
-    }
-    let Some(once) = percent_decode_path_once(path) else {
-        return true;
-    };
-    if has_unsafe_path_component(&once) {
-        return false;
-    }
-    match percent_decode_path_once(&once) {
-        Some(twice) => !has_unsafe_path_component(&twice),
-        None => true,
-    }
-}
+pub use openflare_security::features::{ip_in_cidr, normalize_ip, parse_normalized_ip};
+pub(super) use openflare_security::features::is_safe_whitelist_path;
 
 pub fn cookie_values<'a>(cookie: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     cookie.split(';').filter_map(move |part| {
@@ -502,6 +374,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_11,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1012,6 +885,7 @@ mod tests {
                         headers,
                         version: http::Version::HTTP_2,
                         https: true,
+                        body_truncated: false,
                     },
                     false,
                 )
@@ -1056,6 +930,7 @@ mod tests {
                     headers: &warning_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1191,6 +1066,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1338,6 +1214,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1363,6 +1240,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1510,6 +1388,7 @@ mod tests {
                     headers: &bin_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1531,6 +1410,7 @@ mod tests {
                     headers: &bin_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1555,6 +1435,7 @@ mod tests {
                     headers: &bad_range_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1583,6 +1464,7 @@ mod tests {
                     headers: &svg_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1601,6 +1483,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1625,6 +1508,7 @@ mod tests {
                     headers: &json_headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1703,6 +1587,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -1858,6 +1743,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 pow_valid,
             )
@@ -1991,6 +1877,7 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 false,
             )
@@ -2082,13 +1969,18 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )
             .unwrap();
         assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
         let audit = audit.unwrap();
-        assert_eq!(audit.anomaly_score, 5);
+        assert_eq!(audit.anomaly_score, 80);
+        let scef = audit.scef.as_ref().unwrap();
+        assert_eq!(scef.raw_units, 80);
+        assert_eq!(scef.raw_block_boundary, 70);
+        assert!(scef.display_score.is_some_and(|score| score > 70.0));
         assert!(audit.rules.iter().any(|r| r.id == 11071 && r.level == "balanced"));
 
         let balanced_rce_ctx = RequestContext {
@@ -2106,6 +1998,7 @@ mod tests {
                     headers: &http::HeaderMap::new(),
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )
@@ -2129,11 +2022,324 @@ mod tests {
                     headers: &headers,
                     version: http::Version::HTTP_2,
                     https: true,
+                    body_truncated: false,
                 },
                 true,
             )
             .unwrap(),
             (WafDecision::Allow, None)
+        );
+    }
+
+    #[test]
+    fn signed_policy_and_shadow_snapshots_enforce_verify_and_isolate_shadow() {
+        use openflare_security::scoring::{
+            Aggregation, CalibrationStatus, Confidence, DisplayScale, FailurePolicy, FamilySpec,
+            Mode, RuleAction, RuleSource, RuleSpec, Severity, TopologyManifest, SCOPE_REQUEST,
+        };
+        use openflare_security::{
+            InspectionCapability, InspectionFailureReason, InspectionPhase, InspectionStatus,
+            PolicySnapshotPayload, ResourceLimits, ResourceLimitsSpec, SignedPolicySnapshot,
+            SnapshotProvenance,
+        };
+
+        let route = route();
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1_750_000_000, |d| d.as_secs() as i64);
+
+        let provenance = SnapshotProvenance {
+            engine_version: "zentinel-modsec-0.17.0".into(),
+            parser_version: "libmodsecurity-3.0.13".into(),
+            pingora_dependency_version: "0.9.1".into(),
+            adapter_version: "openflare-edge-test".into(),
+            route_and_rewrite_version: "routes-v1".into(),
+            backend_semantics_version: "backend-v1".into(),
+            ruleset_version: "crs-4.3.0".into(),
+            evidence_schema_version: "scef-2.1".into(),
+            group_and_family_version: "families-v1".into(),
+            weight_version: "weights-v1".into(),
+            exclusions_version: "exclusions-v1".into(),
+            calibration_version: "np-v1".into(),
+            protection_contract_version: "contract-v1".into(),
+            acceptance_plan_version: "plan-v1".into(),
+            acceptance_result_id: "accept-1".into(),
+            policy_version: "policy-v1".into(),
+            display_scale_version: "anchor-70-v1".into(),
+            resource_limits_version: "limits-v1".into(),
+            failure_policy_version: "failure-v1".into(),
+        };
+
+        let make_payload = |snapshot_id: &str,
+                            sequence: u64,
+                            mode: Mode,
+                            calibration_status: CalibrationStatus| PolicySnapshotPayload {
+            schema_version: 1,
+            snapshot_id: snapshot_id.into(),
+            policy_id: "signed-edge-policy".into(),
+            sequence,
+            issued_at_unix: now_unix - 10,
+            expires_at_unix: Some(now_unix + 3600),
+            provenance: provenance.clone(),
+            mode,
+            calibration_status,
+            require_validated_snapshot_for_enforce: true,
+            raw_block_boundary: Some(70),
+            min_np_boundary: Some(70),
+            display_scale: DisplayScale::ThresholdAnchor {
+                anchor_score: 70.0,
+                raw_block_boundary: 70,
+                scale_id: "anchor-70-v1".into(),
+            },
+            failure_policy: FailurePolicy::bounded_partial_degradation(),
+            inspection_capability: InspectionCapability::BufferedFull,
+            max_instances_per_group: 16,
+            topology: TopologyManifest {
+                schema_version: 1,
+                group_and_family_version: "families-v1".into(),
+                weight_version: "weights-v1".into(),
+                weak_signal_budget: 20,
+                combinations_enabled: false,
+                approved_scopes: vec![SCOPE_REQUEST.into()],
+                families: vec![FamilySpec {
+                    id: "xxe.entity".into(),
+                    aggregation: Aggregation::Max,
+                    is_weak_signal: false,
+                }],
+                rules: vec![RuleSpec {
+                    id: 11071,
+                    revision: 1,
+                    category: "xxe".into(),
+                    message: "xml external entity".into(),
+                    paranoia: Some(1),
+                    essential: true,
+                    balanced: true,
+                    severity: Severity::Critical,
+                    confidence: Confidence::High,
+                    weight: 80,
+                    semantic_group: "xxe.external_entity".into(),
+                    family: "xxe.entity".into(),
+                    scope: SCOPE_REQUEST.into(),
+                    action: RuleAction::Score,
+                    source: RuleSource::Custom,
+                }],
+                combinations: Vec::new(),
+                combination_family_caps: Default::default(),
+                compatible_view_groups: Vec::new(),
+            },
+            protected_patterns: Vec::new(),
+            resource_limits: ResourceLimitsSpec::from(&ResourceLimits::default()),
+        };
+
+        let seed = [0x42u8; 32];
+        let (signed_policy, pub_key) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-prod-v1",
+                1,
+                Mode::Enforce,
+                CalibrationStatus::ValidatedGlobal,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+        let (signed_shadow, _) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-shadow-v2",
+                2,
+                Mode::Monitor,
+                CalibrationStatus::ValidatedGlobal,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+
+        let mut verify_keys = std::collections::HashMap::new();
+        verify_keys.insert("ed25519-k1".into(), pub_key);
+
+        // Tampered signature must fail compile.
+        let mut tampered_policy = signed_policy.clone();
+        tampered_policy.signature_hex = "00".repeat(64);
+        let tampered_doc = WafDocument {
+            policy_snapshot: Some(tampered_policy),
+            snapshot_verify_keys: verify_keys.clone(),
+            ..Default::default()
+        };
+        assert!(waf::compile(&tampered_doc).is_err());
+
+        // Uncalibrated Enforce snapshot must fail compile.
+        let (uncalibrated_enforce, _) = SignedPolicySnapshot::sign_ed25519(
+            make_payload(
+                "snap-uncal-v1",
+                1,
+                Mode::Enforce,
+                CalibrationStatus::UncalibratedPreset,
+            ),
+            "ed25519-k1",
+            &seed,
+        )
+        .unwrap();
+        let uncal_doc = WafDocument {
+            policy_snapshot: Some(uncalibrated_enforce),
+            snapshot_verify_keys: verify_keys.clone(),
+            ..Default::default()
+        };
+        assert!(waf::compile(&uncal_doc).is_err());
+
+        // Valid calibrated Enforce primary + non-blocking Monitor shadow compiles and enforces.
+        let doc = WafDocument {
+            policy_snapshot: Some(signed_policy),
+            shadow_snapshot: Some(signed_shadow),
+            snapshot_verify_keys: verify_keys,
+            ..Default::default()
+        };
+        let compiled = waf::compile(&doc).unwrap();
+        assert!(compiled.has_shadow_detector());
+
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/xml"),
+        );
+        let xxe_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ..context()
+        };
+        let req = WafRequest {
+            context: &xxe_ctx,
+            headers: &headers,
+            version: http::Version::HTTP_2,
+            https: true,
+            body_truncated: false,
+        };
+        let (decision, audit) = compiled
+            .execute_with_capability(
+                &doc,
+                &route,
+                WafRequest {
+                    context: &xxe_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                    body_truncated: false,
+                },
+                true,
+                InspectionCapability::BufferedFull,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
+        let audit = audit.unwrap();
+        let scef = audit.scef.as_ref().unwrap();
+        assert_eq!(scef.snapshot_id, "snap-prod-v1");
+        assert_eq!(scef.raw_units, 80);
+
+        // Staged shadow evaluates same attack payload strictly in non-blocking monitor mode.
+        let (shadow_res, candidate_action) = compiled
+            .evaluate_shadow(&req, InspectionPhase::FullRequest, InspectionCapability::BufferedFull)
+            .unwrap()
+            .expect("shadow result");
+        assert!(!shadow_res.blocked);
+        assert_eq!(shadow_res.audit.snapshot_id, "snap-shadow-v2");
+        assert_eq!(candidate_action, "block");
+        assert_eq!(shadow_res.audit.actual_action, "pass");
+
+        // Failure policy applies explicitly for signed policy snapshots on timeout/rejection.
+        let (fail_dec, fail_audit) = compiled
+            .failure_decision(
+                &doc,
+                &route,
+                &req,
+                InspectionCapability::BufferedFull,
+                InspectionStatus::Timeout,
+                InspectionFailureReason::BudgetExceeded,
+            )
+            .unwrap();
+        assert_eq!(fail_dec, WafDecision::Allow);
+        let fail_scef = fail_audit.unwrap().scef.unwrap();
+        assert_eq!(fail_scef.snapshot_id, "snap-prod-v1");
+        assert_eq!(fail_scef.inspection_status, "timeout");
+
+        // An early FailOpen Attack node group must not mask a later FailClosed signed snapshot.
+        let mut fail_closed_payload = make_payload(
+            "snap-fail-closed-v1",
+            10,
+            Mode::Enforce,
+            CalibrationStatus::ValidatedGlobal,
+        );
+        fail_closed_payload.failure_policy.timeout =
+            openflare_security::scoring::FailureAction::FailClosed;
+        let (fail_closed_signed, _) =
+            SignedPolicySnapshot::sign_ed25519(fail_closed_payload, "ed25519-k1", &seed).unwrap();
+        let mut fail_doc = doc.clone();
+        fail_doc.policy_snapshot = Some(fail_closed_signed);
+        fail_doc.shadow_snapshot = None;
+        fail_doc.rule_groups = vec![crate::protocol::config::WafRuleGroup {
+            id: 99,
+            name: "fail_open_group".into(),
+            enabled: true,
+            is_global: true,
+            graph: crate::protocol::config::WafGraph {
+                entry: "n1".into(),
+                nodes: [
+                    (
+                        "n1".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 99,
+                                "name": "fail_open_group",
+                                "levels": { "xss": "strict" }
+                            }),
+                            next: [
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        },
+                    ),
+                    (
+                        "allow".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "allow".into(),
+                            config: serde_json::json!({}),
+                            next: Default::default(),
+                        },
+                    ),
+                    (
+                        "block".into(),
+                        crate::protocol::config::WafNode {
+                            node_type: "block".into(),
+                            config: serde_json::json!({ "status": 403 }),
+                            next: Default::default(),
+                        },
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            },
+        }];
+        let fail_compiled = waf::compile(&fail_doc).unwrap();
+        let (masked_dec, masked_audit) = fail_compiled
+            .failure_decision(
+                &fail_doc,
+                &route,
+                &req,
+                InspectionCapability::BufferedFull,
+                InspectionStatus::Timeout,
+                InspectionFailureReason::BudgetExceeded,
+            )
+            .unwrap();
+        assert!(
+            matches!(masked_dec, WafDecision::Block { status: 503, .. }),
+            "FailClosed policy_snapshot must override earlier FailOpen group: {masked_dec:?}"
+        );
+        assert_eq!(
+            masked_audit.unwrap().scef.unwrap().snapshot_id,
+            "snap-fail-closed-v1"
         );
     }
 }

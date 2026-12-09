@@ -2,12 +2,14 @@ pub(crate) mod cache;
 pub(crate) mod compute_paths;
 mod http3;
 mod listener;
+mod prebuffer;
 mod request;
 mod request_preview;
 mod responses;
 mod upstream;
 
 pub use listener::run_server;
+pub(crate) use prebuffer::PrebufferedHttpProxy;
 
 use crate::{
     config::{AppliedConfig, SnapshotStore},
@@ -18,10 +20,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use pingora::{
-    Error, Result,
-    cache::{CacheMeta, ForcedFreshness, storage::HitHandler},
+    cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
     proxy::{ProxyHttp, Session},
     upstreams::peer::HttpPeer,
+    Error, Result,
 };
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use pingora_http::ResponseHeader;
@@ -49,7 +51,6 @@ pub struct RequestLogContext {
     remote_compute: Option<compute_paths::RemoteRequest>,
     remote_ip: String,
     https: bool,
-    http3: bool,
     request_header_bytes: usize,
     request_limit: u64,
     request_bytes: u64,
@@ -64,8 +65,6 @@ pub struct RequestLogContext {
     permit: Option<policy::RequestPermit>,
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
-    deferred_waf: Option<request::DeferredWaf>,
-    deferred_waf_response: Option<request::DeferredWafResponse>,
     waf_responded: bool,
 }
 
@@ -88,7 +87,6 @@ impl Default for RequestLogContext {
             remote_compute: None,
             remote_ip: String::new(),
             https: false,
-            http3: false,
             request_header_bytes: 0,
             request_limit: 0,
             request_bytes: 0,
@@ -103,8 +101,6 @@ impl Default for RequestLogContext {
             permit: None,
             pow_cookie: None,
             waf: None,
-            deferred_waf: None,
-            deferred_waf_response: None,
             waf_responded: false,
         }
     }
@@ -165,7 +161,6 @@ pub struct ProxyService {
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
     offline_tls: Option<crate::offline_tls::OfflineTls>,
-    http3_relay_secret: Option<Arc<str>>,
     http3_port: Option<u16>,
     http3_ready: Option<Arc<std::sync::atomic::AtomicBool>>,
     performance: LivePolicy,
@@ -175,6 +170,7 @@ pub struct ProxyService {
     compute_routes: crate::control::compute_routing::RemoteRoutes,
     compute_paths: compute_paths::PathQuality,
     compute_observations: crate::control::compute_probe::ObservationRecorder,
+    security: prebuffer::SecurityRuntime,
 }
 
 #[async_trait]
@@ -212,7 +208,7 @@ impl ProxyHttp for ProxyService {
         client_reused: bool,
     ) -> Box<Error> {
         let mut error = error.more_context(format!("Peer: {peer}"));
-        if ctx.deferred_waf_response.is_some() || matches!(error.etype(), HTTPStatus(_)) {
+        if matches!(error.etype(), HTTPStatus(_)) {
             error.set_retry(false);
             return error;
         }
@@ -410,9 +406,6 @@ impl ProxyHttp for ProxyService {
     }
 
     fn request_cache_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<()> {
-        if ctx.deferred_waf.is_some() {
-            return Ok(());
-        }
         if let Some(snapshot) = ctx.snapshot.as_ref() {
             if let Some(policy) = snapshot.config.cache.as_ref() {
                 if let Some(route) = snapshot
@@ -644,6 +637,13 @@ impl ProxyHttp for ProxyService {
             waf,
         };
         self.access_logs.push(log);
+        if error.is_none() {
+            if let Some(custom) = session.as_downstream_mut().as_custom_mut() {
+                if let Err(err) = custom.finish_custom().await {
+                    tracing::debug!(%err, "could not finish prebuffered session for keepalive");
+                }
+            }
+        }
     }
 }
 

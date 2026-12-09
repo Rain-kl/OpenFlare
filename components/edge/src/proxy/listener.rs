@@ -9,7 +9,6 @@ use pingora::{
     apps::HttpServerOptions,
     listeners::{tls::TlsSettings, TlsAccept},
     protocols::http::v2::server::default_h2_options,
-    proxy::http_proxy_service,
     server::{
         configuration::{Opt, ServerConf},
         RunArgs, Server, ShutdownSignal, ShutdownSignalWatch,
@@ -127,11 +126,6 @@ pub fn run_server(
     } = state;
     let pid_file = state_dir.join("openflare-edge.pid");
     let offline_tls = control.offline_tls();
-    let http3_relay_secret = if listeners.http3.is_some() {
-        Some(super::http3::relay_secret(&state_dir, upgrade)?)
-    } else {
-        None
-    };
     let geo_ip = control.geo_ip();
     let pages_releases = control.pages_releases();
     let performance = control.performance();
@@ -176,7 +170,7 @@ pub fn run_server(
         conf,
     );
     let bootstrap = server.bootstrap_as_a_service();
-    let mut service = http_proxy_service(
+    let mut app = super::PrebufferedHttpProxy::new(pingora::proxy::http_proxy(
         &Arc::clone(&server.configuration),
         ProxyService {
             cache,
@@ -187,11 +181,10 @@ pub fn run_server(
             pages_releases,
             pages_ofpd: control.pages_ofpd(),
             mesh: control.mesh(),
-            pow: Default::default(),
             geo_ip,
+            pow: Default::default(),
             access_logs,
             offline_tls: offline_tls.clone(),
-            http3_relay_secret: http3_relay_secret.clone(),
             http3_port: listeners
                 .http3
                 .map(|address| listeners.http3_advertise_port.unwrap_or(address.port())),
@@ -203,8 +196,9 @@ pub fn run_server(
             compute_routes: control.compute_routes(),
             compute_paths: control.compute_paths(),
             compute_observations: control.compute_observations(),
+            security: super::prebuffer::SecurityRuntime::new(),
         },
-    );
+    ));
     if let Some(startup) = startup {
         let mut options = HttpServerOptions::default();
         options.h2c = startup.h2c;
@@ -221,11 +215,15 @@ pub fn run_server(
             .header_table_size(startup.header_table_size)
             .max_send_buffer_size(startup.max_send_buffer_size);
 
-        let proxy = service
-            .app_logic_mut()
-            .expect("configure Pingora proxy before starting");
-        proxy.server_options = Some(options);
-        proxy.h2_options = Some(h2);
+        if let Some(proxy) = app.inner_mut_ref() {
+            proxy.server_options = Some(options);
+            proxy.h2_options = Some(h2);
+        }
+    }
+    let h3_proxy = app.proxy();
+    let mut service =
+        pingora::services::listening::Service::new("OpenFlare HTTP Proxy Service".to_owned(), app);
+    if let Some(startup) = startup {
         service.add_tcp_with_settings(
             &listeners.http.to_string(),
             startup.socket_options(listeners.http.is_ipv6()),
@@ -266,21 +264,22 @@ pub fn run_server(
             settings,
         );
     }
-    let h3_server = match (listeners.http3, listeners.tls, http3_relay_secret) {
-        (Some(udp), Some(tls), Some(secret)) => Some(super::http3::start(
-            udp,
-            tls,
-            shared.clone(),
-            keys.clone(),
-            offline_tls.clone(),
-            secret,
-            listeners
-                .http3_ready
-                .clone()
-                .expect("HTTP/3 listener readiness missing"),
-        )?),
-        _ => None,
-    };
+    let h3_server = listeners
+        .http3
+        .map(|udp| {
+            super::http3::start(
+                udp,
+                shared.clone(),
+                keys.clone(),
+                offline_tls.clone(),
+                h3_proxy,
+                listeners
+                    .http3_ready
+                    .clone()
+                    .expect("HTTP/3 listener readiness missing"),
+            )
+        })
+        .transpose()?;
     server.add_service(pingora::services::background::background_service(
         "http-cache-index-cleanup",
         index_cleanup,

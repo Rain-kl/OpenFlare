@@ -2,22 +2,34 @@ name: Test OpenFlare Edge
 
 on:
   pull_request:
+    # Keep in sync with the local path dependencies in components/edge/Cargo.toml.
     paths:
       - components/edge/**
       - components/shared/probe/**
+      - components/shared/mesh/**
+      - components/shared/ofc/**
+      - components/shared/security/**
       - components/shared/compute-call/**
+      - components/shared/rathole-client/**
       - components/shared/edgeassets/**
+      - components/tunnel/**
       - scripts/*-openflare-edge.sh
       - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
   push:
     branches: [main, canary]
     tags: ["edge-v*"]
+    # Keep in sync with the local path dependencies in components/edge/Cargo.toml.
     paths:
       - components/edge/**
       - components/shared/probe/**
+      - components/shared/mesh/**
+      - components/shared/ofc/**
+      - components/shared/security/**
       - components/shared/compute-call/**
+      - components/shared/rathole-client/**
       - components/shared/edgeassets/**
+      - components/tunnel/**
       - scripts/*-openflare-edge.sh
       - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
@@ -70,10 +82,19 @@ jobs:
       - name: Cache test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: components/edge
+          workspaces: |
+            components/edge
+            components/shared/security
           shared-key: openflare-edge-test-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+
+      - name: Run shared security unit tests
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo test --manifest-path components/shared/security/Cargo.toml --no-default-features --target "$TARGET"
+          cargo test --manifest-path components/shared/security/Cargo.toml --target "$TARGET"
 
       - name: Run unit tests
         env:

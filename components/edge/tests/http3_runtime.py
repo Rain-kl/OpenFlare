@@ -270,7 +270,7 @@ def main(edge_binary: str, h3_binary: str):
                     assert response["status"] == 200 and response["body"] == "origin.test /probe?mode=h3", response
                     assert response["headers"]["alt-svc"] == 'h3=":443"; ma=300', response
                     assert not any(origin.forwarded_private_header), "internal relay identity leaked to an origin"
-                    print("PASS real QUIC GET -> HTTPS Pingora -> origin, external NAT Alt-Svc and private header isolation", flush=True)
+                    print("PASS real QUIC GET -> native Pingora Custom Session -> origin, NAT Alt-Svc and private header isolation", flush=True)
                     for raw_target in ("/encoded/%2F/path?x=%252e", "/slash%2fresource", "/public/%2e%2e/private?x=%252f"):
                         raw = probe(path=raw_target)
                         assert raw["status"] == 200 and raw["body"] == f"origin.test {raw_target}", (raw_target, raw)
@@ -420,10 +420,10 @@ def main(edge_binary: str, h3_binary: str):
                                   resume_body_after_marker=early_marker, timeout_seconds=18)
                     assert early["status"] == 200 and early["body"] == "ok", early
                     assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
-                    print("PASS early H2 origin response does not truncate pending H3 upload DATA", flush=True)
+                    print("PASS early origin response preserves pending H3 upload DATA through Pingora", flush=True)
                     # The origin sends its 32 MiB response before it consumes
-                    # the remainder of an 8 MiB H3 upload. This exercises H2
-                    # bidirectional flow control rather than only small buffers.
+                    # the remainder of an 8 MiB H3 upload. This exercises native
+                    # Pingora bidirectional flow control, without an H2 relay.
                     upload = b"post-stream-" * 720000
                     upload_path = root / "early-large-upload.bin"
                     upload_path.write_bytes(upload)
@@ -435,42 +435,44 @@ def main(edge_binary: str, h3_binary: str):
                     assert origin.early_large_received == upload
                     print("PASS early 32MiB origin response during 8MiB streaming H3 upload", flush=True)
                     # No FIN is sent while the origin produces a response
-                    # larger than the 64 MiB spool cap. The relay must reject
+                    # larger than the 64 MiB spool cap. The native session must reject
                     # bounded resource exhaustion, not stall waiting for H3 FIN.
                     early_marker.unlink(missing_ok=True)
                     over_limit = probe(path="/early-overflow-response", method="POST",
                         body_file=body_path, headers=[f"content-length: {len(large_body)}"],
                         response_before_finish=True, timeout_seconds=26)
                     assert over_limit["status"] == 503, over_limit["status"]
-                    print("PASS bounded early-response spool rejects excess bytes before H3 FIN", flush=True)
+                    print("PASS bounded native early-response spool rejects excess bytes before H3 FIN", flush=True)
                     early_marker.unlink()
-                    relay_marker = root / "h3-relay-response-headers.marker"
-                    relay_marker.unlink(missing_ok=True)
+                    response_marker = root / "h3-native-response-headers.marker"
+                    response_marker.unlink(missing_ok=True)
                     log_offset = logfile.stat().st_size
                     with ThreadPoolExecutor(max_workers=1) as clients:
                         pending = clients.submit(probe, path="/early-h3-headers", method="POST",
                             body_file=body_path, headers=[f"content-length: {len(large_body)}"],
                             trailers=["x-late: one", "x-late: two"],
                             resume_body_after_marker=early_marker,
-                            trailers_after_marker=relay_marker, timeout_seconds=18)
+                            trailers_after_marker=response_marker, timeout_seconds=18)
                         try:
                             # Origin flush alone does not establish that the
-                            # local H2 relay has received response HEADERS.
-                            # Hold H3 trailers until proxy.send() has returned.
-                            def relay_received_headers():
-                                return (b"HTTP/3 local relay response headers received" in
+                            # An origin's header marker alone does not prove that
+                            # Pingora has actually received or staged its HEADERS.
+                            # Hold H3 trailers until the native Custom Session
+                            # confirms staging, preventing a scheduling false pass.
+                            def early_response_headers_observed():
+                                return (b"HTTP/3 Custom Session staged early response HEADERS" in
                                         logfile.read_bytes()[log_offset:]) or pending.done()
-                            wait_for(relay_received_headers, seconds=12)
+                            wait_for(early_response_headers_observed, seconds=12)
                             assert not pending.done(), pending.result()
                             assert early_marker.is_file(), "origin did not send early HEADERS"
-                            relay_marker.write_text("H2 relay received response HEADERS")
+                            response_marker.write_text("origin emitted response HEADERS")
                             early_with_trailers = pending.result(timeout=12)
                         finally:
                             # Keep test failure cleanup bounded if the relay
                             # stalls; the probe will still report its failure.
-                            relay_marker.write_text("release test probe")
+                            response_marker.write_text("release test probe")
                     assert early_with_trailers["status"] == 400, early_with_trailers
-                    print("PASS H3 trailers after confirmed local H2 response HEADERS reject success", flush=True)
+                    print("PASS late H3 trailers after upstream early HEADERS do not become success", flush=True)
                     # Even if the origin answers as soon as Content-Length DATA
                     # arrives, reject unsupported trailing fields before
                     # committing a successful H3 response to the client.
@@ -527,7 +529,7 @@ def main(edge_binary: str, h3_binary: str):
                     assert wrong_host["status"] == 421, wrong_host
                     print("PASS cross-origin HTTP/3 stream rejected with 421", flush=True)
 
-                    # Real controller should retain access logging under the H3 relay.
+                    # Real controller should retain access logging under the native H3 session.
                     wait_for(lambda: any(
                         row["host"] == "strict.edge.test" and row.get("waf", {}).get("action") == "blocked"
                         for heartbeat in controller.heartbeats for row in heartbeat.get("access_logs", [])
@@ -537,7 +539,7 @@ def main(edge_binary: str, h3_binary: str):
                         for row in heartbeat.get("access_logs", [])
                         if row["host"] == "strict.edge.test" and row.get("waf", {}).get("action") == "blocked")
                     assert "HTTP/3.0" in audit["request"]["message"], audit
-                    print("PASS WAF audit records original HTTP/3 protocol instead of local HTTP/1.1 relay", flush=True)
+                    print("PASS WAF audit records original HTTP/3 protocol through native Pingora", flush=True)
 
                     # Rotate the certificate through Controller; new QUIC handshakes
                     # must use the current authorized snapshot and reject the retired key.
@@ -642,8 +644,7 @@ def main(edge_binary: str, h3_binary: str):
                     assert edge.returncode is not None
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
                     # Confirm the restarted QUIC listener using another SNI.
-                    # The HTTP/2 relay client pool is keyed by SNI, so this
-                    # leaves basic.edge.test without a preexisting H2 channel.
+                    # Native H3 sessions share the original Pingora proxy with TCP.
                     wait_for(lambda: (ready := probe_with_tls_startup_retry(
                         "pow.edge.test", "/after-restart", ca=rotated_cert)) is not None
                         and ready["status"] == 200, seconds=25)
@@ -651,8 +652,8 @@ def main(edge_binary: str, h3_binary: str):
                     # edge.test intentionally has H3 disabled at this point;
                     # use the still-enabled, authenticated basic.edge.test.
                     # Keep the H3 POST waiting on FIN when SIGTERM arrives.
-                    # The first basic.edge.test H2 connection is made only
-                    # after FIN, while Edge is draining its accepted H3 work.
+                    # The H3 POST is admitted before FIN and may still enter Pingora
+                    # while the old process drains QUIC connections.
                     marker = root / "h3-before-finish.marker"
                     release_marker = root / "h3-before-finish.release"
                     marker.unlink(missing_ok=True)
@@ -691,7 +692,7 @@ def main(edge_binary: str, h3_binary: str):
                     wait_for(lambda: (ready := probe_with_tls_startup_retry(
                         "basic.edge.test", "/late-restart", ca=rotated_cert)) is not None
                         and ready["status"] == 401, seconds=25)
-                    print("PASS accepted H3 POST establishes fresh SNI-scoped H2 relay after SIGTERM", flush=True)
+                    print("PASS accepted H3 POST completes direct Pingora request during SIGTERM", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
                     if sys.platform == "linux":
@@ -759,8 +760,8 @@ def main(edge_binary: str, h3_binary: str):
                         print("PASS SIGQUIT QUIC admission acknowledgement precedes TCP handoff while H3 drains", flush=True)
 
                         # A real replacement process must receive TCP FDs and
-                        # authenticate its own H3->H2 relay using the secure
-                        # capability carried across the upgrade generation.
+                        # retain native H3 service and the one Pingora proxy after
+                        # the TCP FD handoff, without a relay capability file.
                         # Established H3 sessions are not promised to migrate
                         # across overlapping SO_REUSEPORT UDP sockets.
                         edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -794,9 +795,8 @@ def main(edge_binary: str, h3_binary: str):
                                 f"https://basic.edge.test:{tls_port}/after-upgrade",
                             ], env=env, text=True, capture_output=True, timeout=8, check=True)
                             assert "HTTP/" in tcp.stdout and " 401 " in tcp.stdout, tcp.stdout
-                            # A misrouted loopback relay with an old or
-                            # forged capability must return 400, never be
-                            # downgraded into a regular TCP request (401).
+                            # The retired private relay header must be ignored on public
+                            # HTTPS, without bypassing the site Basic Auth.
                             invalid = subprocess.run([
                                 "curl", "--noproxy", "*", "-sS", "--max-time", "4",
                                 "--http2", "--cacert", str(rotated_cert),
@@ -805,8 +805,8 @@ def main(edge_binary: str, h3_binary: str):
                                 "-o", "/dev/null", "-w", "%{http_code}",
                                 f"https://basic.edge.test:{tls_port}/forged-local-relay",
                             ], env=env, text=True, capture_output=True, timeout=8, check=True)
-                            assert invalid.stdout == "400", invalid.stdout
-                            print("PASS real TCP FD upgrade retains HTTPS and authenticated new H3 relay", flush=True)
+                            assert invalid.stdout == "401", invalid.stdout
+                            print("PASS real TCP FD upgrade retains HTTPS and native Pingora H3 ingress", flush=True)
 
                             # A fast SIGINT must not wait for the eight-second
                             # QUIC drain if a peer holds its POST before FIN.

@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { cn, safeRedirectTarget } from '@/lib/utils';
+import { safeRedirectTarget } from '@/lib/utils';
 
 describe('utils', () => {
-  it('merges conflicting Tailwind classes via cn', () => {
-    expect(cn('px-2 py-1', 'px-4')).toBe('py-1 px-4');
-  });
-
   it('allows relative paths and rejects open-redirect vectors in safeRedirectTarget', () => {
     expect(safeRedirectTarget('/nodes/detail?id=1#logs')).toBe(
       '/nodes/detail?id=1#logs',

@@ -569,6 +569,7 @@ mod tests {
             anomaly_score: 0,
             rules: Vec::new(),
             request: None,
+            scef: None,
         });
         entry
     }

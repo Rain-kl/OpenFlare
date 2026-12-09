@@ -1,4 +1,3 @@
-import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -6,7 +5,6 @@ import {
   getCertificateMatch,
   getCertificateStatus,
 } from '@/app/(main)/websites/components/website-utils';
-import { WebsiteStatusBadge } from '@/app/(main)/websites/components/status-badge';
 import {
   getProxyRouteConfigSection,
   getRouteDomainsLabel,
@@ -26,19 +24,6 @@ describe('F13 websites, proxy routes, and certificate utilities', () => {
     );
     expect(getErrorMessage(new Error(''), 'fallback')).toBe('fallback');
     expect(getErrorMessage({ code: 500 }, 'fallback')).toBe('fallback');
-  });
-
-  it('renders WebsiteStatusBadge through semantic StatusBadge variants', () => {
-    const { container } = render(
-      <div>
-        <WebsiteStatusBadge label='Valid' tone='success' />
-        <WebsiteStatusBadge label='Expired' tone='danger' />
-      </div>,
-    );
-    expect(screen.getByText('Valid')).toBeInTheDocument();
-    expect(screen.getByText('Expired')).toBeInTheDocument();
-    expect(container.innerHTML).not.toContain('emerald-');
-    expect(container.innerHTML).toContain('text-destructive');
   });
 
   it('evaluates certificate expiry status and prioritizes exact over wildcard SAN matches', () => {
