@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{
     sync::{Semaphore, mpsc},
-    time::timeout,
+    time::{Instant, timeout, timeout_at},
 };
 
 const MAX_PARTS: usize = 4;
@@ -135,6 +135,9 @@ impl RegionalCache {
         if !self.is_enabled() || parts.is_empty() || required == 0 || !self.mesh.is_active() {
             return;
         }
+        // Both candidates share one read deadline; invoke_rpc otherwise grants each a
+        // fresh operation budget plus RTT headroom. Preserve hits already delivered.
+        let deadline = Instant::now() + PEER_BUDGET;
         let routes = match self.mesh.select_routes(&RouteFilter {
             channel: ChannelKind::CacheRpc,
             targets: None,
@@ -151,6 +154,9 @@ impl RegionalCache {
         let required_count = required.min(parts.len());
 
         for candidate in targets {
+            if Instant::now() >= deadline {
+                break;
+            }
             let pending_indices: Vec<usize> = resolved
                 .iter()
                 .enumerate()
@@ -173,23 +179,21 @@ impl RegionalCache {
             let Ok(payload) = serde_json::to_vec(&req) else {
                 break;
             };
-            let resp = match self
-                .mesh
-                .invoke_rpc(
-                    &candidate,
-                    ChannelKind::CacheRpc,
-                    RpcRequest {
-                        service: OFC_SERVICE.to_owned(),
-                        method: METHOD_BATCH_READ.to_owned(),
-                        payload: Bytes::from(payload),
-                        metadata: Default::default(),
-                    },
-                    PEER_BUDGET,
-                )
-                .await
-            {
-                Ok(resp) => resp,
-                Err(error) => {
+            let rpc = self.mesh.invoke_rpc(
+                &candidate,
+                ChannelKind::CacheRpc,
+                RpcRequest {
+                    service: OFC_SERVICE.to_owned(),
+                    method: METHOD_BATCH_READ.to_owned(),
+                    payload: Bytes::from(payload),
+                    metadata: Default::default(),
+                },
+                deadline.saturating_duration_since(Instant::now()),
+            );
+            let resp = match timeout_at(deadline, rpc).await {
+                Err(_) => break,
+                Ok(Ok(resp)) => resp,
+                Ok(Err(error)) => {
                     tracing::debug!(peer = %candidate.destination, %error, "OFC peer RPC failed");
                     continue;
                 }
@@ -368,11 +372,22 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_continues_to_backup_peer_when_only_prefetch_block_hits_first_peer() {
+        exercise_two_peer_read(Duration::ZERO, true).await;
+    }
+
+    #[tokio::test]
+    async fn slow_backup_does_not_renew_the_shared_peer_read_budget() {
+        // Both peer reads individually fit the 75 ms window. Together they do not.
+        exercise_two_peer_read(Duration::from_millis(45), false).await;
+    }
+
+    async fn exercise_two_peer_read(delay: Duration, expect_required: bool) {
         use openflare_mesh::{peer_entry_for_test, MeshConfig, NoopRelayHandler, RpcRouter, TransportKind};
         use std::collections::HashMap;
         use std::sync::Mutex;
 
         struct MapSource {
+            delay: Duration,
             blocks: HashMap<u64, Bytes>,
             calls: Mutex<Vec<Vec<u64>>>,
         }
@@ -390,6 +405,9 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(parts.iter().map(|p| p.position).collect());
+                if !self.delay.is_zero() {
+                    tokio::time::sleep(self.delay).await;
+                }
                 for part in parts {
                     let _ = output.send(self.blocks.get(&part.position).cloned()).await;
                 }
@@ -454,10 +472,12 @@ mod tests {
             (HashMap::from([(0, b0.clone())]), HashMap::from([(1, b1.clone())]))
         };
         let src_a = Arc::new(MapSource {
+            delay,
             blocks: a_blocks,
             calls: Mutex::new(Vec::new()),
         });
         let src_b = Arc::new(MapSource {
+            delay,
             blocks: b_blocks,
             calls: Mutex::new(Vec::new()),
         });
@@ -465,6 +485,7 @@ mod tests {
         let rc_req = Arc::new(RegionalCache::new(
             req_mesh.clone(),
             Arc::new(MapSource {
+                delay: Duration::ZERO,
                 blocks: HashMap::new(),
                 calls: Mutex::new(Vec::new()),
             }),
@@ -518,7 +539,7 @@ mod tests {
             })
             .await;
 
-        assert_eq!(received.get(&0), Some(&b0));
+        assert_eq!(received.get(&0), expect_required.then_some(&b0));
         assert_eq!(received.get(&1), Some(&b1));
         let backup_calls = if second_id == "node-a" {
             src_a.calls.lock().unwrap().clone()

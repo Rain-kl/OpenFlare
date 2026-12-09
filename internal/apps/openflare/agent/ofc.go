@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"hash/fnv"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -38,8 +39,7 @@ const (
 
 type meshSnapshotEntry struct {
 	expiresAt    time.Time
-	publicNodes  []cpnode.OpenFlareNode
-	lsdbEdges    []protocol.OFCGraphEdge
+	topology     meshTopology
 	lsdbResource configResource
 }
 
@@ -151,6 +151,14 @@ func getOrBuildMeshSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) (me
 	scope := node.OFCScope()
 	result, err, _ := meshSnapshotCache.group.Do(strconv.FormatUint(ownerID, 10), func() (any, error) {
 		buildNow := time.Now().UTC()
+		// A caller can miss the cache just before an earlier singleflight
+		// finishes. Recheck inside the flight before querying the database.
+		meshSnapshotCache.mu.Lock()
+		cached, ok := meshSnapshotCache.entries[ownerID]
+		meshSnapshotCache.mu.Unlock()
+		if ok && buildNow.Before(cached.expiresAt) {
+			return cached, nil
+		}
 		rawNodes, err := cpnode.ListMeshNodes(context.WithoutCancel(ctx), scope, buildNow.Add(-ofcPeerLifetime), maxMeshNodeFetch)
 		if err != nil {
 			return meshSnapshotEntry{}, err
@@ -180,9 +188,8 @@ func getOrBuildMeshSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) (me
 			return meshSnapshotEntry{}, err
 		}
 		entry := meshSnapshotEntry{
-			expiresAt:    buildNow.Add(lsdbCacheTTL),
-			publicNodes:  publicNodes,
-			lsdbEdges:    edges,
+			expiresAt:    meshSnapshotExpiry(buildNow),
+			topology:     buildMeshTopology(publicNodes, edges, buildNow),
 			lsdbResource: lsdbResource,
 		}
 
@@ -205,42 +212,60 @@ func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[
 	if err != nil {
 		return nil, err
 	}
-	neighbors := selectMeshNeighborsAt(node.NodeID, snapshot.publicNodes, snapshot.lsdbEdges, time.Now().UTC())
+	neighbors := snapshot.topology.neighbors(node.NodeID)
 	resource, err := inlineResource(neighbors, "")
 	return map[string]configResource{ofcNeighborsKey: resource}, err
 }
 
-// selectMeshNeighbors computes a symmetric peer subset for `selfID`, returning a full mesh when
-// `len(nodes) <= fullMeshMaxNodes` (25) and a bounded small-world topology (`<= maxMeshPeers` = 24) above that.
-func selectMeshNeighbors(selfID string, nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge) []protocol.OFCNeighbor {
-	return selectMeshNeighborsAt(selfID, nodes, edges, time.Now().UTC())
+// Expire at a discovery rotation boundary so a cached directory never carries
+// an old epoch across the point where peers should change.
+func meshSnapshotExpiry(builtAt time.Time) time.Time {
+	rotation := builtAt.Truncate(discoveryRotationPeriod).Add(discoveryRotationPeriod)
+	expires := builtAt.Add(lsdbCacheTTL)
+	if rotation.Before(expires) {
+		return rotation
+	}
+	return expires
 }
 
-func selectMeshNeighborsAt(selfID string, nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge, now time.Time) []protocol.OFCNeighbor {
-	n := len(nodes)
-	if n <= 1 {
-		return nil
-	}
-	selfIdx := -1
-	byID := make(map[string]int, n)
-	for i, item := range nodes {
-		byID[item.NodeID] = i
-		if item.NodeID == selfID {
-			selfIdx = i
-		}
-	}
-	if selfIdx < 0 {
-		return nil
-	}
+type meshTopology struct {
+	peers []protocol.OFCNeighbor
+	byID  map[string]int
+	// A nil adjacency list represents a full mesh.
+	adj []map[int]struct{}
+}
 
+func (topology meshTopology) neighbors(nodeID string) []protocol.OFCNeighbor {
+	self, ok := topology.byID[nodeID]
+	if !ok || len(topology.peers) <= 1 {
+		return nil
+	}
+	if topology.adj == nil {
+		list := make([]protocol.OFCNeighbor, 0, len(topology.peers)-1)
+		list = append(list, topology.peers[:self]...)
+		return append(list, topology.peers[self+1:]...)
+	}
+	indices := slices.Sorted(maps.Keys(topology.adj[self]))
+	list := make([]protocol.OFCNeighbor, 0, len(indices))
+	for _, i := range indices {
+		list = append(list, topology.peers[i])
+	}
+	return list
+}
+
+// buildMeshTopology computes a symmetric topology once per owner snapshot.
+func buildMeshTopology(nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge, now time.Time) meshTopology {
+	n := len(nodes)
+	topology := meshTopology{
+		peers: make([]protocol.OFCNeighbor, n),
+		byID:  make(map[string]int, n),
+	}
+	for i, node := range nodes {
+		topology.peers[i] = ofcNeighbor(node)
+		topology.byID[node.NodeID] = i
+	}
 	if n <= fullMeshMaxNodes {
-		neighbors := make([]protocol.OFCNeighbor, 0, n-1)
-		for i, peer := range nodes {
-			if i != selfIdx {
-				neighbors = append(neighbors, ofcNeighbor(peer))
-			}
-		}
-		return neighbors
+		return topology
 	}
 
 	adj := make([]map[int]struct{}, n)
@@ -276,8 +301,8 @@ func selectMeshNeighborsAt(selfID string, nodes []cpnode.OpenFlareNode, edges []
 	}
 	sortedEdges := make([]weightedPair, 0, len(edges))
 	for _, e := range edges {
-		u, okA := byID[e.A]
-		v, okB := byID[e.B]
+		u, okA := topology.byID[e.A]
+		v, okB := topology.byID[e.B]
 		if okA && okB && u != v {
 			sortedEdges = append(sortedEdges, weightedPair{u: u, v: v, rtt: e.RTTMicros})
 		}
@@ -334,16 +359,8 @@ func selectMeshNeighborsAt(selfID string, nodes []cpnode.OpenFlareNode, edges []
 		}
 	}
 
-	peerIndices := make([]int, 0, len(adj[selfIdx]))
-	for pIdx := range adj[selfIdx] {
-		peerIndices = append(peerIndices, pIdx)
-	}
-	slices.Sort(peerIndices)
-	neighbors := make([]protocol.OFCNeighbor, 0, len(peerIndices))
-	for _, pIdx := range peerIndices {
-		neighbors = append(neighbors, ofcNeighbor(nodes[pIdx]))
-	}
-	return neighbors
+	topology.adj = adj
+	return topology
 }
 
 func ofcNeighbor(peer cpnode.OpenFlareNode) protocol.OFCNeighbor {

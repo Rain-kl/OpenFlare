@@ -277,8 +277,9 @@ func TestSmallWorldDiscoveryRotatesUnknownPeersAcrossEpochs(t *testing.T) {
 
 	collectSet := func(when time.Time) (map[string]struct{}, map[string][]string) {
 		adj := make(map[string][]string, totalNodes)
+		topology := buildMeshTopology(nodes, nil, when)
 		for _, node := range nodes {
-			peers := selectMeshNeighborsAt(node.NodeID, nodes, nil, when)
+			peers := topology.neighbors(node.NodeID)
 			require.LessOrEqual(t, len(peers), maxMeshPeers)
 			for _, peer := range peers {
 				adj[node.NodeID] = append(adj[node.NodeID], peer.NodeID)
@@ -320,4 +321,48 @@ func TestSmallWorldDiscoveryRotatesUnknownPeersAcrossEpochs(t *testing.T) {
 
 	require.NotEqual(t, epoch0, epoch1, "adjacent discovery epochs must rotate probed peers")
 	require.NotEqual(t, epoch1, epoch2, "subsequent discovery epochs must keep rotating")
+}
+
+func TestMeshSnapshotExpiryAcrossDiscoveryRotation(t *testing.T) {
+	boundary := time.Unix(1_800_000_000, 0).UTC()
+	require.Equal(t, boundary, meshSnapshotExpiry(boundary.Add(-time.Millisecond)))
+	require.Equal(t, boundary.Add(lsdbCacheTTL), meshSnapshotExpiry(boundary))
+
+	nodes := make([]cpnode.OpenFlareNode, 36)
+	for i := range nodes {
+		nodes[i] = cpnode.OpenFlareNode{NodeID: fmt.Sprintf("rot-node-%02d", i), IP: "8.8.8.8", OFCPeerPort: 19943}
+	}
+	oldTopology := buildMeshTopology(nodes, nil, boundary.Add(-time.Millisecond))
+	newTopology := buildMeshTopology(nodes, nil, meshSnapshotExpiry(boundary.Add(-time.Millisecond)))
+	require.NotEqual(t, oldTopology.neighbors(nodes[0].NodeID), newTopology.neighbors(nodes[0].NodeID))
+}
+
+func BenchmarkMeshNeighborFanout(b *testing.B) {
+	const totalNodes, readers = 512, 24
+	nodes := make([]cpnode.OpenFlareNode, totalNodes)
+	for i := range nodes {
+		nodes[i] = cpnode.OpenFlareNode{
+			NodeID:      fmt.Sprintf("node-%03d", i),
+			IP:          fmt.Sprintf("192.0.%d.%d", i/256, i%256),
+			OFCPeerPort: 19943,
+		}
+	}
+	edges := make([]protocol.OFCGraphEdge, 0, totalNodes*4)
+	for i, node := range nodes {
+		for stride := 7; stride <= 10; stride++ {
+			edges = append(edges, protocol.OFCGraphEdge{
+				A: node.NodeID, B: nodes[(i+stride)%totalNodes].NodeID, RTTMicros: uint64(1000 + stride*10),
+			})
+		}
+	}
+	now := time.Unix(1_800_000_000, 0).UTC()
+	b.ReportAllocs()
+	for b.Loop() {
+		topology := buildMeshTopology(nodes, edges, now)
+		for _, node := range nodes[:readers] {
+			if len(topology.neighbors(node.NodeID)) == 0 {
+				b.Fatal("expected at least one neighbor")
+			}
+		}
+	}
 }
