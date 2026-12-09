@@ -20,7 +20,7 @@ OpenFlare 基于众多开源项目与公开数据集构建，在此向所有上�
 
 | 数据源 | 许可证 / 使用条款 | 说明 |
 | :--- | :--- | :--- |
-| **[MaxMind GeoLite2](https://www.maxmind.com)**（镜像：[FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)） | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | 提供 `Country`、`City`、`ASN` MMDB 数据库，用于 WAF 地域匹配、SmartDNS 定位、日志与 ASN 查询 |
+| **[MaxMind GeoLite2](https://www.maxmind.com)**（镜像：[OpenFlare-Data](https://github.com/Rain-kl/OpenFlare-Data) · [FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)） | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | 提供 `Country`、`City`、`ASN` MMDB 数据库，用于 WAF 地域匹配、SmartDNS 定位、日志与 ASN 查询 |
 | **[sapics/ip-location-db](https://github.com/sapics/ip-location-db)** | PDDL-1.0 | 可选开放 GeoIP 与 ASN MMDB 数据源（`geo-whois-asn-country-mmdb`、`asn-mmdb`） |
 | **[bgp.tools](https://bgp.tools/)** | Attribution Required | 全球 BGP 路由表（`table.jsonl`）、ASN 名录（`asns.csv`）与特性标签（`tags/*.txt`） |
 | **[CAIDA AS Relationships](https://publicdata.caida.org/datasets/as-relationships/serial-2/)** | CAIDA Public AUA（Citation Required） | 可选运行时加载的 `serial-2` AS 互联关系数据集，用于上游拓扑分析（不随发行包或镜像分发） |

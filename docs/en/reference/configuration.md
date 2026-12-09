@@ -241,8 +241,7 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `smartdns_snapshot_interval_seconds` | `int` | Binary snapshot refresh interval (seconds) | `10` |
 | `smartdns_update_repo` | `string` | Release repository checked by `openflare-dns` | `Rain-kl/OpenFlare` |
 | `netintel_data_dir` | `string` | Local storage directory for GeoIP/BGP data | `data/netintel` |
-| `netintel_geoip_source` | `string` | Network intelligence feed source | `fyralabs` |
-| `netintel_bgptools_user_agent` | `string` | User-Agent sent to bgp.tools | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
+| `netintel_geoip_source` | `string` | Network intelligence GeoIP dataset variant (`fyralabs` or `sapics`, both fetched via `Rain-kl/OpenFlare-Data` releases) | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | Enable CAIDA AS relationship enrichment | `false` |
 | `netintel_auto_probe_enabled` | `bool` | Enable periodic inter-node quality probing | `true` |
 

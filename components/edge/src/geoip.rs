@@ -88,6 +88,7 @@ impl GeoIpStore {
     pub async fn refresh_periodically(&self) {
         let client = match reqwest::Client::builder()
             .https_only(true)
+            .user_agent("OpenFlare-Edge/1.0 (+https://github.com/Rain-kl/OpenFlare)")
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(120))
             .build()
@@ -138,7 +139,8 @@ impl GeoIpStore {
         use std::io::Write as _;
 
         const MAX_SIZE: usize = 128 * 1024 * 1024;
-        let url = format!("https://github.com/FyraLabs/geolite2/releases/latest/download/{name}");
+        let url =
+            format!("https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download/{name}");
         let mut response = client.get(url).send().await?.error_for_status()?;
         let mut output = tempfile::NamedTempFile::new_in(&self.directory)?;
         let mut written = 0usize;

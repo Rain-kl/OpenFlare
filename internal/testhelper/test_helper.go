@@ -369,12 +369,6 @@ func getSeedConfigsPart2() []model.SystemConfig {
 			Description: "GeoIP/ASN 数据库下载源",
 		},
 		{
-			Key:         model.ConfigKeyNetIntelBGPToolsUA,
-			Value:       "OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)",
-			Type:        configTypeSystem,
-			Description: "请求 bgp.tools 公开数据接口的 User-Agent",
-		},
-		{
 			Key:         model.ConfigKeyNetIntelCAIDAEnabled,
 			Value:       configValueFalse,
 			Type:        configTypeSystem,

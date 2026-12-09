@@ -545,3 +545,34 @@ func assertWAFWhitelistTriggers(t *testing.T, ctx context.Context) {
 	require.NoError(t, err)
 	require.Equal(t, before+3, after)
 }
+
+func TestRetireNetIntelBGPToolsUserAgentMigration(t *testing.T) {
+	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+	})
+	require.NoError(t, err)
+	sqlDB, err := sqliteDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	gooseFS, err := fs.Sub(migrationFS, "goose/sqlite")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, gooseFS)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	_, err = provider.UpTo(ctx, 202612080001)
+	require.NoError(t, err)
+
+	var beforeCount int64
+	require.NoError(t, sqliteDB.Raw("SELECT COUNT(*) FROM w_system_configs WHERE key = ?", "netintel_bgptools_user_agent").Scan(&beforeCount).Error)
+	assert.Equal(t, int64(1), beforeCount)
+
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+
+	var afterCount int64
+	require.NoError(t, sqliteDB.Raw("SELECT COUNT(*) FROM w_system_configs WHERE key = ?", "netintel_bgptools_user_agent").Scan(&afterCount).Error)
+	assert.Zero(t, afterCount)
+}

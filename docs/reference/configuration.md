@@ -243,8 +243,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `smartdns_snapshot_interval_seconds` | `int` | 独立实例增量/不可变快照拉取周期（秒） | `10` |
 | `smartdns_update_repo` | `string` | `openflare-dns` 版本检查仓库 | `Rain-kl/OpenFlare` |
 | `netintel_data_dir` | `string` | IP 情报与 GeoIP/BGP 本地缓存目录 | `data/netintel` |
-| `netintel_geoip_source` | `string` | 网络情报数据源名称 | `fyralabs` |
-| `netintel_bgptools_user_agent` | `string` | 查询 bgp.tools 时的 User-Agent | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
+| `netintel_geoip_source` | `string` | 网络情报 GeoIP 数据集变体（`fyralabs` 或 `sapics`，均由 `Rain-kl/OpenFlare-Data` Release 中转拉取） | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | 是否启用 CAIDA AS 关系增强 | `false` |
 | `netintel_auto_probe_enabled` | `bool` | 是否启用节点间周期自动质量探测 | `true` |
 
