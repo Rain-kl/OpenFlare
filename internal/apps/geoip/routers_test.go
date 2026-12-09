@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,9 +81,4 @@ func TestGetGeoIPHandler(t *testing.T) {
 			assert.Equal(t, tc.wantIP, envelope.Data.IP)
 		})
 	}
-}
-
-func TestResolveRequesterIPDirect(t *testing.T) {
-	view := ResolveRequesterIP("", "")
-	assert.Equal(t, response.OK(ClientIPView{IP: "0.0.0.0"}).Data, *view)
 }

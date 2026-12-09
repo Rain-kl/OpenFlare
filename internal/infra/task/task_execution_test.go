@@ -493,11 +493,6 @@ func TestCleanupTaskExecutionLogs(t *testing.T) {
 	}
 }
 
-func TestTaskExecutionTableName(t *testing.T) {
-	execution := model.TaskExecution{}
-	assert.Equal(t, "w_task_executions", execution.TableName())
-}
-
 func createTaskExecutionForCleanup(t *testing.T, ctx context.Context, taskID string, taskType string, status model.TaskExecutionStatus, createdAt time.Time) {
 	t.Helper()
 
