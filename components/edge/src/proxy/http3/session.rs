@@ -3,7 +3,10 @@
 //! Pingora owns request policy, upstream selection, caching, and responses.
 use async_trait::async_trait;
 use bytes::{Buf, Bytes};
-use h3::{error::Code, server::RequestStream};
+use h3::{
+    error::{Code, StreamError},
+    server::RequestStream,
+};
 use http::{HeaderMap, Response, StatusCode};
 use pingora::{
     protocols::{
@@ -18,7 +21,7 @@ use pingora::{
 };
 use pingora_error::{Error, ErrorType};
 use pingora_http::{RequestHeader, ResponseHeader};
-use std::{io::SeekFrom, sync::Arc, time::Duration};
+use std::{future::Future, io::SeekFrom, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     sync::{Mutex, OwnedSemaphorePermit, Semaphore},
@@ -64,8 +67,7 @@ pub(super) struct H3Session {
 impl H3Session {
     pub(super) fn new(
         request: http::Request<()>,
-        send: SendH3,
-        recv: RecvH3,
+        streams: (SendH3, RecvH3),
         remote: std::net::SocketAddr,
         local: std::net::SocketAddr,
         content_length: Option<usize>,
@@ -97,8 +99,8 @@ impl H3Session {
         };
         Ok(Self {
             header,
-            send: Mutex::new(send),
-            recv: Mutex::new(recv),
+            send: Mutex::new(streams.0),
+            recv: Mutex::new(streams.1),
             remote: remote.into(),
             local: local.into(),
             digest,
@@ -128,6 +130,40 @@ impl H3Session {
         Error::explain(ErrorType::WriteError, message).into_down()
     }
 
+    async fn read_with_timeout<T>(
+        timeout: Option<Duration>,
+        operation: impl Future<Output = std::result::Result<T, StreamError>>,
+        framing_error: pingora_error::BError,
+        timeout_message: &'static str,
+    ) -> std::result::Result<T, (StatusCode, pingora_error::BError)> {
+        let result = match timeout {
+            Some(duration) => tokio::time::timeout(duration, operation)
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::REQUEST_TIMEOUT,
+                        Self::read_error(timeout_message),
+                    )
+                })?,
+            None => operation.await,
+        };
+        result.map_err(|_| (StatusCode::BAD_REQUEST, framing_error))
+    }
+
+    async fn send_with_timeout<T>(
+        timeout: Option<Duration>,
+        operation: impl Future<Output = std::result::Result<T, StreamError>>,
+        message: &'static str,
+    ) -> Result<T> {
+        let result = match timeout {
+            Some(duration) => tokio::time::timeout(duration, operation)
+                .await
+                .map_err(|_| Self::write_error("HTTP/3 response write timed out"))?,
+            None => operation.await,
+        };
+        result.map_err(|_| Self::write_error(message))
+    }
+
     async fn emit_header(&mut self, header: &ResponseHeader) -> Result<()> {
         let mut response = Response::builder().status(header.status);
         for (name, value) in header.headers.iter() {
@@ -135,15 +171,16 @@ impl H3Session {
                 response = response.header(name, value);
             }
         }
-        self.send
-            .get_mut()
-            .send_response(
+        Self::send_with_timeout(
+            self.write_timeout,
+            self.send.get_mut().send_response(
                 response
                     .body(())
                     .map_err(|_| Self::write_error("invalid HTTP/3 response headers"))?,
-            )
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 response HEADERS failed"))
+            ),
+            "HTTP/3 response HEADERS failed",
+        )
+        .await
     }
 
     /// Invalid trailers and exhausted spool resources must never turn a
@@ -153,70 +190,93 @@ impl H3Session {
         if self.response_done {
             return Ok(());
         }
-        self.send
-            .get_mut()
-            .send_response(
+        Self::send_with_timeout(
+            self.write_timeout,
+            self.send.get_mut().send_response(
                 Response::builder()
                     .status(status)
                     .body(())
                     .map_err(|_| Self::write_error("HTTP/3 status construction failed"))?,
-            )
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 rejection HEADERS failed"))?;
-        self.send
-            .get_mut()
-            .finish()
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 rejection FIN failed"))?;
+            ),
+            "HTTP/3 rejection HEADERS failed",
+        )
+        .await?;
+        Self::send_with_timeout(
+            self.write_timeout,
+            self.send.get_mut().finish(),
+            "HTTP/3 rejection FIN failed",
+        )
+        .await?;
         self.response_done = true;
         Ok(())
+    }
+
+    async fn fail_body(
+        &mut self,
+        status: StatusCode,
+        error: pingora_error::BError,
+    ) -> Result<Option<Bytes>> {
+        // Pingora cannot send an error response after it has already asked
+        // this Custom Session to stage successful origin HEADERS. Resolve
+        // the staged response here, before returning the body framing error.
+        if self.deferred.is_some() {
+            self.reject_pending(status).await?;
+        }
+        Err(error)
     }
 
     async fn flush_deferred(&mut self) -> Result<()> {
         let Some(mut pending) = self.deferred.take() else {
             return Ok(());
         };
+        // Validate the staged file before committing successful HEADERS;
+        // disk failures before the first byte must not look like HTTP 200.
+        if pending.file.flush().await.is_err()
+            || pending.file.seek(SeekFrom::Start(0)).await.is_err()
+        {
+            self.reject_pending(StatusCode::SERVICE_UNAVAILABLE).await?;
+            return Err(Self::write_error("HTTP/3 staged response unavailable"));
+        }
         self.emit_header(&pending.header).await?;
         self.response = Some(pending.header);
-        pending
-            .file
-            .flush()
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 staged response flush failed"))?;
-        pending
-            .file
-            .seek(SeekFrom::Start(0))
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 staged response seek failed"))?;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            let n = pending
-                .file
-                .read(&mut buf)
-                .await
-                .map_err(|_| Self::write_error("HTTP/3 staged response read failed"))?;
+            let n = match pending.file.read(&mut buf).await {
+                Ok(n) => n,
+                Err(_) => {
+                    // The headers are committed: reset instead of ending an
+                    // incomplete successful response with a clean FIN.
+                    self.send.get_mut().stop_stream(Code::H3_INTERNAL_ERROR);
+                    return Err(Self::write_error("HTTP/3 staged response read failed"));
+                }
+            };
             if n == 0 {
                 break;
             }
-            self.send
-                .get_mut()
-                .send_data(Bytes::copy_from_slice(&buf[..n]))
-                .await
-                .map_err(|_| Self::write_error("HTTP/3 staged response DATA failed"))?;
+            Self::send_with_timeout(
+                self.write_timeout,
+                self.send
+                    .get_mut()
+                    .send_data(Bytes::copy_from_slice(&buf[..n])),
+                "HTTP/3 staged response DATA failed",
+            )
+            .await?;
         }
         if let Some(trailers) = pending.trailers {
-            self.send
-                .get_mut()
-                .send_trailers(trailers)
-                .await
-                .map_err(|_| Self::write_error("HTTP/3 staged response trailers failed"))?;
+            Self::send_with_timeout(
+                self.write_timeout,
+                self.send.get_mut().send_trailers(trailers),
+                "HTTP/3 staged response trailers failed",
+            )
+            .await?;
         }
         if pending.finish {
-            self.send
-                .get_mut()
-                .finish()
-                .await
-                .map_err(|_| Self::write_error("HTTP/3 staged response FIN failed"))?;
+            Self::send_with_timeout(
+                self.write_timeout,
+                self.send.get_mut().finish(),
+                "HTTP/3 staged response FIN failed",
+            )
+            .await?;
             self.response_done = true;
             tracing::debug!("HTTP/3 response stream finished");
         }
@@ -243,58 +303,73 @@ impl CustomSession for H3Session {
         if self.request_done {
             return Ok(None);
         }
-        let recv = self.recv.get_mut();
-        let future = recv.recv_data();
-        let data = if let Some(wait) = self.read_timeout {
-            tokio::time::timeout(wait, future)
-                .await
-                .map_err(|_| Self::read_error("HTTP/3 request body timed out"))?
-        } else {
-            future.await
+        let data = Self::read_with_timeout(
+            self.read_timeout,
+            self.recv.get_mut().recv_data(),
+            Self::read_error("HTTP/3 request DATA framing failed"),
+            "HTTP/3 request body timed out",
+        )
+        .await;
+        let data = match data {
+            Ok(data) => data,
+            Err((status, error)) => return self.fail_body(status, error).await,
         };
-        match data.map_err(|_| Self::read_error("HTTP/3 request DATA framing failed"))? {
+        match data {
             Some(mut data) => {
                 let size = data.remaining();
-                self.body_read = self
+                let Some(total) = self
                     .body_read
                     .checked_add(size)
                     .filter(|&bytes| bytes <= super::MAX_REQUEST_BODY)
-                    .ok_or_else(|| Self::client_error(413, "HTTP/3 request body exceeds limit"))?;
-                if self
-                    .content_length
-                    .is_some_and(|expected| self.body_read > expected)
-                {
-                    return Err(Self::client_error(400, "HTTP/3 Content-Length mismatch"));
+                else {
+                    return self
+                        .fail_body(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            Self::client_error(413, "HTTP/3 request body exceeds limit"),
+                        )
+                        .await;
+                };
+                if self.content_length.is_some_and(|expected| total > expected) {
+                    return self
+                        .fail_body(
+                            StatusCode::BAD_REQUEST,
+                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
+                        )
+                        .await;
                 }
+                self.body_read = total;
                 Ok(Some(data.copy_to_bytes(size)))
             }
             None => {
-                let trailers_future = recv.recv_trailers();
-                let trailers = if let Some(wait) = self.read_timeout {
-                    tokio::time::timeout(wait, trailers_future)
-                        .await
-                        .map_err(|_| Self::read_error("HTTP/3 request trailers timed out"))?
-                } else {
-                    trailers_future.await
-                }
-                .map_err(|_| Self::client_error(400, "HTTP/3 trailers malformed"))?;
+                let trailers = Self::read_with_timeout(
+                    self.read_timeout,
+                    self.recv.get_mut().recv_trailers(),
+                    Self::client_error(400, "HTTP/3 trailers malformed"),
+                    "HTTP/3 request trailers timed out",
+                )
+                .await;
+                let trailers = match trailers {
+                    Ok(trailers) => trailers,
+                    Err((status, error)) => return self.fail_body(status, error).await,
+                };
                 if trailers.is_some() {
-                    if self.deferred.is_some() {
-                        self.reject_pending(StatusCode::BAD_REQUEST).await?;
-                    }
-                    return Err(Self::client_error(
-                        400,
-                        "unsupported HTTP/3 request trailers",
-                    ));
+                    return self
+                        .fail_body(
+                            StatusCode::BAD_REQUEST,
+                            Self::client_error(400, "unsupported HTTP/3 request trailers"),
+                        )
+                        .await;
                 }
                 if self
                     .content_length
                     .is_some_and(|expected| self.body_read != expected)
                 {
-                    if self.deferred.is_some() {
-                        self.reject_pending(StatusCode::BAD_REQUEST).await?;
-                    }
-                    return Err(Self::client_error(400, "HTTP/3 Content-Length mismatch"));
+                    return self
+                        .fail_body(
+                            StatusCode::BAD_REQUEST,
+                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
+                        )
+                        .await;
                 }
                 self.request_done = true;
                 tracing::debug!(
@@ -376,6 +451,9 @@ impl CustomSession for H3Session {
         if self.response_done {
             return Err(Self::write_error("HTTP/3 response already completed"));
         }
+        if self.response.is_none() && self.deferred.is_none() {
+            return Err(Self::write_error("HTTP/3 response DATA before HEADERS"));
+        }
         self.body_sent += data.len();
         if let Some(pending) = self.deferred.as_mut() {
             if pending.size.saturating_add(data.len()) > super::EARLY_RESPONSE_SPOOL_LIMIT {
@@ -386,11 +464,10 @@ impl CustomSession for H3Session {
                 ));
             }
             if !data.is_empty() {
-                pending
-                    .file
-                    .write_all(&data)
-                    .await
-                    .map_err(|_| Self::write_error("HTTP/3 early response file write failed"))?;
+                if pending.file.write_all(&data).await.is_err() {
+                    self.reject_pending(StatusCode::SERVICE_UNAVAILABLE).await?;
+                    return Err(Self::write_error("HTTP/3 early response file write failed"));
+                }
                 pending.size += data.len();
             }
             if end {
@@ -398,11 +475,12 @@ impl CustomSession for H3Session {
             }
         } else {
             if !data.is_empty() {
-                self.send
-                    .get_mut()
-                    .send_data(data)
-                    .await
-                    .map_err(|_| Self::write_error("HTTP/3 response DATA failed"))?;
+                Self::send_with_timeout(
+                    self.write_timeout,
+                    self.send.get_mut().send_data(data),
+                    "HTTP/3 response DATA failed",
+                )
+                .await?;
             }
             if end {
                 self.finish().await?;
@@ -416,11 +494,12 @@ impl CustomSession for H3Session {
             pending.trailers = Some(trailers);
             return self.finish().await;
         }
-        self.send
-            .get_mut()
-            .send_trailers(trailers)
-            .await
-            .map_err(|_| Self::write_error("HTTP/3 response trailers failed"))?;
+        Self::send_with_timeout(
+            self.write_timeout,
+            self.send.get_mut().send_trailers(trailers),
+            "HTTP/3 response trailers failed",
+        )
+        .await?;
         self.finish().await
     }
 
@@ -507,11 +586,12 @@ impl CustomSession for H3Session {
             return Ok(());
         }
         if !self.response_done && self.response.is_some() {
-            self.send
-                .get_mut()
-                .finish()
-                .await
-                .map_err(|_| Self::write_error("HTTP/3 response FIN failed"))?;
+            Self::send_with_timeout(
+                self.write_timeout,
+                self.send.get_mut().finish(),
+                "HTTP/3 response FIN failed",
+            )
+            .await?;
             self.response_done = true;
             tracing::debug!("HTTP/3 response stream finished");
         }

@@ -408,11 +408,8 @@ async fn serve_connection(
             },
             result = h3.accept() => {
                 let Some(resolver) = result.context("accept HTTP/3 request")? else { break; };
-                let proxy = Arc::clone(&context.proxy);
-                let state = context.state.clone();
                 let sni = Arc::clone(&sni);
-                let staged_bytes = Arc::clone(&context.staged_bytes);
-                let spool_slots = Arc::clone(&context.spool_slots);
+                let context = Arc::clone(&context);
                 let local = local_addr;
                 let Ok(permit) = context.requests.clone().try_acquire_owned() else {
                     tracing::warn!("HTTP/3 active request admission limit reached");
@@ -425,7 +422,7 @@ async fn serve_connection(
                 tracing::debug!(%peer_addr, "HTTP/3 request admitted");
                 active_requests.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = forward(resolver, peer_addr, local, proxy, state, sni, staged_bytes, spool_slots).await {
+                    if let Err(error) = forward(resolver, peer_addr, local, context, sni).await {
                         tracing::debug!(%peer_addr, %error, "HTTP/3 request failed");
                     }
                 });
@@ -528,11 +525,8 @@ async fn forward(
     resolver: h3::server::RequestResolver<H3Connection, Bytes>,
     peer: SocketAddr,
     local: SocketAddr,
-    proxy: Arc<pingora::proxy::HttpProxy<ProxyService>>,
-    state: SnapshotStore,
+    context: Arc<IngressContext>,
     sni: Arc<str>,
-    staged_bytes: Arc<tokio::sync::Semaphore>,
-    spool_slots: Arc<tokio::sync::Semaphore>,
 ) -> Result<()> {
     let (mut request, stream) = tokio::time::timeout(HEADER_TIMEOUT, resolver.resolve_request())
         .await
@@ -552,7 +546,8 @@ async fn forward(
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
     if !host.eq_ignore_ascii_case(&sni)
-        || !state
+        || !context
+            .state
             .current()
             .is_some_and(|snapshot| snapshot.allows_http2(host))
     {
@@ -623,7 +618,11 @@ async fn forward(
         if units == 0 {
             None
         } else {
-            match staged_bytes.clone().try_acquire_many_owned(units as u32) {
+            match context
+                .staged_bytes
+                .clone()
+                .try_acquire_many_owned(units as u32)
+            {
                 Ok(permit) => Some(permit),
                 Err(_) => {
                     return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await
@@ -684,18 +683,18 @@ async fn forward(
     let effective_size = declared_size.or_else(|| buffer.as_ref().map(|bytes| bytes.len() as u64));
     let session = session::H3Session::new(
         request,
-        send,
-        recv,
+        (send, recv),
         peer,
         local,
         effective_size.map(|size| size as usize),
         buffer,
-        spool_slots,
+        Arc::clone(&context.spool_slots),
     )?;
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
     let (_shutdown_tx, shutdown_rx) = watch::channel(false);
-    let _ = proxy
+    let _ = context
+        .proxy
         .process_new_http(
             pingora::protocols::http::ServerSession::new_custom(Box::new(session)),
             &shutdown_rx,

@@ -421,6 +421,29 @@ def main(edge_binary: str, h3_binary: str):
                     assert early["status"] == 200 and early["body"] == "ok", early
                     assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
                     print("PASS early origin response preserves pending H3 upload DATA through Pingora", flush=True)
+                    # Wait for the native adapter to stage origin HEADERS, then
+                    # send DATA exceeding Content-Length. The client must see
+                    # an explicit framing rejection, never the origin's 200 or
+                    # a silent stream reset.
+                    early_marker.unlink(missing_ok=True)
+                    mismatch_release = root / "h3-mismatched-length-release.marker"
+                    mismatch_release.unlink(missing_ok=True)
+                    log_offset = logfile.stat().st_size
+                    with ThreadPoolExecutor(max_workers=1) as clients:
+                        pending = clients.submit(probe, path="/early-h3-headers", method="POST",
+                            body_file=body_path,
+                            headers=[f"content-length: {len(large_body) - 1024}"],
+                            resume_body_after_marker=mismatch_release, timeout_seconds=18)
+                        try:
+                            wait_for(lambda: (b"HTTP/3 Custom Session staged early response HEADERS" in
+                                    logfile.read_bytes()[log_offset:]) or pending.done(), seconds=12)
+                            assert not pending.done(), pending.result()
+                            mismatch_release.write_text("resume upload after native HEADERS")
+                            length_mismatch = pending.result(timeout=12)
+                        finally:
+                            mismatch_release.write_text("release paused client on exit")
+                    assert length_mismatch["status"] == 400, length_mismatch
+                    print("PASS early origin success cannot conceal streamed Content-Length overflow", flush=True)
                     # The origin sends its 32 MiB response before it consumes
                     # the remainder of an 8 MiB H3 upload. This exercises native
                     # Pingora bidirectional flow control, without an H2 relay.

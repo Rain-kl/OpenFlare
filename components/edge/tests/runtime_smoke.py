@@ -484,10 +484,19 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
                              headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/disk-restart")[0] == 200
     assert smoke.origin_server.origins["/disk-restart"] == 1
-    for language in ("en", "zh", "en", "zh"):
+    for language in ("en", "zh"):
+        headers = (f"Accept-Language: {language}",)
+        response = request("cache.edge.test", "/disk-stream", headers=headers)
+        assert response[0] == 200 and response[3] == (language + "\n") * (OFPD_BLOCK + 17)
+        # A completed origin response is not proof that the Vary-specific
+        # OFC fill is committed. A read-only hit must succeed before reuse.
+        wait_for(lambda h=headers: request("cache.edge.test", "/disk-stream",
+                                    headers=h + ("Cache-Control: only-if-cached",))[0] == 200,
+                 seconds=10)
+    for language in ("en", "zh"):
         response = request("cache.edge.test", "/disk-stream", headers=(f"Accept-Language: {language}",))
         assert response[0] == 200 and response[3] == (language + "\n") * (OFPD_BLOCK + 17)
-    assert smoke.origin_server.origins["/disk-stream"] == 2
+    assert smoke.origin_server.origins["/disk-stream"] == 2, smoke.origin_server.origins["/disk-stream"]
     assert all(file.read_bytes()[:4] == b"OFC\0" for file in files)
     assert request("cache.edge.test", "/disk-too-large")[0] == 200
     assert request("cache.edge.test", "/disk-too-large")[0] == 200
