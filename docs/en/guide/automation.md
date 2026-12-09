@@ -33,35 +33,30 @@ Isolate multiple environments with `--profile <name>`; pass JSON values for obje
 
 ## 3. Common Operations
 
-| Task | CLI Command (MCP tools prefix `openflare_`) |
+| Task | CLI Command (MCP tools prefix `openflare_`; MCP-only tools expose over `/mcp`) |
 | :--- | :--- |
-| Create website | Resolve `zone_id` (`zone list`/`zone create`) and `domain create`, then run `site create` (HTTPS requires matching `certificate list` entry) |
-| Add domain alias | Inspect `site list` and `domain list`/`domain create`, then run `site bind-domain` |
-| Replace direct upstreams | Run `site set-upstreams` with the complete list (omit `origin_host` to preserve existing value) |
-| Patch route settings | Inspect via `site get-settings`, then patch toggles, TLS, redirects, cache, headers, or limits with `site patch-settings` |
-| Bind WAF flows | List via `waf list --site-id SITE_ID` and attach/detach with `site set-waf` |
-| Configure PoW or auth | Manage PoW with `site get-pow`/`site set-pow`; switch `off` / `basic` / `site` (`site` requires HTTPS) via `site set-auth` |
-| Manage attack rule sets | Run `attack-group list` / `create` / `update` / `delete` (groups used by a WAF flow cannot be deleted) |
-| Inspect IP groups | View counts and sync state with `ip-group list`; inspect members with `ip-group get` |
-| Site traffic overview | Run `site overview` (`openflare_site_overview`) for top hosts, totals, and status codes (`--hours 168` for 7 days) |
-| Query traffic & nodes | Run `logs list`, `metrics traffic` (`--with-trends=false` for totals only), `node health`, `node metrics`, and `node ping` |
-| Manage ping targets | Run `ping list` / `create` / `update` / `delete` / `reorder` (`ping:read` / `ping:write`) |
-| Edge remote exec | After enabling webshell in [Server deployment](../deployment/server.md), run `exec run` / `exec get` / `exec list` (`exec:write` / `exec:read`) |
-| Tune performance policies | Inspect policies with `performance list` and update parameters via `performance set` |
+| Create website | Resolve `zone_id` (`zone list`/`zone create`) and `domain create`, then run `site create` (direct upstreams or `upstream_type` for Compute/Pages/Tunnel; HTTPS requires matching `certificate list` entry) |
+| Inspect & patch site | Read target bindings, proxy settings, PoW, and WAF IDs via `site get`; atomically add domains (`--add-domain-record-ids`), change upstreams, or patch HTTPS/cache/headers/limits via `site update` |
+| Bind WAF flows | List via `waf list --site-id SITE_ID`, then bind, unbind, or replace ordered flows with `site set-waf` (`--add-flow-id`, `--remove-flow-id`, or `--flow-ids`) |
+| Configure PoW & auth | Inspect via `site get`; switch `off` / `basic` / `site` (`site` requires HTTPS) via `site set-auth`; manage independent PoW over MCP `openflare_site_set_pow` |
+| Attack logs & rules | Query `whitelist list`/`save`/`delete` and `waf attack-logs` (`--view=events|logs|request`) in CLI; manage attack/IP groups and sync via MCP (`ip-group delete` available in CLI) |
+| Site traffic overview | Run `site overview` (`openflare_site_overview`) for top hosts, totals, and status codes (`--hours 168` for 7 days), or `metrics traffic` (`--zone-id` supported) |
+| Nodes, metrics & logs | Run `node list --include-health` (or `--node-record-id`), `node control`, `node metrics --include-ping`, and `logs list` |
+| Edge remote exec | After enabling webshell in [Server deployment](../deployment/server.md), run `exec run` and poll with `exec list --task-id TASK_ID` (`exec:write` / `exec:read`) |
+| Extended MCP tools | Performance tuning, Ping task management, Tunnels, SmartDNS, Cloudflare sync, Origin pool, topology, and quality matrix prediction run exclusively over MCP |
 
 ## 4. Key Flags & Scope Rules
 
 ```sh
 openflare site list --search www.example.com
 openflare waf list --site-id "$SITE_ID"
-openflare site set-waf --site-id "$SITE_ID" --flow-id "$FLOW_ID" --bound=true
-openflare site set-pow --site-id "$SITE_ID" --enabled=true
-openflare site patch-settings --site-id "$SITE_ID" --limits '{"limit_req_per_ip":"20r/s","limit_conn_per_ip":10}'
-openflare node health --node-type edge_node --status online
+openflare site set-waf --site-id "$SITE_ID" --add-flow-id "$FLOW_ID"
+openflare site update --site-id "$SITE_ID" --limits '{"limit_req_per_ip":"20r/s","limit_conn_per_ip":10}'
+openflare node list --node-type edge_node --status online --include-health
 ```
 
-- Site writes do not modify public DNS or issue certificates; check `config_sync: synced` in `node health` or compare `current_version` with `desired_site_version` in `node get`.
-- `site set-waf` preserves existing flow bindings and order; `attack-group update` keeps `rule_overrides` when omitted and clears them on `{}`.
-- Inside `site patch-settings --limits`, `0` or `""` inherits instance defaults while `-1` / `"-1"` disables the limit; `site set-auth` supports `--password-stdin` and wipes stored credentials when switched to `off`.
+- Site writes do not modify public DNS or issue certificates; inspect `detail.config_sync` and compare `current_version` against `desired_site_version` in `openflare node list --node-record-id "$ID"`.
+- `site set-waf` accepts exactly one of `flow_ids`, `add_flow_id`, or `remove_flow_id`; MCP `openflare_attack_group_save` retains existing `rule_overrides` when omitted and clears them on `{}`.
+- Inside `site update --limits`, `0` or `""` inherits instance defaults while `-1` / `"-1"` disables the limit; `site set-auth` supports `--password-stdin` and wipes stored credentials when switched to `off`.
 - WAF, attack groups, IP groups, and PoW require `security:read` / `security:write` scopes; re-authorize existing OAuth grants after upgrades.
 - `site overview` returns the top 50 sites over 24 hours by default (paginate via `until` + `next_offset`) and reports unbound traffic in `unmatched_requests`.
