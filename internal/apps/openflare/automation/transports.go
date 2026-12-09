@@ -58,6 +58,9 @@ func RegisterAPI(group *gin.RouterGroup) {
 	group.Use(requireAPIAuthorization)
 	group.GET("/operations", listOperations(operations))
 	for _, operation := range operations {
+		if !operation.SupportsCLI() {
+			continue
+		}
 		path := routeParameters.ReplaceAllString(operation.Path, ":${1}")
 		group.Handle(operation.Method, path, serveOperation(operation))
 	}
@@ -107,7 +110,7 @@ func listOperations(operations []binding) gin.HandlerFunc {
 		call, _ := c.Request.Context().Value(callKey{}).(operationCall)
 		result := Catalog{InstanceID: call.actor.instanceID, Operations: make([]automationcontract.Operation, 0)}
 		for _, operation := range operations {
-			if operation.permitted(call.actor) {
+			if operation.SupportsCLI() && operation.permitted(call.actor) {
 				result.Operations = append(result.Operations, operation.Operation)
 			}
 		}
@@ -276,14 +279,14 @@ func mcpServer(call operationCall, operations []binding, keys []string) *mcp.Ser
 		}
 	})
 	for _, operation := range operations {
-		if !operation.permitted(call.actor) {
+		if !operation.SupportsMCP() || !operation.permitted(call.actor) {
 			continue
 		}
 		readOnly := operation.Effect == automationcontract.EffectRead
 		destructive := !readOnly
 		server.AddTool(&mcp.Tool{
 			Name: operation.ID, Description: operation.Description,
-			InputSchema: operation.InputSchema(), OutputSchema: operation.Output,
+			InputSchema: operation.InputSchema(),
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: readOnly},
 		}, mcpOperation(operation, call, keys))
 	}
