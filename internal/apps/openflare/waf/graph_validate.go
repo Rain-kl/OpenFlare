@@ -37,10 +37,18 @@ var (
 // ValidateRuleGraph validates graph structure, node configuration, references,
 // reachability, and termination before compilation.
 func ValidateRuleGraph(ctx context.Context, graph RuleGraph, ipGroupExists func(context.Context, uint) (bool, error)) error {
+	return validateRuleGraph(graph, func(nodeID string, id uint) error {
+		return validateIPGroupReference(ctx, nodeID, id, ipGroupExists)
+	})
+}
+
+// visitIPGroup handles structurally valid references. Edits check them immediately;
+// publication collects all references for one bulk lookup before emitting the snapshot.
+func validateRuleGraph(graph RuleGraph, visitIPGroup func(string, uint) error) error {
 	if err := validateRuleGraphLimits(graph); err != nil {
 		return err
 	}
-	nodes, startID, err := validateRuleGraphNodes(ctx, graph.Nodes, ipGroupExists)
+	nodes, startID, err := validateRuleGraphNodes(graph.Nodes, visitIPGroup)
 	if err != nil {
 		return err
 	}
@@ -78,7 +86,7 @@ func validateRuleGraphLimits(graph RuleGraph) error {
 	return nil
 }
 
-func validateRuleGraphNodes(ctx context.Context, graphNodes []RuleNode, ipGroupExists func(context.Context, uint) (bool, error)) (map[string]RuleNode, string, error) {
+func validateRuleGraphNodes(graphNodes []RuleNode, visitIPGroup func(string, uint) error) (map[string]RuleNode, string, error) {
 	nodes := make(map[string]RuleNode, len(graphNodes))
 	startCount, allowCount, startID := 0, 0, ""
 	for _, node := range graphNodes {
@@ -99,7 +107,7 @@ func validateRuleGraphNodes(ctx context.Context, graphNodes []RuleNode, ipGroupE
 		default:
 			return nil, "", fmt.Errorf("node %s has unknown type %s", node.ID, node.Type)
 		}
-		if err := validateRuleNodeConfig(ctx, node, ipGroupExists); err != nil {
+		if err := validateRuleNodeConfig(node, visitIPGroup); err != nil {
 			return nil, "", err
 		}
 	}
@@ -178,12 +186,12 @@ func validateRuleGraphConnectivity(nodes []RuleNode, startID string, outgoing ma
 	return nil
 }
 
-func validateRuleNodeConfig(ctx context.Context, node RuleNode, exists func(context.Context, uint) (bool, error)) error {
+func validateRuleNodeConfig(node RuleNode, visitIPGroup func(string, uint) error) error {
 	switch node.Type {
 	case RuleNodeStart, RuleNodeAllow:
 		return validateEmptyNodeConfig(node)
 	case RuleNodeIPMatch:
-		return validateIPMatchNodeConfig(ctx, node, exists)
+		return validateIPMatchNodeConfig(node, visitIPGroup)
 	case RuleNodeGeoMatch:
 		return validateGeoMatchNodeConfig(node)
 	case RuleNodePoW:
@@ -203,7 +211,7 @@ func validateEmptyNodeConfig(node RuleNode) error {
 	return decodeNodeConfig(node, &cfg)
 }
 
-func validateIPMatchNodeConfig(ctx context.Context, node RuleNode, exists func(context.Context, uint) (bool, error)) error {
+func validateIPMatchNodeConfig(node RuleNode, visitIPGroup func(string, uint) error) error {
 	var cfg IPMatchConfig
 	if err := decodeNodeConfig(node, &cfg); err != nil {
 		return err
@@ -219,7 +227,10 @@ func validateIPMatchNodeConfig(ctx context.Context, node RuleNode, exists func(c
 		}
 	}
 	for _, id := range cfg.IPGroupIDs {
-		if err := validateIPGroupReference(ctx, node.ID, id, exists); err != nil {
+		if id == 0 {
+			return fmt.Errorf("node %s references an invalid IP group ID", node.ID)
+		}
+		if err := visitIPGroup(node.ID, id); err != nil {
 			return err
 		}
 	}
@@ -227,9 +238,6 @@ func validateIPMatchNodeConfig(ctx context.Context, node RuleNode, exists func(c
 }
 
 func validateIPGroupReference(ctx context.Context, nodeID string, id uint, exists func(context.Context, uint) (bool, error)) error {
-	if id == 0 {
-		return fmt.Errorf("node %s references an invalid IP group ID", nodeID)
-	}
 	if exists == nil {
 		return fmt.Errorf("node %s cannot validate IP group %d", nodeID, id)
 	}

@@ -5,11 +5,14 @@ use crate::{
     transport::{ChannelKind, TransportKind},
 };
 use anyhow::{ensure, Result};
-use petgraph::{algo::dijkstra, graph::UnGraph, visit::EdgeRef};
+use petgraph::{
+    graph::{EdgeIndex, NodeIndex, UnGraph},
+    visit::EdgeRef,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    sync::RwLock,
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
@@ -115,9 +118,47 @@ impl RouteCandidate {
     }
 }
 
+// Built only on LSDB replacement. Route queries share the same topology without copying
+// certificate hashes or rebuilding the graph on each cache read / SPF backup attempt.
+#[derive(Default)]
+struct Topology {
+    graph: UnGraph<String, LsdbEdge>,
+    nodes: HashMap<String, NodeIndex>,
+    links: HashMap<(NodeIndex, NodeIndex), EdgeIndex>,
+    certificates: HashMap<NodeIndex, String>,
+}
+
+impl Topology {
+    fn node(&mut self, name: &str, certificate: Option<&str>) -> NodeIndex {
+        let idx = *self
+            .nodes
+            .entry(name.to_owned())
+            .or_insert_with(|| self.graph.add_node(name.to_owned()));
+        if let Some(hash) = certificate {
+            self.certificates
+                .entry(idx)
+                .or_insert_with(|| hash.to_owned());
+        }
+        idx
+    }
+
+    fn pair(a: NodeIndex, b: NodeIndex) -> (NodeIndex, NodeIndex) {
+        if a < b {
+            (a, b)
+        } else {
+            (b, a)
+        }
+    }
+
+    fn link(&self, a: &str, b: &str) -> Option<&LsdbEdge> {
+        let pair = Self::pair(*self.nodes.get(a)?, *self.nodes.get(b)?);
+        Some(&self.graph[*self.links.get(&pair)?])
+    }
+}
+
 struct StoredLsdb {
     version: String,
-    edges: Vec<LsdbEdge>,
+    topology: Arc<Topology>,
     expires_at: Instant,
 }
 
@@ -136,8 +177,8 @@ impl Default for RoutingTable {
 impl RoutingTable {
     /// Applies a validated LSDB snapshot using a local monotonic expiry clock (immune to wall-clock drift).
     pub fn update_lsdb(&self, snapshot: LsdbSnapshot) -> Result<()> {
-        let mut seen = HashSet::with_capacity(snapshot.edges.len());
-        for edge in &snapshot.edges {
+        let mut topology = Topology::default();
+        for edge in snapshot.edges {
             ensure!(
                 !edge.a.is_empty()
                     && !edge.b.is_empty()
@@ -147,12 +188,13 @@ impl RoutingTable {
                     && (1..=10_000_000).contains(&edge.rtt_micros),
                 "invalid mesh LSDB edge"
             );
-            let pair = if edge.a < edge.b {
-                (&edge.a, &edge.b)
-            } else {
-                (&edge.b, &edge.a)
-            };
-            ensure!(seen.insert(pair), "duplicate mesh LSDB edge");
+            let a = topology.node(&edge.a, edge.cert_sha256(&edge.a));
+            let b = topology.node(&edge.b, edge.cert_sha256(&edge.b));
+            let id = topology.graph.add_edge(a, b, edge);
+            ensure!(
+                topology.links.insert(Topology::pair(a, b), id).is_none(),
+                "duplicate mesh LSDB edge"
+            );
         }
         let ttl = if snapshot.ttl_secs == 0 {
             DEFAULT_LSDB_TTL_SECS
@@ -162,7 +204,7 @@ impl RoutingTable {
         let mut guard = self.lsdb.write().expect("mesh LSDB lock poisoned");
         *guard = Some(StoredLsdb {
             version: snapshot.version,
-            edges: snapshot.edges,
+            topology: Arc::new(topology),
             expires_at: Instant::now() + Duration::from_secs(ttl),
         });
         Ok(())
@@ -197,9 +239,10 @@ impl RoutingTable {
         let now = Instant::now();
         let guard = self.lsdb.read().expect("mesh LSDB lock poisoned");
         let lsdb = guard.as_ref().filter(|lsdb| now < lsdb.expires_at)?;
-        lsdb.edges
-            .iter()
-            .find_map(|edge| edge.cert_sha256(node_id).map(str::to_owned))
+        lsdb.topology
+            .certificates
+            .get(lsdb.topology.nodes.get(node_id)?)
+            .cloned()
     }
 
     pub fn authorizes_hop_capability(
@@ -212,11 +255,7 @@ impl RoutingTable {
         let now = Instant::now();
         let guard = self.lsdb.read().expect("mesh LSDB lock poisoned");
         if let Some(lsdb) = guard.as_ref().filter(|lsdb| now < lsdb.expires_at) {
-            if let Some(edge) = lsdb
-                .edges
-                .iter()
-                .find(|edge| (edge.a == a && edge.b == b) || (edge.a == b && edge.b == a))
-            {
+            if let Some(edge) = lsdb.topology.link(a, b) {
                 return edge.supports(Some(cap));
             }
         }
@@ -224,7 +263,7 @@ impl RoutingTable {
         cap == Capability::Cache && peers.get(a).is_some()
     }
 
-    /// Selects shortest loop-free paths matching `filter` via Dijkstra SPF (`petgraph`).
+    /// Selects the shortest eligible path within the requested hop and RTT budgets.
     pub fn select_routes(
         &self,
         self_id: &str,
@@ -239,24 +278,24 @@ impl RoutingTable {
                 "max_hops must be at least 1".to_owned(),
             ));
         }
-        if peers.is_empty() {
+        let peer_snapshot = peers.snapshot();
+        if peer_snapshot.is_empty() {
             return Err(MeshError::NoEligiblePeer);
         }
 
         let now = Instant::now();
-        let lsdb_edges = {
+        let topology = {
             let guard = self.lsdb.read().expect("mesh LSDB lock poisoned");
             guard
                 .as_ref()
                 .filter(|lsdb| now < lsdb.expires_at)
-                .map(|lsdb| lsdb.edges.clone())
-                .unwrap_or_default()
+                .map(|lsdb| Arc::clone(&lsdb.topology))
         };
 
         // 1-hop fast path (used by OFC CacheRpc <20ms): direct neighbors screened by EWMA+hysteresis.
         if filter.max_hops == 1 {
             let mut out = Vec::new();
-            for peer in peers.peers() {
+            for peer in peer_snapshot.iter() {
                 if !is_connected(&peer.node_id) {
                     continue;
                 }
@@ -266,14 +305,16 @@ impl RoutingTable {
                     }
                 }
                 if let Some(cap) = filter.required_capability {
-                    if let Some(edge) = lsdb_edges.iter().find(|edge| {
-                        (edge.a == self_id && edge.b == peer.node_id)
-                            || (edge.b == self_id && edge.a == peer.node_id)
-                    }) {
+                    if let Some(edge) = topology
+                        .as_ref()
+                        .and_then(|db| db.link(self_id, &peer.node_id))
+                    {
                         if !edge.supports(Some(cap)) {
                             continue;
                         }
-                    } else if cap != Capability::Cache && !lsdb_edges.is_empty() {
+                    } else if cap != Capability::Cache
+                        && topology.as_ref().is_some_and(|db| !db.links.is_empty())
+                    {
                         // Compute/Tunnel require LSDB edge capability confirmation when LSDB is present.
                         continue;
                     }
@@ -285,7 +326,7 @@ impl RoutingTable {
                 out.push(RouteCandidate {
                     destination: peer.node_id.clone(),
                     first_hop: peer.node_id.clone(),
-                    path: vec![self_id.to_owned(), peer.node_id],
+                    path: vec![self_id.to_owned(), peer.node_id.clone()],
                     estimated_rtt: rtt,
                     hops: 1,
                     transport,
@@ -300,14 +341,23 @@ impl RoutingTable {
             return Ok(out);
         }
 
-        // Multi-hop SDN hybrid SPF via petgraph::algo::dijkstra.
-        let mut eligible_direct: HashMap<String, Duration> = HashMap::new();
-        for peer in peers.peers() {
+        let topology = topology.ok_or(MeshError::NoEligiblePeer)?;
+        let origin = *topology
+            .nodes
+            .get(self_id)
+            .ok_or(MeshError::NoEligiblePeer)?;
+        let mut eligible_direct = HashMap::new();
+        for peer in peer_snapshot.iter() {
             if !is_connected(&peer.node_id) {
                 continue;
             }
             if let Some(rtt) = quality.evaluate_link(&peer.node_id, transport, None) {
-                eligible_direct.insert(peer.node_id, rtt);
+                if let Some(&idx) = topology.nodes.get(&peer.node_id) {
+                    eligible_direct.insert(
+                        idx,
+                        u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX).max(100),
+                    );
+                }
             }
         }
         if eligible_direct.is_empty() {
@@ -321,59 +371,33 @@ impl RoutingTable {
             .map(|targets| targets.iter().map(String::as_str).collect());
 
         // Compute primary SPF and up to 2 backup next-hop SPF runs, excluding only the best
-        // newly discovered first_hop per pass so multi-target queries do not starve alternate relays.
-        let mut excluded_first_hops: HashSet<String> = HashSet::new();
+        // available first_hop per pass so multi-target queries do not starve alternate relays.
+        let mut excluded_first_hops = HashSet::new();
+        let mut seen_routes = HashSet::new();
         for _pass in 0..3 {
-            let Some(root_paths) = spf_tree(
-                self_id,
-                &lsdb_edges,
+            let paths = bounded_spf(
+                &topology.graph,
+                origin,
                 &eligible_direct,
                 &excluded_first_hops,
                 filter,
-            ) else {
+                target_set.as_ref(),
+                transport,
+            );
+            // Always advance to a different first hop, even if every result on this
+            // pass was already discovered for a different destination.
+            let Some(best) = paths.iter().min_by(|a, b| {
+                (a.estimated_rtt, a.hops, &a.path).cmp(&(b.estimated_rtt, b.hops, &b.path))
+            }) else {
                 break;
             };
-            let mut pass_added: Vec<RouteCandidate> = Vec::new();
-            for candidate in root_paths {
-                if candidate.hops > filter.max_hops {
-                    continue;
-                }
-                if let Some(limit) = filter.max_rtt {
-                    if candidate.estimated_rtt > limit {
-                        continue;
-                    }
-                }
-                if let Some(targets) = &target_set {
-                    if !targets.contains(candidate.destination.as_str()) {
-                        continue;
-                    }
-                }
-                let path = RouteCandidate {
-                    destination: candidate.destination,
-                    first_hop: candidate.first_hop,
-                    path: candidate.path,
-                    estimated_rtt: candidate.estimated_rtt,
-                    hops: candidate.hops,
-                    transport,
-                };
-                if !candidates
-                    .iter()
-                    .chain(pass_added.iter())
-                    .any(|existing: &RouteCandidate| existing.path == path.path)
-                {
-                    pass_added.push(path);
-                }
-            }
-            if pass_added.is_empty() {
-                break;
-            }
-            pass_added.sort_unstable_by(|a, b| {
-                (a.estimated_rtt, a.hops, &a.path).cmp(&(b.estimated_rtt, b.hops, &b.path))
-            });
-            if let Some(best) = pass_added.first() {
-                excluded_first_hops.insert(best.first_hop.clone());
-            }
-            candidates.extend(pass_added);
+            excluded_first_hops.insert(topology.nodes[&best.first_hop]);
+            candidates.extend(paths.into_iter().filter(|path| {
+                seen_routes.insert((
+                    topology.nodes[&path.destination],
+                    topology.nodes[&path.first_hop],
+                ))
+            }));
         }
 
         candidates.sort_unstable_by(|a, b| {
@@ -386,126 +410,99 @@ impl RoutingTable {
     }
 }
 
-struct SpfCandidate {
-    destination: String,
-    first_hop: String,
-    path: Vec<String>,
-    estimated_rtt: Duration,
-    hops: usize,
-}
-
-fn spf_tree(
-    self_id: &str,
-    lsdb_edges: &[LsdbEdge],
-    direct_rtts: &HashMap<String, Duration>,
-    excluded_first_hops: &HashSet<String>,
+/// At the same vertex, a cheaper prefix may already have used too many hops to reach
+/// the target. Keep one minimum raw RTT label per (hop count, vertex), then compare
+/// feasible complete paths using the hop penalty. All link costs are positive, so a
+/// winning path is simple and needs at most |V| - 1 hops.
+fn bounded_spf(
+    graph: &UnGraph<String, LsdbEdge>,
+    origin: NodeIndex,
+    direct_rtts: &HashMap<NodeIndex, u64>,
+    excluded: &HashSet<NodeIndex>,
     filter: &RouteFilter,
-) -> Option<Vec<SpfCandidate>> {
-    let mut graph = UnGraph::<String, u64>::new_undirected();
-    let mut indices = HashMap::new();
-    let mut node_idx = |name: &str, graph: &mut UnGraph<String, u64>| {
-        *indices
-            .entry(name.to_owned())
-            .or_insert_with(|| graph.add_node(name.to_owned()))
-    };
-    let origin_idx = node_idx(self_id, &mut graph);
-
-    for edge in lsdb_edges {
-        if !edge.supports(filter.required_capability) {
-            continue;
-        }
-        let touches_self = edge.a == self_id || edge.b == self_id;
-        let peer_rtt = if touches_self {
-            let neighbor = if edge.a == self_id { &edge.b } else { &edge.a };
-            if excluded_first_hops.contains(neighbor) {
-                continue;
-            }
-            match direct_rtts.get(neighbor) {
-                Some(rtt) => u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX).max(100),
-                None => continue, // Only traverse self-incident links that are actually live.
-            }
-        } else {
-            edge.rtt_micros.max(100)
-        };
-        let u = node_idx(&edge.a, &mut graph);
-        let v = node_idx(&edge.b, &mut graph);
-        if let Some(existing) = graph.find_edge(u, v) {
-            if graph[existing] > peer_rtt {
-                graph[existing] = peer_rtt;
-            }
-        } else {
-            graph.add_edge(u, v, peer_rtt);
-        }
-    }
-
-    let costs = dijkstra(&graph, origin_idx, None, |edge| {
-        edge.weight().saturating_add(HOP_PENALTY_MICROS)
-    });
-
-    // Reconstruct shortest paths iteratively via predecessor relaxation matching Dijkstra costs.
-    let mut parent: HashMap<petgraph::graph::NodeIndex, petgraph::graph::NodeIndex> = HashMap::new();
-    let mut sorted_nodes: Vec<_> = costs.iter().collect();
-    sorted_nodes.sort_unstable_by_key(|(idx, cost)| (**cost, graph[**idx].as_str()));
-
-    for (idx, total_cost) in &sorted_nodes {
-        if *idx == &origin_idx {
-            continue;
-        }
-        for edge in graph.edges(**idx) {
-            let prev = if edge.source() == **idx {
-                edge.target()
-            } else {
-                edge.source()
-            };
-            if let Some(prev_cost) = costs.get(&prev) {
-                if prev_cost.saturating_add(edge.weight().saturating_add(HOP_PENALTY_MICROS))
-                    == **total_cost
+    targets: Option<&HashSet<&str>>,
+    transport: TransportKind,
+) -> Vec<RouteCandidate> {
+    let cap = filter.max_hops.min(graph.node_count().saturating_sub(1));
+    let mut layers = vec![HashMap::from([(origin, (0u64, origin))])];
+    let mut lowest = HashMap::from([(origin, 0u64)]);
+    let mut best: HashMap<NodeIndex, (u128, usize)> = HashMap::new();
+    for hops in 1..=cap {
+        let mut next = HashMap::new();
+        for (&prev, &(cost, _)) in &layers[hops - 1] {
+            for edge in graph.edges(prev) {
+                let dest = edge.target();
+                if dest == origin || !edge.weight().supports(filter.required_capability) {
+                    continue;
+                }
+                let weight = if prev == origin {
+                    let Some(&rtt) = direct_rtts.get(&dest) else {
+                        continue;
+                    };
+                    if excluded.contains(&dest) {
+                        continue;
+                    }
+                    rtt
+                } else {
+                    edge.weight().rtt_micros.max(100)
+                };
+                let Some(rtt) = cost.checked_add(weight) else {
+                    continue;
+                };
+                if filter
+                    .max_rtt
+                    .is_some_and(|limit| Duration::from_micros(rtt) > limit)
                 {
-                    parent.insert(**idx, prev);
-                    break;
+                    continue;
+                }
+                // An equally fast or faster prefix using fewer hops dominates this one.
+                if lowest.get(&dest).is_some_and(|&prior| prior <= rtt) {
+                    continue;
+                }
+                let label = next.entry(dest).or_insert((rtt, prev));
+                // Stable equal-cost choices, independent of heartbeat/edge order.
+                if (rtt, &graph[prev]) < (label.0, &graph[label.1]) {
+                    *label = (rtt, prev);
                 }
             }
         }
-    }
-
-    let mut out = Vec::new();
-    for (&dest_idx, &total_cost) in &costs {
-        if dest_idx == origin_idx {
-            continue;
+        if next.is_empty() {
+            break;
         }
-        let mut rev_path = Vec::new();
-        let mut cursor = dest_idx;
-        let mut guard = 0usize;
-        while cursor != origin_idx {
-            rev_path.push(graph[cursor].clone());
-            let Some(&prev) = parent.get(&cursor) else {
-                rev_path.clear();
-                break;
-            };
-            cursor = prev;
-            guard += 1;
-            if guard > filter.max_hops + 1 {
-                rev_path.clear();
-                break;
+        for (&dest, &(rtt, _)) in &next {
+            lowest.insert(dest, rtt);
+            if targets.is_some_and(|ids| !ids.contains(graph[dest].as_str())) {
+                continue;
             }
+            let score = (
+                u128::from(rtt) + u128::from(HOP_PENALTY_MICROS) * hops as u128,
+                hops,
+            );
+            let entry = best.entry(dest).or_insert(score);
+            *entry = (*entry).min(score);
         }
-        if rev_path.is_empty() {
-            continue;
-        }
-        rev_path.push(self_id.to_owned());
-        rev_path.reverse();
-        let hops = rev_path.len() - 1;
-        let first_hop = rev_path[1].clone();
-        let raw_rtt_micros = total_cost.saturating_sub(HOP_PENALTY_MICROS * hops as u64);
-        out.push(SpfCandidate {
-            destination: graph[dest_idx].clone(),
-            first_hop,
-            path: rev_path,
-            estimated_rtt: Duration::from_micros(raw_rtt_micros),
-            hops,
-        });
+        layers.push(next);
     }
-    Some(out)
+    best.into_iter()
+        .map(|(dest, (_, hops))| {
+            let mut node = dest;
+            let mut path = Vec::with_capacity(hops + 1);
+            for layer in (1..=hops).rev() {
+                path.push(graph[node].clone());
+                node = layers[layer][&node].1;
+            }
+            path.push(graph[origin].clone());
+            path.reverse();
+            RouteCandidate {
+                destination: graph[dest].clone(),
+                first_hop: path[1].clone(),
+                path,
+                hops,
+                estimated_rtt: Duration::from_micros(layers[hops][&dest].0),
+                transport,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -515,7 +512,7 @@ mod tests {
     use std::net::SocketAddr;
 
     #[test]
-    fn dijkstra_picks_two_hop_shortcut_over_high_rtt_direct_link() {
+    fn spf_picks_two_hop_shortcut_over_high_rtt_direct_link() {
         let dir = PeerDirectory::default();
         let id_b = NodeIdentity::generate("b").unwrap();
         let id_c = NodeIdentity::generate("c").unwrap();
@@ -601,6 +598,90 @@ mod tests {
             .unwrap();
         assert_eq!(routes[0].path, ["a", "b", "c"]);
         assert_eq!(routes[1].path, ["a", "c"]);
+    }
+
+    fn routes_to_e(edges: &[(&str, &str, u64)], budget: Option<Duration>) -> Vec<RouteCandidate> {
+        let peers = PeerDirectory::default();
+        let b = NodeIdentity::generate("b").unwrap();
+        peers
+            .replace(
+                "a",
+                vec![PeerEntry {
+                    node_id: "b".into(),
+                    address: "127.0.0.1:19943".parse().unwrap(),
+                    certificate: b.cert_base64().to_owned(),
+                    grpc_address: None,
+                }],
+            )
+            .unwrap();
+        let quality = QualityTracker::default();
+        quality.record_rtt("b", TransportKind::Quic, Duration::from_millis(1));
+        let table = RoutingTable::default();
+        table
+            .update_lsdb(LsdbSnapshot {
+                edges: edges
+                    .iter()
+                    .map(|&(a, b, rtt_micros)| LsdbEdge {
+                        a: a.into(),
+                        b: b.into(),
+                        rtt_micros,
+                        a_certificate_sha256: String::new(),
+                        b_certificate_sha256: String::new(),
+                        cache: true,
+                        compute: true,
+                        tunnel: true,
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .unwrap();
+        table
+            .select_routes(
+                "a",
+                TransportKind::Quic,
+                &RouteFilter {
+                    channel: ChannelKind::ComputeRelay,
+                    targets: Some(vec!["e".into()]),
+                    max_rtt: budget,
+                    max_hops: 3,
+                    required_capability: Some(Capability::Compute),
+                },
+                &peers,
+                &quality,
+                |_| true,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn cheaper_four_hop_path_does_not_hide_reachable_three_hop_destination() {
+        let routes = routes_to_e(
+            &[
+                ("a", "b", 1000),
+                ("b", "c", 1000),
+                ("c", "d", 1000),
+                ("d", "e", 1000),
+                ("b", "d", 10_000),
+            ],
+            None,
+        );
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].path, ["a", "b", "d", "e"]);
+        assert_eq!(routes[0].estimated_rtt, Duration::from_millis(12));
+    }
+
+    #[test]
+    fn rtt_budget_is_applied_before_ranking_with_hop_penalty() {
+        let edges = [
+            ("a", "b", 1000),
+            ("b", "e", 10_000),
+            ("b", "c", 5000),
+            ("c", "e", 4800),
+        ];
+        assert_eq!(routes_to_e(&edges, None)[0].path, ["a", "b", "e"]);
+        let routes = routes_to_e(&edges, Some(Duration::from_micros(10_900)));
+        assert_eq!(routes[0].path, ["a", "b", "c", "e"]);
+        assert_eq!(routes[0].estimated_rtt, Duration::from_micros(10_800));
     }
 
     #[test]

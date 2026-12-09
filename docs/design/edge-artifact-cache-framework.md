@@ -45,7 +45,7 @@
 **`openflare-mesh` 为不同流量提供物理隔离的双传输策略通道。** 主控通过 Agent 向同一所属用户（`owner_user_id > 0`）下的在线公网 Edge 下发授权邻居目录（`ofc-neighbors.v1`）及 3 秒缓存的量化 LSDB 快照（`ofc-graph.v1`）：
 
 - **缓存控制与数据 RPC（`ChannelKind::CacheRpc` -> gRPC over HTTP/2 mTLS）**：专用于 `<20ms` 延迟敏感的 1 跳直连缓存读写与失效（`ofc.v1/batch_read`、`http-cache.v1/get`、`http-cache.v1/invalidate`），规避公网机房 UDP 限速并采用 `2 MiB` 初始流窗口与自适应流量控制；入站连接绑定撤销信号与 `PeerDirectory` 实时校验，节点隔离、换证或移出即刻断流拒权。
-- **算力与内网穿透中继（`ChannelKind::ComputeRelay` / `TunnelRelay` -> Quinn QUIC mTLS）**：`node_id < peer_id` 单向拨号建连，配合 `RoutingTable` 基于 `petgraph` Dijkstra 的 1~3 跳 SPF 选路与 `SignedEnvelope` 路由鉴权完成跨节点 L4/HTTP 中继；节点移出目录时立即关闭 QUIC 连接（仅本地证书轮换保留平滑排空窗口）。
+- **算力与内网穿透中继（`ChannelKind::ComputeRelay` / `TunnelRelay` -> Quinn QUIC mTLS）**：`node_id < peer_id` 单向拨号建连，配合 `RoutingTable` 在共享的 `petgraph` 拓扑上按跳数分层，选取 1~3 跳预算内的最短合规路径与 `SignedEnvelope` 路由鉴权完成跨节点 L4/HTTP 中继；节点移出目录时立即关闭 QUIC 连接（仅本地证书轮换保留平滑排空窗口）。
 
 ### 同区查读与拓扑发现（>25 节点轮转）
 

@@ -5,6 +5,8 @@ package waf
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
@@ -79,4 +81,50 @@ func TestUpdateIPGroupPrunesAutomaticExtIPs(t *testing.T) {
 	assert.Equal(t, "203.0.113.10", updated.IPList[0])
 	require.Len(t, updated.ExtIPs, 1)
 	assert.Equal(t, "203.0.113.10", updated.ExtIPs[0].IP)
+}
+
+func TestSnapshotBatchReadsReferencedIPGroups(t *testing.T) {
+	t.Cleanup(setupWAFTestDB(t))
+	ctx := context.Background()
+	conn := db.DB(ctx)
+	for _, id := range []uint{7, 8} {
+		require.NoError(t, conn.Create(&fixtures.OpenFlareWAFIPGroup{ID: id, Name: fmt.Sprintf("group-%d", id), Type: "manual", IPList: `["192.0.2.1"]`}).Error)
+	}
+	graph := RuleGraph{SchemaVersion: RuleGraphSchemaVersion,
+		Nodes: []RuleNode{
+			{ID: "start", Type: RuleNodeStart, Config: rawConfig(`{}`)},
+			{ID: "match", Type: RuleNodeIPMatch, Config: rawConfig(`{"ip_group_ids":[8,7,8]}`)},
+			{ID: "allow", Type: RuleNodeAllow, Config: rawConfig(`{}`)},
+		},
+		Edges: []RuleEdge{
+			{ID: "a", Source: "start", SourceHandle: "next", Target: "match"},
+			{ID: "b", Source: "match", SourceHandle: "true", Target: "allow"},
+			{ID: "c", Source: "match", SourceHandle: "false", Target: "allow"},
+		},
+	}
+	raw, err := json.Marshal(graph)
+	require.NoError(t, err)
+	for _, name := range []string{"one", "two"} {
+		require.NoError(t, conn.Create(&fixtures.OpenFlareWAFRuleGroup{Name: name, Graph: string(raw), Enabled: true}).Error)
+	}
+	reads := 0
+	require.NoError(t, conn.Callback().Query().After("gorm:query").Register("test:count_waf_group_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == (fixtures.OpenFlareWAFIPGroup{}).TableName() {
+			reads++
+		}
+	}))
+	snapshot, err := CompileSiteSnapshot(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, snapshot.RuleGroups, 2)
+	require.Len(t, snapshot.IPGroups, 2)
+	assert.Equal(t, uint(7), snapshot.IPGroups[0].ID)
+	assert.Equal(t, uint(8), snapshot.IPGroups[1].ID)
+	assert.Equal(t, 1, reads, "repeated references across enabled graphs must share a read")
+
+	require.NoError(t, conn.Delete(&fixtures.OpenFlareWAFIPGroup{}, 8).Error)
+	reads = 0
+	snapshot, err = CompileSiteSnapshot(ctx, nil)
+	require.ErrorContains(t, err, "IP group 8 was not found")
+	assert.Empty(t, snapshot.RuleGroups, "never publish a partially resolved graph")
+	assert.Equal(t, 1, reads)
 }

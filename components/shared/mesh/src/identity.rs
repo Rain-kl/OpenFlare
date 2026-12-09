@@ -334,7 +334,7 @@ struct PeerDirectoryInner {
     by_id: HashMap<String, PeerDescriptor>,
     by_cert: HashMap<Vec<u8>, String>,
     allowed_ips: HashSet<IpAddr>,
-    ordered: Vec<PeerDescriptor>,
+    ordered: Arc<[PeerDescriptor]>,
     version: u64,
 }
 
@@ -367,7 +367,7 @@ impl PeerDirectory {
         parsed.sort_unstable_by(|a, b| a.node_id.cmp(&b.node_id));
 
         let mut inner = self.inner.write().expect("mesh peer directory lock poisoned");
-        if inner.ordered == parsed && inner.version > 0 {
+        if inner.ordered.as_ref() == parsed.as_slice() && inner.version > 0 {
             return Ok(None);
         }
         inner.by_id.clear();
@@ -381,7 +381,7 @@ impl PeerDirectory {
             inner.allowed_ips.insert(peer.quic_addr.ip().to_canonical());
             inner.allowed_ips.insert(peer.grpc_addr.ip().to_canonical());
         }
-        inner.ordered = parsed;
+        inner.ordered = Arc::from(parsed);
         inner.version = inner.version.wrapping_add(1);
         Ok(Some(inner.version))
     }
@@ -391,7 +391,7 @@ impl PeerDirectory {
         inner.by_id.clear();
         inner.by_cert.clear();
         inner.allowed_ips.clear();
-        inner.ordered.clear();
+        inner.ordered = Arc::default();
         inner.version = inner.version.wrapping_add(1);
         inner.version
     }
@@ -437,6 +437,11 @@ impl PeerDirectory {
     }
 
     pub fn peers(&self) -> Vec<PeerDescriptor> {
+        self.snapshot().to_vec()
+    }
+
+    /// Immutable snapshot for hot-path routing; no certificate buffers are cloned.
+    pub(crate) fn snapshot(&self) -> Arc<[PeerDescriptor]> {
         self.inner
             .read()
             .expect("mesh peer directory lock poisoned")
