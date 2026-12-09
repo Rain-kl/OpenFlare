@@ -566,11 +566,24 @@ def main(edge_binary: str, h3_binary: str):
                                         body_file=pow_payload, headers=["content-length: 65537"], timeout_seconds=18)
                     assert local_asset["status"] == 200 and "svg" in local_asset["body"].lower(), local_asset
                     assert pow_static_path not in origin.post_attempts
-                    invalid_asset = probe("pow.edge.test", pow_static_path, method="POST",
+                    invalid_asset_path = "/.within.website/x/cmd/anubis/static/css/xess.css"
+                    invalid_asset = probe("pow.edge.test", invalid_asset_path, method="POST",
                                           body_file=pow_payload, headers=["content-length: 65537"],
                                           trailers=["x-late: unsupported"], timeout_seconds=18)
                     assert invalid_asset["status"] == 400, invalid_asset
-                    print("PASS local PoW response validates streamed H3 upload before successful HEADERS", flush=True)
+                    # The local Pingora path logs before invoking finish().
+                    # Confirm the Controller receives the final status, not 0.
+                    def local_pow_status_logged(path, expected):
+                        return any(
+                            row.get("host") == "pow.edge.test"
+                            and row.get("path", "").endswith(path)
+                            and row.get("status_code") == expected
+                            for heartbeat in controller.heartbeats
+                            for row in heartbeat.get("access_logs", [])
+                        )
+                    wait_for(lambda: local_pow_status_logged(pow_static_path, 200)
+                             and local_pow_status_logged(invalid_asset_path, 400), seconds=18)
+                    print("PASS local PoW streamed H3 responses and Controller status logs (200/400)", flush=True)
 
                     denied = probe("waf.edge.test", "/private",
                                    headers=["cf-connecting-ip: 8.8.8.8", "x-forwarded-for: 8.8.8.8",
