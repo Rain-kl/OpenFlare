@@ -692,6 +692,7 @@ async fn forward(
     )?;
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
+    let mut flush_progress = session.deferred_flush_progress();
     let (_shutdown_tx, shutdown_rx) = watch::channel(false);
     let _ = context
         .proxy
@@ -700,6 +701,21 @@ async fn forward(
             &shutdown_rx,
         )
         .await;
+    // A canceled Pingora duplex read must not release its request admission
+    // permit (or SIGTERM drain barrier) before a spawned response writer ends.
+    if matches!(*flush_progress.borrow(), Some(false)) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while matches!(*flush_progress.borrow(), Some(false)) {
+                flush_progress
+                    .changed()
+                    .await
+                    .context("HTTP/3 deferred writer exited unexpectedly")?;
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .context("HTTP/3 deferred response writer timed out")??;
+    }
     Ok(())
 }
 

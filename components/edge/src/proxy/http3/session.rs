@@ -24,11 +24,11 @@ use pingora_http::{RequestHeader, ResponseHeader};
 use std::{future::Future, io::SeekFrom, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
-    sync::{Mutex, OwnedSemaphorePermit, Semaphore},
+    sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore},
 };
 
-// The h3 stream halves remain part of the one Pingora session. Mutexes provide
-// Sync; the Pingora lifecycle accesses them through exclusive &mut self.
+// The H3 receive stream belongs to Pingora; the deferred response flush
+// owns its task and shares only the QUIC sender to survive a canceled read.
 type SendH3 = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
 type RecvH3 = RequestStream<h3_quinn::RecvStream, Bytes>;
 
@@ -43,15 +43,22 @@ struct DeferredResponse {
     _slot: OwnedSemaphorePermit,
 }
 
+struct DeferredWriteResult {
+    header: Box<ResponseHeader>,
+    finished: bool,
+}
+
 pub(super) struct H3Session {
     header: RequestHeader,
-    send: Mutex<SendH3>,
+    send: Arc<Mutex<SendH3>>,
     recv: Mutex<RecvH3>,
     remote: SocketAddr,
     local: SocketAddr,
     digest: Digest,
     response: Option<Box<ResponseHeader>>,
     deferred: Option<DeferredResponse>,
+    flush_task: Option<tokio::task::JoinHandle<Result<DeferredWriteResult>>>,
+    flush_progress: watch::Sender<Option<bool>>,
     spool_slots: Arc<Semaphore>,
     buffered: Option<Bytes>,
     read_timeout: Option<Duration>,
@@ -97,15 +104,18 @@ impl H3Session {
             ))),
             ..Digest::default()
         };
+        let (flush_progress, _) = watch::channel(None);
         Ok(Self {
             header,
-            send: Mutex::new(streams.0),
+            send: Arc::new(Mutex::new(streams.0)),
             recv: Mutex::new(streams.1),
             remote: remote.into(),
             local: local.into(),
             digest,
             response: None,
             deferred: None,
+            flush_task: None,
+            flush_progress,
             spool_slots,
             request_done: buffered.is_some(),
             buffered,
@@ -117,6 +127,10 @@ impl H3Session {
             content_length,
             response_done: false,
         })
+    }
+
+    pub(super) fn deferred_flush_progress(&self) -> watch::Receiver<Option<bool>> {
+        self.flush_progress.subscribe()
     }
 
     fn read_error(message: &'static str) -> pingora_error::BError {
@@ -164,20 +178,25 @@ impl H3Session {
         result.map_err(|_| Self::write_error(message))
     }
 
-    async fn emit_header(&mut self, header: &ResponseHeader) -> Result<()> {
+    fn encode_header(header: &ResponseHeader) -> Result<Response<()>> {
         let mut response = Response::builder().status(header.status);
         for (name, value) in header.headers.iter() {
             if !super::hop_by_hop(name) {
                 response = response.header(name, value);
             }
         }
+        response
+            .body(())
+            .map_err(|_| Self::write_error("invalid HTTP/3 response headers"))
+    }
+
+    async fn emit_header(&mut self, header: &ResponseHeader) -> Result<()> {
         Self::send_with_timeout(
             self.write_timeout,
-            self.send.get_mut().send_response(
-                response
-                    .body(())
-                    .map_err(|_| Self::write_error("invalid HTTP/3 response headers"))?,
-            ),
+            self.send
+                .lock()
+                .await
+                .send_response(Self::encode_header(header)?),
             "HTTP/3 response HEADERS failed",
         )
         .await
@@ -192,7 +211,7 @@ impl H3Session {
         }
         Self::send_with_timeout(
             self.write_timeout,
-            self.send.get_mut().send_response(
+            self.send.lock().await.send_response(
                 Response::builder()
                     .status(status)
                     .body(())
@@ -203,7 +222,7 @@ impl H3Session {
         .await?;
         Self::send_with_timeout(
             self.write_timeout,
-            self.send.get_mut().finish(),
+            self.send.lock().await.finish(),
             "HTTP/3 rejection FIN failed",
         )
         .await?;
@@ -225,28 +244,86 @@ impl H3Session {
         Err(error)
     }
 
-    async fn flush_deferred(&mut self) -> Result<()> {
-        let Some(mut pending) = self.deferred.take() else {
-            return Ok(());
+    fn schedule_deferred_flush(&mut self) {
+        let Some(pending) = self.deferred.take() else {
+            return;
         };
+        // Pingora's duplex select! may cancel read_body_bytes() the moment an
+        // upstream body task becomes ready. Never perform file I/O or QUIC
+        // writes in that cancelable read future after taking the response.
+        self.response = Some(pending.header.clone());
+        self.flush_progress.send_replace(Some(false));
+        let progress = self.flush_progress.clone();
+        let send = Arc::clone(&self.send);
+        let timeout = self.write_timeout;
+        self.flush_task = Some(tokio::spawn(async move {
+            let result = Self::write_deferred(send, pending, timeout).await;
+            if let Err(error) = &result {
+                tracing::warn!(%error, "HTTP/3 deferred response flush failed");
+            }
+            progress.send_replace(Some(true));
+            result
+        }));
+    }
+
+    async fn wait_deferred_flush(&mut self) -> Result<()> {
+        if let Some(task) = self.flush_task.as_mut() {
+            // Tokio JoinHandle is cancel-safe: if Pingora selects an upstream
+            // event first, the owned writer continues instead of being dropped.
+            let result = task
+                .await
+                .map_err(|_| Self::write_error("HTTP/3 deferred writer task failed"))?;
+            self.flush_task = None;
+            let result = result?;
+            self.response = Some(result.header);
+            self.response_done = result.finished;
+        }
+        Ok(())
+    }
+
+    async fn write_deferred(
+        send: Arc<Mutex<SendH3>>,
+        mut pending: DeferredResponse,
+        timeout: Option<Duration>,
+    ) -> Result<DeferredWriteResult> {
+        let mut writer = send.lock().await;
         // Validate the staged file before committing successful HEADERS;
-        // disk failures before the first byte must not look like HTTP 200.
+        // failure must not look like a completed 200 response.
         if pending.file.flush().await.is_err()
             || pending.file.seek(SeekFrom::Start(0)).await.is_err()
         {
-            self.reject_pending(StatusCode::SERVICE_UNAVAILABLE).await?;
-            return Err(Self::write_error("HTTP/3 staged response unavailable"));
+            let status = StatusCode::SERVICE_UNAVAILABLE;
+            Self::send_with_timeout(
+                timeout,
+                writer.send_response(
+                    Response::builder()
+                        .status(status)
+                        .body(())
+                        .map_err(|_| Self::write_error("HTTP/3 rejection status invalid"))?,
+                ),
+                "HTTP/3 rejection HEADERS failed",
+            )
+            .await?;
+            Self::send_with_timeout(timeout, writer.finish(), "HTTP/3 rejection FIN failed")
+                .await?;
+            return Ok(DeferredWriteResult {
+                header: Box::new(ResponseHeader::build(status, Some(0))?),
+                finished: true,
+            });
         }
-        self.emit_header(&pending.header).await?;
-        self.response = Some(pending.header);
+        let response = Self::encode_header(&pending.header)?;
+        Self::send_with_timeout(
+            timeout,
+            writer.send_response(response),
+            "HTTP/3 response HEADERS failed",
+        )
+        .await?;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = match pending.file.read(&mut buf).await {
                 Ok(n) => n,
                 Err(_) => {
-                    // The headers are committed: reset instead of ending an
-                    // incomplete successful response with a clean FIN.
-                    self.send.get_mut().stop_stream(Code::H3_INTERNAL_ERROR);
+                    writer.stop_stream(Code::H3_INTERNAL_ERROR);
                     return Err(Self::write_error("HTTP/3 staged response read failed"));
                 }
             };
@@ -254,33 +331,33 @@ impl H3Session {
                 break;
             }
             Self::send_with_timeout(
-                self.write_timeout,
-                self.send
-                    .get_mut()
-                    .send_data(Bytes::copy_from_slice(&buf[..n])),
+                timeout,
+                writer.send_data(Bytes::copy_from_slice(&buf[..n])),
                 "HTTP/3 staged response DATA failed",
             )
             .await?;
         }
         if let Some(trailers) = pending.trailers {
             Self::send_with_timeout(
-                self.write_timeout,
-                self.send.get_mut().send_trailers(trailers),
+                timeout,
+                writer.send_trailers(trailers),
                 "HTTP/3 staged response trailers failed",
             )
             .await?;
         }
         if pending.finish {
             Self::send_with_timeout(
-                self.write_timeout,
-                self.send.get_mut().finish(),
+                timeout,
+                writer.finish(),
                 "HTTP/3 staged response FIN failed",
             )
             .await?;
-            self.response_done = true;
-            tracing::debug!("HTTP/3 response stream finished");
+            tracing::debug!("HTTP/3 deferred response stream finished");
         }
-        Ok(())
+        Ok(DeferredWriteResult {
+            header: pending.header,
+            finished: pending.finish,
+        })
     }
 }
 
@@ -376,7 +453,7 @@ impl CustomSession for H3Session {
                     body_bytes = self.body_read,
                     "HTTP/3 request FIN and trailers validated"
                 );
-                self.flush_deferred().await?;
+                self.schedule_deferred_flush();
                 Ok(None)
             }
         }
@@ -392,6 +469,7 @@ impl CustomSession for H3Session {
         header: Box<ResponseHeader>,
         end: bool,
     ) -> Result<()> {
+        self.wait_deferred_flush().await?;
         if self.response_done || self.deferred.is_some() {
             return Err(Self::write_error("HTTP/3 response already started"));
         }
@@ -448,6 +526,7 @@ impl CustomSession for H3Session {
     }
 
     async fn write_body(&mut self, data: Bytes, end: bool) -> Result<()> {
+        self.wait_deferred_flush().await?;
         if self.response_done {
             return Err(Self::write_error("HTTP/3 response already completed"));
         }
@@ -477,7 +556,7 @@ impl CustomSession for H3Session {
             if !data.is_empty() {
                 Self::send_with_timeout(
                     self.write_timeout,
-                    self.send.get_mut().send_data(data),
+                    self.send.lock().await.send_data(data),
                     "HTTP/3 response DATA failed",
                 )
                 .await?;
@@ -490,13 +569,17 @@ impl CustomSession for H3Session {
     }
 
     async fn write_trailers(&mut self, trailers: HeaderMap) -> Result<()> {
+        self.wait_deferred_flush().await?;
+        if self.response.is_none() && self.deferred.is_none() {
+            return Err(Self::write_error("HTTP/3 response trailers before HEADERS"));
+        }
         if let Some(pending) = self.deferred.as_mut() {
             pending.trailers = Some(trailers);
             return self.finish().await;
         }
         Self::send_with_timeout(
             self.write_timeout,
-            self.send.get_mut().send_trailers(trailers),
+            self.send.lock().await.send_trailers(trailers),
             "HTTP/3 response trailers failed",
         )
         .await?;
@@ -559,8 +642,14 @@ impl CustomSession for H3Session {
     }
 
     async fn shutdown(&mut self, _code: u32, _ctx: &str) {
+        if let Some(writer) = self.flush_task.take() {
+            writer.abort();
+        }
         if !self.response_done {
-            self.send.get_mut().stop_stream(Code::H3_REQUEST_CANCELLED);
+            self.send
+                .lock()
+                .await
+                .stop_stream(Code::H3_REQUEST_CANCELLED);
         }
         self.recv.get_mut().stop_sending(Code::H3_REQUEST_CANCELLED);
     }
@@ -581,14 +670,16 @@ impl CustomSession for H3Session {
             // early upstream response has completed. Its next read sees FIN,
             // validates trailers and flushes the deferred response.
             if self.request_done {
-                self.flush_deferred().await?;
+                self.schedule_deferred_flush();
+                self.wait_deferred_flush().await?;
             }
             return Ok(());
         }
+        self.wait_deferred_flush().await?;
         if !self.response_done && self.response.is_some() {
             Self::send_with_timeout(
                 self.write_timeout,
-                self.send.get_mut().finish(),
+                self.send.lock().await.finish(),
                 "HTTP/3 response FIN failed",
             )
             .await?;
@@ -640,7 +731,7 @@ impl CustomSession for H3Session {
         None
     }
     async fn finish_custom(&mut self) -> Result<()> {
-        Ok(())
+        self.wait_deferred_flush().await
     }
     fn take_custom_message_reader(
         &mut self,

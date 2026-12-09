@@ -414,13 +414,18 @@ def main(edge_binary: str, h3_binary: str):
                     # first upload DATA chunk has arrived. The origin still
                     # needs the remainder: it must not be silently truncated.
                     early_marker = origin.early_h3_headers_marker
-                    early_marker.unlink(missing_ok=True)
-                    early = probe(path="/early-h3-headers", method="POST",
-                                  body_file=body_path, headers=[f"content-length: {len(large_body)}"],
-                                  resume_body_after_marker=early_marker, timeout_seconds=18)
-                    assert early["status"] == 200 and early["body"] == "ok", early
-                    assert early_marker.is_file() and origin.early_h3_received == large_body.encode()
-                    print("PASS early origin response preserves pending H3 upload DATA through Pingora", flush=True)
+                    # Exercise repeated QUIC streams after the UDP workload:
+                    # every response must start with HEADERS even when the origin
+                    # returns 200 while the upload is still in progress.
+                    for attempt in range(12):
+                        early_marker.unlink(missing_ok=True)
+                        origin.early_h3_received = None
+                        early = probe(path="/early-h3-headers", method="POST",
+                                      body_file=body_path, headers=[f"content-length: {len(large_body)}"],
+                                      resume_body_after_marker=early_marker, timeout_seconds=18)
+                        assert early["status"] == 200 and early["body"] == "ok", (attempt, early)
+                        assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), attempt
+                    print("PASS 12 consecutive early origin responses preserve H3 framing and upload DATA", flush=True)
                     # Wait for the native adapter to stage origin HEADERS, then
                     # send DATA exceeding Content-Length. The client must see
                     # an explicit framing rejection, never the origin's 200 or
