@@ -20,7 +20,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 
 | Dataset | License / Terms | Role in OpenFlare |
 | :--- | :--- | :--- |
-| **[MaxMind GeoLite2](https://www.maxmind.com)** (mirrors: [FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)) | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | `Country`, `City`, and `ASN` MMDB databases for WAF geo-matching, SmartDNS geolocation, access logs, and ASN lookup |
+| **[MaxMind GeoLite2](https://www.maxmind.com)** (mirrors: [OpenFlare-Data](https://github.com/Rain-kl/OpenFlare-Data) · [FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)) | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | `Country`, `City`, and `ASN` MMDB databases for WAF geo-matching, SmartDNS geolocation, access logs, and ASN lookup |
 | **[sapics/ip-location-db](https://github.com/sapics/ip-location-db)** | PDDL-1.0 | Alternative open GeoIP Country and ASN MMDB source (`geo-whois-asn-country-mmdb`, `asn-mmdb`) |
 | **[bgp.tools](https://bgp.tools/)** | Attribution Required | Global BGP routing table (`table.jsonl`), ASN directory (`asns.csv`), and ASN tags (`tags/*.txt`) |
 | **[CAIDA AS Relationships](https://publicdata.caida.org/datasets/as-relationships/serial-2/)** | CAIDA Public AUA (Citation Required) | Optional runtime-loaded `serial-2` AS relationship dataset for upstream topology analysis (never redistributed in releases or images) |

@@ -25,6 +25,7 @@ sidebar: false
 
 ### 🛠 修复
 
+- 将 NetIntel、控制面 MMDB 与边缘节点 GeoIP 的在线静态数据集下载统一迁移至 `Rain-kl/OpenFlare-Data` GitHub Release 中转分发（CAIDA 仍保持默认关闭并按需直连），退役不再使用的 `netintel_bgptools_user_agent` 配置项，并将 HTTP 403 设为不可自动重试错误，避免触发上游访问限制。
 - 调整边缘 WAF 执行调度，为生产检查预留工作线程，避免排队、超时与取消改变已确定的检查结果。
 - 修复 Compute 和 Tunnel 中继在跳数或往返延迟受限时漏掉可用路径的问题。
 - Pages 的跨节点缓存读统一使用一次超时预算，避免备用节点延长回源等待。

@@ -5,7 +5,6 @@ package netintel
 
 import (
 	"bufio"
-	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
@@ -24,42 +23,38 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
+	"github.com/hibiken/asynq"
 	"gorm.io/gorm"
 )
 
 const (
-	defaultBGPToolsUserAgent = "OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)"
-	geoIPSourceFyralabs      = "fyralabs"
-	geoIPSourceSapics        = "sapics"
-	defaultSkipFreshWindow   = time.Hour
-	maxDownloadBytes         = 512 << 20 // 512 MiB cap per dataset file
-	maxSmallDatasetBytes     = 32 << 20  // 32 MiB cap for index / tags text
-	maxBackfillNodesBatch    = 500
-	downloadHTTPTimeout      = 180 * time.Second
-	netIntelDirPerm          = 0o750
-	netIntelFilePerm         = 0o600
-	caidaFreshWindow         = 12 * time.Hour
-	tagLineMaxParts          = 2
-	streamBufferBytes        = 32 * 1024
-	gzipHeaderLen            = 2
-	bz2VerifyBufSize         = 512
-	licenseGeoLite2          = "CC BY-SA 4.0 / MaxMind GeoLite2 EULA"
-	licenseSapics            = "PDDL-1.0 (sapics/ip-location-db)"
-	licenseBGPTools          = "bgp.tools (Attribution Required)"
-	licenseCAIDARuntime      = "CAIDA Acceptable Use Agreement (Runtime Opt-In)"
+	defaultOpenFlareDataBaseURL = "https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download"
+	defaultNetIntelDownloadUA   = "OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)"
+	geoIPSourceFyralabs         = "fyralabs"
+	geoIPSourceSapics           = "sapics"
+	defaultSkipFreshWindow      = time.Hour
+	maxDownloadBytes            = 512 << 20 // 512 MiB cap per dataset file
+	maxSmallDatasetBytes        = 32 << 20  // 32 MiB cap for directory index
+	maxBackfillNodesBatch       = 500
+	downloadHTTPTimeout         = 180 * time.Second
+	maxDownloadRedirects        = 10
+	netIntelDirPerm             = 0o750
+	netIntelFilePerm            = 0o600
+	caidaFreshWindow            = 12 * time.Hour
+	streamBufferBytes           = 32 * 1024
+	gzipHeaderLen               = 2
+	bz2VerifyBufSize            = 512
+	licenseGeoLite2             = "CC BY-SA 4.0 / MaxMind GeoLite2 EULA"
+	licenseSapics               = "PDDL-1.0 (sapics/ip-location-db)"
+	licenseBGPTools             = "bgp.tools (Attribution Required)"
+	licenseCAIDARuntime         = "CAIDA Acceptable Use Agreement (Runtime Opt-In)"
 )
 
-var (
-	validTagNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	asnTokenPattern     = regexp.MustCompile(`AS([0-9]+)`)
-	caidaRelFilePattern = regexp.MustCompile(`[0-9]{8}\.as-rel2\.txt\.bz2`)
-)
+var caidaRelFilePattern = regexp.MustCompile(`[0-9]{8}\.as-rel2\.txt\.bz2`)
 
 // SyncEndpoints configures upstream download URLs for NetIntel datasets (overridable in tests).
 type SyncEndpoints struct {
@@ -75,12 +70,12 @@ type SyncEndpoints struct {
 var (
 	endpointsMu     sync.RWMutex
 	activeEndpoints = SyncEndpoints{
-		FyralabsCountryURL:  "https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-Country.mmdb",
-		FyralabsCityURL:     "https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-City.mmdb",
-		FyralabsASNURL:      "https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-ASN.mmdb",
-		SapicsCountryURL:    "https://cdn.jsdelivr.net/npm/@ip-location-db/geo-whois-asn-country-mmdb/geo-whois-asn-country.mmdb",
-		SapicsASNURL:        "https://cdn.jsdelivr.net/npm/@ip-location-db/asn-mmdb/asn.mmdb",
-		BGPToolsBaseURL:     "https://bgp.tools",
+		FyralabsCountryURL:  defaultOpenFlareDataBaseURL + "/GeoLite2-Country.mmdb",
+		FyralabsCityURL:     defaultOpenFlareDataBaseURL + "/GeoLite2-City.mmdb",
+		FyralabsASNURL:      defaultOpenFlareDataBaseURL + "/GeoLite2-ASN.mmdb",
+		SapicsCountryURL:    defaultOpenFlareDataBaseURL + "/sapics-country.mmdb",
+		SapicsASNURL:        defaultOpenFlareDataBaseURL + "/sapics-asn.mmdb",
+		BGPToolsBaseURL:     defaultOpenFlareDataBaseURL,
 		CAIDASerial2BaseURL: "https://publicdata.caida.org/datasets/as-relationships/serial-2/",
 	}
 )
@@ -122,7 +117,6 @@ type SyncSummary struct {
 type syncOptions struct {
 	dataDir      string
 	geoIPSource  string
-	bgpToolsUA   string
 	caidaEnabled bool
 }
 
@@ -137,20 +131,65 @@ func readConfigValue(ctx context.Context, key string) string {
 	return strings.TrimSpace(cfg.Value)
 }
 
+type httpStatusError struct {
+	StatusCode int
+	URL        string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("unexpected status %d from %s", e.StatusCode, e.URL)
+}
+
+func (e *httpStatusError) Is(target error) bool {
+	return e != nil && e.StatusCode == http.StatusForbidden && target == asynq.SkipRetry
+}
+
+func isHTTPForbiddenError(err error) bool {
+	var statusErr *httpStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden
+}
+
+type syncFailureError struct {
+	errorCount   int
+	nonRetryable bool
+}
+
+func (e *syncFailureError) Error() string {
+	if e.nonRetryable {
+		return fmt.Sprintf("netintel sync completed with %d dataset error(s) (HTTP 403 forbidden; automatic retry disabled)", e.errorCount)
+	}
+	return fmt.Sprintf("netintel sync completed with %d dataset error(s)", e.errorCount)
+}
+
+func (e *syncFailureError) Is(target error) bool {
+	return e != nil && e.nonRetryable && target == asynq.SkipRetry
+}
+
+type syncRunState struct {
+	summary      *SyncSummary
+	hasForbidden bool
+}
+
+func (s *syncRunState) recordError(key string, err error) {
+	if err == nil {
+		return
+	}
+	s.summary.Errors[key] = err.Error()
+	if isHTTPForbiddenError(err) || errors.Is(err, asynq.SkipRetry) {
+		s.hasForbidden = true
+	}
+}
+
 func readSyncOptions(ctx context.Context) syncOptions {
 	opts := syncOptions{
 		dataDir:     defaultDataDir,
 		geoIPSource: geoIPSourceFyralabs,
-		bgpToolsUA:  defaultBGPToolsUserAgent,
 	}
 	if v := readConfigValue(ctx, model.ConfigKeyNetIntelDataDir); v != "" {
 		opts.dataDir = v
 	}
 	if v := strings.ToLower(readConfigValue(ctx, model.ConfigKeyNetIntelGeoIPSource)); v == geoIPSourceFyralabs || v == geoIPSourceSapics {
 		opts.geoIPSource = v
-	}
-	if v := readConfigValue(ctx, model.ConfigKeyNetIntelBGPToolsUA); v != "" {
-		opts.bgpToolsUA = v
 	}
 	if v := readConfigValue(ctx, model.ConfigKeyNetIntelCAIDAEnabled); v != "" {
 		opts.caidaEnabled = strings.EqualFold(v, "true")
@@ -194,11 +233,12 @@ func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 		manifest.Datasets = make(map[string]pkgnetintel.ManifestEntry)
 	}
 
-	client := &http.Client{Timeout: downloadHTTPTimeout}
-	syncGeoIPDatasets(ctx, client, opts, ep, force, manifest, summary)
-	syncBGPToolsDatasets(ctx, client, opts, ep, force, manifest, summary)
+	client := newNetIntelHTTPClient()
+	state := &syncRunState{summary: summary}
+	syncGeoIPDatasets(ctx, client, opts, ep, force, manifest, state)
+	syncBGPToolsDatasets(ctx, client, opts, ep, force, manifest, state)
 	if opts.caidaEnabled {
-		syncCAIDADataset(ctx, client, opts, ep, force, manifest, summary)
+		syncCAIDADataset(ctx, client, opts, ep, force, manifest, state)
 	}
 
 	manifest.GeneratedAtUnix = time.Now().UTC().Unix()
@@ -217,7 +257,27 @@ func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 		summary.Errors = nil
 		return summary, nil
 	}
-	return summary, fmt.Errorf("netintel sync completed with %d dataset error(s)", len(summary.Errors))
+	return summary, &syncFailureError{
+		errorCount:   len(summary.Errors),
+		nonRetryable: state.hasForbidden,
+	}
+}
+
+func newNetIntelHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: downloadHTTPTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxDownloadRedirects {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 {
+				if ua := via[0].Header.Get("User-Agent"); ua != "" && req.Header.Get("User-Agent") == "" {
+					req.Header.Set("User-Agent", ua)
+				}
+			}
+			return nil
+		},
+	}
 }
 
 type datasetTarget struct {
@@ -225,7 +285,6 @@ type datasetTarget struct {
 	filename string
 	url      string
 	license  string
-	ua       string
 }
 
 func syncGeoIPDatasets(
@@ -235,7 +294,7 @@ func syncGeoIPDatasets(
 	ep SyncEndpoints,
 	force bool,
 	manifest *pkgnetintel.Manifest,
-	summary *SyncSummary,
+	state *syncRunState,
 ) {
 	var targets []datasetTarget
 	if opts.geoIPSource == geoIPSourceSapics {
@@ -250,9 +309,26 @@ func syncGeoIPDatasets(
 			{key: "geoip_asn", filename: "GeoLite2-ASN.mmdb", url: ep.FyralabsASNURL, license: licenseGeoLite2},
 		}
 	}
+	syncDirectTargets(ctx, client, opts.dataDir, targets, force, manifest, state, "GeoIP")
+}
+
+func syncDirectTargets(
+	ctx context.Context,
+	client *http.Client,
+	dir string,
+	targets []datasetTarget,
+	force bool,
+	manifest *pkgnetintel.Manifest,
+	state *syncRunState,
+	label string,
+) bool {
 	for _, target := range targets {
-		syncDirectTarget(ctx, client, opts.dataDir, target, force, manifest, summary)
+		if err := syncDirectTarget(ctx, client, dir, target, force, manifest, state); isHTTPForbiddenError(err) {
+			logger.WarnF(ctx, "[NetIntel] aborting remaining %s dataset downloads after HTTP 403", label)
+			return true
+		}
 	}
+	return false
 }
 
 func syncBGPToolsDatasets(
@@ -262,55 +338,35 @@ func syncBGPToolsDatasets(
 	ep SyncEndpoints,
 	force bool,
 	manifest *pkgnetintel.Manifest,
-	summary *SyncSummary,
+	state *syncRunState,
 ) {
 	base := strings.TrimRight(ep.BGPToolsBaseURL, "/")
 	if base == "" {
 		return
 	}
 
-	asnsTarget := datasetTarget{
-		key:      "bgptools_asns",
-		filename: "bgptools-asns.csv",
-		url:      base + "/asns.csv",
-		license:  licenseBGPTools,
-		ua:       opts.bgpToolsUA,
+	directTargets := []datasetTarget{
+		{key: "bgptools_asns", filename: "bgptools-asns.csv", url: base + "/bgptools-asns.csv", license: licenseBGPTools},
+		{key: "bgptools_tags", filename: "bgptools-tags.txt", url: base + "/bgptools-tags.txt", license: licenseBGPTools},
+		{key: "bgptools_asn_tags", filename: "bgptools-asn-tags.txt", url: base + "/bgptools-asn-tags.txt", license: licenseBGPTools},
 	}
-	syncDirectTarget(ctx, client, opts.dataDir, asnsTarget, force, manifest, summary)
-
-	tagsTarget := datasetTarget{
-		key:      "bgptools_tags",
-		filename: "bgptools-tags.txt",
-		url:      base + "/tags.txt",
-		license:  licenseBGPTools,
-		ua:       opts.bgpToolsUA,
-	}
-	syncDirectTarget(ctx, client, opts.dataDir, tagsTarget, force, manifest, summary)
-
-	skippedTags, err := syncBGPToolsTagMembers(ctx, client, opts.dataDir, base, opts.bgpToolsUA, force, manifest)
-	switch {
-	case err != nil:
-		summary.Errors["bgptools_asn_tags"] = err.Error()
-		logger.WarnF(ctx, "[NetIntel] bgp.tools tag memberships failed: %v", err)
-	case skippedTags:
-		summary.SkippedFiles = append(summary.SkippedFiles, "bgptools-asn-tags.txt")
-	default:
-		summary.UpdatedFiles = append(summary.UpdatedFiles, "bgptools-asn-tags.txt")
+	if syncDirectTargets(ctx, client, opts.dataDir, directTargets, force, manifest, state, "bgp.tools") {
+		return
 	}
 
 	tableDest := filepath.Join(opts.dataDir, "bgptools-table.jsonl.gz")
 	if !force && isFreshFile(tableDest, defaultSkipFreshWindow) {
-		summary.SkippedFiles = append(summary.SkippedFiles, "bgptools-table.jsonl.gz")
+		state.summary.SkippedFiles = append(state.summary.SkippedFiles, "bgptools-table.jsonl.gz")
 		return
 	}
-	entry, err := downloadBGPToolsTableGzip(ctx, client, base+"/table.jsonl", tableDest, opts.bgpToolsUA)
+	entry, err := downloadBGPToolsTableGzip(ctx, client, base+"/bgptools-table.jsonl.gz", tableDest)
 	if err != nil {
-		summary.Errors["bgptools_table"] = err.Error()
-		logger.WarnF(ctx, "[NetIntel] download bgp.tools table.jsonl failed: %v", err)
+		state.recordError("bgptools_table", err)
+		logger.WarnF(ctx, "[NetIntel] download bgptools-table.jsonl.gz failed: %v", err)
 		return
 	}
 	manifest.Datasets["bgptools_table"] = entry
-	summary.UpdatedFiles = append(summary.UpdatedFiles, entry.Filename)
+	state.summary.UpdatedFiles = append(state.summary.UpdatedFiles, entry.Filename)
 }
 
 func syncCAIDADataset(
@@ -320,24 +376,24 @@ func syncCAIDADataset(
 	ep SyncEndpoints,
 	force bool,
 	manifest *pkgnetintel.Manifest,
-	summary *SyncSummary,
+	state *syncRunState,
 ) {
 	base := strings.TrimRight(ep.CAIDASerial2BaseURL, "/") + "/"
 	dest := filepath.Join(opts.dataDir, "caida-as-rel2.txt.bz2")
 	if !force && isFreshFile(dest, caidaFreshWindow) {
-		summary.SkippedFiles = append(summary.SkippedFiles, "caida-as-rel2.txt.bz2")
+		state.summary.SkippedFiles = append(state.summary.SkippedFiles, "caida-as-rel2.txt.bz2")
 		return
 	}
 
-	indexBytes, err := downloadBytes(ctx, client, base, "", maxSmallDatasetBytes)
+	indexBytes, err := downloadBytes(ctx, client, base, maxSmallDatasetBytes)
 	if err != nil {
-		summary.Errors["caida_as_rel"] = err.Error()
+		state.recordError("caida_as_rel", err)
 		logger.WarnF(ctx, "[NetIntel] fetch CAIDA index failed: %v", err)
 		return
 	}
 	matches := caidaRelFilePattern.FindAllString(string(indexBytes), -1)
 	if len(matches) == 0 {
-		summary.Errors["caida_as_rel"] = "no serial-2 as-rel2.txt.bz2 found in CAIDA directory index"
+		state.summary.Errors["caida_as_rel"] = "no serial-2 as-rel2.txt.bz2 found in CAIDA directory index"
 		return
 	}
 	latestName := matches[0]
@@ -348,21 +404,21 @@ func syncCAIDADataset(
 	}
 	sourceURL := base + latestName
 	tmpPath := dest + ".tmp"
-	size, shaHex, dlErr := downloadStreamToFile(ctx, client, sourceURL, "", tmpPath, maxDownloadBytes)
+	size, shaHex, dlErr := downloadStreamToFile(ctx, client, sourceURL, tmpPath, maxDownloadBytes)
 	if dlErr != nil {
 		_ = os.Remove(tmpPath)
-		summary.Errors["caida_as_rel"] = dlErr.Error()
+		state.recordError("caida_as_rel", dlErr)
 		return
 	}
 	// Verify bzip2 framing before replacing active dataset.
 	if err := verifyBzip2Readable(tmpPath); err != nil {
 		_ = os.Remove(tmpPath)
-		summary.Errors["caida_as_rel"] = fmt.Sprintf("invalid caida bzip2 archive: %v", err)
+		state.summary.Errors["caida_as_rel"] = fmt.Sprintf("invalid caida bzip2 archive: %v", err)
 		return
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
 		_ = os.Remove(tmpPath)
-		summary.Errors["caida_as_rel"] = err.Error()
+		state.summary.Errors["caida_as_rel"] = err.Error()
 		return
 	}
 	manifest.Datasets["caida_as_rel"] = pkgnetintel.ManifestEntry{
@@ -373,7 +429,7 @@ func syncCAIDADataset(
 		SizeBytes:     size,
 		FetchedAtUnix: time.Now().UTC().Unix(),
 	}
-	summary.UpdatedFiles = append(summary.UpdatedFiles, "caida-as-rel2.txt.bz2")
+	state.summary.UpdatedFiles = append(state.summary.UpdatedFiles, "caida-as-rel2.txt.bz2")
 }
 
 func syncDirectTarget(
@@ -383,28 +439,28 @@ func syncDirectTarget(
 	target datasetTarget,
 	force bool,
 	manifest *pkgnetintel.Manifest,
-	summary *SyncSummary,
-) {
+	state *syncRunState,
+) error {
 	if strings.TrimSpace(target.url) == "" {
-		return
+		return nil
 	}
 	dest := filepath.Join(dir, target.filename)
 	if !force && isFreshFile(dest, defaultSkipFreshWindow) {
-		summary.SkippedFiles = append(summary.SkippedFiles, target.filename)
-		return
+		state.summary.SkippedFiles = append(state.summary.SkippedFiles, target.filename)
+		return nil
 	}
 	tmpPath := dest + ".tmp"
-	size, shaHex, err := downloadStreamToFile(ctx, client, target.url, target.ua, tmpPath, maxDownloadBytes)
+	size, shaHex, err := downloadStreamToFile(ctx, client, target.url, tmpPath, maxDownloadBytes)
 	if err != nil {
 		_ = os.Remove(tmpPath)
-		summary.Errors[target.key] = err.Error()
+		state.recordError(target.key, err)
 		logger.WarnF(ctx, "[NetIntel] download %s failed: %v", target.filename, err)
-		return
+		return err
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
 		_ = os.Remove(tmpPath)
-		summary.Errors[target.key] = err.Error()
-		return
+		state.summary.Errors[target.key] = err.Error()
+		return err
 	}
 	manifest.Datasets[target.key] = pkgnetintel.ManifestEntry{
 		Filename:      target.filename,
@@ -414,87 +470,28 @@ func syncDirectTarget(
 		SizeBytes:     size,
 		FetchedAtUnix: time.Now().UTC().Unix(),
 	}
-	summary.UpdatedFiles = append(summary.UpdatedFiles, target.filename)
+	state.summary.UpdatedFiles = append(state.summary.UpdatedFiles, target.filename)
+	return nil
 }
 
-func syncBGPToolsTagMembers(
-	ctx context.Context,
-	client *http.Client,
-	dir string,
-	baseURL string,
-	ua string,
-	force bool,
-	manifest *pkgnetintel.Manifest,
-) (bool, error) {
-	dest := filepath.Join(dir, "bgptools-asn-tags.txt")
-	if !force && isFreshFile(dest, defaultSkipFreshWindow) {
-		return true, nil
-	}
-	tagsFile, err := os.Open(filepath.Join(dir, "bgptools-tags.txt")) //nolint:gosec // validated fixed path under dataDir
+func doNetIntelGet(ctx context.Context, client *http.Client, rawURL string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	defer func() { _ = tagsFile.Close() }()
-
-	var out bytes.Buffer
-	attemptedTags := 0
-	succeededTags := 0
-	scanner := bufio.NewScanner(tagsFile)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	req.Header.Set("User-Agent", defaultNetIntelDownloadUA)
+	resp, err := client.Do(req) //nolint:gosec // URL comes from configured NetIntel dataset endpoints
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		_ = resp.Body.Close()
+		return nil, &httpStatusError{
+			StatusCode: resp.StatusCode,
+			URL:        rawURL,
 		}
-		parts := strings.SplitN(line, ",", tagLineMaxParts)
-		tagName := strings.TrimSpace(parts[0])
-		if !validTagNamePattern.MatchString(tagName) {
-			continue
-		}
-		if len(parts) == tagLineMaxParts && strings.TrimSpace(parts[1]) == "0" {
-			continue
-		}
-		attemptedTags++
-		raw, dlErr := downloadBytes(ctx, client, baseURL+"/tags/"+tagName+".txt", ua, maxSmallDatasetBytes)
-		if dlErr != nil {
-			logger.WarnF(ctx, "[NetIntel] skip tag %s: %v", tagName, dlErr)
-			continue
-		}
-		succeededTags++
-		matches := asnTokenPattern.FindAllString(string(raw), -1)
-		if len(matches) == 0 {
-			continue
-		}
-		out.WriteString(tagName)
-		out.WriteByte(' ')
-		out.WriteString(strings.Join(matches, ","))
-		out.WriteByte('\n')
 	}
-	if scanErr := scanner.Err(); scanErr != nil {
-		return false, scanErr
-	}
-	if attemptedTags > 0 && succeededTags == 0 {
-		return false, errors.New("all bgp.tools tag member downloads failed")
-	}
-
-	tmpPath := dest + ".tmp"
-	if err := os.WriteFile(tmpPath, out.Bytes(), netIntelFilePerm); err != nil { //nolint:gosec // temp file inside dataDir
-		_ = os.Remove(tmpPath)
-		return false, err
-	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		_ = os.Remove(tmpPath)
-		return false, err
-	}
-	sum := sha256.Sum256(out.Bytes())
-	manifest.Datasets["bgptools_asn_tags"] = pkgnetintel.ManifestEntry{
-		Filename:      "bgptools-asn-tags.txt",
-		SourceURL:     baseURL + "/tags/*.txt",
-		License:       licenseBGPTools,
-		SHA256:        hex.EncodeToString(sum[:]),
-		SizeBytes:     int64(out.Len()),
-		FetchedAtUnix: time.Now().UTC().Unix(),
-	}
-	return false, nil
+	return resp, nil
 }
 
 func downloadBGPToolsTableGzip(
@@ -502,23 +499,12 @@ func downloadBGPToolsTableGzip(
 	client *http.Client,
 	url string,
 	dest string,
-	ua string,
 ) (pkgnetintel.ManifestEntry, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return pkgnetintel.ManifestEntry{}, err
-	}
-	if ua != "" {
-		req.Header.Set("User-Agent", ua)
-	}
-	resp, err := client.Do(req)
+	resp, err := doNetIntelGet(ctx, client, url)
 	if err != nil {
 		return pkgnetintel.ManifestEntry{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return pkgnetintel.ManifestEntry{}, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, url)
-	}
 
 	tmpPath := dest + ".tmp"
 	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, netIntelFilePerm) //nolint:gosec // temp file inside dataDir
@@ -578,41 +564,21 @@ func downloadBGPToolsTableGzip(
 	}, nil
 }
 
-func downloadBytes(ctx context.Context, client *http.Client, url, ua string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	if ua != "" {
-		req.Header.Set("User-Agent", ua)
-	}
-	resp, err := client.Do(req)
+func downloadBytes(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
+	resp, err := doNetIntelGet(ctx, client, url)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, url)
-	}
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
-func downloadStreamToFile(ctx context.Context, client *http.Client, url, ua, dest string, limit int64) (int64, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return 0, "", err
-	}
-	if ua != "" {
-		req.Header.Set("User-Agent", ua)
-	}
-	resp, err := client.Do(req)
+func downloadStreamToFile(ctx context.Context, client *http.Client, url, dest string, limit int64) (int64, string, error) {
+	resp, err := doNetIntelGet(ctx, client, url)
 	if err != nil {
 		return 0, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, "", fmt.Errorf("unexpected status %d from %s", resp.StatusCode, url)
-	}
 
 	file, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, netIntelFilePerm) //nolint:gosec // path is controlled temp destination
 	if err != nil {

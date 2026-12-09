@@ -68,7 +68,6 @@
       "network_quality_enabled": "Включить матрицу качества сети, базы данных разведки и оценку задержек в SmartDNS (по умолчанию отключено)",
       "netintel_data_dir": "Локальный каталог баз данных сетевой разведки (GeoIP, ASN, bgp.tools)",
       "netintel_geoip_source": "Источник загрузки GeoIP/ASN (fyralabs или sapics)",
-      "netintel_bgptools_user_agent": "Заголовок User-Agent при загрузке наборов данных bgp.tools",
       "netintel_caida_enabled": "Включить загрузку графа отношений AS CAIDA в реальном времени (при соблюдении CAIDA AUA)",
       "netintel_auto_probe_enabled": "Включить фоновую автоматическую трассировку с пограничных узлов для матрицы качества"
     },
