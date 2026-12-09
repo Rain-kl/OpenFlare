@@ -31,8 +31,10 @@ type PingTaskList struct {
 	Results []PingTaskSummary `json:"results"`
 }
 
-// PingTaskBody defines the configuration of a latency probe task.
+// PingTaskBody defines create or update fields for a latency probe task.
 type PingTaskBody struct {
+	// Optional decimal task ID; omit to create a new probe task or supply to update an existing task.
+	TaskID string `json:"task_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
 	// Display name of the latency probe task.
 	Name string `json:"name" binding:"required" minLength:"1" maxLength:"255"`
 	// Probe protocol: icmp, tcp, or http.
@@ -60,15 +62,8 @@ type PingTaskDeleted struct {
 	State   string `json:"state"`
 }
 
-// PingTaskReorderBody specifies the desired task order by decimal task IDs.
-type PingTaskReorderBody struct {
-	// Ordered list of decimal ping task IDs from highest priority (weight 0) to lowest.
-	TaskIDs []string `json:"task_ids" binding:"required"`
-}
-
-// NodePingMetrics combines node metadata with latency probe statistics and sampled records.
+// NodePingMetrics combines latency probe statistics and sampled records for one node.
 type NodePingMetrics struct {
-	Node    NodeSummary              `json:"node"`
 	Hours   int                      `json:"hours"`
 	Tasks   []ping.PingTaskStatsView `json:"tasks"`
 	Records []ping.PingRecordView    `json:"records"`
@@ -76,11 +71,8 @@ type NodePingMetrics struct {
 
 func registerPingBindings(handlers map[string]operationFunc) {
 	handlers["openflare_ping_task_list"] = listPingTasks
-	handlers["openflare_ping_task_create"] = createPingTask
-	handlers["openflare_ping_task_update"] = updatePingTask
+	handlers["openflare_ping_task_save"] = savePingTask
 	handlers["openflare_ping_task_delete"] = deletePingTask
-	handlers["openflare_ping_task_reorder"] = reorderPingTasks
-	handlers["openflare_node_ping_metrics"] = nodePingMetrics
 }
 
 const defaultPingIntervalSeconds = 60
@@ -121,13 +113,13 @@ func summarizePingTask(item *nodeops.OpenFlarePingTask) PingTaskSummary {
 
 // @ID openflare_ping_task_list
 // @Summary List latency probe tasks
-// @Description Return all ICMP, TCP, and HTTP latency probe tasks ordered by display weight, including bound node registration identifiers and default_on auto-binding flags. This operation is read-only.
+// @Description Return all ICMP, TCP, and HTTP latency probe tasks ordered by display weight, including bound node registration identifiers and default_on auto-binding flags.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=PingTaskList}
 // @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ping list","scope":"ping:read","effect":"read"}
+// @x-automation {"transports":["mcp"],"scope":"ping:read","effect":"read"}
 // @Router /api/v1/automation/ping-tasks [get]
 func listPingTasks(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := ping.ListTasks(ctx)
@@ -141,9 +133,9 @@ func listPingTasks(ctx context.Context, _ identity, _ map[string]string) (any, *
 	return PingTaskList{Results: results}, nil
 }
 
-// @ID openflare_ping_task_create
-// @Summary Create a latency probe task
-// @Description Create an ICMP, TCP, or HTTP latency probe task targeting the specified edge nodes and immediately reload the controller probe scheduler. Use node_id values from openflare_node_list in clients.
+// @ID openflare_ping_task_save
+// @Summary Create or update a latency probe task
+// @Description Create an ICMP, TCP, or HTTP latency probe task, or supply task_id to replace an existing probe task and reload the controller probe scheduler. Use node_id values from openflare_node_list in clients.
 // @Tags automation
 // @Accept json
 // @Produce json
@@ -151,12 +143,26 @@ func listPingTasks(ctx context.Context, _ identity, _ map[string]string) (any, *
 // @Param body body PingTaskBody true "Latency probe task configuration"
 // @Success 200 {object} OperationResponse{data=PingTaskSaved}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ping create","scope":"ping:write","effect":"write","parameters":{"clients":{"minItems":0,"maxItems":200}}}
+// @x-automation {"transports":["mcp"],"scope":"ping:write","effect":"write","parameters":{"clients":{"minItems":0,"maxItems":200}}}
 // @Router /api/v1/automation/ping-tasks [post]
-func createPingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+func savePingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body PingTaskBody
-	if err := decodeBodyFields("openflare_ping_task_create", input, &body); err != nil {
+	if err := decodeBodyFields("openflare_ping_task_save", input, &body); err != nil {
 		return nil, invalidArguments(err)
+	}
+	if body.TaskID != "" {
+		id, err := parseBodyID(body.TaskID, "task_id")
+		if err != nil {
+			return nil, invalidArguments(err)
+		}
+		updated, err := ping.UpdateTask(ctx, id, mapPingTaskInput(body, defaultPingIntervalSeconds))
+		if ping.IsValidationError(err) {
+			return nil, invalidArguments(err)
+		}
+		if err != nil {
+			return nil, resourceFailure(ctx, "update ping task", err)
+		}
+		return PingTaskSaved{Task: summarizePingTask(updated), State: stateUpdated}, nil
 	}
 	created, err := ping.CreateTask(ctx, mapPingTaskInput(body, 0))
 	if ping.IsValidationError(err) {
@@ -168,35 +174,6 @@ func createPingTask(ctx context.Context, _ identity, input map[string]string) (a
 	return PingTaskSaved{Task: summarizePingTask(created), State: stateCreated}, nil
 }
 
-// @ID openflare_ping_task_update
-// @Summary Update a latency probe task
-// @Description Replace the configuration and bound nodes of an existing latency probe task and reload the probe scheduler. Pass task_id from openflare_ping_task_list.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param task_id path string true "Decimal ping task ID from openflare_ping_task_list"
-// @Param body body PingTaskBody true "Updated latency probe task configuration"
-// @Success 200 {object} OperationResponse{data=PingTaskSaved}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ping update","scope":"ping:write","effect":"write","parameters":{"task_id":{"pattern":"^[1-9][0-9]{0,18}$"},"clients":{"minItems":0,"maxItems":200}}}
-// @Router /api/v1/automation/ping-tasks/{task_id} [patch]
-func updatePingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "task_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body PingTaskBody
-	if err := decodeBodyFields("openflare_ping_task_update", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	updated, err := ping.UpdateTask(ctx, id, mapPingTaskInput(body, defaultPingIntervalSeconds))
-	if err != nil {
-		return nil, resourceFailure(ctx, "update ping task", err)
-	}
-	return PingTaskSaved{Task: summarizePingTask(updated), State: stateUpdated}, nil
-}
-
 // @ID openflare_ping_task_delete
 // @Summary Delete a latency probe task
 // @Description Delete one latency probe task and purge its historical ping measurements from logstore. Pass task_id from openflare_ping_task_list.
@@ -206,7 +183,7 @@ func updatePingTask(ctx context.Context, _ identity, input map[string]string) (a
 // @Param task_id path string true "Decimal ping task ID from openflare_ping_task_list"
 // @Success 200 {object} OperationResponse{data=PingTaskDeleted}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ping delete","scope":"ping:write","effect":"write","parameters":{"task_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"transports":["mcp"],"scope":"ping:write","effect":"write","parameters":{"task_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/ping-tasks/{task_id} [delete]
 func deletePingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "task_id")
@@ -220,68 +197,19 @@ func deletePingTask(ctx context.Context, _ identity, input map[string]string) (a
 	return PingTaskDeleted{TaskID: decimalID(id), Deleted: deleted, State: stateDeleted}, nil
 }
 
-// @ID openflare_ping_task_reorder
-// @Summary Reorder latency probe tasks
-// @Description Update display weights of latency probe tasks according to the supplied ordered list of decimal task IDs.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param body body PingTaskReorderBody true "Ordered decimal ping task IDs"
-// @Success 200 {object} OperationResponse{data=PingTaskList}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ping reorder","scope":"ping:write","effect":"write","parameters":{"task_ids":{"minItems":1,"maxItems":200}}}
-// @Router /api/v1/automation/ping-tasks/order [post]
-func reorderPingTasks(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	var body PingTaskReorderBody
-	if err := decodeBodyFields("openflare_ping_task_reorder", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	parsedIDs, err := parseRecordIDList(body.TaskIDs, "task_ids must contain positive decimal ping task IDs")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	weights := make(map[uint]int, len(parsedIDs))
-	for idx, id := range parsedIDs {
-		weights[id] = idx
-	}
-	if err := ping.ReorderTasks(ctx, weights); err != nil {
-		return nil, resourceFailure(ctx, "reorder ping tasks", err)
-	}
-	return listPingTasks(ctx, actor, nil)
-}
-
-// @ID openflare_node_ping_metrics
-// @Summary Read latency probe statistics and history for one node
-// @Description Return per-task latency statistics (min, max, avg, latest, p50, p99, packet loss percentage) and downsampled time-series records for one edge node. Resolve node_record_id with openflare_node_list.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param node_record_id path string true "Node control-plane record ID from openflare_node_list"
-// @Param task_id query string false "Optional decimal ping task ID to filter by a single task"
-// @Param hours query integer false "Lookback window in hours" minimum(1) maximum(720) default(1)
-// @Param max_points query integer false "Maximum sampled points per task" minimum(50) maximum(2000) default(300)
-// @Success 200 {object} OperationResponse{data=NodePingMetrics}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"node ping","scope":"metrics:read","effect":"read","parameters":{"node_record_id":{"pattern":"^[1-9][0-9]{0,18}$"},"task_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/nodes/{node_record_id}/ping [get]
-func nodePingMetrics(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "node_record_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
+func readNodePingMetrics(ctx context.Context, nodeRecordID uint, input map[string]string) (*NodePingMetrics, *operationError) {
 	var taskID uint
 	if input["task_id"] != "" {
-		taskID, err = recordID(input, "task_id")
+		parsed, err := recordID(input, "task_id")
 		if err != nil {
 			return nil, invalidArguments(err)
 		}
+		taskID = parsed
 	}
-	nodeView, err := node.GetNode(ctx, id)
-	if err != nil {
+	if _, err := node.GetNode(ctx, nodeRecordID); err != nil {
 		return nil, resourceFailure(ctx, "read node", err)
 	}
-	result, err := ping.GetNodePingRecords(ctx, id, ping.NodePingRecordsQuery{
+	result, err := ping.GetNodePingRecords(ctx, nodeRecordID, ping.NodePingRecordsQuery{
 		TaskID:    taskID,
 		Hours:     inputInt(input, "hours"),
 		MaxPoints: inputInt(input, "max_points"),
@@ -289,10 +217,5 @@ func nodePingMetrics(ctx context.Context, _ identity, input map[string]string) (
 	if err != nil {
 		return nil, resourceFailure(ctx, "read node ping metrics", err)
 	}
-	return NodePingMetrics{
-		Node:    summarizeNode(nodeView),
-		Hours:   result.Hours,
-		Tasks:   result.Tasks,
-		Records: result.Records,
-	}, nil
+	return &NodePingMetrics{Hours: result.Hours, Tasks: result.Tasks, Records: result.Records}, nil
 }

@@ -18,16 +18,14 @@ func TestProbeAutomationOperationsRegistered(t *testing.T) {
 		cli    string
 		scope  string
 		effect string
+		mcp    bool
 	}{
-		"openflare_ping_task_list":    {cli: "ping list", scope: "ping:read", effect: "read"},
-		"openflare_ping_task_create":  {cli: "ping create", scope: "ping:write", effect: "write"},
-		"openflare_ping_task_update":  {cli: "ping update", scope: "ping:write", effect: "write"},
-		"openflare_ping_task_delete":  {cli: "ping delete", scope: "ping:write", effect: "write"},
-		"openflare_ping_task_reorder": {cli: "ping reorder", scope: "ping:write", effect: "write"},
-		"openflare_node_ping_metrics": {cli: "node ping", scope: "metrics:read", effect: "read"},
-		"openflare_exec_run":          {cli: "exec run", scope: "exec:write", effect: "write"},
-		"openflare_exec_list":         {cli: "exec list", scope: "exec:read", effect: "read"},
-		"openflare_exec_get":          {cli: "exec get", scope: "exec:read", effect: "read"},
+		"openflare_ping_task_list":   {scope: "ping:read", effect: "read", mcp: true},
+		"openflare_ping_task_save":   {scope: "ping:write", effect: "write", mcp: true},
+		"openflare_ping_task_delete": {scope: "ping:write", effect: "write", mcp: true},
+		"openflare_node_metrics":     {cli: "node metrics", scope: "metrics:read", effect: "read", mcp: true},
+		"openflare_exec_run":         {cli: "exec run", scope: "exec:write", effect: "write", mcp: true},
+		"openflare_exec_list":        {cli: "exec list", scope: "exec:read", effect: "read", mcp: true},
 	}
 
 	byID := make(map[string]automationcontract.Operation)
@@ -40,6 +38,7 @@ func TestProbeAutomationOperationsRegistered(t *testing.T) {
 		require.Equal(t, want.cli, op.CLI)
 		require.Equal(t, want.scope, op.Scope)
 		require.Equal(t, want.effect, op.Effect)
+		require.Equal(t, want.mcp, op.SupportsMCP())
 	}
 
 	// Also verify bindings() wires every catalog operation without panicking.

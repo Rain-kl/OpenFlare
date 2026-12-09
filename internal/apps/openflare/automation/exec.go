@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
@@ -22,14 +23,20 @@ type ExecRunBody struct {
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" minimum:"1" maximum:"600"`
 }
 
-// ExecTaskList wraps recent remote execution tasks.
+// ExecTaskList wraps recent remote execution tasks or one queried task.
 type ExecTaskList struct {
 	Results []*exec.TaskView `json:"results"`
+	Task    *exec.TaskView   `json:"task,omitempty"`
+}
+
+func registerExecBindings(handlers map[string]operationFunc) {
+	handlers["openflare_exec_run"] = runRemoteExec
+	handlers["openflare_exec_list"] = listRemoteExecTasks
 }
 
 // @ID openflare_exec_run
 // @Summary Dispatch a remote shell command to edge nodes
-// @Description Create a remote execution task and dispatch the shell command over WebSocket to the selected online edge nodes. Poll completion with openflare_exec_get using the returned task_id. Pass node_id values from openflare_node_list in clients.
+// @Description Create a remote execution task and dispatch the shell command over WebSocket to the selected online edge nodes. Poll completion with openflare_exec_list using the returned task_id. Pass node_id values from openflare_node_list in clients.
 // @Tags automation
 // @Accept json
 // @Produce json
@@ -63,75 +70,30 @@ func runRemoteExec(ctx context.Context, actor identity, input map[string]string)
 }
 
 // @ID openflare_exec_list
-// @Summary List recent remote command execution tasks
-// @Description Return recent remote execution tasks together with their per-node exit codes and outputs. This operation is read-only.
+// @Summary List recent remote execution tasks or inspect one task
+// @Description Return recent remote execution tasks with per-node exit codes and outputs, or supply task_id to poll one task started by openflare_exec_run. This operation is read-only.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
-// @Param limit query integer false "Maximum number of tasks to return" minimum(1) maximum(200) default(50)
+// @Param task_id query string false "Optional remote execution task identifier from openflare_exec_run"
+// @Param limit query integer false "Maximum number of tasks to return when task_id is omitted" minimum(1) maximum(200) default(50)
 // @Success 200 {object} OperationResponse{data=ExecTaskList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"exec list","scope":"exec:read","effect":"read"}
+// @x-automation {"cli":"exec list","scope":"exec:read","effect":"read","parameters":{"task_id":{"pattern":"^[A-Za-z0-9_-]{4,64}$"}}}
 // @Router /api/v1/automation/exec/tasks [get]
 func listRemoteExecTasks(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if taskID := strings.TrimSpace(input["task_id"]); taskID != "" {
+		task, err := exec.GetTask(ctx, taskID)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get remote execution task", err)
+		}
+		return ExecTaskList{Results: []*exec.TaskView{task}, Task: task}, nil
+	}
 	tasks, err := exec.ListTasks(ctx, inputInt(input, "limit"))
 	if err != nil {
 		return nil, operationFailed(ctx, "list remote execution tasks", err)
 	}
 	return ExecTaskList{Results: tasks}, nil
-}
-
-// @ID openflare_exec_get
-// @Summary Read one remote command execution task and per-node outputs
-// @Description Return one remote execution task by task_id with each target node's output, exit code, and completion timestamp. Use this operation to poll tasks started by openflare_exec_run.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param task_id path string true "Remote execution task identifier returned by openflare_exec_run or openflare_exec_list"
-// @Success 200 {object} OperationResponse{data=exec.TaskView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"exec get","scope":"exec:read","effect":"read","parameters":{"task_id":{"pattern":"^[A-Za-z0-9_-]{4,64}$"}}}
-// @Router /api/v1/automation/exec/tasks/{task_id} [get]
-func getRemoteExecTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	task, err := exec.GetTask(ctx, input["task_id"])
-	if err != nil {
-		return nil, resourceFailure(ctx, "get remote execution task", err)
-	}
-	return task, nil
-}
-
-// ExecTaskDeleted confirms removal of a remote execution task.
-type ExecTaskDeleted struct {
-	TaskID string `json:"task_id"`
-	State  string `json:"state"`
-}
-
-func registerExecBindings(handlers map[string]operationFunc) {
-	handlers["openflare_exec_run"] = runRemoteExec
-	handlers["openflare_exec_list"] = listRemoteExecTasks
-	handlers["openflare_exec_get"] = getRemoteExecTask
-	handlers["openflare_exec_delete"] = deleteRemoteExecTask
-}
-
-// @ID openflare_exec_delete
-// @Summary Delete a remote command execution task record
-// @Description Remove a stored remote execution task and its node output history.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param task_id path string true "Remote execution task identifier returned by openflare_exec_run or openflare_exec_list"
-// @Success 200 {object} OperationResponse{data=ExecTaskDeleted}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"exec delete","scope":"exec:write","effect":"write","parameters":{"task_id":{"pattern":"^[A-Za-z0-9_-]{4,64}$"}}}
-// @Router /api/v1/automation/exec/tasks/{task_id} [delete]
-func deleteRemoteExecTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	if err := exec.DeleteTask(ctx, input["task_id"]); err != nil {
-		if exec.IsValidationError(err) {
-			return nil, invalidArguments(err)
-		}
-		return nil, resourceFailure(ctx, "delete remote execution task", err)
-	}
-	return ExecTaskDeleted{TaskID: input["task_id"], State: savedState}, nil
 }
 
 const maxMCPExecOutputBytes = 64 << 10

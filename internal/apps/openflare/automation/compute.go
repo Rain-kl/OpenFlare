@@ -35,9 +35,10 @@ type ComputeDeploymentView = cpcompute.DeploymentView
 // ComputeMetricBucket aliases analytics.ComputeMetricBucket for Swagger documentation resolution.
 type ComputeMetricBucket = analytics.ComputeMetricBucket
 
-// ComputeProjectList wraps matching Compute projects.
+// ComputeProjectList wraps matching Compute projects and optional single-project detail.
 type ComputeProjectList struct {
 	Results []ComputeProject `json:"results"`
+	Detail  *ComputeProject  `json:"detail,omitempty"`
 }
 
 // ComputeProjectDeleted confirms deletion of an unbound Compute project.
@@ -46,9 +47,10 @@ type ComputeProjectDeleted struct {
 	State     string `json:"state"`
 }
 
-// ComputeDeploymentList wraps deployments for a Compute project.
+// ComputeDeploymentList wraps deployments for a Compute project and optional single-deployment detail.
 type ComputeDeploymentList struct {
 	Results []ComputeDeploymentView `json:"results"`
+	Detail  *ComputeDeploymentView  `json:"detail,omitempty"`
 }
 
 // ComputeMetricList wraps aggregated Compute execution metrics buckets.
@@ -65,7 +67,7 @@ type ComputeRuntimeLogsSnapshot struct {
 	TimedOut  bool     `json:"timed_out"`
 }
 
-// ComputeProjectBody creates or renames a Compute project.
+// ComputeProjectBody creates a Compute project.
 type ComputeProjectBody struct {
 	// Application name (1 to 128 characters).
 	Name string `json:"name" binding:"required" minLength:"1" maxLength:"128"`
@@ -85,44 +87,27 @@ type ComputeDeploymentImportBody struct {
 	Asset string `json:"asset,omitempty" maxLength:"255"`
 }
 
-// ComputeDeployBody deploys a package revision to a regional target.
-type ComputeDeployBody struct {
-	// Deployment record ID to publish.
-	DeploymentID string `json:"deployment_id" binding:"required" pattern:"^[1-9][0-9]{0,18}$"`
-	// Target execution region ID (defaults to 0 for the main region).
+// ComputeReleaseBody deploys, revokes, or controls runtime lifecycle of a Compute project.
+type ComputeReleaseBody struct {
+	// Release action: deploy, revoke, start, stop, or restart.
+	Action string `json:"action" binding:"required" enums:"deploy,revoke,start,stop,restart"`
+	// Expected current project intent_revision for optimistic concurrency control.
+	IntentRevision string `json:"intent_revision" binding:"required" pattern:"^(0|[1-9][0-9]{0,18})$"`
+	// Deployment record ID (required when action is deploy).
+	DeploymentID string `json:"deployment_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
+	// Target execution region ID (optional when action is deploy; defaults to 0 for the main region).
 	RegionID string `json:"region_id,omitempty" pattern:"^(0|[1-9][0-9]{0,18})$"`
-	// Expected current project intent_revision for optimistic concurrency control.
-	IntentRevision string `json:"intent_revision" binding:"required" pattern:"^(0|[1-9][0-9]{0,18})$"`
-	// Optional explicit executor compute node record IDs (at most 256).
+	// Optional explicit executor compute node record IDs (at most 256, when action is deploy).
 	ExecutorNodeIDs []string `json:"executor_node_ids,omitempty" maxItems:"256"`
-}
-
-// ComputeRevokeBody revokes all published deployments for a Compute project.
-type ComputeRevokeBody struct {
-	// Expected current project intent_revision for optimistic concurrency control.
-	IntentRevision string `json:"intent_revision" binding:"required" pattern:"^(0|[1-9][0-9]{0,18})$"`
-}
-
-// ComputeRuntimeBody changes lifecycle state of a deployed Compute project.
-type ComputeRuntimeBody struct {
-	// Expected current project intent_revision for optimistic concurrency control.
-	IntentRevision string `json:"intent_revision" binding:"required" pattern:"^(0|[1-9][0-9]{0,18})$"`
-	// Runtime lifecycle action: start, stop, or restart.
-	Action string `json:"action" binding:"required" enums:"start,stop,restart"`
 }
 
 func registerComputeBindings(handlers map[string]operationFunc) {
 	handlers["openflare_compute_list"] = listComputeProjects
-	handlers["openflare_compute_get"] = getComputeProject
 	handlers["openflare_compute_create"] = createComputeProject
-	handlers["openflare_compute_rename"] = renameComputeProject
 	handlers["openflare_compute_delete"] = deleteComputeProject
-	handlers["openflare_compute_deployments_list"] = listComputeDeployments
-	handlers["openflare_compute_deployment_get"] = getComputeDeployment
+	handlers["openflare_compute_deployments"] = listComputeDeployments
 	handlers["openflare_compute_deployment_create"] = createComputeDeployment
-	handlers["openflare_compute_deploy"] = deployComputeProject
-	handlers["openflare_compute_revoke"] = revokeComputeProject
-	handlers["openflare_compute_runtime"] = changeComputeRuntime
+	handlers["openflare_compute_release"] = releaseComputeProject
 	handlers["openflare_compute_metrics"] = queryComputeMetrics
 	handlers["openflare_compute_runtime_logs"] = snapshotComputeRuntimeLogs
 }
@@ -136,11 +121,12 @@ func parseUint64Field(raw, name string) (uint64, error) {
 }
 
 // @ID openflare_compute_list
-// @Summary List Edge Compute projects
-// @Description List Edge Compute applications with optional filtering and sorting.
+// @Summary List Edge Compute projects or inspect one project
+// @Description List Edge Compute applications with optional filtering and sorting, or pass project_id to return full detail including regional deployment targets.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
+// @Param project_id query string false "Optional decimal Compute project ID for single-project detail"
 // @Param before query integer false "Return projects with ID smaller than this cursor" minimum(1)
 // @Param limit query integer false "Maximum projects to return (1-100)" minimum(1) maximum(100) default(50)
 // @Param offset query integer false "Matching records to skip" minimum(0) default(0)
@@ -148,10 +134,19 @@ func parseUint64Field(raw, name string) (uint64, error) {
 // @Param status query string false "Deployment state filter" Enums(configured,stopped,unpublished)
 // @Param sort query string false "Sort order" Enums(updated,name,created)
 // @Success 200 {object} OperationResponse{data=ComputeProjectList}
-// @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"cli":"compute list","scope":"compute:read","effect":"read"}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"compute list","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/compute [get]
 func listComputeProjects(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if projectPtr, err := optionalRecordID(input, "project_id"); err != nil {
+		return nil, invalidArguments(err)
+	} else if projectPtr != nil {
+		project, err := cpcompute.GetProject(ctx, *projectPtr)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get compute project", err)
+		}
+		return ComputeProjectList{Results: []ComputeProject{project}, Detail: &project}, nil
+	}
 	before, err := optionalRecordID(input, "before")
 	if err != nil {
 		return nil, invalidArguments(err)
@@ -182,29 +177,6 @@ func listComputeProjects(ctx context.Context, _ identity, input map[string]strin
 	return ComputeProjectList{Results: projects}, nil
 }
 
-// @ID openflare_compute_get
-// @Summary Get an Edge Compute project
-// @Description Return a Compute project and its regional deployment targets.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Compute project ID"
-// @Success 200 {object} OperationResponse{data=ComputeProject}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"compute get","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id} [get]
-func getComputeProject(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	project, err := cpcompute.GetProject(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get compute project", err)
-	}
-	return project, nil
-}
-
 // @ID openflare_compute_create
 // @Summary Create an Edge Compute project
 // @Description Create a new Edge Compute application container ready for package ingestion.
@@ -225,35 +197,6 @@ func createComputeProject(ctx context.Context, actor identity, input map[string]
 	project, err := cpcompute.CreateProject(ctx, actor.userID, body.Name)
 	if err != nil {
 		return nil, resourceFailure(ctx, "create compute project", err)
-	}
-	return project, nil
-}
-
-// @ID openflare_compute_rename
-// @Summary Rename an Edge Compute project
-// @Description Update the display name of an Edge Compute project owned by the operator.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Compute project ID"
-// @Param body body ComputeProjectBody true "Updated project name"
-// @Success 200 {object} OperationResponse{data=ComputeProject}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"compute rename","scope":"compute:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id} [patch]
-func renameComputeProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body ComputeProjectBody
-	if err := decodeBodyFields("openflare_compute_rename", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	project, err := cpcompute.RenameProject(ctx, actor.userID, id, body.Name)
-	if err != nil {
-		return nil, resourceFailure(ctx, "rename compute project", err)
 	}
 	return project, nil
 }
@@ -280,23 +223,33 @@ func deleteComputeProject(ctx context.Context, actor identity, input map[string]
 	return ComputeProjectDeleted{ProjectID: decimalID(id), State: stateDeleted}, nil
 }
 
-// @ID openflare_compute_deployments_list
-// @Summary List Edge Compute deployments
-// @Description List immutable deployment revisions and live replica preparation statuses for a Compute project.
+// @ID openflare_compute_deployments
+// @Summary List Edge Compute deployments or inspect one revision
+// @Description List immutable deployment revisions and replica statuses for a Compute project, or pass deployment_id to inspect a single deployment revision.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
 // @Param project_id path string true "Decimal Compute project ID"
+// @Param deployment_id query string false "Optional decimal deployment ID for single-revision detail"
 // @Param before query integer false "Return deployments with ID smaller than this cursor" minimum(1)
 // @Param limit query integer false "Maximum deployments to return (1-100)" minimum(1) maximum(100) default(50)
 // @Success 200 {object} OperationResponse{data=ComputeDeploymentList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"compute deployments","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"compute deployments","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/compute/{project_id}/deployments [get]
 func listComputeDeployments(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "project_id")
 	if err != nil {
 		return nil, invalidArguments(err)
+	}
+	if depPtr, err := optionalRecordID(input, "deployment_id"); err != nil {
+		return nil, invalidArguments(err)
+	} else if depPtr != nil {
+		dep, err := cpcompute.GetDeploymentView(ctx, id, *depPtr)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get compute deployment", err)
+		}
+		return ComputeDeploymentList{Results: []ComputeDeploymentView{dep}, Detail: &dep}, nil
 	}
 	before, err := optionalRecordID(input, "before")
 	if err != nil {
@@ -318,34 +271,6 @@ func listComputeDeployments(ctx context.Context, _ identity, input map[string]st
 		return nil, resourceFailure(ctx, "list compute deployments", err)
 	}
 	return ComputeDeploymentList{Results: deployments}, nil
-}
-
-// @ID openflare_compute_deployment_get
-// @Summary Get an Edge Compute deployment revision
-// @Description Read a specific Compute deployment and its executor replica statuses.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Compute project ID"
-// @Param deployment_id path string true "Decimal deployment ID"
-// @Success 200 {object} OperationResponse{data=ComputeDeploymentView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"compute deployment-get","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id}/deployments/{deployment_id} [get]
-func getComputeDeployment(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	projectID, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deploymentID, err := recordID(input, "deployment_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deployment, err := cpcompute.GetDeploymentView(ctx, projectID, deploymentID)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get compute deployment", err)
-	}
-	return deployment, nil
 }
 
 // @ID openflare_compute_deployment_create
@@ -396,48 +321,64 @@ func createComputeDeployment(ctx context.Context, actor identity, input map[stri
 	return deployment, nil
 }
 
-// @ID openflare_compute_deploy
-// @Summary Deploy a Compute package revision to a region
-// @Description Bind an ingested Compute deployment to an execution region and optional node subset.
+// @ID openflare_compute_release
+// @Summary Deploy, revoke, or change runtime state of a Compute project
+// @Description Execute deploy (with deployment_id and optional region_id/executor_node_ids), revoke, or start/stop/restart runtime actions with optimistic intent_revision concurrency control.
 // @Tags automation
 // @Accept json
 // @Produce json
 // @Security AutomationBearer
 // @Param project_id path string true "Decimal Compute project ID"
-// @Param body body ComputeDeployBody true "Deployment target and optimistic revision"
+// @Param body body ComputeReleaseBody true "Release or runtime lifecycle action"
 // @Success 200 {object} OperationResponse{data=ComputeProject}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"compute deploy","scope":"compute:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id}/deploy [post]
-func deployComputeProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
+// @x-automation {"cli":"compute release","scope":"compute:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/compute/{project_id}/release [post]
+func releaseComputeProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	projectID, err := recordID(input, "project_id")
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	var body ComputeDeployBody
-	if err := decodeBodyFields("openflare_compute_deploy", input, &body); err != nil {
+	var body ComputeReleaseBody
+	if err := decodeBodyFields("openflare_compute_release", input, &body); err != nil {
 		return nil, invalidArguments(err)
-	}
-	deploymentID, err := recordID(map[string]string{"deployment_id": body.DeploymentID}, "deployment_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	regionPtr, err := optionalRecordID(map[string]string{"region_id": body.RegionID}, "region_id")
-	if err != nil {
-		if strings.TrimSpace(body.RegionID) == "0" {
-			zero := uint(0)
-			regionPtr = &zero
-		} else {
-			return nil, invalidArguments(err)
-		}
-	}
-	var regionID uint
-	if regionPtr != nil {
-		regionID = *regionPtr
 	}
 	revision, err := parseUint64Field(body.IntentRevision, "intent_revision")
 	if err != nil {
 		return nil, invalidArguments(err)
+	}
+	action := strings.TrimSpace(body.Action)
+	switch action {
+	case "deploy":
+		return deployComputeTarget(ctx, actor, projectID, revision, body)
+	case "revoke":
+		project, err := cpcompute.RevokeProject(ctx, actor.userID, projectID, revision)
+		if err != nil {
+			return nil, resourceFailure(ctx, "revoke compute project", err)
+		}
+		return project, nil
+	case "start", "stop", "restart":
+		project, err := cpcompute.ChangeRuntime(ctx, actor.userID, projectID, cpcompute.RuntimeInput{
+			IntentRevision: revision,
+			Action:         action,
+		})
+		if err != nil {
+			return nil, resourceFailure(ctx, "change compute runtime", err)
+		}
+		return project, nil
+	default:
+		return nil, invalidArguments(errors.New("action must be deploy, revoke, start, stop, or restart"))
+	}
+}
+
+func deployComputeTarget(ctx context.Context, actor identity, projectID uint, revision uint64, body ComputeReleaseBody) (any, *operationError) {
+	deploymentID, err := parseBodyID(body.DeploymentID, "deployment_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	regionID, failure := parseComputeRegionID(body.RegionID)
+	if failure != nil {
+		return nil, failure
 	}
 	var executorNodes *[]uint
 	if body.ExecutorNodeIDs != nil {
@@ -459,73 +400,16 @@ func deployComputeProject(ctx context.Context, actor identity, input map[string]
 	return project, nil
 }
 
-// @ID openflare_compute_revoke
-// @Summary Revoke a Compute project release
-// @Description Remove published execution targets from a Compute project at the expected intent_revision.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Compute project ID"
-// @Param body body ComputeRevokeBody true "Optimistic intent_revision check"
-// @Success 200 {object} OperationResponse{data=ComputeProject}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"compute revoke","scope":"compute:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id}/revoke [post]
-func revokeComputeProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	projectID, err := recordID(input, "project_id")
+func parseComputeRegionID(raw string) (uint, *operationError) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "0" {
+		return 0, nil
+	}
+	parsed, err := parseBodyID(trimmed, "region_id")
 	if err != nil {
-		return nil, invalidArguments(err)
+		return 0, invalidArguments(err)
 	}
-	var body ComputeRevokeBody
-	if err := decodeBodyFields("openflare_compute_revoke", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	revision, err := parseUint64Field(body.IntentRevision, "intent_revision")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	project, err := cpcompute.RevokeProject(ctx, actor.userID, projectID, revision)
-	if err != nil {
-		return nil, resourceFailure(ctx, "revoke compute project", err)
-	}
-	return project, nil
-}
-
-// @ID openflare_compute_runtime
-// @Summary Control Compute project runtime lifecycle
-// @Description Start, stop, or restart all active execution targets for a Compute project.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Compute project ID"
-// @Param body body ComputeRuntimeBody true "Lifecycle action and expected revision"
-// @Success 200 {object} OperationResponse{data=ComputeProject}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"compute runtime","scope":"compute:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/compute/{project_id}/runtime [post]
-func changeComputeRuntime(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	projectID, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body ComputeRuntimeBody
-	if err := decodeBodyFields("openflare_compute_runtime", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	revision, err := parseUint64Field(body.IntentRevision, "intent_revision")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	project, err := cpcompute.ChangeRuntime(ctx, actor.userID, projectID, cpcompute.RuntimeInput{
-		IntentRevision: revision,
-		Action:         strings.TrimSpace(body.Action),
-	})
-	if err != nil {
-		return nil, resourceFailure(ctx, "change compute runtime", err)
-	}
-	return project, nil
+	return parsed, nil
 }
 
 // @ID openflare_compute_metrics
@@ -540,7 +424,7 @@ func changeComputeRuntime(ctx context.Context, actor identity, input map[string]
 // @Param node_id query string false "Optional executor node public identifier filter" maxlength(100)
 // @Success 200 {object} OperationResponse{data=ComputeMetricList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"compute metrics","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"transports":["mcp"],"scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/compute/{project_id}/metrics [get]
 func queryComputeMetrics(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	projectID, err := recordID(input, "project_id")

@@ -86,9 +86,10 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
 	tools, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 7)
+	require.Len(t, tools.Tools, 3)
 	for _, tool := range tools.Tools {
 		require.True(t, tool.Annotations.ReadOnlyHint)
+		require.Nil(t, tool.OutputSchema)
 		require.NotEqual(t, connectionOperation, tool.Name)
 	}
 
@@ -118,14 +119,16 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	checkRead(mcpTokens.AccessToken, "/nodes", http.StatusUnauthorized)
 	checkRead("at_legacy_admin", "/nodes", http.StatusUnauthorized)
 	require.Contains(t, checkRead(apiTokens.AccessToken, "/connection", http.StatusOK), "instance_id")
-	require.Contains(t, checkRead(apiTokens.AccessToken, "/nodes/42", http.StatusOK), `"node_record_id":"42"`)
+	require.Contains(t, checkRead(apiTokens.AccessToken, "/nodes?node_record_id=42", http.StatusOK), `"node_record_id":"42"`)
 	require.NotContains(t, checkRead(apiTokens.AccessToken, "/nodes", http.StatusOK), "must-not-appear")
 	siteTokens := authorizeTestClient(t, client, server.URL, cliClientID, redirect, apiURL, "sites:read", "read")
 	checkRead(siteTokens.AccessToken, "/sites", http.StatusOK)
 	require.NotContains(t, checkRead(siteTokens.AccessToken, "/operations", http.StatusOK), "openflare_site_overview")
+	require.NotContains(t, checkRead(apiTokens.AccessToken, "/operations", http.StatusOK), "openflare_smartdns_overview")
+	checkRead(apiTokens.AccessToken, "/smartdns/overview", http.StatusNotFound)
 	checkRead(siteTokens.AccessToken, "/sites/overview", http.StatusForbidden)
 	checkRead(apiTokens.AccessToken, "/nodes?page=1&page=2", http.StatusBadRequest)
-	checkRead(apiTokens.AccessToken, "/nodes/42?node_record_id=1", http.StatusBadRequest)
+	checkRead(apiTokens.AccessToken, "/sites/42?site_id=1", http.StatusBadRequest)
 
 	values := url.Values{"grant_type": {grantRefresh}, "client_id": {cliClientID}, "resource": {apiURL}, "refresh_token": {apiTokens.RefreshToken}}
 	var refreshed testTokenResponse
@@ -371,10 +374,10 @@ func TestOperationsWorkflow(t *testing.T) {
 	require.True(t, created.Site.HTTPSEnabled)
 	var alias DomainSummary
 	require.NoError(t, json.Unmarshal(invoke("openflare_domain_create", map[string]any{"zone_id": zone.ZoneID, "hostname": "alias.example.com", "certificate_id": certificateID}, true), &alias))
-	invoke("openflare_site_bind_domain", map[string]any{"site_id": created.Site.SiteID, "domain_record_id": alias.DomainRecordID}, true)
-	contract := operations["openflare_site_set_upstreams"].Revision()
-	path := "/sites/" + created.Site.SiteID + "/upstreams"
-	testOperation[SiteWriteResult](t, client, apiURL, writeTokens.AccessToken, instanceID, http.MethodPatch, path, contract, `{"upstreams":["http://192.0.2.20"],"enabled":false}`, http.StatusBadRequest)
+	invoke("openflare_site_update", map[string]any{"site_id": created.Site.SiteID, "add_domain_record_ids": []string{alias.DomainRecordID}}, true)
+	contract := operations["openflare_site_update"].Revision()
+	path := "/sites/" + created.Site.SiteID
+	testOperation[SiteWriteResult](t, client, apiURL, writeTokens.AccessToken, instanceID, http.MethodPatch, path, contract, `{"upstreams":["http://192.0.2.20"],"unknown_field":false}`, http.StatusBadRequest)
 	testOperation[SiteWriteResult](t, client, apiURL, writeTokens.AccessToken, instanceID, http.MethodPatch, path, contract, `{"upstreams":["http://192.0.2.20:65536"]}`, http.StatusBadRequest)
 	changed := testOperation[SiteWriteResult](t, client, apiURL, writeTokens.AccessToken, instanceID, http.MethodPatch, path, contract, `{"upstreams":["https://origin.example.com:8443"]}`, http.StatusOK)
 	require.True(t, changed.Site.Enabled)
@@ -386,16 +389,20 @@ func TestOperationsWorkflow(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, snapshot.SnapshotJSON, "alias.example.com")
 	require.Contains(t, snapshot.SnapshotJSON, "origin.example.com:8443")
-	status := testOperation[NodeSummary](t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/nodes/42", "", "", http.StatusOK)
-	require.Equal(t, snapshot.Version, status.DesiredVersion)
-	require.NotEqual(t, status.DesiredVersion, status.CurrentVersion)
+	nodePage := testOperation[NodePage](t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/nodes?node_record_id=42", "", "", http.StatusOK)
+	require.NotNil(t, nodePage.Detail)
+	require.Equal(t, snapshot.Version, nodePage.Detail.Node.DesiredVersion)
+	require.NotEqual(t, nodePage.Detail.Node.DesiredVersion, nodePage.Detail.Node.CurrentVersion)
 
-	policies := testOperation[PerformanceList](t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/performance", "", "", http.StatusOK)
+	testOperationRaw(t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/performance", "", "", http.StatusNotFound)
+	var policies PerformanceList
+	require.NoError(t, json.Unmarshal(invoke("openflare_performance_list", nil, true), &policies))
 	require.NotEmpty(t, policies.Policies)
 	policyID := policies.Policies[0].PolicyID
-	invoke("openflare_performance_set", map[string]any{"policy_id": policyID, "key": "threads", "value": "0"}, false)
-	invoke("openflare_performance_set", map[string]any{"policy_id": policyID, "key": "threads", "value": "4"}, true)
-	updated := testOperation[PerformanceList](t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/performance", "", "", http.StatusOK)
+	invoke("openflare_performance_update", map[string]any{"policy_id": policyID, "settings": map[string]any{"threads": 0}}, false)
+	invoke("openflare_performance_update", map[string]any{"policy_id": policyID, "settings": map[string]any{"threads": 4}}, true)
+	var updated PerformanceList
+	require.NoError(t, json.Unmarshal(invoke("openflare_performance_list", nil, true), &updated))
 	policies.Policies[0].Settings["threads"] = float64(4)
 	require.Equal(t, policies.Policies, updated.Policies)
 
@@ -427,7 +434,7 @@ func TestOperationsWorkflow(t *testing.T) {
 	traffic := testOperation[TrafficMetrics](t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/metrics/traffic?host=www.example.com", "", "", http.StatusOK)
 	require.EqualValues(t, 1, traffic.Summary.TotalRequests)
 	require.NotNil(t, traffic.Trends)
-	compact := invoke("openflare_metrics_traffic", map[string]any{"host": "www.example.com", "with_trends": false}, true)
+	compact := invoke("openflare_traffic_metrics", map[string]any{"host": "www.example.com", "with_trends": false}, true)
 	require.NotContains(t, string(compact), `"trends"`)
 	require.Contains(t, string(compact), `"total_requests":1`)
 	overviewArgs := map[string]any{"node_id": "demo-edge", "limit": 1, "hours": 1}

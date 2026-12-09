@@ -12,6 +12,8 @@ import (
 
 // IPGroupWriteBody defines fields for creating or updating a WAF IP group.
 type IPGroupWriteBody struct {
+	// Optional decimal IP group ID; omit to create or supply to replace an existing group's configuration.
+	GroupID string `json:"group_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
 	// Display name for the IP group.
 	Name string `json:"name" binding:"required" minLength:"1" maxLength:"128"`
 	// Group mode: manual, automatic, or subscription.
@@ -30,12 +32,6 @@ type IPGroupWriteBody struct {
 	SubscriptionMappingRule string `json:"subscription_mapping_rule,omitempty" maxLength:"512"`
 	// Sync interval in minutes (1 to 43200; defaults to 1440).
 	SyncIntervalMinutes int `json:"sync_interval_minutes,omitempty" minimum:"1" maximum:"43200"`
-}
-
-// IPGroupAutoTestBody tests an automatic IP group expression configuration against recent logs.
-type IPGroupAutoTestBody struct {
-	// Automatic rule configuration object ({lookback, ttl, rules}).
-	AutoConfig map[string]any `json:"auto_config" binding:"required" swaggertype:"object"`
 }
 
 // IPGroupWriteResult confirms a saved WAF IP group without echoing subscription URLs.
@@ -62,12 +58,9 @@ type IPGroupSyncOutput struct {
 
 func registerIPGroupBindings(handlers map[string]operationFunc) {
 	handlers["openflare_ip_group_list"] = listIPGroups
-	handlers["openflare_ip_group_get"] = getIPGroup
-	handlers["openflare_ip_group_create"] = createIPGroup
-	handlers["openflare_ip_group_update"] = updateIPGroup
+	handlers["openflare_ip_group_save"] = saveIPGroup
 	handlers["openflare_ip_group_delete"] = deleteIPGroup
 	handlers["openflare_ip_group_sync"] = syncIPGroup
-	handlers["openflare_ip_group_test"] = testIPGroupAuto
 }
 
 // IPGroupSummary reports group metadata without subscription credentials.
@@ -84,16 +77,17 @@ type IPGroupSummary struct {
 	LastSyncStatus string `json:"last_sync_status,omitempty"`
 }
 
-// IPGroupList contains summaries without individual entries.
-type IPGroupList struct {
-	Results []IPGroupSummary `json:"results"`
-}
-
 // IPGroupDetails includes both configured and synchronized entries.
 type IPGroupDetails struct {
 	Group   IPGroupSummary         `json:"group"`
 	Entries []string               `json:"entries"`
 	Synced  []waf.IPGroupExtIPView `json:"synced_entries"`
+}
+
+// IPGroupList contains summaries and optional detailed entries for one group.
+type IPGroupList struct {
+	Results []IPGroupSummary `json:"results"`
+	Detail  *IPGroupDetails  `json:"detail,omitempty"`
 }
 
 func summarizeIPGroup(group waf.IPGroupView) IPGroupSummary {
@@ -105,16 +99,28 @@ func summarizeIPGroup(group waf.IPGroupView) IPGroupSummary {
 }
 
 // @ID openflare_ip_group_list
-// @Summary List WAF IP groups
-// @Description Read IP group IDs, entry counts, flow reference counts, and synchronization status. Use openflare_ip_group_get to read the entries of a selected group.
+// @Summary List WAF IP groups or inspect entries of one group
+// @Description Read IP group IDs, entry counts, flow reference counts, and synchronization status, or pass group_id to return manual and synchronized entries without subscription URLs.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
+// @Param group_id query string false "Optional IP group ID for manual and synchronized entry details"
 // @Success 200 {object} OperationResponse{data=IPGroupList}
-// @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group list","scope":"security:read","effect":"read"}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"transports":["mcp"],"scope":"security:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/ip-groups [get]
-func listIPGroups(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
+func listIPGroups(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if groupPtr, err := optionalRecordID(input, paramGroupID); err != nil {
+		return nil, invalidArguments(err)
+	} else if groupPtr != nil {
+		group, err := waf.GetIPGroup(ctx, *groupPtr)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get IP group", err)
+		}
+		summary := summarizeIPGroup(*group)
+		detail := IPGroupDetails{Group: summary, Entries: group.IPList, Synced: group.ExtIPs}
+		return IPGroupList{Results: []IPGroupSummary{summary}, Detail: &detail}, nil
+	}
 	groups, err := waf.ListIPGroups(ctx)
 	if err != nil {
 		return nil, operationFailed(ctx, "list IP groups", err)
@@ -124,29 +130,6 @@ func listIPGroups(ctx context.Context, _ identity, _ map[string]string) (any, *o
 		result.Results = append(result.Results, summarizeIPGroup(group))
 	}
 	return result, nil
-}
-
-// @ID openflare_ip_group_get
-// @Summary Read entries of a WAF IP group
-// @Description Return manual IP addresses and CIDRs, synchronized entries, and refresh status. Subscription URLs and source configurations are omitted.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param group_id path string true "IP group ID from openflare_ip_group_list"
-// @Success 200 {object} OperationResponse{data=IPGroupDetails}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group get","scope":"security:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/waf/ip-groups/{group_id} [get]
-func getIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "group_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	group, err := waf.GetIPGroup(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get IP group", err)
-	}
-	return IPGroupDetails{Group: summarizeIPGroup(*group), Entries: group.IPList, Synced: group.ExtIPs}, nil
 }
 
 func mapIPGroupInput(body IPGroupWriteBody) (waf.IPGroupInput, error) {
@@ -166,9 +149,9 @@ func mapIPGroupInput(body IPGroupWriteBody) (waf.IPGroupInput, error) {
 	}, nil
 }
 
-// @ID openflare_ip_group_create
-// @Summary Create a WAF IP group
-// @Description Create a manual, automatic, or subscription WAF IP group. Subscription URLs are write-only and omitted from reads.
+// @ID openflare_ip_group_save
+// @Summary Create or update a WAF IP group
+// @Description Create a manual, automatic, or subscription WAF IP group, or supply group_id to replace an existing group's configuration. Subscription URLs are write-only and omitted from reads.
 // @Tags automation
 // @Accept json
 // @Produce json
@@ -176,55 +159,31 @@ func mapIPGroupInput(body IPGroupWriteBody) (waf.IPGroupInput, error) {
 // @Param body body IPGroupWriteBody true "WAF IP group configuration"
 // @Success 200 {object} OperationResponse{data=IPGroupWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group create","scope":"security:write","effect":"write"}
+// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write"}
 // @Router /api/v1/automation/waf/ip-groups [post]
-func createIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+func saveIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body IPGroupWriteBody
-	if err := decodeBodyFields("openflare_ip_group_create", input, &body); err != nil {
+	if err := decodeBodyFields("openflare_ip_group_save", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
 	req, err := mapIPGroupInput(body)
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	created, err := waf.CreateIPGroup(ctx, req)
+	var saved *waf.IPGroupView
+	if body.GroupID != "" {
+		id, parseErr := parseBodyID(body.GroupID, paramGroupID)
+		if parseErr != nil {
+			return nil, invalidArguments(parseErr)
+		}
+		saved, err = waf.UpdateIPGroup(ctx, id, req)
+	} else {
+		saved, err = waf.CreateIPGroup(ctx, req)
+	}
 	if err != nil {
-		return nil, resourceFailure(ctx, "create IP group", err)
+		return nil, resourceFailure(ctx, "save IP group", err)
 	}
-	return IPGroupWriteResult{Group: summarizeIPGroup(*created), State: savedState}, nil
-}
-
-// @ID openflare_ip_group_update
-// @Summary Update a WAF IP group
-// @Description Replace the configuration of an existing WAF IP group.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param group_id path string true "IP group ID from openflare_ip_group_list"
-// @Param body body IPGroupWriteBody true "Updated WAF IP group configuration"
-// @Success 200 {object} OperationResponse{data=IPGroupWriteResult}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group update","scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/waf/ip-groups/{group_id} [patch]
-func updateIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "group_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body IPGroupWriteBody
-	if err := decodeBodyFields("openflare_ip_group_update", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	req, err := mapIPGroupInput(body)
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	updated, err := waf.UpdateIPGroup(ctx, id, req)
-	if err != nil {
-		return nil, resourceFailure(ctx, "update IP group", err)
-	}
-	return IPGroupWriteResult{Group: summarizeIPGroup(*updated), State: savedState}, nil
+	return IPGroupWriteResult{Group: summarizeIPGroup(*saved), State: savedState}, nil
 }
 
 // @ID openflare_ip_group_delete
@@ -239,7 +198,7 @@ func updateIPGroup(ctx context.Context, _ identity, input map[string]string) (an
 // @x-automation {"cli":"ip-group delete","scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/ip-groups/{group_id} [delete]
 func deleteIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "group_id")
+	id, err := recordID(input, paramGroupID)
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
@@ -258,10 +217,10 @@ func deleteIPGroup(ctx context.Context, _ identity, input map[string]string) (an
 // @Param group_id path string true "IP group ID from openflare_ip_group_list"
 // @Success 200 {object} OperationResponse{data=IPGroupSyncOutput}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group sync","scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/ip-groups/{group_id}/sync [post]
 func syncIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "group_id")
+	id, err := recordID(input, paramGroupID)
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
@@ -273,32 +232,4 @@ func syncIPGroup(ctx context.Context, _ identity, input map[string]string) (any,
 		Group: summarizeIPGroup(res.Group), IPCount: res.IPCount, SyncedAt: res.SyncedAt,
 		NextSyncAt: res.NextSyncAt, Status: res.Status, Message: res.Message,
 	}, nil
-}
-
-// @ID openflare_ip_group_test
-// @Summary Test automatic WAF IP group rules
-// @Description Evaluate an automatic IP group expression configuration against recent access logs without saving a group.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param body body IPGroupAutoTestBody true "Automatic IP group rule configuration"
-// @Success 200 {object} OperationResponse{data=waf.IPGroupAutoTestResult}
-// @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"cli":"ip-group test","scope":"security:write","effect":"write"}
-// @Router /api/v1/automation/waf/ip-groups/test [post]
-func testIPGroupAuto(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	var body IPGroupAutoTestBody
-	if err := decodeBodyFields("openflare_ip_group_test", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	encoded, err := json.Marshal(body.AutoConfig)
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	res, err := waf.TestIPGroupAutoConfig(ctx, waf.IPGroupAutoTestInput{AutoConfig: encoded})
-	if err != nil {
-		return nil, resourceFailure(ctx, "test IP group auto config", err)
-	}
-	return res, nil
 }

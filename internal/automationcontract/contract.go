@@ -27,6 +27,8 @@ const (
 	OAuthPath      = "/oauth/automation"
 	InstanceHeader = "X-OpenFlare-Instance-Id"
 	ContractHeader = "X-OpenFlare-Contract"
+	TransportCLI   = "cli"
+	TransportMCP   = "mcp"
 	EffectRead     = "read"
 	EffectWrite    = "write"
 	SchemaArray    = "array"
@@ -43,7 +45,8 @@ var catalogJSON []byte
 // Operation describes one public action and its transport-independent contract.
 type Operation struct {
 	ID          string         `json:"id"`
-	CLI         string         `json:"cli"`
+	CLI         string         `json:"cli,omitempty"`
+	Transports  []string       `json:"transports,omitempty"`
 	Method      string         `json:"method"`
 	Path        string         `json:"path"`
 	Scope       string         `json:"scope"`
@@ -52,6 +55,16 @@ type Operation struct {
 	Description string         `json:"description"`
 	Parameters  []Parameter    `json:"parameters"`
 	Output      map[string]any `json:"output"`
+}
+
+// SupportsCLI reports whether the operation should be exposed on CLI/REST automation.
+func (operation Operation) SupportsCLI() bool {
+	return len(operation.Transports) == 0 || slices.Contains(operation.Transports, TransportCLI)
+}
+
+// SupportsMCP reports whether the operation should be exposed on MCP tools/list.
+func (operation Operation) SupportsMCP() bool {
+	return len(operation.Transports) == 0 || slices.Contains(operation.Transports, TransportMCP)
 }
 
 // Parameter describes one named input and its REST location.
@@ -177,6 +190,15 @@ func (param Parameter) validateInteger(value string) error {
 	return nil
 }
 
+func (operation Operation) allParametersOptional() bool {
+	for _, param := range operation.Parameters {
+		if param.Required {
+			return false
+		}
+	}
+	return true
+}
+
 // PathAndQuery validates the arguments and assembles the REST target.
 func (operation Operation) PathAndQuery(input map[string]string) (string, error) {
 	if err := operation.Validate(input); err != nil {
@@ -225,7 +247,7 @@ func (operation Operation) JSONBody(input map[string]string) (json.RawMessage, e
 
 // JSONInput decodes a closed object without accepting duplicate keys or coerced types.
 func (operation Operation) JSONInput(raw json.RawMessage) (map[string]string, error) {
-	if len(raw) == 0 || (len(operation.Parameters) == 0 && bytes.Equal(bytes.TrimSpace(raw), []byte("null"))) {
+	if len(raw) == 0 || (operation.allParametersOptional() && bytes.Equal(bytes.TrimSpace(raw), []byte("null"))) {
 		raw = json.RawMessage("{}")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
