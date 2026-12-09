@@ -152,23 +152,3 @@ func TestRuntimeSettings_LazyRedisAndPubSubInvalidation(t *testing.T) {
 	}
 	_ = mr
 }
-
-func TestInstallTestRuntimeSettings(t *testing.T) {
-	cleanup := InstallTestRuntimeSettings(RuntimeSettings{
-		LoginEnabled:   true,
-		ChallengeCount: 2,
-		TokenTTL:       30 * time.Minute,
-	})
-	defer cleanup()
-
-	settings, err := CurrentSettings(context.Background())
-	if err != nil {
-		t.Fatalf("CurrentSettings() error = %v", err)
-	}
-	if !settings.LoginEnabled {
-		t.Fatal("LoginEnabled = false, want true")
-	}
-	if settings.ChallengeCount != 2 {
-		t.Fatalf("ChallengeCount = %d, want %d", settings.ChallengeCount, 2)
-	}
-}

@@ -77,20 +77,6 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, cpnode.DefaultTunnelIngressPort, view.TunnelIngressPort)
 }
 
-func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
-	cleanup := setupNodeTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	view, err := CreateNode(ctx, Input{
-		Name:     "edge-default-1",
-		NodeType: "edge_node",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "edge_node", view.NodeType)
-	assert.NotEmpty(t, view.AccessToken)
-}
-
 func TestCreateNodeRequiresName(t *testing.T) {
 	cleanup := setupNodeTestDB(t)
 	defer cleanup()

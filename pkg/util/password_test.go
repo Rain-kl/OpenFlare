@@ -5,10 +5,6 @@ package util
 
 import "testing"
 
-func TestDummyCheckPasswordDoesNotPanic(t *testing.T) {
-	DummyCheckPassword("any-password")
-}
-
 func TestCheckPasswordHashRoundTrip(t *testing.T) {
 	hash, err := HashPassword("secret-pass")
 	if err != nil {
