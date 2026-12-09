@@ -136,7 +136,7 @@
 ### 日志、配置与测试
 - **日志**：DB/Redis/第三方/IO 等运行时错误在 Handler 或 logic 抑制边界用 `pkg/logger`（带 `ctx`）仅记录一次，吞错或转通用响应前必记日志；禁止 `_ = err` 静默丢弃重要错误（best-effort 忽略须加注释）。
 - **配置**：运行时只读 `config.Config`，禁止 `os.Getenv()`；获准新增配置时同步更新 `config.example.yaml`、`.env.example` 与 `internal/infra/config/model.go`。
-- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树；SQLite 与 PostgreSQL 双库迁移/一致性回归复用 `internal/testhelper/testdb`（`ForEachMigratedDB` / `fixtures`）。
+- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树；SQLite 与 PostgreSQL 双库迁移/一致性回归复用 `internal/testhelper/testdb`（`ForEachMigratedDB` / `fixtures`）。禁止编写提交表面的,无用单元测试,例如属性赋值,组件文字等. 
 
 ---
 

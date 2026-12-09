@@ -21,39 +21,25 @@ sidebar: false
 >[4.3.0] 内网穿透统一由边缘节点直接接入，独立中继与中继池已退役；升级时会自动清理独立中继及仅由旧中继监听的 TCP/UDP 服务，保留隧道令牌与站点绑定，现有连接器需更新至新版 `openflared` 后接入边缘节点。同时移除了旧版节点线路分组，改为基于所属管理员与区域标签隔离，未分配所属管理员的节点将不再加入共享互联与分发网络。
 >
 >[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
-## [Unreleased]
-
-### 🚀 新功能
-
-- **抽离安全检测公共库 `openflare-security` 并上线 SCEF v2.1 全阶段防护与校准治理**：将 WAF 攻击检测（含 vendored OWASP CRS 4.30）、有界请求体解压与截断修复、脱敏 HTTP 预览、IP/UA/路径特征及独立跨请求行为风险评估（`behavior`，隔离单请求评分并支持指数时间衰减、共享 NAT 降权、动作预算与有界身份容量）抽离至独立共享库 `components/shared/security`。在可插拔引擎接口（`DetectionEngine`）与 SCEF v2.1 四层聚合之上（语义组最大值去重、不交证据家族封顶、弱信号 `20` 单位预算、P2 正向实例关系组合增益与族封顶、全请求 `70` 边界与 `70.0 / 100` 展示分隔离，以及不完整状态置空展示分），边缘节点通过 `PrebufferedCustomSession` 与四层资源准入调度（`AdmissionController` / `BoundedSecurityExecutor`）确保需检测的请求体严格在建立上游连接与发送任意字节前完成拦截，并在放行后无损回放；控制面与边缘协同支持 Ed25519/HMAC-SHA256 签名不可变策略快照（含 19 项溯源校验、防回滚切换、授权回滚与未校准拒绝生效）、隔离配额影子候选非阻塞重放，以及离线分支 Neyman–Pearson 校准、样本规划、配对回放门禁、Beta 平滑似然比权重推荐与同 FPR 预算多模型消融对照。控制台同步扩展「攻击日志详情」「攻击防护规则目录」以展示风险指数、证据权重、检测完整度、决策分支、校准状态与各证据家族贡献，并兼容历史异常评分日志回显。
-
-- **远程执行未开启提示界面与 Redis 有界历史存储**：当服务端未启用 `enable_webshell`（或处于 `demo_mode`）时，控制台「远程执行」页面会与网络质量矩阵保持一致，展示未开启提示面板并给出 `config.yaml`（`enable_webshell: true`）及环境变量（`ENABLE_WEBSHELL=true`）的启用说明；同时将远程执行历史改为仅存储在 Redis 中并限制最多保留最近 20 条记录，不再写入关系数据库，并通过数据库迁移移除原有的 `of_exec_tasks` 与 `of_exec_task_results` 表。
-- **启用反向代理缓存 `Range` 分片响应、Pages 静态预压缩与节点 Mesh 证书自动轮换（M6）**：放开反向代理 HTTP 缓存对 `Range` 请求的命中与目标块预取（配合压缩过滤隔离防止对 `206` 或已编码响应重复压缩），新增 RFC 9111 §4.4 同源 `Location`/`Content-Location` 写失效、原始路径键隔离、`path_exact`/`path_prefix` 路径穿越拒绝及自适应缓存索引容量；为 Legacy 与 OFPD Pages 新增按 `Accept-Encoding` 权重协商 `.br`/`.gz` 静态预压缩资产，配合线程局部 Zstd 解码器复用、`spawn_blocking` 块校验、速率限制统一、单调 `ttl_sec` 预签名租期与旧版本目录清理，并修正 `405 Allow`、`HEAD` 忽略 `Range`、Basic Auth `private, no-store`、`entry_file` 优先回退及根目录 `/` API 反代；为 `openflare-mesh` 增加 300 天证书自动轮换与传输层平滑重建，并优化隧道转发延迟。
-- **反向代理分布式 HTTP 缓存与节点级分布式缓存开关**：通过 `openflare-mesh` `RpcRouter` 注册 `http-cache.v1` 服务，为 `<20ms` 邻近节点提供统一 `CacheKey`、单 RTT 相对剩余 TTL 元数据与 `Vary` 校验及多块透明回填，严格过滤带 `Cookie`/`Authorization`/`Set-Cookie`/`private`/`no-store` 的请求与响应，并在变更写入后异步广播邻居缓存失效；同步在性能策略（后端、Edge 热更新与前端三语表单）新增可热切换的 **分布式节点缓存**（`cache_distributed_enabled`）开关并彻底下线前端与策略校验中的 `ofc_archive_capacity_mib`（兼容读取历史配置）。
-- **抽离独立缓存核心库 `openflare-ofc` 并彻底下线归档预热存储**：将共享内存（TinyUFO）、双队列磁盘段存储、挂载卷空间账本、Singleflight 回源合并与 `<20ms` HRW 区域节点填充抽离为独立共享库 `components/shared/ofc`；完全移除遗留归档存储代码并释放全部磁盘配额给块缓存（保留历史配置字段兼容反序列化）。
-- **统一边缘 Mesh 双传输与 SDN 最短路径路由引擎（`openflare-mesh`）**：抽离独立共享网络库 `openflare-mesh`，在同一节点端口上为缓存与中继流量提供物理隔离的双协议通道（gRPC HTTP/2 mTLS 专用于 `<20ms` 延迟敏感的分布式缓存读与 HRW 回源填充；多路独立 QUIC mTLS 连接专用于算力与内网穿透多跳中继），配合控制面 3 秒缓存量化 LSDB（`spf.v1`，25 节点内全互联、超限节点构建有界对称小世界拓扑）与端侧 `petgraph` Dijkstra 最短路径路由及 EWMA 迟滞筛选，并下线跨区归档整包扩散与 `seed-lease` 接口。
-- **补全 MCP 与 `openflare` CLI 自动化运维契约覆盖（扩展至 242 个操作与 28 个权限 Scope）**：基于安全最小权限与敏感凭据不回显原则，补齐域名区/域名/共享源站池 CRUD、TLS 证书与 ACME/DNS 账号生命周期、WAF 规则流/IP 组/全局白名单与脱敏攻击日志分析、Edge/Compute 节点生命周期/Tag 管理/有界运行日志快照、性能策略创建分配删除、日志/下发记录/全局概览、边缘计算、静态 Pages、内网穿透隧道、SmartDNS、Cloudflare 自动指向、网络诊断与拓扑 Intelligence、安全允许列表业务选项/模板、GeoIP 查询、Uptime Kuma 同步，以及状态监控/磁盘缓存/进程日志/自动化审计/非内部任务调度等只读与运维写入能力；同时修复 `openflare compute` 子命令组与本地 `compute pack`/`verify` 注册顺序冲突。
+## [v4.3.5] - 2026-12-09
 
 ### 🛠 修复
 
-- **加固 `openflare-security` 与边缘代理运行时稳定性、快照防降级与报文修复边界**：将签名单调防回滚注册表持久绑定至边缘站点快照存储（`SnapshotStore`）、强制按规范化 JCS JSON 验签与回滚令牌时效校验，并消除前序 `FailOpen` 节点掩盖后续 `FailClosed` 策略及全局重载重复编译 CRS 规则源的开销；修复超长请求在错误响应路径触发 `PrebufferedCustomSession` 崩溃与脏连接误回池隐患，将预检缓冲配额随重放读取渐进释放并改用共享只读输入减少拷贝；收紧截断 JSON/XML 修复仅作用于真实超限截断输入并补充超限正文统一裁剪；修复并发执行器队列遍历跳项、线程 panic 漏损与关闭竞态并引入租户轮转调度，完善 SCEF 实例去重、无命中快速路径、L4 批量终态结算、分层校准门禁与行为风险有界驱逐。
-- **重构 WAF OWASP CRS 4.30 异常评分引擎、UA 正则语义与全局白名单作用域**：将 `zentinel-modsec` 升级至 `v0.17.0` 并开启 OWASP CRS 异常评分累计模式（`CRITICAL=5`、`ERROR=4`、`WARNING=3`、`NOTICE=2`，阈值 `5`，`observe` 分类/规则计 0 阻塞分），避免单条低危提示直接误拦截并支持相关信号联动拦截；优化 `essential`/`balanced` 预设与规则分类映射（合并 LDAP 与通用 RCE/Node/ORM/SSRF/SSTI 为 `generic_injection` 等 15 类、补齐协议与高危文件上传规则、淘汰容易误杀纯文本的正则），退役自定义 `11xxx` 补丁规则及 `xxe`/`asp_injection`/`csrf` 分类且兼容旧配置平滑加载；统一前端、控制面与边缘节点的 `ua_check` RE2 正则契约（边缘以 `RegexSet` 执行并在浏览器/OS 分类前优先判别 `bot`/`spider`/`crawler`/`slurp` 关键字，拒绝 RE2 不支持的零宽断言与反向引用）；将全局请求白名单作用域收敛为仅免除 `attack_protection` 攻击检测（IP/地域/UA/PoW 规则继续生效）并以 `\A(?:...)\z` 锚定路径正则防子串绕过；同步补全攻击防护目录全部 252 条 CRS 规则的中英俄三语翻译与严重度评分展示。
-- **修复边缘 WAF 二进制请求体误报、超大 JSON 截断绕过并补强全链路请求体回归矩阵**：为明确二进制媒体类型（如 `application/octet-stream`、非 `+xml` 图片/音视频/字体、`application/grpc*`、`application/protobuf`、`application/pdf`/`zip` 等）及无 `Content-Type` 二进制字节流跳过 WAF 引擎请求体注入与多余体缓冲，避免二进制负载误触发 OWASP CRS `920270` 等表单/字符规则同时保持头部、查询与 Cookie 检测；对超过 `64 KiB` 且在检测边界被截断的 JSON 请求体前缀执行安全闭合修复，消除因 JSON 解析报 EOF 导致 `ARGS` 类攻击规则漏检的绕过隐患；统一 Edge `request_body_filter` 请求体处理链路，拆分模块化 `runtime_smoke.py` 并新增覆盖多种 Content-Type、压缩编码、分块慢发、边界大小（`0 B`–`64 MiB + 1`）、Proxy/Compute/Pages/WebSocket 路由及 HTTP/1.1/HTTP/2 状态码的端到端请求体矩阵测试。
-- **全面加固 Edge Mesh 吊销隔离、OFC 磁盘利用率与分布式缓存链路**：为 `openflare-mesh` gRPC 入站流绑定实时撤销与目录证书校验并提升 HTTP/2 初始流窗口（`2 MiB`）、修复 `accept` 瞬时错误永久退出监听，同时使被移出的 QUIC 邻居立即断连；修复 `openflare-ofc` 磁盘 SLRU `probation` 过早淘汰导致的 80% 磁盘闲置问题、增加写盘繁忙降级内存与 Pages 区域查读必需块完备校验，并退役无条件 Pages 跨节点冷代填（`METHOD_FILL`）以消除 2x 回源放大；修复反向代理分布式缓存 `Vary` 主从槽位跨节点失效、`hits` 信号量阻塞纯内存热点命中及 `admit_remote_hit` 落盘失败丢弃响应，改用二进制元数据编码与无 20ms 盲区的异步写失效广播；补齐 Pages `301`/`405` `pow_cookie` 透传、访问日志 `HIT_MESH`/`PAGES_HIT`/`PAGES_MESH`/`PAGES_MISS` 全链路观测及控制台分类展示，并为超过 25 台节点的边缘互联引入 2 分钟对称轮转探测；同步更新相关设计文档与操作指南。
-- **恢复服务依赖与任务状态处理**：控制面启动前等待 PostgreSQL 与 Valkey 连接就绪；Cap 一次性凭证改为关系数据库事务消费，避免 Redis 历史数据恢复时发生重放；发生 AOF 损坏时提供仅供明确启用的独占 broker 恢复方案，并保留原始数据以供核对，禁止对执行结果不确定的任务盲目重放。磁盘压力期间保留运行中的 Valkey 以避免丢失已确认的缓冲写入，仅对明确的格式、校验或 RESP 前缀错误执行隔离，避免将普通读取故障误判为数据损坏，并在发布替代实例前重读磁盘验证恢复标记。可选 Valkey `AOF`（默认）和 `MEMORY` 模式经实际 Valkey/Asynq 重启验证，纯内存模式会丢失队列，不能当作安全的自动恢复方案。仅在 Unix 平台恢复 Worker 的 `SIGTSTP` 停止取任务能力（Windows 保持常规优雅关闭），并将服务信号处理延后到数据库迁移和初始化完成后注册，使启动期间的 `SIGTERM` 可以立即终止被数据库锁阻塞的进程。
-- **恢复 Edge 磁盘压力与离线 HTTPS**：站点快照写盘遇到 ENOSPC 时保留旧版本并在空间恢复后重试；证书轮换失败时保留仍在服务的私钥。可通过独立加密凭据启用离线 HTTPS，授权时间默认一小时且可配置。旧版 Pages 下载与解包限制总写入量、与 OFC 共享设备剩余空间预算，发布目录原子替换并在安全宽限期后删除不再被当前或上一个快照引用的历史版本，避免多项目发布导致清理长期饥饿，同时在不新建标记文件的前提下记录每个退役目录的时间，并在节点重启后保守等待十五分钟再清理旧版本；离线 TLS 密文读取增加大小上限，测试明确使用私有文件权限并提供正常读取对照，拒绝符号链接并避免在 FIFO 上阻塞，过期证书不会影响其他站点，密文暂时无法落盘时保持在线 HTTPS 授权。
+- 修复边缘 WAF 误拦截与大请求体漏检问题：调整规则评分与预设，减少正常纯文本、命令行及二进制请求（如图片、音视频、压缩包等）的误报；支持对压缩请求体及超长 JSON/XML 请求体进行有界检测，并在全局请求白名单生效时保留 IP、地域、UA 与人机验证校验。
+- 修复边缘 HTTP 缓存与 Pages 路由防护边界问题：避免错误状态码及禁止缓存的响应被误缓存或延迟清理；统一 Pages API 代理路由的并发、速率、带宽与访问认证控制。
+- 修复边缘节点缓存与互联稳定性问题：解决磁盘缓存空间利用率不足、慢客户端占用并发配额以及节点被移除后连接未及时断开的问题。
 
-- **强化 Edge HTTP 缓存语义、SWR 子请求旁路、OFPD 韧性与归档解压防护（M5）**：明确 HTTP 缓存状态码白名单（拦截 `401`/`403`/`429`/`5xx` 错误响应）并阻止 `max-age=0`/`s-maxage=0` 继承默认 60 秒 SWR/SIE 陈旧窗口；支持 `Proxy-Authorization` 旁路、`Cookie` 请求禁用启发式 `static_ttl`、在 `Vary` 键计算中纳入站点自定义覆盖头，以及源站重验证返回 `Set-Cookie`/`private`/`no-store`/`Vary: *` 时立即驱逐陈旧缓存并透传 `304` `Set-Cookie`；为 Pingora SWR 后台子请求跳过 WAF/PoW/限流/重复访问日志；将 OFC 磁盘 `flock` 重试扩展至后台 120 秒以免平滑重载期间丢盘；为 OFPD 不可达预签名回源增加 30 秒退避、发布预检免受终端并发限流影响、放宽 `sites.v1` 失败时的目录续租，并补齐 Legacy Pages 归档扫描上限、累计解压字节上限、7z 符号链接拦截与 `compute` 握手超时；同时在控制面为 `ofc-neighbors.v1`/`ofc-graph.v1` 引入 `singleflight` 合并与预序列化 LSDB。
-- **修复 OFC 内存/磁盘阻塞、写入围栏全局抖动与 OFPD 并发串扰隐患（M4）**：分离 `Disk::pin` 锁争用与缺块状态、批量固定响应块并在 `Hit::seek` 时及时释放无关块 pin；以无锁每资源原子计数取代全局 4096 条目 LRU 写入围栏，并仅对可缓存路径或不相干命中执行写失效广播；为内存层配置 1/8 弹性余量（上限 16 MiB）并同步回收 epoch 延迟节点与检查 TinyLFU 拒收结果以杜绝假索引与死锁；将磁盘 `statvfs`/创建段/删段与 `write_all_at` 移出 `store` 锁并跟踪在途写块消除 RAM/Disk 双重回源 TOCTOU；隔离 OFPD 节点回填许可与 8s 回源超时、自动清理失败的元数据 Singleflight 并为 HTTP 缓存回填增设 30s 慢客户端截止阈值。
-- **修复 Pages API 路由认证/限流绕过与 SWR 陈旧缓存边界**：移除 `proxy/request.rs` 中针对 `pages_api` 的检查跳过分支，使 Pages API 代理路由与静态资源统一受并发连接限制、IP 请求速率限制、响应带宽限制及 HTTP Basic Auth 保护，并在开启 Basic Auth 时避免将站点认证凭据透传至 API 上游；同时修正客户端请求 `max-age=0`/`no-cache` 与源站返回 `must-revalidate`/`proxy-revalidate` 下的陈旧响应（SWR）发放边界。
-- **修复 OFC 并发写盘锁争用与慢客户端阻塞共享配额隐患**：分离磁盘重试状态锁与位置写 I/O（`write_all_at`）并跟踪写盘中段以防误删、修正冷块占满 probation 队列却仍有剩余容量时的静默丢写、在 `Fill::drop` 时确定性清理失败/中止的 Singleflight 挂载记录，并将反向代理与 Pages OFPD 的信号量及块固定（pin）作用域收敛至元数据查询与单块读取阶段，防止慢客户端长时间占用并发配额。
+### ⚡️ 优化与改进
 
-- **修复边缘 Mesh 中继与 Pingora 隧道代理稳定性隐患**：禁止非 WebSocket 的 Mesh 隧道 `CustomL4` 请求复用带 `fd = -1` 的 Pingora 空闲连接池、改用感知 `STOP_SENDING` 的双向中继泵及时回收本地句柄与并发配额，并在 `TunnelIngress` 监听探测前释放互斥锁、在节点启动端口短暂占用时重试绑定以及在控制面拉取瞬时失败时延续现有 Mesh 租约而不误清空活跃拓扑。
-- **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则（并在观察模式接入下游 PoW 接管时保留请求头审计）、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及压缩请求体未解压检测等缺口，现支持 `gzip`/`deflate`/`zstd`/`br`（Brotli）有界解压以及超长截断 JSON/XML 请求体前部安全闭合；按规则 ID 去重计算 CRS 异常评分防止多参数请求自累加误拦，并在攻击日志详情展示 `anomaly_score`；恢复并加固 `xxe`（`11071`/`11072`，豁免常见标准 `PUBLIC` DTD）与 `csrf`（`11151`/`11152`，优先校验 `Sec-Fetch-Site`、采信 `trusted_proxy_cidrs` 转发协议头并忽略站点内置 Cookie）两类防护，修复均衡档命令注入（`932236`）与严格档多行/长纯文本误拦，统一前后端 Go RE2 `ua_check` 正则语法校验与累计复杂度预算，并将旧版 `security_check` 节点兼容映射至均衡档位；同时修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。
+- 优化边缘安全检测与风险识别能力：引入多维度行为风险评估与策略签名校验，确保需检测的请求体在连接源站前完成校验并无损透传，并在控制台攻击日志与规则目录中展示风险评估与规则说明。
+- 提升边缘缓存与节点互联性能：支持性能策略开启分布式节点缓存、缓存分片响应及 Pages 静态资源预压缩协商，优化节点间中继路由与证书自动轮换。
+- 强化控制面与边缘节点容错恢复能力：启动时自动等待数据库与缓存服务就绪，避免磁盘空间不足时误损现有站点配置与有效证书，并支持独立凭据启用离线 HTTPS。
+- 扩展 MCP 与命令行自动化运维覆盖范围，并新增 InternetData 与 IP2Location 两个 GeoIP 解析提供商支持。
+- 优化「远程执行」未开启或演示模式下的页面提示，并将执行历史改为仅保留最近 20 条缓存记录。
 
-### 💄 其他
+### 💄 其他/体验
 
-- 开源协议切换为 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`），覆盖控制面、前端、边缘节点与共享组件，并同步更新源码 SPDX 许可头与说明文档。
+- 开源协议切换为 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`），并同步更新相关文档说明。
 
 ## [v4.3.3] - 2026-12-06
 
