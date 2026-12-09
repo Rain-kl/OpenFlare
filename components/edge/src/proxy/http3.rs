@@ -692,6 +692,7 @@ async fn forward(
     )?;
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
+    let _flush_guard = session.deferred_flush_guard();
     let mut flush_progress = session.deferred_flush_progress();
     let (_shutdown_tx, shutdown_rx) = watch::channel(false);
     let _ = context

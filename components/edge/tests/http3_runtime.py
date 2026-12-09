@@ -24,6 +24,15 @@ from smoke_harness import Controller, binary_version, make_pages, release, route
 
 class InspectOrigin(Controller):
     def do_GET(self):
+        if self.path == "/early-hints-then-close":
+            # After informational HEADERS the origin closes without a final
+            # status. Pingora must still be able to send a final 502.
+            self.send_response_only(103)
+            self.send_header("Link", "</style.css>; rel=preload; as=style")
+            self.end_headers()
+            self.wfile.flush()
+            self.close_connection = True
+            return
         if self.path == "/large-h3-response":
             self.answer(b"response-stream-" * 16000, headers=(("Content-Type", "text/plain"),))
             return
@@ -54,6 +63,9 @@ class InspectOrigin(Controller):
         super().do_GET()
 
     def do_POST(self):
+        # Record arrival before reading any DATA. A partially forwarded POST
+        # must not escape the negative request-framing assertions.
+        self.server.post_attempts.append(self.path)
         if self.path in ("/early-large-response", "/early-overflow-response"):
             # The origin sends its response before reading remaining H3 DATA.
             # Test both a full-duplex 32 MiB reply and a reply that exceeds
@@ -116,6 +128,7 @@ def main(edge_binary: str, h3_binary: str):
     controller = start_controller(binary_version(edge_binary))
     origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), InspectOrigin)
     origin.origins = {}
+    origin.post_attempts = []
     origin.forwarded_private_header = []
     origin.waf_fixture_hits = []
     origin.method_headers = []
@@ -285,7 +298,7 @@ def main(edge_binary: str, h3_binary: str):
                     oversized = probe(path="/oversized", method="POST",
                                       headers=["content-length: 268435457"])
                     assert oversized["status"] == 413, oversized
-                    assert "/oversized" not in origin.origins
+                    assert "/oversized" not in origin.post_attempts
                     print("PASS HTTP/3 rejects hidden GET bodies and oversized declared requests before proxying", flush=True)
                     for invalid_headers in (
                         ["content-length: abc"],
@@ -308,7 +321,7 @@ def main(edge_binary: str, h3_binary: str):
                         mismatch = probe(path="/invalid-length", method="POST",
                                          body=payload, headers=[f"content-length: {expected}"])
                         assert mismatch["status"] == 400, (expected, mismatch)
-                    assert "/invalid-length" not in origin.origins
+                    assert "/invalid-length" not in origin.post_attempts
                     valid = probe(path="/waf-body-fixture", method="POST", body="data",
                                   headers=["content-length: 4", "content-length: 4"])
                     assert valid["status"] == 200 and valid["body"] == "data", valid
@@ -316,7 +329,7 @@ def main(edge_binary: str, h3_binary: str):
                                            headers=["content-length: 0"], body="x",
                                            response_before_finish=True)
                     assert early_mismatch["status"] == 400, early_mismatch
-                    assert "/length-zero-early" not in origin.origins
+                    assert "/length-zero-early" not in origin.post_attempts
                     print("PASS HTTP/3 rejects excess DATA for Content-Length: 0 before request FIN", flush=True)
                     print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
                     cookies = probe(path="/cookies", headers=["cookie: first=1", "cookie: second=2"])
@@ -333,6 +346,9 @@ def main(edge_binary: str, h3_binary: str):
                     assert head["status"] == 200 and head["body"] == "", head
                     assert head["headers"]["x-head-fixture"] == "yes", head
                     print("PASS multiple Cookie/Set-Cookie, HEAD, Range 206, validators 304", flush=True)
+                    early_hints = probe(path="/early-hints-then-close")
+                    assert early_hints["status"] == 502, early_hints
+                    print("PASS HTTP/3 103 Early Hints does not suppress final upstream error", flush=True)
 
                     unauth = probe("basic.edge.test", "/private")
                     assert unauth["status"] == 401, unauth
@@ -410,6 +426,16 @@ def main(edge_binary: str, h3_binary: str):
                     large_response = probe(path="/large-h3-response")
                     assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
                     print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
+                    # Undeclared requests are eagerly staged. The native session
+                    # must replay them to Pingora in WAF-sized chunks, not one
+                    # multi-megabyte DATA item that exceeds the admission budget.
+                    larger_body = b"abcdefghijklmnop" * (2 * 1024 * 1024 // 16)
+                    larger_path = root / "undeclared-2mib.bin"
+                    larger_path.write_bytes(larger_body)
+                    unstated = probe(path="/waf-body-fixture", method="POST",
+                                     body_file=larger_path, timeout_seconds=18)
+                    assert unstated["status"] == 200 and unstated["body"].encode() == larger_body, unstated["status"]
+                    print("PASS HTTP/3 undeclared 2MiB POST replays through Pingora WAF", flush=True)
                     # Origin response headers are flushed while only the
                     # first upload DATA chunk has arrived. The origin still
                     # needs the remainder: it must not be silently truncated.
@@ -482,9 +508,8 @@ def main(edge_binary: str, h3_binary: str):
                             resume_body_after_marker=early_marker,
                             trailers_after_marker=response_marker, timeout_seconds=18)
                         try:
-                            # Origin flush alone does not establish that the
-                            # An origin's header marker alone does not prove that
-                            # Pingora has actually received or staged its HEADERS.
+                            # The origin marker alone does not prove that
+                            # Pingora has received and staged the HEADERS.
                             # Hold H3 trailers until the native Custom Session
                             # confirms staging, preventing a scheduling false pass.
                             def early_response_headers_observed():
@@ -519,14 +544,33 @@ def main(edge_binary: str, h3_binary: str):
                         ("PATCH", "patch-body", "/waf-body-fixture", "patch-body"),
                         ("DELETE", None, "/delete", "deleted"),
                     ]
+                    before_methods = len(origin.method_headers)
                     for method, body, path, expected in methods:
                         result = probe(path=path, method=method, body=body,
                                        headers=[f"content-length: {len(body)}"] if body is not None else [])
                         assert result["status"] == 200 and result["body"] == expected, (method, result, origin.method_headers)
+                    actual_methods = [(method, path) for method, path, _ in origin.method_headers[before_methods:]]
+                    assert actual_methods == [("PUT", "/waf-body-fixture"),
+                                              ("PATCH", "/waf-body-fixture")], actual_methods
                     print("PASS HTTP/3 OPTIONS, PUT, PATCH and DELETE method preservation", flush=True)
                     challenge = probe("pow.edge.test", "/")
                     assert challenge["status"] == 200 and "custom pow pow.edge.test" in challenge["body"], challenge
                     print("PASS HTTP/3 PoW challenge uses the existing Pingora policy", flush=True)
+                    # Static PoW resources are handled locally by Pingora with
+                    # no upstream reader. The H3 adapter must validate FIN and
+                    # trailers before committing the local 200 response.
+                    pow_static_path = "/.within.website/x/cmd/anubis/static/img/openflare-mark.svg"
+                    pow_payload = root / "pow-static-post.bin"
+                    pow_payload.write_bytes(b"P" * 65537)
+                    local_asset = probe("pow.edge.test", pow_static_path, method="POST",
+                                        body_file=pow_payload, headers=["content-length: 65537"], timeout_seconds=18)
+                    assert local_asset["status"] == 200 and "svg" in local_asset["body"].lower(), local_asset
+                    assert pow_static_path not in origin.post_attempts
+                    invalid_asset = probe("pow.edge.test", pow_static_path, method="POST",
+                                          body_file=pow_payload, headers=["content-length: 65537"],
+                                          trailers=["x-late: unsupported"], timeout_seconds=18)
+                    assert invalid_asset["status"] == 400, invalid_asset
+                    print("PASS local PoW response validates streamed H3 upload before successful HEADERS", flush=True)
 
                     denied = probe("waf.edge.test", "/private",
                                    headers=["cf-connecting-ip: 8.8.8.8", "x-forwarded-for: 8.8.8.8",
@@ -609,7 +653,11 @@ def main(edge_binary: str, h3_binary: str):
                         h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(certificate),
                         "--sni", "edge.test", "--host", "edge.test", "--path", "/old",
                     ], env=env, text=True, capture_output=True, timeout=15)
-                    assert retired_probe.returncode != 0, "old certificate remained valid for new QUIC handshake"
+                    assert retired_probe.returncode != 0 and (
+                        "BadSignature" in retired_probe.stderr or
+                        "InvalidCertificate" in retired_probe.stderr or
+                        "certificate" in retired_probe.stderr.lower()
+                    ), ("old TLS certificate was not rejected by verification", retired_probe.stderr)
                     print("PASS real Controller TLS rotation updates HTTP/3 certificates and rejects previous generation", flush=True)
                     disabled_payload = json.loads(new_active["payload_json"])
                     for entry in disabled_payload["snapshot"]["routes"]:
@@ -621,11 +669,15 @@ def main(edge_binary: str, h3_binary: str):
                     controller.active = disabled
                     wait_for(lambda: json.loads((state / "snapshot.json").read_text())["release_sequence"] == 3,
                              seconds=30)
-                    disabled_h3 = subprocess.run([
-                        h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(rotated_cert),
-                        "--sni", "edge.test", "--host", "edge.test", "--path", "/h3-disabled",
-                    ], env=env, text=True, capture_output=True, timeout=15)
-                    assert disabled_h3.returncode != 0, "HTTP/3 remained enabled after site disabled HTTP/2"
+                    # Persisting a snapshot precedes the in-memory listener
+                    # policy update; verify the observable TLS admission state.
+                    def http3_admission_disabled():
+                        result = subprocess.run([
+                            h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(rotated_cert),
+                            "--sni", "edge.test", "--host", "edge.test", "--path", "/h3-disabled",
+                        ], env=env, text=True, capture_output=True, timeout=15)
+                        return result.returncode != 0
+                    wait_for(http3_admission_disabled, seconds=20)
                     alive = probe("basic.edge.test", "/still-enabled", ca=rotated_cert)
                     assert alive["status"] == 401, alive
                     tcp = subprocess.run([
@@ -842,6 +894,7 @@ def main(edge_binary: str, h3_binary: str):
                             fast_release = root / "h3-fast-before-finish.release"
                             fast_marker.unlink(missing_ok=True)
                             fast_release.unlink(missing_ok=True)
+                            fast_log_offset = logfile.stat().st_size
                             fast_client = subprocess.Popen([
                                 h3_binary, "--listen", f"127.0.0.1:{udp_port}",
                                 "--ca", str(rotated_cert), "--sni", "cache.edge.test",
@@ -854,6 +907,8 @@ def main(edge_binary: str, h3_binary: str):
                             try:
                                 wait_for(lambda: fast_marker.exists() or fast_client.poll() is not None, seconds=9)
                                 assert fast_marker.exists(), "H3 fast-shutdown probe never entered FIN barrier"
+                                wait_for(lambda: b"HTTP/3 request admitted" in
+                                         logfile.read_bytes()[fast_log_offset:], seconds=8)
                                 started = time.monotonic()
                                 replacement.send_signal(signal.SIGINT)
                                 replacement.wait(timeout=5)

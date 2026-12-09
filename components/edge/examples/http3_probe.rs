@@ -249,12 +249,17 @@ async fn run(opt: Options) -> Result<Reply> {
             std::fs::write(marker, b"request finished; client response read pending")?;
             wait_for_test_marker(release).await?;
         }
-        let response = if opt.response_before_finish {
-            tokio::time::timeout(Duration::from_secs(3), stream.recv_response())
-                .await
-                .context("HTTP/3 error response did not arrive before request FIN")??
-        } else {
-            stream.recv_response().await?
+        let response = loop {
+            let response = if opt.response_before_finish {
+                tokio::time::timeout(Duration::from_secs(3), stream.recv_response())
+                    .await
+                    .context("HTTP/3 error response did not arrive before request FIN")??
+            } else {
+                stream.recv_response().await?
+            };
+            if !response.status().is_informational() {
+                break response;
+            }
         };
         let status = response.status().as_u16();
         let set_cookies = response

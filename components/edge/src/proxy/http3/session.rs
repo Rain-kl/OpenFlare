@@ -21,7 +21,12 @@ use pingora::{
 };
 use pingora_error::{Error, ErrorType};
 use pingora_http::{RequestHeader, ResponseHeader};
-use std::{future::Future, io::SeekFrom, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    io::SeekFrom,
+    sync::{Arc, Mutex as StdMutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore},
@@ -48,6 +53,20 @@ struct DeferredWriteResult {
     finished: bool,
 }
 
+/// Owned by the request task, not by Pingora's Custom Session. The guard
+/// cancels a detached writer if the enclosing H3 request is abandoned.
+pub(super) struct DeferredWriteGuard(Arc<StdMutex<Option<tokio::task::AbortHandle>>>);
+
+impl Drop for DeferredWriteGuard {
+    fn drop(&mut self) {
+        if let Ok(mut abort) = self.0.lock() {
+            if let Some(handle) = abort.take() {
+                handle.abort();
+            }
+        }
+    }
+}
+
 pub(super) struct H3Session {
     header: RequestHeader,
     send: Arc<Mutex<SendH3>>,
@@ -59,6 +78,7 @@ pub(super) struct H3Session {
     deferred: Option<DeferredResponse>,
     flush_task: Option<tokio::task::JoinHandle<Result<DeferredWriteResult>>>,
     flush_progress: watch::Sender<Option<bool>>,
+    flush_abort: Arc<StdMutex<Option<tokio::task::AbortHandle>>>,
     spool_slots: Arc<Semaphore>,
     buffered: Option<Bytes>,
     read_timeout: Option<Duration>,
@@ -116,6 +136,7 @@ impl H3Session {
             deferred: None,
             flush_task: None,
             flush_progress,
+            flush_abort: Arc::new(StdMutex::new(None)),
             spool_slots,
             request_done: buffered.is_some(),
             buffered,
@@ -127,6 +148,10 @@ impl H3Session {
             content_length,
             response_done: false,
         })
+    }
+
+    pub(super) fn deferred_flush_guard(&self) -> DeferredWriteGuard {
+        DeferredWriteGuard(Arc::clone(&self.flush_abort))
     }
 
     pub(super) fn deferred_flush_progress(&self) -> watch::Receiver<Option<bool>> {
@@ -178,6 +203,35 @@ impl H3Session {
         result.map_err(|_| Self::write_error(message))
     }
 
+    async fn finish_response_only(&mut self) -> Result<()> {
+        if self.deferred.is_some() {
+            if let Some(pending) = self.deferred.as_mut() {
+                pending.finish = true;
+            }
+            // Do not steal incoming DATA here. Pingora's normal duplex body
+            // pump must continue forwarding it to the origin, even after an
+            // early upstream response has completed. Its next read sees FIN,
+            // validates trailers and flushes the deferred response.
+            if self.request_done {
+                self.schedule_deferred_flush();
+                self.wait_deferred_flush().await?;
+            }
+            return Ok(());
+        }
+        self.wait_deferred_flush().await?;
+        if !self.response_done && self.response.is_some() {
+            Self::send_with_timeout(
+                self.write_timeout,
+                self.send.lock().await.finish(),
+                "HTTP/3 response FIN failed",
+            )
+            .await?;
+            self.response_done = true;
+            tracing::debug!("HTTP/3 response stream finished");
+        }
+        Ok(())
+    }
+
     fn encode_header(header: &ResponseHeader) -> Result<Response<()>> {
         let mut response = Response::builder().status(header.status);
         for (name, value) in header.headers.iter() {
@@ -220,6 +274,7 @@ impl H3Session {
             "HTTP/3 rejection HEADERS failed",
         )
         .await?;
+        self.response = Some(Box::new(ResponseHeader::build(status, Some(0))?));
         Self::send_with_timeout(
             self.write_timeout,
             self.send.lock().await.finish(),
@@ -256,14 +311,16 @@ impl H3Session {
         let progress = self.flush_progress.clone();
         let send = Arc::clone(&self.send);
         let timeout = self.write_timeout;
-        self.flush_task = Some(tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let result = Self::write_deferred(send, pending, timeout).await;
             if let Err(error) = &result {
                 tracing::warn!(%error, "HTTP/3 deferred response flush failed");
             }
             progress.send_replace(Some(true));
             result
-        }));
+        });
+        *self.flush_abort.lock().expect("HTTP/3 writer guard lock") = Some(task.abort_handle());
+        self.flush_task = Some(task);
     }
 
     async fn wait_deferred_flush(&mut self) -> Result<()> {
@@ -373,9 +430,16 @@ impl CustomSession for H3Session {
     async fn read_body_bytes(&mut self) -> Result<Option<Bytes>> {
         // Eagerly validated bodies are staged before entering Pingora; they
         // must still be delivered once to its WAF and upstream body reader.
-        if let Some(buffered) = self.buffered.take() {
-            self.body_read = buffered.len();
-            return Ok((!buffered.is_empty()).then_some(buffered));
+        if let Some(mut buffered) = self.buffered.take() {
+            // Preserve the WAF prebuffer budget by handing Pingora small
+            // chunks rather than one large eagerly staged body.
+            let count = buffered.len().min(super::STAGING_UNIT);
+            let chunk = buffered.split_to(count);
+            if !buffered.is_empty() {
+                self.buffered = Some(buffered);
+            }
+            self.body_read += chunk.len();
+            return Ok((!chunk.is_empty()).then_some(chunk));
         }
         if self.request_done {
             return Ok(None);
@@ -504,13 +568,18 @@ impl CustomSession for H3Session {
             });
             tracing::debug!("HTTP/3 Custom Session staged early response HEADERS");
             if end {
-                self.finish().await?;
+                self.finish_response_only().await?;
             }
         } else {
             self.emit_header(&header).await?;
-            self.response = Some(header);
+            // 1xx does not count as a final response; a later origin failure
+            // must still be able to produce an HTTP 502.
+            if !header.status.is_informational() || header.status == StatusCode::SWITCHING_PROTOCOLS
+            {
+                self.response = Some(header);
+            }
             if end {
-                self.finish().await?;
+                self.finish_response_only().await?;
             }
         }
         Ok(())
@@ -550,7 +619,7 @@ impl CustomSession for H3Session {
                 pending.size += data.len();
             }
             if end {
-                self.finish().await?;
+                self.finish_response_only().await?;
             }
         } else {
             if !data.is_empty() {
@@ -562,7 +631,7 @@ impl CustomSession for H3Session {
                 .await?;
             }
             if end {
-                self.finish().await?;
+                self.finish_response_only().await?;
             }
         }
         Ok(())
@@ -575,7 +644,7 @@ impl CustomSession for H3Session {
         }
         if let Some(pending) = self.deferred.as_mut() {
             pending.trailers = Some(trailers);
-            return self.finish().await;
+            return self.finish_response_only().await;
         }
         Self::send_with_timeout(
             self.write_timeout,
@@ -583,7 +652,7 @@ impl CustomSession for H3Session {
             "HTTP/3 response trailers failed",
         )
         .await?;
-        self.finish().await
+        self.finish_response_only().await
     }
 
     async fn response_duplex_vec(&mut self, tasks: Vec<HttpTask>) -> Result<bool> {
@@ -602,12 +671,12 @@ impl CustomSession for H3Session {
                     if let Some(trailers) = trailers {
                         self.write_trailers(*trailers).await?;
                     } else {
-                        self.finish().await?;
+                        self.finish_response_only().await?;
                     }
                     true
                 }
                 HttpTask::Done => {
-                    self.finish().await?;
+                    self.finish_response_only().await?;
                     true
                 }
                 HttpTask::Failed(error) => return Err(error),
@@ -644,6 +713,8 @@ impl CustomSession for H3Session {
     async fn shutdown(&mut self, _code: u32, _ctx: &str) {
         if let Some(writer) = self.flush_task.take() {
             writer.abort();
+            let _ = writer.await;
+            self.flush_progress.send_replace(Some(true));
         }
         if !self.response_done {
             self.send
@@ -661,32 +732,12 @@ impl CustomSession for H3Session {
         self.request_done && self.buffered.is_none()
     }
     async fn finish(&mut self) -> Result<()> {
-        if self.deferred.is_some() {
-            if let Some(pending) = self.deferred.as_mut() {
-                pending.finish = true;
-            }
-            // Do not steal incoming DATA here. Pingora's normal duplex body
-            // pump must continue forwarding it to the origin, even after an
-            // early upstream response has completed. Its next read sees FIN,
-            // validates trailers and flushes the deferred response.
-            if self.request_done {
-                self.schedule_deferred_flush();
-                self.wait_deferred_flush().await?;
-            }
-            return Ok(());
+        // Local Pingora responses never enter the duplex pump. Drain the
+        // remaining upload before exposing a staged 2xx/3xx response.
+        if self.deferred.is_some() && !self.request_done {
+            self.drain_request_body().await?;
         }
-        self.wait_deferred_flush().await?;
-        if !self.response_done && self.response.is_some() {
-            Self::send_with_timeout(
-                self.write_timeout,
-                self.send.lock().await.finish(),
-                "HTTP/3 response FIN failed",
-            )
-            .await?;
-            self.response_done = true;
-            tracing::debug!("HTTP/3 response stream finished");
-        }
-        Ok(())
+        self.finish_response_only().await
     }
     fn is_body_empty(&mut self) -> bool {
         (self.request_done && self.buffered.as_ref().is_none_or(Bytes::is_empty))
