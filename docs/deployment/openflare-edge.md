@@ -121,62 +121,12 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/unin
 
 节点升级与回滚流程见 [升级与维护](./upgrade.md)。
 
-## 本地验证边缘函数执行器
+## 本机计算执行器接入
 
-在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
-
-```bash
-make build-compute
-
-run_dir="$(mktemp -d)"
-bin/openflare-compute \
-  --package ./deployment.zip \
-  --sha256 "$PACKAGE_SHA256" \
-  --socket "$run_dir/function.sock"
-```
-
-从同一用户的另一终端向该 socket 发送请求，将 `run_dir` 设为上一条命令使用的目录。
-
-```bash
-curl --unix-socket "$run_dir/function.sock" http://localhost/hello
-```
-
-执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
-
-如需从源码生成 Linux 归档，在同架构 Linux 构建机运行 `make package-compute VERSION=compute-v0.1.0`。归档位于 `dist/openflare-compute_compute-v0.1.0_linux_<arch>.tar.gz`，包含执行器、安装脚本、版本文件与 `SHA256SUMS`。正式版和 Canary 的安装方式见 [Compute 部署指南](./openflare-compute.md)。
-
-```bash
-sha256sum -c SHA256SUMS
-sudo install -m 0755 openflare-compute /usr/local/bin/openflare-compute
-```
-
-### 在同一执行进程准备多个版本
-
-使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
-
-```bash
-bin/openflare-compute \
-  --control-socket "$run_dir/control.sock" \
-  --socket "$run_dir/function.sock"
-```
-
-用管理 socket 为部署 ID `42` 加载指定部署包，然后用调用 socket 向该版本发起请求。
-
-```bash
-curl --fail-with-body --unix-socket "$run_dir/control.sock" \
-  -H "X-OpenFlare-Package-SHA256: $PACKAGE_SHA256" \
-  --upload-file deployment.zip http://localhost/v1/deployments/42
-
-curl --unix-socket "$run_dir/function.sock" \
-  -H 'X-OpenFlare-Compute-Deployment: 42' http://localhost/hello
-```
-
-管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。
-
-### 由 Edge Agent 自动准备版本
+执行器自身的构建、单包验证与多版本管理见 [Compute 部署指南](./openflare-compute.md#本地构建与验证执行器)。
 
 指定计算节点上的 `openflare-edge run` 可以追加 `--compute-control-socket /绝对路径/control.sock`，与版本管理模式的执行器使用同一服务账户。主控登记准备意图后，Agent 领取任务并按授权下载部署包，执行器完成编译和实例化后由 Agent 上报就绪。Agent 定期查询已加载版本并续租，执行器重启后重新领取和加载。主控撤销分配后，Agent 回收相应版本。默认代理节点无需配置执行器。
 
 入口与自管 `openflare-compute` 部署在同一台主机时，只要双方主机指纹一致且 Compute 已启用调用 socket，Edge 会自动通过主控下发的签名路径经本机 Unix socket 调用，无需绑定隧道。若使用 Edge Agent 托管本机执行器，则另加 `--compute-invoke-socket /绝对路径/function.sock`，再将站点绑定到计算项目。两条路径分别对应执行器的 `--control-socket` 与 `--socket`。站点请求经 Pingora 校验后，使用本机调用 socket 访问处于现役且租约有效的部署。 [站点绑定与请求限制](../guide/automation.md#将站点绑定到计算项目)
 
-如需其他 Edge 调用此节点上的版本，须让该 Edge 与 Compute 处于同一用户并启用内网穿透：Compute 主动向接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。Compute 不提供公网直连监听，旧的 `--direct-listen`、`--direct-url`、`--tls-cert`、`--tls-key` 参数已移除。 [接入与部署](./openflare-compute.md)
+如需其他 Edge 调用此节点上的版本，须让该 Edge 与 Compute 处于同一用户并启用内网穿透：Compute 主动向接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。Compute 不提供公网直连监听，迁移与参数变更见 [Compute 部署指南](./openflare-compute.md)。

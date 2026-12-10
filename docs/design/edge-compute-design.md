@@ -10,7 +10,7 @@
 | Edge | 接入、TLS、站点规则、WAF、限流和 HTTP 缓存，并作为内网 Compute 的 Noise 接入点。根据本地快照和链路观测选择同版本的执行路径。 |
 | Compute | 独立的 `openflare-compute` 进程和 Cargo 包。拉取、验证和准备分配给本机的部署。由 Wasmtime 执行 WASI HTTP 0.2 Component，上报资源和就绪状态。 |
 
-Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用 Compute 心跳与接入协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
+Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用 Compute 心跳与接入协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-compute.md#本地构建与验证执行器) · [内网部署](../guide/automation.md#启动计算实例)
 
 应用、执行节点以及接收计算路由的 Edge 使用同一所属用户。不同区域的同用户 Edge 可通过已验证的 Mesh 路径转发。固定执行节点、自动放置、包下载许可和路由发布均核对归属。
 
@@ -44,7 +44,7 @@ flowchart LR
 
 控制面由 Compute 模块维护部署目标、准备修订和副本就绪租约。Edge 与独立 Compute 心跳都在保存节点状态后调用同一调度入口。发布模块从同一数据库快照读取站点绑定、节点资格和 Compute 部署状态。仅支持主区域语义的 Edge 接收主区域目标及该版本的就绪副本。支持滚动发布的 Edge 按区域接收目标，以及该区域内仍可服务的副本及其实际版本。 [控制面架构设计](./control-plane-architecture-design.md)
 
-部署接口接受上传的 `.wasm`、公网 HTTPS 直链或 GitHub Release 资产。三种入口共用文件摄取和校验。原始 Wasm 封装成部署 ZIP，已有 ZIP 可直接导入。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。 [部署接口](../guide/automation.md#6-准备和激活边缘函数部署)
+部署接口接受上传的 `.wasm`、公网 HTTPS 直链或 GitHub Release 资产。三种入口共用文件摄取和校验。原始 Wasm 封装成部署 ZIP，已有 ZIP 可直接导入。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。 [部署接口](../guide/automation.md#6-部署边缘计算应用)
 
 部署 ZIP 由 `openflare.json` 和一个 `handler.wasm` 组成。清单固定运行时 `wasi-http@0.2`，记录组件入口、字节数和 SHA-256。现有 ZIP 和组件上限各为 `8 MiB`。节点先校验再编译和准备。已驻留的 Wasm 是执行器资源，生命周期由部署分配管理。 [打包与上传](../guide/automation.md#5-生成边缘函数部署包)
 

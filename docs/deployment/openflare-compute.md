@@ -62,6 +62,58 @@ services:
 
 运行 `docker compose up -d`。更新时在同一目录运行 `docker compose pull compute && docker compose up -d compute`。在 Compose 的 `.env` 中设置 `COMPUTE_TAG=canary` 或某个 `compute-v*` 标签可切换版本。
 
+## 本地构建与验证执行器
+
+在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
+
+```bash
+make build-compute
+
+run_dir="$(mktemp -d)"
+bin/openflare-compute \
+  --package ./deployment.zip \
+  --sha256 "$PACKAGE_SHA256" \
+  --socket "$run_dir/function.sock"
+```
+
+从同一用户的另一终端向该 socket 发送请求，将 `run_dir` 设为上一条命令使用的目录。
+
+```bash
+curl --unix-socket "$run_dir/function.sock" http://localhost/hello
+```
+
+执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
+
+如需从源码生成 Linux 归档，在同架构 Linux 构建机运行 `make package-compute VERSION=compute-v0.1.0`。归档位于 `dist/openflare-compute_compute-v0.1.0_linux_<arch>.tar.gz`，包含执行器、安装脚本、版本文件与 `SHA256SUMS`。正式版和 Canary 的安装方式见上文 [Linux 主机安装](#linux-主机安装)。
+
+```bash
+sha256sum -c SHA256SUMS
+sudo install -m 0755 openflare-compute /usr/local/bin/openflare-compute
+```
+
+### 在同一执行进程准备多个版本
+
+使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
+
+```bash
+bin/openflare-compute \
+  --control-socket "$run_dir/control.sock" \
+  --socket "$run_dir/function.sock"
+```
+
+用管理 socket 为部署 ID `42` 加载指定部署包，然后用调用 socket 向该版本发起请求。
+
+```bash
+curl --fail-with-body --unix-socket "$run_dir/control.sock" \
+  -H "X-OpenFlare-Package-SHA256: $PACKAGE_SHA256" \
+  --upload-file deployment.zip http://localhost/v1/deployments/42
+
+curl --unix-socket "$run_dir/function.sock" \
+  -H 'X-OpenFlare-Compute-Deployment: 42' http://localhost/hello
+```
+
+管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。由 Edge Agent 托管执行器版本时，Edge 侧的 `--compute-control-socket` / `--compute-invoke-socket` 配置见 [本机计算执行器接入](./openflare-edge.md#本机计算执行器接入)。
+
 ## 部署应用
 
 1. 进入「边缘计算 → 应用管理」，打开应用，在页头点击「导入运行包」。选择「导入并选择部署目标」可直接配置目标，也可选「仅导入」将运行包留在版本列表中。
