@@ -90,7 +90,7 @@ func TestCreateAndUpdateWildcardDomain(t *testing.T) {
 	if _, err := CreateDomain(ctx, zone.ID, DomainInput{Domain: "*.example.com"}); err == nil {
 		t.Error("CreateDomain(duplicate wildcard) error = nil, want duplicate error")
 	}
-	// 精确域名可以和通配符共存，路由匹配优先级交给 OpenResty。
+	// 精确域名可以和通配符共存，路由匹配优先级交给 OpenFlare Edge。
 	if _, err := CreateDomain(ctx, zone.ID, DomainInput{Domain: "api.example.com"}); err != nil {
 		t.Fatalf("CreateDomain(exact alongside wildcard) error = %v", err)
 	}

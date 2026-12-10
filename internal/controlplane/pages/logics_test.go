@@ -358,8 +358,6 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:          "v2026-legacy",
 		SnapshotJSON:     fmt.Sprintf(`{"routes":[{"upstream_type":"pages","pages_deployment":{"deployment_id":%d}}]}`, deployment.ID),
-		MainConfig:       "",
-		RenderedConfig:   "",
 		SupportFilesJSON: "[]",
 		Checksum:         "legacy-config-checksum",
 		IsActive:         true,
@@ -424,8 +422,6 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:          "v2026-001",
 		SnapshotJSON:     fmt.Sprintf(`{"routes":[{"upstream_type":"pages","pages_deployment":{"deployment_id":%d}}]}`, deployment.ID),
-		MainConfig:       "",
-		RenderedConfig:   "",
 		SupportFilesJSON: "[]",
 		Checksum:         "test-checksum",
 		IsActive:         true,

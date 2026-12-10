@@ -290,9 +290,9 @@ func RequestAgentUpdateHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(view))
 }
 
-// RequestEdgeRestartHandler requests openresty restart on a node.
+// RequestEdgeRestartHandler requests edge runtime restart on a node.
 // @Summary 请求重启 OpenFlare Edge
-// @Description 向指定节点下发 OpenResty 重启指令，需要管理员权限
+// @Description 向指定节点下发 OpenFlare Edge 重启指令，需要管理员权限
 // @Tags openflare-node
 // @Produce json
 // @Security SessionCookie

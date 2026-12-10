@@ -28,7 +28,7 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 	}
 
 	lastSeen := time.Now()
-	backup := fixtures.OpenFlareNode{Name: "backup", NodeID: "node-backup", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", OpenrestyStatus: "healthy", LastSeenAt: &lastSeen}
+	backup := fixtures.OpenFlareNode{Name: "backup", NodeID: "node-backup", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", EdgeStatus: "healthy", LastSeenAt: &lastSeen}
 	if err := db.DB(ctx).Create(&backup).Error; err != nil {
 		t.Fatalf("Create(backup) error = %v", err)
 	}

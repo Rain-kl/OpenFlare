@@ -31,10 +31,10 @@ import type { DashboardNodeHealth } from '@/lib/services/openflare';
 import { NodeStatusBadge } from '../../nodes/components/node-status-badge';
 import {
   formatRelativeTime,
+  getEdgeStatusLabel,
+  getEdgeStatusTone,
   getNodeStatusLabel,
   getNodeStatusTone,
-  getOpenrestyStatusLabel,
-  getOpenrestyStatusTone,
   isWSConnectedLastSeen,
 } from '../../nodes/components/node-utils';
 import { formatCompactNumber, formatPercent } from './dashboard-utils';
@@ -120,11 +120,8 @@ export function NodeHealthTable({ nodes }: { nodes: DashboardNodeHealth[] }) {
                           tone={getNodeStatusTone(node.status)}
                         />
                         <NodeStatusBadge
-                          label={getOpenrestyStatusLabel(
-                            node.openresty_status,
-                            tn,
-                          )}
-                          tone={getOpenrestyStatusTone(node.openresty_status)}
+                          label={getEdgeStatusLabel(node.edge_status, tn)}
+                          tone={getEdgeStatusTone(node.edge_status)}
                         />
                       </div>
                     </TableCell>

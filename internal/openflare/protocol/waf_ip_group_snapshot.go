@@ -9,7 +9,7 @@ import (
 )
 
 // MaxWAFIPGroupSnapshotBytes is the maximum serialized size accepted for the
-// complete Agent/OpenResty WAF IP group runtime document.
+// complete Edge WAF IP group runtime document.
 const MaxWAFIPGroupSnapshotBytes = 20 << 20
 
 type wafIPGroupSnapshot struct {
@@ -26,7 +26,7 @@ func MarshalWAFIPGroupSnapshot(groups map[string]WAFIPGroup) ([]byte, error) {
 }
 
 // ValidateWAFIPGroupSnapshotSize rejects a complete runtime document that
-// cannot be published safely to the OpenResty shared-memory snapshot.
+// cannot be published safely to the Edge shared-memory snapshot.
 func ValidateWAFIPGroupSnapshotSize(groups map[string]WAFIPGroup) error {
 	data, err := MarshalWAFIPGroupSnapshot(groups)
 	if err != nil {

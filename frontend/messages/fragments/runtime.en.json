@@ -411,7 +411,7 @@
     "openapi_swagger_documentation_ccbcbc84": "OpenAPI / Swagger documentation",
     "developer_friendly_typescript_type_definitions_910a7909": "Developer-friendly TypeScript type definitions",
     "code_samples_and_integration_guides_9e998a5a": "Code samples and integration guides",
-    "an_open_source_platform_for_managing_edge_317d8f34": "An open-source platform for managing edge nodes and reverse proxies. Built with Go and React to manage OpenResty nodes, website rules, and WAF configuration.",
+    "an_open_source_platform_for_managing_edge_317d8f34": "An open-source platform for managing edge nodes and reverse proxies. Built with Go and React to manage edge nodes, website rules, and WAF configuration.",
     "product_aea82737": "Product",
     "dashboard_0853bf3c": "Dashboard",
     "personal_c2952a5f": "Personal",

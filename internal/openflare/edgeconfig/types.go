@@ -268,25 +268,6 @@ type Document struct {
 	WAF      WAFDocument    `json:"waf"`
 }
 
-// UnmarshalJSON reads shared site snapshots already referenced by published versions.
-func (d *Document) UnmarshalJSON(data []byte) error {
-	type document Document
-	disk := struct {
-		*document
-		Settings   *ConfigSnapshot `json:"edge_config"`
-		Historical *ConfigSnapshot `json:"openresty_config"`
-	}{document: (*document)(d)}
-	if err := json.Unmarshal(data, &disk); err != nil {
-		return err
-	}
-	if disk.Settings != nil {
-		d.Settings = *disk.Settings
-	} else if disk.Historical != nil {
-		d.Settings = *disk.Historical
-	}
-	return nil
-}
-
 // SupportFile is an immutable release asset.
 type SupportFile struct {
 	Path    string `json:"path"`

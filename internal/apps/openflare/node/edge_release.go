@@ -26,7 +26,7 @@ const (
 
 var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
 
-func isPingoraNode(node *cpnode.OpenFlareNode) bool {
+func isEdgeEngineNode(node *cpnode.OpenFlareNode) bool {
 	return node.Engine == enginePingora
 }
 

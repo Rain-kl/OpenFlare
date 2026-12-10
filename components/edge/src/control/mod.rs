@@ -135,8 +135,8 @@ struct NodePayload<'a> {
     ext_version: &'a str,
     current_version: &'a str,
     latest_config_version: &'a str,
-    openresty_status: &'a str,
-    openresty_message: &'a str,
+    edge_status: &'a str,
+    edge_message: &'a str,
     engine: &'a str,
     contract_version: u8,
     config_sync_version: u8,
@@ -899,8 +899,8 @@ impl Runtime {
                 .as_ref()
                 .map_or("", |config| config.version.as_str()),
             latest_config_version: "",
-            openresty_status: "unknown",
-            openresty_message: "Pingora enrollment",
+            edge_status: "unknown",
+            edge_message: "Pingora enrollment",
             engine: "pingora",
             contract_version: config::CONTRACT_VERSION as u8,
             config_sync_version: config_sync::VERSION,
@@ -983,8 +983,8 @@ impl Runtime {
             ext_version: "pingora",
             current_version: current.map_or("", |config| config.version.as_str()),
             latest_config_version: latest_version,
-            openresty_status: status,
-            openresty_message: message,
+            edge_status: status,
+            edge_message: message,
             engine: "pingora",
             contract_version: config::CONTRACT_VERSION as u8,
             config_sync_version: config_sync::VERSION,
@@ -1323,7 +1323,7 @@ mod tests {
               "blacklist":{"ips":null,"ip_cidrs":null,"paths":null,"path_regexes":null,"user_agents":null}
             }
           }],
-          "openresty_config":{}, "waf":{"rule_groups":[],"bindings":[]}},
+          "edge_config":{}, "waf":{"rule_groups":[],"bindings":[]}},
           "assets":{"certificates":{}}
         }"#;
         let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));

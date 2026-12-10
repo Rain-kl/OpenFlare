@@ -10,10 +10,7 @@ import (
 // ConfigVersionRow stores an internal Edge configuration snapshot.
 type ConfigVersionRow struct {
 	Version          string    `gorm:"primaryKey;size:32;not null"`
-	SourceVersion    string    `gorm:"size:32;not null;default:'';index"`
 	SnapshotJSON     string    `gorm:"type:text;not null"`
-	MainConfig       string    `gorm:"type:text;not null;default:''"`
-	RenderedConfig   string    `gorm:"type:text;not null"`
 	SupportFilesJSON string    `gorm:"type:text;not null;default:'[]'"`
 	Checksum         string    `gorm:"size:64;not null"`
 	IsActive         bool      `gorm:"not null;default:false;index"`

@@ -2,9 +2,9 @@ import { getFormattingLocale } from '@/i18n/format';
 import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type {
   ApplyResult,
+  EdgeStatus,
   NodeItem,
   NodeStatus,
-  OpenrestyStatus,
 } from '@/lib/services/openflare';
 import { getErrorMessage } from '@/lib/utils';
 
@@ -80,16 +80,13 @@ export function getApplyLabel(result: ApplyResult, t: NodeMessageT) {
   return t('apply.none');
 }
 
-export function getOpenrestyStatusTone(status: OpenrestyStatus): StatusTone {
+export function getEdgeStatusTone(status: EdgeStatus): StatusTone {
   if (status === 'healthy') return 'success';
   if (status === 'unhealthy') return 'danger';
   return 'warning';
 }
 
-export function getOpenrestyStatusLabel(
-  status: OpenrestyStatus,
-  t: NodeMessageT,
-) {
+export function getEdgeStatusLabel(status: EdgeStatus, t: NodeMessageT) {
   if (status === 'healthy') return t('health.healthy');
   if (status === 'unhealthy') return t('health.unhealthy');
   return t('health.unknown');

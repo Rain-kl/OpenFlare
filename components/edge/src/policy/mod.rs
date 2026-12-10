@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(basic_auth(&route, &context), PolicyDecision::Continue);
     }
     #[test]
-    fn rate_limit_matches_openresty_burst_and_rejects_after_burst() {
+    fn rate_limit_matches_burst_and_rejects_after_burst() {
         let limiter = RateLimiter::default();
         let start = Instant::now();
         assert_eq!(calculate_burst(parse_rate("10r/s").unwrap()), 20);
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(evaluate(&other, &route).0, WafDecision::Allow);
     }
     #[test]
-    fn geo_region_matches_openresty_country_subdivision_format() {
+    fn geo_region_matches_country_subdivision_format() {
         assert_eq!(geo_region(Some("US"), Some("CA")).as_deref(), Some("US-CA"));
         assert_eq!(
             geo_region(Some("US"), Some("US-CA")).as_deref(),
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn pow_html_challenge_matches_openresty_runtime_shape() {
+    fn pow_html_challenge_matches_runtime_shape() {
         let mut route = route();
         route.pow_enabled = true;
         route.pow = Some(PoWConfig {

@@ -26,12 +26,12 @@ func InsertDiscoveredEdge(ctx context.Context, ownerID uint64, nodeID, accessTok
 		OFCPeerPort: runtime.OFCPeerPort, OFCPeerCertificate: runtime.OFCPeerCertificate,
 		OFCPeerLinksJSON: runtime.OFCPeerLinksJSON, OFCPeerLinksAt: runtime.OFCPeerLinksAt,
 		TunnelIngressLivePort: runtime.TunnelIngressLivePort,
-		Status:                runtime.Status, OpenrestyStatus: runtime.OpenrestyStatus, OpenrestyMessage: runtime.OpenrestyMessage,
-		OpenrestyConnections: runtime.OpenrestyConnections, CurrentVersion: runtime.CurrentVersion,
+		Status:                runtime.Status, EdgeStatus: runtime.EdgeStatus, EdgeMessage: runtime.EdgeMessage,
+		EdgeConnections: runtime.EdgeConnections, CurrentVersion: runtime.CurrentVersion,
 		LastError: runtime.LastError, LastSeenAt: runtime.LastSeenAt,
 		UpdateRequested: runtime.UpdateRequested, UpdateChannel: runtime.UpdateChannel, UpdateTag: runtime.UpdateTag,
-		RestartOpenrestyRequested: runtime.RestartOpenrestyRequested,
-		ComputeCapacityJSON:       runtime.ComputeCapacityJSON, ComputeCapacityAt: runtime.ComputeCapacityAt,
+		RestartEdgeRequested: runtime.RestartEdgeRequested,
+		ComputeCapacityJSON:  runtime.ComputeCapacityJSON, ComputeCapacityAt: runtime.ComputeCapacityAt,
 	}
 	if retryable {
 		conn = conn.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: columnNodeID}}, DoNothing: true})

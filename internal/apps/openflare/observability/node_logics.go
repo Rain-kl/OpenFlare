@@ -132,7 +132,7 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 	view := &NodeView{
 		NodeID:          node.NodeID,
 		Profile:         profile,
-		MetricSnapshots: BuildMetricSnapshotViews(snapshots, node.OpenrestyConnections),
+		MetricSnapshots: BuildMetricSnapshotViews(snapshots, node.EdgeConnections),
 		HealthEvents:    events,
 		Analytics: NodeAnalytics{
 			Traffic:       trafficSummary,

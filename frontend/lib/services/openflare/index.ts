@@ -53,7 +53,7 @@ export type {
   NodeSystemProfile,
   NodeStatus,
   NodeType,
-  OpenrestyStatus,
+  EdgeStatus,
   PingRecord,
   PingTask,
   PingTaskBatchUpdateItem,

@@ -68,8 +68,6 @@ func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	pingoraVersion, err := ActiveSiteRelease(ctx, "pingora")
 	require.NoError(t, err)
 	require.Equal(t, int64(1), pingoraVersion.ReleaseSequence)
-
-	require.Empty(t, pingoraVersion.SourceVersion)
 	require.NotEmpty(t, pingoraVersion.SnapshotJSON)
 	assert.NotContains(t, pingoraVersion.SupportFilesJSON, "PRIVATE KEY")
 	assert.NotContains(t, pingoraVersion.SupportFilesJSON, ".key")

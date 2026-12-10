@@ -20,11 +20,11 @@ import { nodeObservabilityKey } from './node-observability-query';
 import { NodePingPanel } from './node-ping-panel';
 import { NodeRuntimeLogs } from './node-runtime-logs';
 import {
+  getEdgeStatusLabel,
+  getEdgeStatusTone,
   getErrorMessage,
   getNodeStatusLabel,
   getNodeStatusTone,
-  getOpenrestyStatusLabel,
-  getOpenrestyStatusTone,
 } from './node-utils';
 
 const nodesQueryKey = ['openflare', 'nodes'];
@@ -96,8 +96,8 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
             tone: getNodeStatusTone(node.status),
           },
           {
-            label: getOpenrestyStatusLabel(node.openresty_status, t),
-            tone: getOpenrestyStatusTone(node.openresty_status),
+            label: getEdgeStatusLabel(node.edge_status, t),
+            tone: getEdgeStatusTone(node.edge_status),
           },
           ...(node.owner_user_id === '0'
             ? [{ label: t('unownedBadge'), tone: 'warning' as const }]

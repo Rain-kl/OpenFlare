@@ -6818,6 +6818,9 @@
               "disk_write_bytes": {
                 "type": "integer"
               },
+              "edge_connections": {
+                "type": "integer"
+              },
               "gpu_usage_percent": {
                 "type": "number"
               },
@@ -6853,9 +6856,6 @@
               },
               "node_id": {
                 "type": "string"
-              },
-              "openresty_connections": {
-                "type": "integer"
               },
               "process_count": {
                 "type": "integer"

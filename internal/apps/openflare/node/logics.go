@@ -110,11 +110,11 @@ type View struct {
 	UpdateRequested           bool                      `json:"update_requested"`
 	UpdateChannel             string                    `json:"update_channel"`
 	UpdateTag                 string                    `json:"update_tag"`
-	RestartOpenrestyRequested bool                      `json:"restart_openresty_requested"`
+	RestartEdgeRequested      bool                      `json:"restart_edge_requested"`
 	Version                   string                    `json:"version"`
 	ExtVersion                string                    `json:"ext_version"`
-	OpenrestyStatus           string                    `json:"openresty_status"`
-	OpenrestyMessage          string                    `json:"openresty_message"`
+	EdgeStatus                string                    `json:"edge_status"`
+	EdgeMessage               string                    `json:"edge_message"`
 	Status                    string                    `json:"status"`
 	CurrentVersion            string                    `json:"current_version"`
 	LastSeenAt                any                       `json:"last_seen_at"`
@@ -421,13 +421,11 @@ func GetAgentRelease(ctx context.Context, id uint, channel string) (*AgentReleas
 	if err != nil {
 		return nil, err
 	}
-	normalized := normalizeReleaseChannel(channel)
-	var release *githubReleaseResponse
-	if isPingoraNode(node) {
-		release, err = fetchEdgeRelease(ctx, AgentUpdateRepo(ctx), normalized, "")
-	} else {
-		release, err = fetchLatestGitHubRelease(ctx, AgentUpdateRepo(ctx), normalized)
+	if !isEdgeEngineNode(node) {
+		return nil, newConflictError(errEdgeEngineRequired)
 	}
+	normalized := normalizeReleaseChannel(channel)
+	release, err := fetchEdgeRelease(ctx, AgentUpdateRepo(ctx), normalized, "")
 	if err != nil {
 		return nil, err
 	}
@@ -443,13 +441,11 @@ func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*
 	if node.IsQuarantined() {
 		return nil, newConflictError(errNodeQuarantined)
 	}
-	channel := normalizeReleaseChannel(input.Channel)
-	tagName := strings.TrimSpace(input.TagName)
-	if isPingoraNode(node) {
-		tagName, err = resolveEdgeUpdateTag(ctx, node, channel, tagName)
-	} else if tagName != "" {
-		err = validateAgentReleaseTag(ctx, channel, tagName)
+	if !isEdgeEngineNode(node) {
+		return nil, newConflictError(errEdgeEngineRequired)
 	}
+	channel := normalizeReleaseChannel(input.Channel)
+	tagName, err := resolveEdgeUpdateTag(ctx, node, channel, strings.TrimSpace(input.TagName))
 	if err != nil {
 		return nil, err
 	}
@@ -476,24 +472,7 @@ func resolveEdgeUpdateTag(ctx context.Context, node *cpnode.OpenFlareNode, chann
 	return release.TagName, nil
 }
 
-func validateAgentReleaseTag(ctx context.Context, channel releaseChannel, tag string) error {
-	if strings.HasPrefix(tag, "edge-v") {
-		return newValidationError(errEdgeUpdateUnsupported)
-	}
-	release, err := fetchGitHubReleaseByTag(ctx, AgentUpdateRepo(ctx), tag)
-	if err != nil {
-		return err
-	}
-	if channel == releaseChannelPreview && !release.Prerelease {
-		return newValidationError(errAgentPreviewTagInvalid)
-	}
-	if channel == releaseChannelStable && release.Prerelease {
-		return newValidationError(errAgentStableTagInvalid)
-	}
-	return nil
-}
-
-// RequestEdgeRestart marks a node for Pingora restart.
+// RequestEdgeRestart marks a node for Edge runtime restart.
 func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
 	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
@@ -502,8 +481,8 @@ func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
 	if node.IsQuarantined() {
 		return nil, newConflictError(errNodeQuarantined)
 	}
-	node.RestartOpenrestyRequested = true
-	if err = cpnode.UpdateNodeFields(ctx, node, "restart_openresty_requested"); err != nil {
+	node.RestartEdgeRequested = true
+	if err = cpnode.UpdateNodeFields(ctx, node, "restart_edge_requested"); err != nil {
 		return nil, err
 	}
 	return buildNodeView(node), nil

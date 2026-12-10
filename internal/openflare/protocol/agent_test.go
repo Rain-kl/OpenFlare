@@ -21,8 +21,10 @@ func TestAgentProtocolJSONTags(t *testing.T) {
 			name:  "NodePayload",
 			value: NodePayload{},
 			expected: map[string]string{
-				"NodeID": "node_id",
-				"Name":   "name",
+				"NodeID":      "node_id",
+				"Name":        "name",
+				"EdgeStatus":  "edge_status",
+				"EdgeMessage": "edge_message",
 			},
 		},
 		{
@@ -87,10 +89,10 @@ func TestNodePayloadJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	payload := NodePayload{
-		NodeID:          "node-1",
-		Name:            "edge-a",
-		OpenrestyStatus: OpenrestyStatusHealthy,
-		HealthEvents:    []NodeHealthEvent{},
+		NodeID:       "node-1",
+		Name:         "edge-a",
+		EdgeStatus:   EdgeStatusHealthy,
+		HealthEvents: []NodeHealthEvent{},
 	}
 
 	encoded, err := json.Marshal(payload)
