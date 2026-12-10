@@ -47,7 +47,7 @@ func registerCloudflareBindings(handlers map[string]operationFunc) {
 // @Param group_id query string false "Optional decimal pointing group ID for full detail and members"
 // @Success 200 {object} OperationResponse{data=CFGroupList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"cf group-list","scope":"dns:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/cloudflare/groups [get]
 func listCFGroups(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	groupPtr, err := optionalRecordID(input, paramGroupID)
@@ -79,7 +79,7 @@ func listCFGroups(ctx context.Context, _ identity, input map[string]string) (any
 // @Param body body CFSyncBody true "Optional member_id scope"
 // @Success 200 {object} OperationResponse{data=CFSyncReceipt}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"cf sync","scope":"dns:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/cloudflare/groups/{group_id}/sync [post]
 func syncCFPointing(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	groupID, err := recordID(input, paramGroupID)

@@ -167,7 +167,7 @@ func boundedPageAndSize(input map[string]string) (int, int) {
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=TopologySnapshot}
 // @Failure 401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"nettools:read","effect":"read"}
+// @x-automation {"cli":"topology get","scope":"nettools:read","effect":"read"}
 // @Router /api/v1/automation/topology [get]
 func getTopologySnapshot(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	snap, err := topology.Read(ctx)
@@ -358,7 +358,7 @@ func readNetToolsProbeResult(ctx context.Context, _ identity, input map[string]s
 // @Param sort_by query string false "Sort column" maxlength(64)
 // @Success 200 {object} OperationResponse{data=NetToolsQualityMatrixPage}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"nettools:read","effect":"read"}
+// @x-automation {"cli":"nettools matrix","scope":"nettools:read","effect":"read"}
 // @Router /api/v1/automation/network-tools/matrix [get]
 func listNetToolsQualityMatrix(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	clientASN, err := parseUint32Arg(input["client_asn"], "client_asn", false)
@@ -401,7 +401,7 @@ func listNetToolsQualityMatrix(ctx context.Context, _ identity, input map[string
 // @Param include_as_path query boolean false "Include predicted vs observed AS path comparisons (requires target_ip or target_asn)" default(false)
 // @Success 200 {object} OperationResponse{data=NetToolsPredictOutput}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"nettools:read","effect":"read"}
+// @x-automation {"cli":"nettools predict","scope":"nettools:read","effect":"read"}
 // @Router /api/v1/automation/network-tools/predict [get]
 func predictNetToolsQuality(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	targetASN, err := parseUint32Arg(input["target_asn"], "target_asn", false)

@@ -424,7 +424,7 @@ func parseComputeRegionID(raw string) (uint, *operationError) {
 // @Param node_id query string false "Optional executor node public identifier filter" maxlength(100)
 // @Success 200 {object} OperationResponse{data=ComputeMetricList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"compute metrics","scope":"compute:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/compute/{project_id}/metrics [get]
 func queryComputeMetrics(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	projectID, err := recordID(input, "project_id")

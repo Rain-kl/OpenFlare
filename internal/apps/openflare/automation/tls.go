@@ -360,7 +360,7 @@ func deleteCertificate(ctx context.Context, _ identity, input map[string]string)
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=DNSAccountList}
 // @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"sites:read","effect":"read"}
+// @x-automation {"cli":"dns-account list","scope":"sites:read","effect":"read"}
 // @Router /api/v1/automation/dns-accounts [get]
 func listDNSAccounts(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := dnsaccount.List(ctx)

@@ -254,7 +254,7 @@ func listWAFFlows(ctx context.Context, _ identity, input map[string]string) (any
 // @Param body body WAFRuleMetaBody true "Updated WAF flow metadata"
 // @Success 200 {object} OperationResponse{data=WAFRuleWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write","parameters":{"flow_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"waf update-meta","scope":"security:write","effect":"write","parameters":{"flow_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/flows/{flow_id} [patch]
 func updateWAFFlowMeta(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "flow_id")
@@ -353,7 +353,7 @@ func toggleSingleSiteWAF(ctx context.Context, siteID uint, body SiteSetWAFBody) 
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=AttackGroupList}
 // @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:read","effect":"read"}
+// @x-automation {"cli":"attack-group list","scope":"security:read","effect":"read"}
 // @Router /api/v1/automation/waf/attack-groups [get]
 func listAttackGroups(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := cpsecurity.ListAttackGroups(ctx, nil)
@@ -377,7 +377,7 @@ func listAttackGroups(ctx context.Context, _ identity, _ map[string]string) (any
 // @Param body body AttackGroupSaveBody true "Attack protection group settings"
 // @Success 200 {object} OperationResponse{data=AttackGroupSaved}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write"}
+// @x-automation {"cli":"attack-group save","scope":"security:write","effect":"write"}
 // @Router /api/v1/automation/waf/attack-groups [post]
 func saveAttackGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body AttackGroupSaveBody
@@ -536,6 +536,8 @@ func fetchAttackRequestPreview(ctx context.Context, input map[string]string) (an
 	return WAFAttackLogsOutput{View: "request", Request: &copied}, nil
 }
 
+const attackLogViewLogs = "logs"
+
 // @ID openflare_waf_attack_logs
 // @Summary Query WAF attack events, logs, or request preview
 // @Description Read aggregated WAF attack events (view=events), individual inspection logs (view=logs), or the redacted captured HTTP request preview for one log record (view=request with log_id, node_id, and logged_at).
@@ -558,8 +560,6 @@ func fetchAttackRequestPreview(ctx context.Context, input map[string]string) (an
 // @Failure 400,401,403,404,500 {object} OperationResponse
 // @x-automation {"cli":"waf attack-logs","scope":"security:read","effect":"read"}
 // @Router /api/v1/automation/waf/attack-logs [get]
-const attackLogViewLogs = "logs"
-
 func queryWAFAttackLogs(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	view := input["view"]
 	if view == "" {

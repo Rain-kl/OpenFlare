@@ -43,7 +43,7 @@ func registerPlatformBindings(handlers map[string]operationFunc) {
 // @Param to query string false "End time (RFC3339)" maxlength(64)
 // @Success 200 {object} OperationResponse{data=AdminAuditPage}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"admin:read","effect":"read"}
+// @x-automation {"cli":"admin audit","scope":"admin:read","effect":"read"}
 // @Router /api/v1/automation/admin/audit [get]
 func listAdminAuditLogs(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	page := max(1, inputInt(input, "page"))

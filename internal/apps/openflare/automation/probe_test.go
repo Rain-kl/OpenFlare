@@ -20,9 +20,9 @@ func TestProbeAutomationOperationsRegistered(t *testing.T) {
 		effect string
 		mcp    bool
 	}{
-		"openflare_ping_task_list":   {scope: "ping:read", effect: "read", mcp: true},
-		"openflare_ping_task_save":   {scope: "ping:write", effect: "write", mcp: true},
-		"openflare_ping_task_delete": {scope: "ping:write", effect: "write", mcp: true},
+		"openflare_ping_task_list":   {cli: "ping list", scope: "ping:read", effect: "read", mcp: true},
+		"openflare_ping_task_save":   {cli: "ping save", scope: "ping:write", effect: "write", mcp: true},
+		"openflare_ping_task_delete": {cli: "ping delete", scope: "ping:write", effect: "write", mcp: true},
 		"openflare_node_metrics":     {cli: "node metrics", scope: "metrics:read", effect: "read", mcp: true},
 		"openflare_exec_run":         {cli: "exec run", scope: "exec:write", effect: "write", mcp: true},
 		"openflare_exec_list":        {cli: "exec list", scope: "exec:read", effect: "read", mcp: true},

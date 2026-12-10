@@ -295,7 +295,7 @@ func deletePagesProject(ctx context.Context, _ identity, input map[string]string
 // @Param body body PagesSourceBody true "Source synchronization configuration"
 // @Success 200 {object} OperationResponse{data=PagesSourceUpdateResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"pages source-update","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/pages/{project_id}/source [patch]
 func updatePagesSource(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "project_id")

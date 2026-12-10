@@ -37,7 +37,8 @@ func TestCatalogOperationsAndSecurityBoundaries(t *testing.T) {
 		}
 	}
 	require.Equal(t, 94, mcpCount)
-	require.Equal(t, 53, cliCount)
+	require.Equal(t, 94, cliCount)
+	require.LessOrEqual(t, mcpCount, cliCount)
 
 	bound := make(map[string]struct{}, len(bindings()))
 	for _, b := range bindings() {
@@ -94,10 +95,13 @@ func TestExpandedDomainOperationsAndSecretRedactions(t *testing.T) {
 	mcpTokens := authorizeTestClient(t, client, server.URL, mcpClientID, "https://client.example/oauth/callback", mcpURL, "", "operate")
 	info := testOperation[ConnectionInfo](t, client, apiURL, rest.AccessToken, "", http.MethodGet, "/connection", "", "", http.StatusOK)
 
-	// MCP-only operations are excluded from CLI REST routes.
-	testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/origins", "", "", http.StatusNotFound)
-	testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/tunnels", "", "", http.StatusNotFound)
-	testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/admin/audit", "", "", http.StatusNotFound)
+	// Operations synced across CLI REST and MCP enforce identical secret redactions.
+	rawRESTTunnels := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/tunnels", "", "", http.StatusOK)
+	require.NotContains(t, rawRESTTunnels, "access_token")
+	require.NotContains(t, rawRESTTunnels, "bootstrap_token")
+	require.NotContains(t, rawRESTTunnels, "deploy_command")
+	rawRESTAudit := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/admin/audit", "", "", http.StatusOK)
+	require.Contains(t, rawRESTAudit, "results")
 
 	// Certificate manual save via CLI REST redacts cert/key PEM in response.
 	certPEM, keyPEM := generateSelfSignedTestCert(t, "tls.example.com")
@@ -111,7 +115,7 @@ func TestExpandedDomainOperationsAndSecretRedactions(t *testing.T) {
 	require.NotContains(t, rawCertResp, "PRIVATE KEY")
 	require.NotContains(t, rawCertResp, "BEGIN CERTIFICATE")
 
-	// MCP-only domain operations (Origin, Tunnel, SmartDNS, Admin Audit) redact credentials and omit OutputSchema.
+	// Synced domain operations (Origin, Tunnel, SmartDNS, Admin Audit) redact credentials and omit OutputSchema on MCP.
 	ctx := t.Context()
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "coverage-test", Version: "1"}, nil)
 	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{

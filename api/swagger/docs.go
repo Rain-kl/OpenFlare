@@ -6388,11 +6388,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "admin audit",
                     "effect": "read",
-                    "scope": "admin:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "admin:read"
                 }
             }
         },
@@ -6484,11 +6482,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "apply-logs list",
                     "effect": "read",
-                    "scope": "logs:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "logs:read"
                 }
             }
         },
@@ -7025,16 +7021,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "cf group-list",
                     "effect": "read",
                     "parameters": {
                         "group_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "dns:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:read"
                 }
             }
         },
@@ -7126,16 +7120,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "cf sync",
                     "effect": "write",
                     "parameters": {
                         "group_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "dns:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:write"
                 }
             }
         },
@@ -7766,6 +7758,7 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "compute metrics",
                     "effect": "read",
                     "parameters": {
                         "deployment_id": {
@@ -7775,10 +7768,7 @@ const docTemplate = `{
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "compute:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "compute:read"
                 }
             }
         },
@@ -8120,11 +8110,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "dns-account list",
                     "effect": "read",
-                    "scope": "sites:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "sites:read"
                 }
             }
         },
@@ -8591,11 +8579,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "logs ip-stats",
                     "effect": "read",
-                    "scope": "logs:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "logs:read"
                 }
             }
         },
@@ -9006,11 +8992,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "nettools matrix",
                     "effect": "read",
-                    "scope": "nettools:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "nettools:read"
                 }
             }
         },
@@ -9130,11 +9114,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "nettools predict",
                     "effect": "read",
-                    "scope": "nettools:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "nettools:read"
                 }
             }
         },
@@ -9426,11 +9408,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "node-tag list",
                     "effect": "read",
-                    "scope": "nodes:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "nodes:read"
                 }
             }
         },
@@ -10252,16 +10232,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "origin list",
                     "effect": "read",
                     "parameters": {
                         "origin_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "sites:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "sites:read"
                 }
             },
             "post": {
@@ -10350,11 +10328,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "origin save",
                     "effect": "write",
-                    "scope": "sites:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "sites:write"
                 }
             }
         },
@@ -10440,16 +10416,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "origin delete",
                     "effect": "write",
                     "parameters": {
                         "origin_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "sites:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "sites:write"
                 }
             }
         },
@@ -11131,16 +11105,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "pages source-update",
                     "effect": "write",
                     "parameters": {
                         "project_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "pages:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "pages:write"
                 }
             }
         },
@@ -11310,11 +11282,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "performance list",
                     "effect": "read",
-                    "scope": "performance:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "performance:read"
                 }
             }
         },
@@ -11412,16 +11382,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "performance update",
                     "effect": "write",
                     "parameters": {
                         "policy_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "performance:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "performance:write"
                 }
             }
         },
@@ -11519,6 +11487,7 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "performance assign",
                     "effect": "write",
                     "parameters": {
                         "node_ids": {
@@ -11529,10 +11498,7 @@ const docTemplate = `{
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "performance:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "performance:write"
                 }
             }
         },
@@ -11597,11 +11563,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ping list",
                     "effect": "read",
-                    "scope": "ping:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "ping:read"
                 }
             },
             "post": {
@@ -11684,6 +11648,7 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ping save",
                     "effect": "write",
                     "parameters": {
                         "clients": {
@@ -11691,10 +11656,7 @@ const docTemplate = `{
                             "minItems": 0
                         }
                     },
-                    "scope": "ping:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "ping:write"
                 }
             }
         },
@@ -11774,16 +11736,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ping delete",
                     "effect": "write",
                     "parameters": {
                         "task_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "ping:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "ping:write"
                 }
             }
         },
@@ -12561,16 +12521,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "site set-pow",
                     "effect": "write",
                     "parameters": {
                         "site_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "security:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:write"
                 }
             }
         },
@@ -12738,11 +12696,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns instances",
                     "effect": "read",
-                    "scope": "dns:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:read"
                 }
             }
         },
@@ -12833,11 +12789,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns instance-control",
                     "effect": "write",
-                    "scope": "dns:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:write"
                 }
             }
         },
@@ -12924,11 +12878,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns overview",
                     "effect": "read",
-                    "scope": "dns:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:read"
                 }
             }
         },
@@ -13007,16 +12959,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns policies",
                     "effect": "read",
                     "parameters": {
                         "policy_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "dns:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:read"
                 }
             }
         },
@@ -13096,16 +13046,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns policy-default",
                     "effect": "write",
                     "parameters": {
                         "policy_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "dns:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:write"
                 }
             }
         },
@@ -13219,16 +13167,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "smartdns simulate",
                     "effect": "read",
                     "parameters": {
                         "policy_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "dns:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "dns:read"
                 }
             }
         },
@@ -13287,11 +13233,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "topology get",
                     "effect": "read",
-                    "scope": "nettools:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "nettools:read"
                 }
             }
         },
@@ -13377,16 +13321,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel list",
                     "effect": "read",
                     "parameters": {
                         "tunnel_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:read"
                 }
             }
         },
@@ -13472,16 +13414,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel delete",
                     "effect": "write",
                     "parameters": {
                         "tunnel_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:write"
                 }
             },
             "patch": {
@@ -13577,16 +13517,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel update",
                     "effect": "write",
                     "parameters": {
                         "tunnel_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:write"
                 }
             }
         },
@@ -13678,16 +13616,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel control",
                     "effect": "write",
                     "parameters": {
                         "tunnel_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:write"
                 }
             }
         },
@@ -13785,16 +13721,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel service-save",
                     "effect": "write",
                     "parameters": {
                         "tunnel_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:write"
                 }
             }
         },
@@ -13881,6 +13815,7 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "tunnel service-delete",
                     "effect": "write",
                     "parameters": {
                         "service_id": {
@@ -13890,10 +13825,7 @@ const docTemplate = `{
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "tunnels:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "tunnels:write"
                 }
             }
         },
@@ -13958,11 +13890,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "attack-group list",
                     "effect": "read",
-                    "scope": "security:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:read"
                 }
             },
             "post": {
@@ -14051,11 +13981,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "attack-group save",
                     "effect": "write",
-                    "scope": "security:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:write"
                 }
             }
         },
@@ -14420,16 +14348,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "waf update-meta",
                     "effect": "write",
                     "parameters": {
                         "flow_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "security:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:write"
                 }
             }
         },
@@ -14508,16 +14434,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ip-group list",
                     "effect": "read",
                     "parameters": {
                         "group_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "security:read",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:read"
                 }
             },
             "post": {
@@ -14606,11 +14530,9 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ip-group save",
                     "effect": "write",
-                    "scope": "security:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:write"
                 }
             }
         },
@@ -14789,16 +14711,14 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "ip-group sync",
                     "effect": "write",
                     "parameters": {
                         "group_id": {
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "security:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "security:write"
                 }
             }
         },
@@ -15713,6 +15633,7 @@ const docTemplate = `{
                     }
                 },
                 "x-automation": {
+                    "cli": "domain update",
                     "effect": "write",
                     "parameters": {
                         "certificate_id": {
@@ -15725,10 +15646,7 @@ const docTemplate = `{
                             "pattern": "^[1-9][0-9]{0,18}$"
                         }
                     },
-                    "scope": "sites:write",
-                    "transports": [
-                        "mcp"
-                    ]
+                    "scope": "sites:write"
                 }
             }
         },

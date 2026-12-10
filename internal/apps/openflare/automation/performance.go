@@ -89,7 +89,7 @@ type PerformanceList struct {
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=PerformanceList}
 // @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"performance:read","effect":"read"}
+// @x-automation {"cli":"performance list","scope":"performance:read","effect":"read"}
 // @Router /api/v1/automation/performance [get]
 func listPerformance(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := performance.ListPolicies(ctx)
@@ -143,7 +143,7 @@ func mapPerformanceSettings(settings map[string]any) (map[string]json.RawMessage
 // @Param body body PerformanceUpdateBody true "Partial performance policy update"
 // @Success 200 {object} OperationResponse{data=PerformancePolicySaved}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"performance update","scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/performance/{policy_id} [patch]
 func updatePerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "policy_id")
@@ -210,7 +210,7 @@ func updatePerformance(ctx context.Context, _ identity, input map[string]string)
 // @Param body body PerformanceAssignBody true "Selected edge node IDs"
 // @Success 200 {object} OperationResponse{data=PerformancePolicyAssigned}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"},"node_ids":{"minItems":0,"maxItems":1000}}}
+// @x-automation {"cli":"performance assign","scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"},"node_ids":{"minItems":0,"maxItems":1000}}}
 // @Router /api/v1/automation/performance/{policy_id}/assign [post]
 func assignPerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "policy_id")

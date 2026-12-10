@@ -1,7 +1,9 @@
 [
   {
     "id": "openflare_admin_audit",
+    "cli": "admin audit",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -169,7 +171,9 @@
   },
   {
     "id": "openflare_apply_logs_list",
+    "cli": "apply-logs list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -274,7 +278,9 @@
   },
   {
     "id": "openflare_attack_group_list",
+    "cli": "attack-group list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -317,7 +323,9 @@
   },
   {
     "id": "openflare_attack_group_save",
+    "cli": "attack-group save",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -974,7 +982,9 @@
   },
   {
     "id": "openflare_cf_group_list",
+    "cli": "cf group-list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -1229,7 +1239,9 @@
   },
   {
     "id": "openflare_cf_sync",
+    "cli": "cf sync",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -1882,7 +1894,9 @@
   },
   {
     "id": "openflare_compute_metrics",
+    "cli": "compute metrics",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -2205,7 +2219,9 @@
   },
   {
     "id": "openflare_dns_account_list",
+    "cli": "dns-account list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -2421,7 +2437,9 @@
   },
   {
     "id": "openflare_domain_update",
+    "cli": "domain update",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
@@ -2799,7 +2817,9 @@
   },
   {
     "id": "openflare_ip_group_list",
+    "cli": "ip-group list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -2924,7 +2944,9 @@
   },
   {
     "id": "openflare_ip_group_save",
+    "cli": "ip-group save",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -3085,7 +3107,9 @@
   },
   {
     "id": "openflare_ip_group_sync",
+    "cli": "ip-group sync",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -3163,7 +3187,9 @@
   },
   {
     "id": "openflare_logs_ip_stats",
+    "cli": "logs ip-stats",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -4049,7 +4075,9 @@
   },
   {
     "id": "openflare_nettools_matrix",
+    "cli": "nettools matrix",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -4352,7 +4380,9 @@
   },
   {
     "id": "openflare_nettools_predict",
+    "cli": "nettools predict",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -7221,7 +7251,9 @@
   },
   {
     "id": "openflare_node_tag_list",
+    "cli": "node-tag list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -7513,7 +7545,9 @@
   },
   {
     "id": "openflare_origin_delete",
+    "cli": "origin delete",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "DELETE",
@@ -7547,7 +7581,9 @@
   },
   {
     "id": "openflare_origin_list",
+    "cli": "origin list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -7657,7 +7693,9 @@
   },
   {
     "id": "openflare_origin_save",
+    "cli": "origin save",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -8745,7 +8783,9 @@
   },
   {
     "id": "openflare_pages_source_update",
+    "cli": "pages source-update",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
@@ -8955,7 +8995,9 @@
   },
   {
     "id": "openflare_performance_assign",
+    "cli": "performance assign",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -9011,7 +9053,9 @@
   },
   {
     "id": "openflare_performance_list",
+    "cli": "performance list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -9100,7 +9144,9 @@
   },
   {
     "id": "openflare_performance_update",
+    "cli": "performance update",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
@@ -9166,7 +9212,9 @@
   },
   {
     "id": "openflare_ping_task_delete",
+    "cli": "ping delete",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "DELETE",
@@ -9203,7 +9251,9 @@
   },
   {
     "id": "openflare_ping_task_list",
+    "cli": "ping list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -9261,7 +9311,9 @@
   },
   {
     "id": "openflare_ping_task_save",
+    "cli": "ping save",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -10304,7 +10356,9 @@
   },
   {
     "id": "openflare_site_set_pow",
+    "cli": "site set-pow",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
@@ -10908,7 +10962,9 @@
   },
   {
     "id": "openflare_smartdns_instance_control",
+    "cli": "smartdns instance-control",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -11098,7 +11154,9 @@
   },
   {
     "id": "openflare_smartdns_instance_list",
+    "cli": "smartdns instances",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -11222,7 +11280,9 @@
   },
   {
     "id": "openflare_smartdns_overview",
+    "cli": "smartdns overview",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -11338,7 +11398,9 @@
   },
   {
     "id": "openflare_smartdns_policy_list",
+    "cli": "smartdns policies",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -11460,7 +11522,9 @@
   },
   {
     "id": "openflare_smartdns_policy_set_default",
+    "cli": "smartdns policy-default",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -11494,7 +11558,9 @@
   },
   {
     "id": "openflare_smartdns_simulate",
+    "cli": "smartdns simulate",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -11749,7 +11815,9 @@
   },
   {
     "id": "openflare_topology_get",
+    "cli": "topology get",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -12294,7 +12362,9 @@
   },
   {
     "id": "openflare_tunnel_control",
+    "cli": "tunnel control",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -12475,7 +12545,9 @@
   },
   {
     "id": "openflare_tunnel_delete",
+    "cli": "tunnel delete",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "DELETE",
@@ -12512,7 +12584,9 @@
   },
   {
     "id": "openflare_tunnel_list",
+    "cli": "tunnel list",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "GET",
@@ -13234,7 +13308,9 @@
   },
   {
     "id": "openflare_tunnel_service_delete",
+    "cli": "tunnel service-delete",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "DELETE",
@@ -13281,7 +13357,9 @@
   },
   {
     "id": "openflare_tunnel_service_save",
+    "cli": "tunnel service-save",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "POST",
@@ -13422,7 +13500,9 @@
   },
   {
     "id": "openflare_tunnel_update",
+    "cli": "tunnel update",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
@@ -14110,7 +14190,9 @@
   },
   {
     "id": "openflare_waf_update_meta",
+    "cli": "waf update-meta",
     "transports": [
+      "cli",
       "mcp"
     ],
     "method": "PATCH",
