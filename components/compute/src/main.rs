@@ -76,7 +76,7 @@ struct Options {
     /// Master URL for standalone nodes. Omit when a local Edge Agent manages deployments.
     #[arg(long, requires_all = ["control_socket", "token_file"])]
     server_url: Option<String>,
-    /// Registered node token for deployment sync, UDS auth, direct listener, or Relay onboarding.
+    /// Registered node token for deployment sync, UDS auth, or Edge ingress onboarding.
     #[arg(long, requires = "control_socket")]
     token_file: Option<PathBuf>,
     /// Local CoreMark report to include in capacity samples.
@@ -87,15 +87,6 @@ struct Options {
     host_fingerprint: Option<String>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
     max_deployments: u8,
-    // Existing systemd units can contain these retired arguments during upgrades.
-    #[arg(long, hide = true)]
-    direct_listen: Option<String>,
-    #[arg(long, hide = true)]
-    direct_url: Option<String>,
-    #[arg(long, hide = true)]
-    tls_cert: Option<PathBuf>,
-    #[arg(long, hide = true)]
-    tls_key: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -137,13 +128,6 @@ async fn run(options: Options) -> Result<()> {
     let runtime = Arc::new(Runtime::new()?);
     match options.control_socket {
         Some(control_path) => {
-            if options.direct_listen.is_some()
-                || options.direct_url.is_some()
-                || options.tls_cert.is_some()
-                || options.tls_key.is_some()
-            {
-                tracing::warn!("retired Compute listener arguments ignored; use Edge ingress");
-            }
             let token = options
                 .token_file
                 .as_deref()

@@ -27,7 +27,7 @@ OpenFlare targets teams operating clusters of OpenFlare Edge proxy nodes and Ope
 | **WAF & PoW protection** | Visual DAG rules, OWASP CRS inspection, manual/auto/subscription IP groups, GeoIP matching, and browser PoW | [WAF Orchestration Rule Design](./waf-orchestration-design.md) / [PoW Protection Design](./pow-design.md) |
 | **Intranet tunnels** | Connector (`openflared`) opens Noise sessions to an Edge node (default `19944/TCP`); the same user's Edge Mesh carries L4/L7 forwarding | [Tunnel & Intranet Penetration Design](./tunnel-design.md) |
 | **Pages static hosting** | Imports prebuilt archives, packages them as OFPD, and serves them from edge nodes by chunk | [Pages Static Hosting Design](./pages-design.md) |
-| **Edge compute** | Imports WASI HTTP applications, selects execution nodes, and publishes versions; reached on the local host, over authenticated HTTPS, or through a tunnel | [Deploy OpenFlare Compute](../deployment/openflare-compute.md) |
+| **Edge compute** | Imports WASI HTTP applications, selects execution nodes, and publishes versions; reached over the local Unix socket or an Edge ingress Noise tunnel | [Deploy OpenFlare Compute](../deployment/openflare-compute.md) |
 | **Observability & log storage** | Treats access logs as the single traffic truth and routes telemetry through `logstore` (PostgreSQL / SQLite / ClickHouse) | [Edge Observability and Traffic Analytics Architecture](./observability-design.md) / [Log Store Decoupling](./logstore.md) |
 | **Runtime i18n** | Console supports `zh-CN` / `en` / `ru` (`NEXT_LOCALE` precedence); operational logs stay in English | [Runtime Language and Internationalization](./log-language.md) |
 

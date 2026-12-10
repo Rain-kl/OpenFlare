@@ -11,13 +11,12 @@ flowchart LR
     Server -.->|已分配部署| Compute[Compute 执行器]
     Compute -->|心跳 / 容量 / 就绪租约| Server
     Entry -->|本机 Unix socket| Local[同机 Compute]
-    Entry -->|认证 HTTPS| Direct[直连 Compute]
     Entry -->|Noise 接入会话| Ingress[接入 Edge]
     Ingress --> Connector[openflared]
     Connector --> Private[内网 Compute]
 ```
 
-Compute 的独立进程只暴露 UDS HTTP，没有公网 TCP 监听。同机 Edge 通过 Unix socket 调用；公网或私网直连需要认证 HTTPS；内网节点通过 `openflared` 主动连接接入 Edge 的 Noise 服务。三种路径共用同一现役部署和 Ed25519 调用授权。
+Compute 的独立进程只暴露 UDS HTTP，没有公网 TCP 监听。同机 Edge 通过 Unix socket 调用；异机 Compute 主动向所属用户的接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。两条路径共用同一现役部署和 Ed25519 调用授权。Compute 的公网直连（`--direct-listen` / `--direct-url` / `--tls-cert` / `--tls-key`）已移除，全部外部调用必须经 Edge 接入。
 
 ## 节点能力
 
@@ -63,7 +62,6 @@ Server 按 Filter → Score → Reserve 顺序工作：
 Edge 对每次请求固定现役部署和候选顺序，只使用尚未到期的授权：
 
 - **本机 Unix socket。** 主机指纹一致的同机 Edge 直接调用 UDS。
-- **认证 HTTPS。** 直连节点由 Edge 验证 TLS 证书，Compute 校验目标节点、部署和有效期。
 - **Noise 隧道。** 入口 Edge 经同用户 Mesh 到达接入 Edge，再由 Noise Attachment 转发到 `openflared` 和本机执行器。
 
 当前版本存在新鲜 HTTP 缓存命中时，可以由缓存直接响应，无需调用执行器。未命中缓存时进入统一服务访问层，按部署版本、链路观测和执行器容量选择路径。
