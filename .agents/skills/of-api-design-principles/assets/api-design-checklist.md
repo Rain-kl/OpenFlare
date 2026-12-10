@@ -25,11 +25,11 @@
 - [ ] 业务逻辑是否沉淀在无 `*gin.Context` 依赖的 `logics.go` / `service.go` 中以支持后续多入口复用
 
 ## 5. MCP 与 CLI 自动化判定与契约（新增/重构控制面接口必查）
-- [ ] 是否已评估该接口属于「Web 控制台独占」、「仅 MCP（`transports:["mcp"]`）」还是「MCP + CLI」
+- [ ] 是否已评估该接口属于「Web 控制台独占」、「仅 CLI（`transports:["cli"]`）」还是「MCP + CLI」（**严禁新增 `transports:["mcp"]`，保证 `MCP <= CLI`**）
 - [ ] 若涉及生成/轮换安装命令、访问令牌或录入外部明文密钥，是否已遵守**闭环凭证原则**留在控制台
 - [ ] 是否优先聚合至现有 `*_list`（可选 `query` 参数）、`*_save` 或强枚举 `*_control` 端点，避免工具数量膨胀
 - [ ] 请求体是否保持扁平强类型静态 Schema（禁用无类型 `action + payload: object` 万能袋）
-- [ ] 是否在 `@x-automation` 正确声明 `transports` 与既有 Scope，并在 `docs/reference/mcp-cli-support.md` 留下条目与状态标注
+- [ ] 是否在 `@x-automation` 声明合法的 `"cli": "<grp> <cmd>"`、正确 `transports` 与既有 Scope，并在 `docs/reference/mcp-cli-support.md` 留下条目与状态标注
 
 ## 6. 文档与门禁
 - [ ] Swagger `@Success`（具体类型或 `response.Any`）与所有 `@Failure` 注释完整
