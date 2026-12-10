@@ -43,6 +43,7 @@ var allCmd = &cobra.Command{
 			}
 		}
 		runBootstrap(bootstrap.Options{API: true})
+		appUpgrade := runUpgradeReconciliation(migrations.relationalDB)
 
 		ctx, stop := serviceContext()
 		defer stop()
@@ -58,6 +59,7 @@ var allCmd = &cobra.Command{
 					mode:           "API + Worker + Scheduler",
 					relationalDB:   migrations.relationalDB,
 					clickHouseDB:   migrations.clickHouseDB,
+					appUpgrade:     appUpgrade,
 					listensForHTTP: true,
 				})
 			})

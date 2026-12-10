@@ -6,4 +6,12 @@
  */
 
 export { UserService } from './user.service';
-export type { AccessToken, CreateTokenResponse } from './types';
+export type {
+  AccessToken,
+  ConfirmVersionNoticesRequest,
+  CreateTokenResponse,
+  PendingVersionNotices,
+  VersionNoticeItem,
+  VersionNoticeKind,
+  VersionNoticeScope,
+} from './types';

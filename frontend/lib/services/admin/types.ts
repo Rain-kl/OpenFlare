@@ -516,6 +516,31 @@ export interface AppUpdateStatus {
   platform: string;
 }
 
+export interface VersionHistoryItem {
+  id: number;
+  version: string;
+  title: string;
+  summary: string;
+  notice_kind: 'upgrade' | 'consent' | 'silent';
+  notice_scope: 'admin' | 'all_users';
+  require_consent: boolean;
+  is_applied: boolean;
+  applied_at?: string;
+  apply_error: string;
+  is_confirmed: boolean;
+  confirmed_by: number;
+  confirmed_at?: string;
+  ack_count: number;
+  created_at: string;
+}
+
+export interface VersionUpgradesResponse {
+  current_version: string;
+  build_version: string;
+  build_time: string;
+  items: VersionHistoryItem[];
+}
+
 // ==================== 缓存管理 ====================
 
 /**

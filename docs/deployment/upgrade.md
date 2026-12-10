@@ -2,20 +2,6 @@
 
 升级前先备份主关系数据库，并确认在线边缘节点已同步当前站点配置。
 
-## 从 v3.6.x 迁移至 v4.0.0
-
-v4.0.0 起使用基于 Pingora 的 `openflare-edge` 替代原 OpenResty 运行时；升级前记录原节点专属令牌，原 OpenResty 性能参数须在 **性能策略** 中重新配置。
-
-1. 升级 OpenFlare Server 至 v4.0.0+，等待内置迁移自动完成并生成站点快照。
-2. 逐台停用旧版服务并按 [部署 OpenFlare Edge](./openflare-edge.md) 使用原节点令牌安装新网关（可保留节点 ID、历史统计与域名绑定）：
-
-   ```bash
-   sudo systemctl stop openflare-agent openresty 2>/dev/null || true
-   sudo systemctl disable openflare-agent openresty 2>/dev/null || true
-   ```
-
-3. 确认节点上线并正常响应 HTTP/HTTPS 后，再推进下一台节点。
-
 ## 升级至配置契约 v4（TLS 私钥内存态）
 
 配置契约 v4（`tls-memory-keys-v1`）不再将 TLS 私钥写入快照文件：
@@ -56,6 +42,14 @@ make build-embedded && ./bin/openflare-server all
 ```
 
 Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
+
+### 平台版本升级框架与通知弹窗
+
+Server 在数据库迁移与子系统装配完成后会自动执行平台版本升级核对（`internal/platform/upgrade`）：
+
+1. **按序升级与断点续升**：将 `w_app_versions` 中未应用的版本按语义化版本从低到高依次执行（例如从 `4.1` 跨版本升级到 `4.3` 时依次处理 `4.2`、`4.3` 的 Go 升级逻辑并逐条标记已应用）。若中间某一版本执行失败，服务会记录错误信息并拒绝启动；修复后重启将从失败版本继续，不会重复执行已成功的版本。
+2. **多进程互斥与全新安装识别**：PostgreSQL 通过会话级咨询锁防止多副本或 `api` / `worker` 并发重复升级；全新空库初始化时自动将升级型历史版本标记为已应用与已确认，避免新部署首次登录弹出升级成功提示。
+3. **升级弹窗与协议确认**：升级完成后，管理员登录控制台将看到聚合的升级成功弹窗（可查看版本说明或稍后提醒，确认后记录状态不再弹出），历史升级记录可在 **系统设置 → 系统信息** 查看；同一机制也支持为后续版本配置全员可见的隐私许可或使用说明同意弹窗（`notice_kind = 'consent'`、`notice_scope = 'all_users'`、`require_consent = TRUE`），记录按用户落盘至 `w_app_version_acks`。
 
 ## OpenFlare Edge 更新
 

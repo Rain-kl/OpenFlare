@@ -24,6 +24,7 @@ var apiCmd = &cobra.Command{
 				mode:           "API",
 				relationalDB:   migrations.relationalDB,
 				clickHouseDB:   migrations.clickHouseDB,
+				appUpgrade:     migrations.appUpgrade,
 				listensForHTTP: true,
 			})
 		})
