@@ -194,7 +194,7 @@ make build-flared
 ### 1. One-Click Full Build
 
 ```bash
-# Build all binaries (Server, Edge, Relay, OpenFlared, SmartDNS)
+# Build all binaries (Server, Edge, Compute, OpenFlared, SmartDNS)
 make build-all
 ```
 

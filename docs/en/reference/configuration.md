@@ -195,9 +195,9 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `update_upstream_repository` | `string` | GitHub repository checked for updates | `Rain-kl/OpenFlare` |
 | `storage_config` | `json` | Local disk or AWS S3-compatible upload storage configuration | local storage |
 | `tunnel_update_repo` | `string` | Release repository checked by `openflared` | `"Rain-kl/OpenFlare"` |
-| `tunnel_heartbeat_interval` | `int` | Tunnel connector and relay heartbeat interval (ms) | `5000` |
-| `tunnel_lease_ttl_seconds` | `int` | Relay scheduling lease TTL (seconds) | `30` |
-| `tunnel_default_ha_relays` | `int` | Default HA relay count for new relay pools | `2` |
+| `tunnel_heartbeat_interval` | `int` | Tunnel connector heartbeat interval (ms) | `5000` |
+| `tunnel_lease_ttl_seconds` | `int` | Connector ingress lease TTL (seconds) | `30` |
+| `tunnel_default_ha_relays` | `int` | Default concurrent ingress connections for a new tunnel | `2` |
 | `search_engine_indexing_enabled` | `bool` | Allow search engine indexing | `false` |
 | `menu_display_config` | `string` | Menu visibility override map (`{url: enabled}`) | `{}` |
 | `pages_max_package_size_mb` | `int` | Pages archive upload limit (`1–2048` MiB) | `100` |
