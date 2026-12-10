@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 
 ## [Unreleased]
 
+### ✨ New Features
+
+- OpenFlare Edge adds experimental HTTP/3 (QUIC) ingress, disabled by default. Set `--http3-listen` and allow inbound UDP to enable HTTP/3 for sites with HTTPS and HTTP/2 enabled. HTTP/3 uses the existing certificates, WAF, authentication, and cache. If UDP is unavailable, clients can fall back to HTTP/2 or HTTP/1.1 over TCP. A hot upgrade may interrupt existing QUIC connections. See the [Edge deployment guide](../deployment/openflare-edge.md).
+
 ### 🛠 Fixes
 
 - Moved online static dataset downloads for NetIntel, the control-plane MMDB, and edge node GeoIP to the `Rain-kl/OpenFlare-Data` GitHub Release mirror (CAIDA remains disabled by default and connects directly on demand), retired the unused `netintel_bgptools_user_agent` configuration item, and marked HTTP 403 as a non-retryable error to avoid triggering upstream access limits.
@@ -31,6 +35,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 
 ### ⚡️ Improvements
 
+- Edge reserves queue and disk buffer space for WAF audit logs, reducing the risk that ordinary access logs crowd out audit records during traffic spikes.
 - Removed all remaining OpenResty compatibility layers: renamed wire, schema, console, and automation fields to `edge_status`, `edge_message`, `edge_connections`, and `restart_edge_requested`, and retired legacy engine migration paths, old `openflare-agent` release branches, `openresty_config` snapshot aliases, legacy rendered config version columns, and stale runtime config records.
 - Consolidated the automation contract and CLI command surface: merged the original 242 operations into **94** cohesive, strongly typed operations and exposed them to both the `openflare` CLI and MCP (the MCP tool count is guaranteed to remain `<=` the CLI contract count, redundant `outputSchema` entries were removed from `tools/list`, and endpoints that return one-time install commands or secrets remain in the web console), balancing command-line completeness with agent context efficiency.
 - Improved documentation site layout for tables and long code blocks: Markdown tables now use a dashed container with responsive wrapping, and the operation support matrix is organized as a four-column ledger so long routes and parameter lists no longer overflow the reading column.
