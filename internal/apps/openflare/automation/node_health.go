@@ -57,7 +57,7 @@ func nodeHealthForViews(ctx context.Context, operation string, views []*node.Vie
 	reports := make([]NodeHealthSummary, 0, len(views))
 	for _, view := range views {
 		entry := NodeHealthSummary{
-			Node: summarizeNode(view), RuntimeHealth: view.OpenrestyStatus,
+			Node: summarizeNode(view), RuntimeHealth: view.EdgeStatus,
 			ConfigSync: "not_applicable", ActiveEvents: make([]NodeHealthEvent, 0, len(byNode[view.NodeID])),
 		}
 		if view.NodeType == edgeNodeType {

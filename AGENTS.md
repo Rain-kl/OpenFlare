@@ -21,6 +21,7 @@
 - 用户需要什么样的安全性是用户自己决定的, 禁止强制要求用户使用某种安全策略(例如连接必须用https), 仅做必要提醒即可.
 - 系统配置支持使用config.example.yaml和.env.example, 如增加配置两边需要同步修改
 - 前端设计必须兼顾UX, 从产品交互设计师的视角进行设计, 同时参考行业成熟IaaS平台(AWS, Cloudflare)的设计语言. 重点打磨组件排版, 页面设计
+- **契约与字段命名解耦**：禁止在数据库字段、配置键名及 HTTP/WebSocket/自动化接口契约中绑死具体底层实现组件名称（例如 `openresty_*`、`pingora_*`），应统一采用表达业务与领域角色的抽象命名（如 `edge_status`、`edge_message`、`edge_connections`、`restart_edge_requested`），避免后续替换或升级底层组件时产生契约包袱。
 
 ## 开发工作流
 

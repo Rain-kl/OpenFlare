@@ -61,7 +61,7 @@ func abortAgentErrorWithContext(ctx context.Context, c *gin.Context, err error) 
 
 // RegisterHandler registers or discovers an agent node.
 // @Summary 注册或发现 Agent 节点
-// @Description 使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。支持当前配置契约的 OpenFlare Edge 使用原节点 Token 注册时，可接替已登记的 OpenResty 节点。
+// @Description 使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。
 // @Tags openflare-agent
 // @Accept json
 // @Produce json
@@ -335,10 +335,15 @@ func abortPinnedPagesError(ctx context.Context, c *gin.Context, pkg pages.Pinned
 
 func allowPagesProject(ctx context.Context, c *gin.Context, projectID uint) bool {
 	node, ok := NodeFromContext(c)
-	if !ok || node.Engine != enginePingora {
-		return true
+	if !ok {
+		response.AbortUnauthorized(c, errInvalidAgentToken)
+		return false
 	}
-	allowed, err := pingoraPagesProjectAllowed(ctx, node.OwnerUserID, projectID)
+	if node.Engine != enginePingora {
+		response.AbortForbidden(c, errPingoraNodeRequired)
+		return false
+	}
+	allowed, err := edgePagesProjectAllowed(ctx, node.OwnerUserID, projectID)
 	if abortAgentErrorWithContext(ctx, c, err) {
 		return false
 	}

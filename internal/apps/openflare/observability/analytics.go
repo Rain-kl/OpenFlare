@@ -42,32 +42,32 @@ type TrafficDistributions struct {
 
 // NodeMetricSnapshotView is a Komari-aligned metric snapshot enriched with latest edge connections.
 type NodeMetricSnapshotView struct {
-	ID                   uint      `json:"id,omitempty"`
-	NodeID               string    `json:"node_id,omitempty"`
-	CapturedAt           time.Time `json:"captured_at"`
-	CPUUsagePercent      float64   `json:"cpu_usage_percent"`
-	GPUUsagePercent      float64   `json:"gpu_usage_percent"`
-	MemoryUsedBytes      int64     `json:"memory_used_bytes"`
-	MemoryTotalBytes     int64     `json:"memory_total_bytes"`
-	SwapUsedBytes        int64     `json:"swap_used_bytes"`
-	SwapTotalBytes       int64     `json:"swap_total_bytes"`
-	Load1                float64   `json:"load1"`
-	Load5                float64   `json:"load5"`
-	Load15               float64   `json:"load15"`
-	Temp                 float64   `json:"temp"`
-	StorageUsedBytes     int64     `json:"storage_used_bytes"`
-	StorageTotalBytes    int64     `json:"storage_total_bytes"`
-	DiskReadBytes        int64     `json:"disk_read_bytes"`
-	DiskWriteBytes       int64     `json:"disk_write_bytes"`
-	NetIn                int64     `json:"net_in"`
-	NetOut               int64     `json:"net_out"`
-	NetTotalUp           int64     `json:"net_total_up"`
-	NetTotalDown         int64     `json:"net_total_down"`
-	ProcessCount         int       `json:"process_count"`
-	TCPConnections       int       `json:"tcp_connections"`
-	UDPConnections       int       `json:"udp_connections"`
-	UptimeSeconds        int64     `json:"uptime_seconds"`
-	OpenrestyConnections int64     `json:"openresty_connections"`
+	ID                uint      `json:"id,omitempty"`
+	NodeID            string    `json:"node_id,omitempty"`
+	CapturedAt        time.Time `json:"captured_at"`
+	CPUUsagePercent   float64   `json:"cpu_usage_percent"`
+	GPUUsagePercent   float64   `json:"gpu_usage_percent"`
+	MemoryUsedBytes   int64     `json:"memory_used_bytes"`
+	MemoryTotalBytes  int64     `json:"memory_total_bytes"`
+	SwapUsedBytes     int64     `json:"swap_used_bytes"`
+	SwapTotalBytes    int64     `json:"swap_total_bytes"`
+	Load1             float64   `json:"load1"`
+	Load5             float64   `json:"load5"`
+	Load15            float64   `json:"load15"`
+	Temp              float64   `json:"temp"`
+	StorageUsedBytes  int64     `json:"storage_used_bytes"`
+	StorageTotalBytes int64     `json:"storage_total_bytes"`
+	DiskReadBytes     int64     `json:"disk_read_bytes"`
+	DiskWriteBytes    int64     `json:"disk_write_bytes"`
+	NetIn             int64     `json:"net_in"`
+	NetOut            int64     `json:"net_out"`
+	NetTotalUp        int64     `json:"net_total_up"`
+	NetTotalDown      int64     `json:"net_total_down"`
+	ProcessCount      int       `json:"process_count"`
+	TCPConnections    int       `json:"tcp_connections"`
+	UDPConnections    int       `json:"udp_connections"`
+	UptimeSeconds     int64     `json:"uptime_seconds"`
+	EdgeConnections   int64     `json:"edge_connections"`
 }
 
 // TrafficWindowSummary summarizes a traffic reporting window.
@@ -178,10 +178,10 @@ func buildTrafficWindowSummaryFromAccessLogs(
 	return summary
 }
 
-// BuildMetricSnapshotViews converts metric snapshots for API responses and attaches openrestyConnections to the latest snapshot.
+// BuildMetricSnapshotViews converts metric snapshots for API responses and attaches edgeConnections to the latest snapshot.
 func BuildMetricSnapshotViews(
 	snapshots []*model.OpenFlareMetricSnapshot,
-	openrestyConnections int64,
+	edgeConnections int64,
 ) []*NodeMetricSnapshotView {
 	if len(snapshots) == 0 {
 		return []*NodeMetricSnapshotView{}
@@ -226,8 +226,8 @@ func BuildMetricSnapshotViews(
 		}
 		views = append(views, view)
 	}
-	if latestIdx >= 0 && openrestyConnections > 0 {
-		views[latestIdx].OpenrestyConnections = openrestyConnections
+	if latestIdx >= 0 && edgeConnections > 0 {
+		views[latestIdx].EdgeConnections = edgeConnections
 	}
 	return views
 }

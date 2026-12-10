@@ -96,16 +96,16 @@ export function EdgeNodeSettingsTab({ node }: { node: NodeItem }) {
         description={t('edge.runtimeMessagesDesc')}
       >
         <div className='flex flex-col gap-3'>
-          {node.openresty_message ? (
+          {node.edge_message ? (
             <p className='text-sm leading-6 wrap-anywhere whitespace-pre-wrap'>
-              {node.openresty_message}
+              {node.edge_message}
             </p>
           ) : (
             <p className='text-sm text-muted-foreground'>
               {t('edge.noExtraError')}
             </p>
           )}
-          {node.restart_openresty_requested ? (
+          {node.restart_edge_requested ? (
             <p className='flex items-start gap-2 text-sm text-warning'>
               <Activity className='size-4 shrink-0' />
               {t('edge.restartPending')}

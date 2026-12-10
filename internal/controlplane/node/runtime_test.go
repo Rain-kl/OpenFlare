@@ -33,12 +33,12 @@ func TestCollectHeartbeatChangesTracksGeoFields(t *testing.T) {
 	}
 }
 
-func TestCollectHeartbeatChangesTracksOpenrestyConnections(t *testing.T) {
-	before := RuntimeState{OpenrestyConnections: 10}
-	after := RuntimeState{OpenrestyConnections: 25}
+func TestCollectHeartbeatChangesTracksEdgeConnections(t *testing.T) {
+	before := RuntimeState{EdgeConnections: 10}
+	after := RuntimeState{EdgeConnections: 25}
 
 	changes := collectHeartbeatChanges(before, after)
-	if changes["openresty_connections"] != int64(25) {
-		t.Fatalf("expected openresty_connections change to 25, got %+v", changes)
+	if changes["edge_connections"] != int64(25) {
+		t.Fatalf("expected edge_connections change to 25, got %+v", changes)
 	}
 }

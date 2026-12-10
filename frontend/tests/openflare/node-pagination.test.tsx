@@ -448,7 +448,7 @@ it('shows monitoring in both layouts and restores focus when closing search', as
   const monitoredNode = {
     ...node(1),
     status: 'online',
-    openresty_status: 'unhealthy',
+    edge_status: 'unhealthy',
     version: 'v1.0.0',
     current_version: '1aef2e8',
     monitoring: {

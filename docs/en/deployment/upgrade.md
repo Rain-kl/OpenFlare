@@ -2,20 +2,6 @@
 
 Back up the primary relational database and verify site configuration sync before upgrading components.
 
-## Migrating from v3.6.x to v4.0.0
-
-v4.0.0 replaces the legacy OpenResty runtime with the Pingora-based `openflare-edge` gateway. Record each node's dedicated token beforehand and reconfigure legacy performance settings under **Performance policies**.
-
-1. Upgrade OpenFlare Server to v4.0.0+ and wait for automatic migrations and snapshot compilation.
-2. Stop legacy services on each edge host and install `openflare-edge` following [Deploy OpenFlare Edge](./openflare-edge.md) using the original node token (preserving node ID, metrics, and domain bindings):
-
-   ```bash
-   sudo systemctl stop openflare-agent openresty 2>/dev/null || true
-   sudo systemctl disable openflare-agent openresty 2>/dev/null || true
-   ```
-
-3. Verify HTTP/HTTPS traffic on each migrated node before moving to the next host.
-
 ## Upgrading to configuration contract v4 (in-memory TLS keys)
 
 Contract v4 (`tls-memory-keys-v1`) removes TLS private keys from edge disk snapshots:

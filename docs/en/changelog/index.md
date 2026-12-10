@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 
 ### ⚡️ Improvements
 
+- Removed all remaining OpenResty compatibility layers: renamed wire, schema, console, and automation fields to `edge_status`, `edge_message`, `edge_connections`, and `restart_edge_requested`, and retired legacy engine migration paths, old `openflare-agent` release branches, `openresty_config` snapshot aliases, legacy rendered config version columns, and stale runtime config records.
 - Consolidated the automation contract and CLI command surface: merged the original 242 operations into **94** cohesive, strongly typed operations and exposed them to both the `openflare` CLI and MCP (the MCP tool count is guaranteed to remain `<=` the CLI contract count, redundant `outputSchema` entries were removed from `tools/list`, and endpoints that return one-time install commands or secrets remain in the web console), balancing command-line completeness with agent context efficiency.
 - Improved documentation site layout for tables and long code blocks: Markdown tables now use a dashed container with responsive wrapping, and the operation support matrix is organized as a four-column ledger so long routes and parameter lists no longer overflow the reading column.
 - WAF publication now loads IP groups referenced by the policy in batches, and edge nodes match CIDR ranges from precompiled intervals, reducing database reads and per-request scanning.

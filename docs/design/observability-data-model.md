@@ -11,7 +11,7 @@ NodePayload (schema_version=2, engine="pingora")
   ├─ access_logs[] + buffered[].access_logs ─▶ logstore.AccessLogs ─▶ of_node_access_logs ─▶ of_access_log_hourly (CH MV)
   │                                        └─▶ TCP_INFO + NetIntel ─▶ netquality.passive ─▶ of_network_quality_samples
   ├─ host_metrics + buffered[].host_metrics  ─▶ logstore.Observability ─▶ of_node_metric_snapshots ─▶ of_node_metric_capacity_hourly (CH MV)
-  ├─ edge_health + openresty_status/message  ─▶ 主库 of_nodes 最新态（of_node_edge_health 已移除）
+  ├─ edge_health + edge_status/edge_message  ─▶ 主库 of_nodes 最新态（of_node_edge_health 已移除）
   ├─ profile                                 ─▶ 主库 of_node_system_profiles（硬件清单 upsert）
   └─ health_events[]                         ─▶ 主库健康事件表（不进入分析明细库）
 ```
@@ -38,10 +38,10 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 | `engine` / `contract_version` / `config_sync_version` | `string` / `int` | 运行引擎（`pingora`）、配置契约版本（`4`）与同步版本（`1`） |
 | `edge_update_supported` / `edge_update_ready` | `bool` | 是否具备自更新条件及新版本就绪确认 |
 | `last_error` | `string` | 最近配置应用或运行错误信息 |
-| `openresty_status` / `openresty_message` | `string` | 沿用兼容字段名，保存边缘网关最新健康态（`healthy` / `unhealthy` / `unknown`）及说明，仅写主库 `of_nodes` |
+| `edge_status` / `edge_message` | `string` | 保存边缘网关最新健康态（`healthy` / `unhealthy` / `unknown`）及说明，仅写主库 `of_nodes` |
 | `profile` | `*NodeSystemProfile` | Komari 对齐主机静态/硬件画像（`of_node_system_profiles`） |
 | `host_metrics` | `*NodeMetricSnapshot` | L3 Komari 对齐主机实时读数与累计计数器 |
-| `edge_health` | `*NodeEdgeHealth` | L2 瞬时健康态与 `/proc/self/fd` 连接数（写 `of_nodes.openresty_connections`） |
+| `edge_health` | `*NodeEdgeHealth` | L2 瞬时健康态与 `/proc/self/fd` 连接数（写 `of_nodes.edge_connections`） |
 | `access_logs` | `[]NodeAccessLog` | L1 增量请求访问明细（含 `TCP_INFO` 与 WAF 审计） |
 | `buffered` | `[]BufferedObservabilityRecord` | 离线回放批次（包含历史窗 `host_metrics`、`edge_health`、`access_logs`） |
 | `health_events` | `[]NodeHealthEvent` | 边缘健康状态变更事件 |
@@ -127,6 +127,6 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 
 以下旧版 OpenResty / FRP / 冗余时序表均已通过 Goose 迁移删除，不再存在写入或查询路径：
 
-* `of_node_edge_health`（PG/SQLite 迁移 `202611270006`、ClickHouse 迁移 `202611270003` 移除，最新连接数合并至 `of_nodes.openresty_connections`）
+* `of_node_edge_health`（PG/SQLite 迁移 `202611270006`、ClickHouse 迁移 `202611270003` 移除，最新连接数合并至 `of_nodes.edge_connections`）
 * `of_node_obs_frps`、`of_node_obs_frpc`（ClickHouse 迁移 `202611230001` 移除）
 * `of_node_request_reports`、`of_node_traffic_hourly`、`of_node_obs_openresty`、`of_node_openresty_hourly`

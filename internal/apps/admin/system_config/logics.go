@@ -70,7 +70,7 @@ type TestSMTPResponse struct {
 }
 
 func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) error {
-	if isProtectedConfigKey(req.Key) || model.IsRetiredEdgeOption(req.Key) {
+	if isProtectedConfigKey(req.Key) {
 		return badRequestError(protectedConfigKeyMessage)
 	}
 

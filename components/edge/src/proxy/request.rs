@@ -1066,7 +1066,7 @@ mod tests {
                     "enable_http2": false,
                     "redirect_http": false
                 }],
-                "openresty_config": {},
+                "edge_config": {},
                 "waf": {
                     "rule_groups": rule_groups,
                     "bindings": [{"route_id": 1, "rule_group_ids": [1]}]

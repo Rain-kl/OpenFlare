@@ -22,7 +22,6 @@ import (
 // SiteRelease is the immutable configuration release read by the Agent.
 type SiteRelease struct {
 	protocol.ActiveConfigMeta
-	SourceVersion    string
 	SnapshotJSON     string
 	SupportFilesJSON string
 	CreatedAt        time.Time
@@ -34,8 +33,7 @@ func siteRelease(row *store.ConfigVersionRow) *SiteRelease {
 			Version: row.Version, Checksum: row.Checksum, Engine: row.Engine,
 			ReleaseSequence: row.ReleaseSequence, PayloadChecksum: row.PayloadChecksum,
 		},
-		SourceVersion: row.SourceVersion, SnapshotJSON: row.SnapshotJSON,
-		SupportFilesJSON: row.SupportFilesJSON, CreatedAt: row.CreatedAt,
+		SnapshotJSON: row.SnapshotJSON, SupportFilesJSON: row.SupportFilesJSON, CreatedAt: row.CreatedAt,
 	}
 }
 
@@ -67,25 +65,13 @@ func SiteReleaseByVersion(ctx context.Context, version string) (*SiteRelease, er
 	return siteRelease(row), nil
 }
 
-// SiteReleaseSource follows the shared source pointer used by older releases.
-func SiteReleaseSource(ctx context.Context, release *SiteRelease) (*SiteRelease, error) {
-	if release.SourceVersion == "" {
-		return release, nil
-	}
-	return SiteReleaseByVersion(ctx, release.SourceVersion)
-}
-
-// ActiveSiteSnapshot loads the current source JSON for legacy Pages takeout.
+// ActiveSiteSnapshot loads the current source JSON for Pages takeout.
 func ActiveSiteSnapshot(ctx context.Context) (string, error) {
 	release, err := ActiveSiteRelease(ctx, node.EnginePingora)
 	if err != nil {
 		return "", err
 	}
-	source, err := SiteReleaseSource(ctx, release)
-	if err != nil {
-		return "", err
-	}
-	return source.SnapshotJSON, nil
+	return release.SnapshotJSON, nil
 }
 
 // SiteRevisions returns the committed and compiled source revisions.
@@ -114,11 +100,7 @@ func PullSitePayload(ctx context.Context, sequence int64) (string, error) {
 	if release.PayloadChecksum == "" {
 		return "", errors.New("no active configuration version")
 	}
-	source, err := SiteReleaseSource(ctx, release)
-	if err != nil {
-		return "", err
-	}
-	payload, err := edgeconfig.Encode(source.SnapshotJSON, source.SupportFilesJSON)
+	payload, err := edgeconfig.Encode(release.SnapshotJSON, release.SupportFilesJSON)
 	if err != nil {
 		return "", err
 	}
@@ -149,11 +131,7 @@ func PublishedPagesProjects(ctx context.Context, meta *protocol.ActiveConfigMeta
 	if err != nil {
 		return nil, err
 	}
-	source, err := SiteReleaseSource(ctx, release)
-	if err != nil {
-		return nil, err
-	}
-	projects, err := edgeconfig.PublishedPagesProjects(source.SnapshotJSON)
+	projects, err := edgeconfig.PublishedPagesProjects(release.SnapshotJSON)
 	if err != nil {
 		return nil, err
 	}

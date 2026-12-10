@@ -20,20 +20,19 @@ import (
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 const (
-	nodeStatusOnline         = "online"
-	nodeStatusOffline        = "offline"
-	nodeStatusPending        = "pending"
-	nodeStatusQuarantined    = "quarantined"
-	openrestyStatusHealthy   = "healthy"
-	openrestyStatusUnhealthy = "unhealthy"
-	openrestyStatusUnknown   = "unknown"
-	githubReleasesAPIBase    = "https://api.github.com/repos/%s/releases"
-	nodeTypeEdgeNode         = "edge_node"
-	enginePingora            = "pingora"
+	nodeStatusOnline      = "online"
+	nodeStatusOffline     = "offline"
+	nodeStatusPending     = "pending"
+	nodeStatusQuarantined = "quarantined"
+	edgeStatusHealthy     = "healthy"
+	edgeStatusUnhealthy   = "unhealthy"
+	edgeStatusUnknown     = "unknown"
+	githubReleasesAPIBase = "https://api.github.com/repos/%s/releases"
+	nodeTypeEdgeNode      = "edge_node"
+	enginePingora         = "pingora"
 
 	maxNodeIPLength      = 64
 	maxNodeGeoNameLength = 128
@@ -89,14 +88,14 @@ func (channel releaseChannel) String() string {
 	return string(releaseChannelStable)
 }
 
-func normalizeOpenrestyStatus(status string) string {
+func normalizeEdgeStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case openrestyStatusHealthy:
-		return openrestyStatusHealthy
-	case openrestyStatusUnhealthy:
-		return openrestyStatusUnhealthy
+	case edgeStatusHealthy:
+		return edgeStatusHealthy
+	case edgeStatusUnhealthy:
+		return edgeStatusUnhealthy
 	default:
-		return openrestyStatusUnknown
+		return edgeStatusUnknown
 	}
 }
 
@@ -240,50 +239,50 @@ func buildNodeView(node *cpnode.OpenFlareNode) *View {
 	}
 	status := computeNodeStatus(node)
 	view := &View{
-		ID:                        node.ID,
-		OwnerUserID:               node.OwnerUserID,
-		NodeID:                    node.NodeID,
-		Name:                      node.Name,
-		IP:                        node.IP,
-		TunnelIngressPort:         node.TunnelIngressPort,
-		TunnelIngressLivePort:     node.TunnelIngressLivePort,
-		IPManualOverride:          node.IPManualOverride,
-		ASN:                       node.ASN,
-		ASNOrg:                    strings.TrimSpace(node.ASNOrg),
-		GeoName:                   strings.TrimSpace(node.GeoName),
-		GeoLatitude:               node.GeoLatitude,
-		GeoLongitude:              node.GeoLongitude,
-		GeoManualOverride:         node.GeoManualOverride,
-		GeoSource:                 strings.TrimSpace(node.GeoSource),
-		CapacityBandwidthMbps:     node.CapacityBandwidthMbps,
-		CapacityConnections:       node.CapacityConnections,
-		CapacityWeight:            normalizeNodeCapacityWeight(node.CapacityWeight),
-		Tags:                      []cpnode.TagSummary{},
-		AccessToken:               node.AccessToken,
-		UpdateChannel:             strings.TrimSpace(node.UpdateChannel),
-		UpdateTag:                 strings.TrimSpace(node.UpdateTag),
-		RestartOpenrestyRequested: node.RestartOpenrestyRequested,
-		Version:                   node.Version,
-		ExtVersion:                node.ExtVersion,
-		OpenrestyStatus:           normalizeOpenrestyStatus(node.OpenrestyStatus),
-		OpenrestyMessage:          strings.TrimSpace(node.OpenrestyMessage),
-		Status:                    status,
-		CurrentVersion:            node.CurrentVersion,
-		LastSeenAt:                nodeViewLastSeenAt(node),
-		LastHeartbeatAt:           node.LastSeenAt,
-		LastError:                 node.LastError,
-		CreatedAt:                 node.CreatedAt,
-		UpdatedAt:                 node.UpdatedAt,
-		AutoUpdateEnabled:         node.AutoUpdateEnabled,
-		EdgeUpdateSupported:       node.HasCapability(cpnode.EdgeUpdateCapability),
-		UpdateRequested:           node.UpdateRequested,
-		NodeType:                  node.NodeType,
-		ComputeInvokeSocket:       node.ComputeInvokeSocket,
-		ComputeTargetExecutor:     cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
-		HostFingerprint:           node.HostFingerprint,
-		QuarantinedAt:             node.QuarantinedAt,
-		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
-		IsQuarantined:             node.IsQuarantined(),
+		ID:                    node.ID,
+		OwnerUserID:           node.OwnerUserID,
+		NodeID:                node.NodeID,
+		Name:                  node.Name,
+		IP:                    node.IP,
+		TunnelIngressPort:     node.TunnelIngressPort,
+		TunnelIngressLivePort: node.TunnelIngressLivePort,
+		IPManualOverride:      node.IPManualOverride,
+		ASN:                   node.ASN,
+		ASNOrg:                strings.TrimSpace(node.ASNOrg),
+		GeoName:               strings.TrimSpace(node.GeoName),
+		GeoLatitude:           node.GeoLatitude,
+		GeoLongitude:          node.GeoLongitude,
+		GeoManualOverride:     node.GeoManualOverride,
+		GeoSource:             strings.TrimSpace(node.GeoSource),
+		CapacityBandwidthMbps: node.CapacityBandwidthMbps,
+		CapacityConnections:   node.CapacityConnections,
+		CapacityWeight:        normalizeNodeCapacityWeight(node.CapacityWeight),
+		Tags:                  []cpnode.TagSummary{},
+		AccessToken:           node.AccessToken,
+		UpdateChannel:         strings.TrimSpace(node.UpdateChannel),
+		UpdateTag:             strings.TrimSpace(node.UpdateTag),
+		RestartEdgeRequested:  node.RestartEdgeRequested,
+		Version:               node.Version,
+		ExtVersion:            node.ExtVersion,
+		EdgeStatus:            normalizeEdgeStatus(node.EdgeStatus),
+		EdgeMessage:           strings.TrimSpace(node.EdgeMessage),
+		Status:                status,
+		CurrentVersion:        node.CurrentVersion,
+		LastSeenAt:            nodeViewLastSeenAt(node),
+		LastHeartbeatAt:       node.LastSeenAt,
+		LastError:             node.LastError,
+		CreatedAt:             node.CreatedAt,
+		UpdatedAt:             node.UpdatedAt,
+		AutoUpdateEnabled:     node.AutoUpdateEnabled,
+		EdgeUpdateSupported:   node.HasCapability(cpnode.EdgeUpdateCapability),
+		UpdateRequested:       node.UpdateRequested,
+		NodeType:              node.NodeType,
+		ComputeInvokeSocket:   node.ComputeInvokeSocket,
+		ComputeTargetExecutor: cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
+		HostFingerprint:       node.HostFingerprint,
+		QuarantinedAt:         node.QuarantinedAt,
+		QuarantineReason:      strings.TrimSpace(node.QuarantineReason),
+		IsQuarantined:         node.IsQuarantined(),
 	}
 	if capacity := cpnode.CurrentComputeCapacity(node, time.Now()); capacity != nil {
 		view.ComputeCapacity = capacity
@@ -321,87 +320,8 @@ func buildNodeAgentReleaseView(node *cpnode.OpenFlareNode, release *githubReleas
 	view.HTMLURL = release.HTMLURL
 	view.PublishedAt = release.PublishedAt
 	view.Prerelease = release.Prerelease
-	view.HasUpdate = isVersionNewer(currentVersion, release.TagName)
-	if isPingoraNode(node) {
-		view.HasUpdate = isNewerEdgeRelease(currentVersion, release.TagName)
-	}
+	view.HasUpdate = isNewerEdgeRelease(currentVersion, release.TagName)
 	return view
-}
-
-func isVersionNewer(current string, latest string) bool {
-	return compareVersions(current, latest) < 0
-}
-
-func compareVersions(local, remote string) int {
-	return util.CompareVersions(local, remote)
-}
-
-func fetchLatestGitHubRelease(ctx context.Context, repo string, channel releaseChannel) (*githubReleaseResponse, error) {
-	switch normalizeReleaseChannel(string(channel)) {
-	case releaseChannelPreview:
-		return fetchLatestPreviewGitHubRelease(ctx, repo)
-	case releaseChannelStable:
-		return fetchLatestStableGitHubRelease(ctx, repo)
-	default:
-		return fetchLatestStableGitHubRelease(ctx, repo)
-	}
-}
-
-func fetchLatestStableGitHubRelease(ctx context.Context, repo string) (*githubReleaseResponse, error) {
-	url := fmt.Sprintf(githubReleasesAPIBase+"/latest", strings.TrimSpace(repo))
-	req, err := newGitHubReleaseRequest(ctx, url)
-	if err != nil {
-		return nil, errors.New("failed to create update request")
-	}
-	resp, err := releaseHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get latest version: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub returned an unexpected status: %s", resp.Status)
-	}
-	release, err := decodeGitHubRelease(resp.Body)
-	if err != nil || (!strings.HasPrefix(release.TagName, "edge-v") && !strings.HasPrefix(release.TagName, "tunnel-v")) {
-		return release, err
-	}
-	return fetchGitHubReleaseFromList(ctx, repo, false)
-}
-
-func fetchLatestPreviewGitHubRelease(ctx context.Context, repo string) (*githubReleaseResponse, error) {
-	release, err := fetchGitHubReleaseFromList(ctx, repo, true)
-	if err != nil || release != nil {
-		return release, err
-	}
-	return nil, errors.New("no preview release is currently available")
-}
-
-func fetchGitHubReleaseFromList(ctx context.Context, repo string, prerelease bool) (*githubReleaseResponse, error) {
-	url := fmt.Sprintf(githubReleasesAPIBase+"?per_page=20", strings.TrimSpace(repo))
-	req, err := newGitHubReleaseRequest(ctx, url)
-	if err != nil {
-		return nil, errors.New("failed to create update request")
-	}
-	resp, err := releaseHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get preview version: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub returned an unexpected status: %s", resp.Status)
-	}
-	var releases []githubReleaseResponse
-	if err = json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return nil, errors.New("failed to parse preview version information")
-	}
-	for _, release := range releases {
-		if release.Draft || release.Prerelease != prerelease || strings.HasPrefix(release.TagName, "edge-v") || strings.HasPrefix(release.TagName, "tunnel-v") {
-			continue
-		}
-		releaseCopy := release
-		return &releaseCopy, nil
-	}
-	return nil, nil
 }
 
 func fetchGitHubReleaseByTag(ctx context.Context, repo string, tag string) (*githubReleaseResponse, error) {

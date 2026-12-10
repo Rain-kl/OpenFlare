@@ -32,7 +32,6 @@ const (
 	errRegistrationKeyInvalid        = "invalid discovery registration key"
 	errRegistrationCredentialChanged = "discovery enrollment credential has changed; use the assigned agent token"
 	errNodeEngineChanged             = "node engine differs from the reporting agent; register with the active agent"
-	errPingoraReleaseRequired        = "publish an OpenFlare Edge configuration before migrating the node"
 	errPingoraContractUnsupported    = "unsupported OpenFlare Edge configuration contract; upgrade the Edge binary"
 	errNodeQuarantined               = "node is quarantined and access has been revoked"
 	errTLSKeysRequestInvalid         = "invalid TLS key fetch request"

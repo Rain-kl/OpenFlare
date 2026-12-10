@@ -7,7 +7,7 @@ export type NodeType = 'edge_node' | 'compute_node';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
-export type OpenrestyStatus = 'healthy' | 'unhealthy' | 'unknown';
+export type EdgeStatus = 'healthy' | 'unhealthy' | 'unknown';
 
 export type ApplyResult = 'success' | 'warning' | 'failed' | '';
 
@@ -39,11 +39,11 @@ export interface NodeItem {
   update_requested: boolean;
   update_channel: ReleaseChannel;
   update_tag: string;
-  restart_openresty_requested: boolean;
+  restart_edge_requested: boolean;
   version: string;
   ext_version: string;
-  openresty_status: OpenrestyStatus;
-  openresty_message: string;
+  edge_status: EdgeStatus;
+  edge_message: string;
   status: NodeStatus;
   quarantined_at?: string | null;
   quarantine_reason?: string;
@@ -222,7 +222,7 @@ export interface NodeMetricSnapshot {
   tcp_connections?: number;
   udp_connections?: number;
   uptime_seconds?: number;
-  openresty_connections: number;
+  edge_connections: number;
 }
 
 export type PingTaskType = 'icmp' | 'tcp' | 'http';
@@ -1358,7 +1358,7 @@ export interface DashboardNodeHealth {
   geo_latitude?: number | null;
   geo_longitude?: number | null;
   status: NodeStatus;
-  openresty_status: OpenrestyStatus;
+  edge_status: EdgeStatus;
   current_version: string;
   last_seen_at: string;
   active_event_count: number;
@@ -1398,7 +1398,7 @@ export type CompactDashboardNodeHealth = [
   number | null,
   number | null,
   DashboardNodeHealth['status'],
-  DashboardNodeHealth['openresty_status'],
+  DashboardNodeHealth['edge_status'],
   string,
   string,
   number,

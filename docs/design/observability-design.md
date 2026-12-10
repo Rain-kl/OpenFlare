@@ -11,7 +11,7 @@ OpenFlare 可观测性体系围绕 **「边缘只采集原始事实，控制面�
 | 层级 | 核心问题 | 数据源 | 存储表 / 位置 | 典型产品指标 |
 | :--- | :--- | :--- | :--- | :--- |
 | **L1 业务交付** | 实际交付了多少内容、服务了多少请求 | `openflare-edge` 每请求生成的 `access_logs` | `of_node_access_logs`（CH 含小时物化视图 `of_access_log_hourly`） | 已提供数据（`sum(bytes_sent)`）、接收数据（`sum(request_length)`）、请求数、独立访客（`uniqExact(remote_addr)`）、状态码、Top 域名、WAF 审计与来源地区 |
-| **L2 边缘健康** | 代理运行时是否存活、当前建立连接数 | 控制面最近状态 + `edge_health` 瞬时连接读数 | 主库 `of_nodes` 最新状态列（`openresty_status`、`openresty_message`、`openresty_connections`） | 节点健康状态、在线/离线阈值判定、当前已建立连接数 |
+| **L2 边缘健康** | 代理运行时是否存活、当前建立连接数 | 控制面最近状态 + `edge_health` 瞬时连接读数 | 主库 `of_nodes` 最新状态列（`edge_status`、`edge_message`、`edge_connections`） | 节点健康状态、在线/离线阈值判定、当前已建立连接数 |
 | **L3 宿主机容量与主动探测** | 节点硬件利用率、宿主网卡与多点延迟 | `openflare-probe` OS 读数（Komari 对齐）与隔离探测子进程 | `of_node_metric_snapshots`、`of_node_system_profiles`、`of_node_ping_records` | CPU/GPU/内存/Swap/负载/磁盘 IO、宿主机网卡 `net_in`/`net_out`/`net_total_*`、Ping 延迟曲线 |
 
 此外，被动采集的 `tcp_rtt_us`、`tcp_retrans` 与主动诊断结果协同汇入 [网络情报与链路质量感知架构](./network-quality-design.md)（`of_network_quality_samples`）；面向管理员的即时排障通过内存广播通道按需流式输出 `runtime_logs`，不进入分析明细库。
@@ -78,7 +78,7 @@ flowchart TB
 * **WAF 审计与缓存结果**：原始入库 `waf_action`、`waf_audit` 与 `cache_status`（`HIT`、`MISS`、`BYPASS`、`EXPIRED`、`STALE`、`UPDATING`、`REVALIDATED`、`-`）；控制面在展示层派生「命中缓存 / 回源 / 未使用缓存」三态标签。
 
 > [!NOTE]
-> `NodePayload` 顶层字段 `openresty_status`、`openresty_message` 与节点表列 `openresty_connections` 保留既有字段名以维持跨版本线缆协议与数据库列兼容性，其运行时数据源全部来自 OpenFlare Edge（`engine = "pingora"`）。
+> `NodePayload` 顶层字段 `edge_status`、`edge_message` 与主库列 `of_nodes.edge_connections` 统一承载 OpenFlare Edge（`engine = "pingora"`）的实时运行健康态与当前连接计数。
 
 ---
 

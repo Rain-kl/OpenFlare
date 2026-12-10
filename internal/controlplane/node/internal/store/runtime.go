@@ -14,39 +14,39 @@ import (
 
 // RuntimeState is the normalized runtime data from an authenticated node report.
 type RuntimeState struct {
-	Status                    string
-	OpenrestyStatus           string
-	Name                      string
-	IP                        string
-	ASN                       uint32
-	ASNOrg                    string
-	GeoName                   string
-	GeoSource                 string
-	Version                   string
-	ExtVersion                string
-	Engine                    string
-	ContractVersion           int
-	CapabilitiesJSON          string
-	HostFingerprint           string
-	ComputeInvokeSocket       string
-	OFCPeerPort               uint16
-	TunnelIngressLivePort     uint16
-	OFCPeerCertificate        string
-	OFCPeerLinksJSON          string
-	OFCPeerLinksAt            *time.Time
-	OpenrestyMessage          string
-	OpenrestyConnections      int64
-	CurrentVersion            string
-	LastError                 string
-	UpdateRequested           bool
-	UpdateChannel             string
-	UpdateTag                 string
-	RestartOpenrestyRequested bool
-	GeoLatitude               *float64
-	GeoLongitude              *float64
-	LastSeenAt                *time.Time
-	ComputeCapacityJSON       string
-	ComputeCapacityAt         *time.Time
+	Status                string
+	EdgeStatus            string
+	Name                  string
+	IP                    string
+	ASN                   uint32
+	ASNOrg                string
+	GeoName               string
+	GeoSource             string
+	Version               string
+	ExtVersion            string
+	Engine                string
+	ContractVersion       int
+	CapabilitiesJSON      string
+	HostFingerprint       string
+	ComputeInvokeSocket   string
+	OFCPeerPort           uint16
+	TunnelIngressLivePort uint16
+	OFCPeerCertificate    string
+	OFCPeerLinksJSON      string
+	OFCPeerLinksAt        *time.Time
+	EdgeMessage           string
+	EdgeConnections       int64
+	CurrentVersion        string
+	LastError             string
+	UpdateRequested       bool
+	UpdateChannel         string
+	UpdateTag             string
+	RestartEdgeRequested  bool
+	GeoLatitude           *float64
+	GeoLongitude          *float64
+	LastSeenAt            *time.Time
+	ComputeCapacityJSON   string
+	ComputeCapacityAt     *time.Time
 }
 
 // SaveRuntime updates runtime fields while the authenticated engine and token still match.
@@ -57,7 +57,7 @@ func SaveRuntime(ctx context.Context, id uint, accessToken, engine, status, runt
 	}
 	query := conn.Model(&openFlareNodeRow{}).
 		Where("id = ? AND engine = ? AND access_token = ?", id, engine, accessToken)
-	previous := &openFlareNodeRow{Status: status, OpenrestyStatus: runtimeStatus, LastSeenAt: lastSeenAt}
+	previous := &openFlareNodeRow{Status: status, EdgeStatus: runtimeStatus, LastSeenAt: lastSeenAt}
 	row, err := updateOpenFlareNodeRuntime(query, previous, changes)
 	if err != nil {
 		return nil, err
@@ -70,13 +70,13 @@ func updateOpenFlareNodeRuntime(query *gorm.DB, previous *openFlareNodeRow, chan
 		if previous == nil {
 			previous = new(openFlareNodeRow)
 			if err := query.Session(&gorm.Session{}).
-				Select(columnNodeID, "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
+				Select(columnNodeID, "name", "node_type", "status", "edge_status", "last_seen_at", "quarantined_at").
 				Take(previous).Error; err != nil {
 				return nil, err
 			}
 		}
 		result := query.Session(&gorm.Session{}).
-			Where("status = ? AND openresty_status = ?", previous.Status, previous.OpenrestyStatus).
+			Where("status = ? AND edge_status = ?", previous.Status, previous.EdgeStatus).
 			Updates(changes)
 		if result.Error != nil {
 			return nil, result.Error
