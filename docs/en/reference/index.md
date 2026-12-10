@@ -22,6 +22,6 @@ For internal mechanisms and architectural rationale, refer to the design documen
 
 - **System Topology**: [System Architecture](../design/architecture.md)
 - **OpenFlare Edge Engine**: [OpenFlare Edge Architecture Design](../design/pingora-edge-design.md)
-- **Tunnel & Relay**: [Tunnel Architecture Design](../design/tunnel-design.md)
+- **Tunnels**: [Tunnel Architecture Design](../design/tunnel-design.md)
 - **WAF Engine**: [WAF Orchestration Rule Design](../design/waf-orchestration-design.md)
 - **Repository Structure**: [Product Boundaries & Repository Structure](../design/index.md)

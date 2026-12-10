@@ -7,7 +7,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 | Project | License | Role in OpenFlare |
 | :--- | :--- | :--- |
 | **[Pingora](https://github.com/cloudflare/pingora) & [Pingap](https://github.com/vicanso/pingap)** | Apache-2.0 | Edge data-plane proxy framework and multi-tier cache implementation for `openflare-edge` |
-| **[Rathole](https://github.com/rathole-org/rathole)** | Apache-2.0 | Embedded Rust NAT-traversal tunnel engine powering `openflare-relay` and `openflared` |
+| **[Rathole](https://github.com/rathole-org/rathole)** | Apache-2.0 | Embedded Rust tunnel engine behind Edge tunnel ingress (the `openflare-relay` library) and `openflared` |
 | **[Hickory DNS](https://github.com/hickory-dns/hickory-dns)** | MIT / Apache-2.0 | Authoritative DNS server and protocol engine (`hickory-server` / `hickory-proto`) powering `openflare-dns` |
 | **[ZEN Engine (GoRules Zen)](https://github.com/gorules/zen)** | MIT | Embedded Rust business rules engine evaluating SmartDNS JDM scheduling policies in `openflare-dns` |
 | **[Trippy](https://github.com/fujiapple852/trippy)** | Apache-2.0 | Multi-protocol (ICMP/UDP/TCP) traceroute probing and raw-socket privilege isolation (`trippy-core` / `trippy-privilege`) for `openflare-probe` |
