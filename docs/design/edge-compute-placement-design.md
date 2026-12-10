@@ -1,5 +1,8 @@
 # 异构边缘计算调度与内网节点接入
 
+> [!IMPORTANT]
+> 本文记录 4.3.0 之前的独立 Relay 接入方案。独立 Relay 进程与 Relay Gateway 已退役，改由同一用户的接入 Edge 承载 Noise 会话（`tunnel-ingress.v1`，默认 `19944/TCP`）；文中 Relay 网关地址、`8443` 健康探测与 WebSocket 传输等描述仅适用于旧部署。候选节点选择、`compute-ingress-v1` 能力确认、Ed25519 调用授权与发送前切备规则沿用至今。现行接入步骤见[部署 OpenFlare Compute](../deployment/openflare-compute.md)，隧道模型见[内网穿透隧道设计](./tunnel-design.md)。
+
 ## 架构决策
 
 **公网 Edge 接入请求，OpenFlare Server 决定部署范围，入口 Edge 在已就绪范围内选择节点和链路。** 内网节点只执行分配的计算任务。它通过 `openflared` 主动连接公网 Relay，并向主控同步部署和就绪状态。Edge 完成 TLS、WAF、认证和限流后先查符合路由规则的 HTTP 缓存，必须执行的请求再走获准的私网直连或现有 Tunnel。单个内网节点即可部署，调用超时由路由设置。

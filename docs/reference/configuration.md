@@ -197,9 +197,9 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `update_upstream_repository` | `string` | 版本检查 GitHub 仓库 | `Rain-kl/OpenFlare` |
 | `storage_config` | `json` | 对象存储配置（支持本地与 S3 兼容存储） | 本地存储 |
 | `tunnel_update_repo` | `string` | `openflared` 更新查询仓库 | `"Rain-kl/OpenFlare"` |
-| `tunnel_heartbeat_interval` | `int` | 隧道与中继心跳汇报间隔（毫秒） | `5000` |
-| `tunnel_lease_ttl_seconds` | `int` | 中继调度租约 TTL（秒） | `30` |
-| `tunnel_default_ha_relays` | `int` | 新建中继池默认高可用中继数 | `2` |
+| `tunnel_heartbeat_interval` | `int` | 隧道连接器心跳上报间隔（毫秒） | `5000` |
+| `tunnel_lease_ttl_seconds` | `int` | 连接器接入租约有效期（秒） | `30` |
+| `tunnel_default_ha_relays` | `int` | 新建隧道默认并行接入连接数 | `2` |
 | `search_engine_indexing_enabled` | `bool` | 是否允许搜索引擎收录 | `false` |
 | `menu_display_config` | `string` | 侧边菜单可见性覆盖（JSON `{url: enabled}`） | `{}` |
 | `pages_max_package_size_mb` | `int` | Pages 部署包大小上限（MiB，1–2048） | `100` |

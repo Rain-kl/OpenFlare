@@ -7,7 +7,7 @@ OpenFlare 将控制面与数据面拆分为独立组件，可按业务场景按�
 | 组件 | 定位 | 核心职责 | 端口与依赖 | 文档 |
 | --- | --- | --- | --- | --- |
 | OpenFlare Server | 控制面 | 控制台、管理 API、配置编译、任务调度与指标聚合 | 默认 `:3000`；依赖 Redis；主库支持 SQLite 或 PostgreSQL；可选 ClickHouse | [Server 部署](./server.md) |
-| OpenFlare Edge | 数据面网关 | TLS 终结、WAF 过滤、缓存、Pages 托管、主动探测与反代 | `80/tcp`、`443/tcp`（容器内 `8080`/`8443`）；出网访问 Server | [部署 OpenFlare Edge](./openflare-edge.md) |
+| OpenFlare Edge | 数据面网关 | TLS 终结、WAF 过滤、缓存、Pages 托管、主动探测与反代 | `80/tcp`、`443/tcp`（容器内 `8080`/`8443`）；`19944/tcp` 隧道接入；出网访问 Server | [部署 OpenFlare Edge](./openflare-edge.md) |
 | OpenFlare Compute | Wasm 应用执行器 | 准备部署版本，通过 Wasmtime 运行 WASI HTTP 应用，上报执行指标 | 同机 Unix Socket，异机主动接入 Edge | [部署 OpenFlare Compute](./openflare-compute.md) |
 | OpenFlare DNS | 权威 DNS（SmartDNS） | 基于网络质量与 ECS 的权威 DNS 解析与离线快照容灾 | `53/udp`、`53/tcp`（容器内 `5353`）；出网访问 Server | [部署 OpenFlare DNS](./openflare-dns.md) |
 | OpenFlared | 隧道连接器（`openflared`） | 在内网主动连接 Edge 并将流量转发至内网服务 | 无入站端口；出网访问 Server 与 Edge | [部署 OpenFlared](./openflared.md) |

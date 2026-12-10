@@ -63,7 +63,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 | :--- | :--- | :--- |
 | `performance.v1` | 当前节点的性能策略参数或默认配置 | 清单内联 JSON |
 | `sites.v1` | 站点路由、证书公钥、WAF 编译图、响应页面与 Pages 引用 | 修订号 + SHA-256，按需拉取 |
-| `tunnel-routing.v1` | L7 内网穿透隧道与可用区健康中继 Gateway 端点列表 | 按摘要按需拉取 |
+| `tunnel-routing.v1` | L7 内网穿透隧道与同用户 Edge Mesh 接入节点 | 按摘要按需拉取 |
 | `waf.ip-group.v1/<id>` | 生效快照引用的 WAF IP 组规则集 | 小对象内联，大对象按需拉取 |
 
 资源提供者在 `internal/apps/openflare/agent/config_sync.go` 统一注册，内联限制为单资源 `8 KiB`、单份清单 `32 KiB`。节点统一调用 `GET /api/v1/agent/config/pull?key=<资源键>&sha256=<摘要>` 拉取远端资源（若控制端资源已变更则返回 HTTP `409` 触发重读），忽略未知资源键。
@@ -101,7 +101,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ## 6. 独立发布与版本注入架构
 
-OpenFlare Edge 采用与 Server、Relay 及 DNS 解耦的独立发布线（`edge-v*`）：
+OpenFlare Edge 采用与 Server 及 DNS 解耦的独立发布线（`edge-v*`）：
 
 * **编译期版本注入**：CI 工作流（`.github/workflows/build-release-openflare-edge.yml`、`publish-release-openflare-edge.yml`、`build-image-openflare-edge.yml`）通过环境变量 `OPENFLARE_EDGE_VERSION` 注入语义化版本（剥离 `edge-v` 前缀，例如标签 `edge-v0.1.6` 对应运行时版本 `0.1.6`，本地 `cargo build` 默认显示 `dev`），并在所有发布编译中使用 `cargo build --locked --release` 锁定依赖树。
 * **多架构归档与镜像**：针对 Linux `amd64` 与 `arm64` 构建静态链接 musl 的归档包（含 `openflare-edge`、`VERSION`、`SHA256SUMS`、许可证与维护脚本）及 Alpine 运行时镜像 `ghcr.io/<owner>/openflare-edge`。向 `canary` 分支推送或手动调度 Canary 构建时，按下一修订号叠加工作流编号生成 `edge-v<X.Y.Z+1>-canary.<run_number>` 预发布标签；正式渠道与默认安装脚本仅筛选稳定版 `edge-vX.Y.Z`。
