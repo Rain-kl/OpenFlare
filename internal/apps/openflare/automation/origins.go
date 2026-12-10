@@ -102,7 +102,7 @@ func originDetailResponse(ctx context.Context, id uint) (OriginDetail, error) {
 // @Param origin_id query string false "Optional decimal origin record ID for referencing site details"
 // @Success 200 {object} OperationResponse{data=OriginList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"sites:read","effect":"read","parameters":{"origin_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"origin list","scope":"sites:read","effect":"read","parameters":{"origin_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/origins [get]
 func listOrigins(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	originPtr, err := optionalRecordID(input, "origin_id")
@@ -137,7 +137,7 @@ func listOrigins(ctx context.Context, _ identity, input map[string]string) (any,
 // @Param body body OriginSaveBody true "Shared origin definition"
 // @Success 200 {object} OperationResponse{data=OriginWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"sites:write","effect":"write"}
+// @x-automation {"cli":"origin save","scope":"sites:write","effect":"write"}
 // @Router /api/v1/automation/origins [post]
 func saveOrigin(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body OriginSaveBody
@@ -182,7 +182,7 @@ func saveOrigin(ctx context.Context, _ identity, input map[string]string) (any, 
 // @Param origin_id path string true "Origin record ID from openflare_origin_list"
 // @Success 200 {object} OperationResponse{data=OriginDeleted}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"sites:write","effect":"write","parameters":{"origin_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"origin delete","scope":"sites:write","effect":"write","parameters":{"origin_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/origins/{origin_id} [delete]
 func deleteOrigin(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "origin_id")

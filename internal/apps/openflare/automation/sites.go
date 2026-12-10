@@ -437,7 +437,7 @@ func createDomain(ctx context.Context, _ identity, input map[string]string) (any
 // @Param body body UpdateDomainBody true "Updated hostname and certificate binding"
 // @Success 200 {object} OperationResponse{data=DomainSummary}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"},"domain_record_id":{"pattern":"^[1-9][0-9]{0,18}$"},"certificate_id":{"pattern":"^([1-9][0-9]{0,18})?$"}}}
+// @x-automation {"cli":"domain update","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"},"domain_record_id":{"pattern":"^[1-9][0-9]{0,18}$"},"certificate_id":{"pattern":"^([1-9][0-9]{0,18})?$"}}}
 // @Router /api/v1/automation/zones/{zone_id}/domains/{domain_record_id} [patch]
 func updateDomain(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	zoneID, err := recordID(input, "zone_id")

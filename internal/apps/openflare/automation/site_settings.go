@@ -118,7 +118,7 @@ func setSiteAuth(ctx context.Context, _ identity, input map[string]string) (any,
 // @Param body body SitePoWBody true "Independent proof-of-work settings"
 // @Success 200 {object} OperationResponse{data=SiteSaved}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"site set-pow","scope":"security:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/sites/{site_id}/pow [patch]
 func setSitePoW(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "site_id")

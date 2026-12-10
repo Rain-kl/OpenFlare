@@ -166,9 +166,14 @@ func TestOperationTransportsSupport(t *testing.T) {
 	require.True(t, cliOnly.SupportsCLI())
 	require.False(t, cliOnly.SupportsMCP())
 
+	mcpCount, cliCount := 0, 0
 	for _, op := range Operations() {
-		if op.SupportsCLI() {
-			require.NotEmpty(t, op.CLI, "CLI-enabled operation %s must declare a CLI command", op.ID)
+		require.True(t, op.SupportsCLI(), "operation %s must support CLI (MCP count must stay <= CLI)", op.ID)
+		require.NotEmpty(t, op.CLI, "CLI-enabled operation %s must declare a CLI command", op.ID)
+		cliCount++
+		if op.SupportsMCP() {
+			mcpCount++
 		}
 	}
+	require.LessOrEqual(t, mcpCount, cliCount)
 }

@@ -119,7 +119,7 @@ func summarizePingTask(item *nodeops.OpenFlarePingTask) PingTaskSummary {
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=PingTaskList}
 // @Failure 401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"ping:read","effect":"read"}
+// @x-automation {"cli":"ping list","scope":"ping:read","effect":"read"}
 // @Router /api/v1/automation/ping-tasks [get]
 func listPingTasks(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := ping.ListTasks(ctx)
@@ -143,7 +143,7 @@ func listPingTasks(ctx context.Context, _ identity, _ map[string]string) (any, *
 // @Param body body PingTaskBody true "Latency probe task configuration"
 // @Success 200 {object} OperationResponse{data=PingTaskSaved}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"ping:write","effect":"write","parameters":{"clients":{"minItems":0,"maxItems":200}}}
+// @x-automation {"cli":"ping save","scope":"ping:write","effect":"write","parameters":{"clients":{"minItems":0,"maxItems":200}}}
 // @Router /api/v1/automation/ping-tasks [post]
 func savePingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body PingTaskBody
@@ -183,7 +183,7 @@ func savePingTask(ctx context.Context, _ identity, input map[string]string) (any
 // @Param task_id path string true "Decimal ping task ID from openflare_ping_task_list"
 // @Success 200 {object} OperationResponse{data=PingTaskDeleted}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"ping:write","effect":"write","parameters":{"task_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"ping delete","scope":"ping:write","effect":"write","parameters":{"task_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/ping-tasks/{task_id} [delete]
 func deletePingTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "task_id")

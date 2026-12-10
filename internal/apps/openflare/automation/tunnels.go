@@ -173,7 +173,7 @@ func mapTunnelInput(actor identity, body TunnelBody) (tunnel.TunnelInput, error)
 // @Param include_topology query boolean false "Include global tunnel mesh topology when listing" default(false)
 // @Success 200 {object} OperationResponse{data=TunnelList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:read","effect":"read","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel list","scope":"tunnels:read","effect":"read","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels [get]
 func listTunnels(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	tunnelPtr, err := optionalRecordID(input, "tunnel_id")
@@ -213,7 +213,7 @@ func listTunnels(ctx context.Context, _ identity, input map[string]string) (any,
 // @Param body body TunnelBody true "Updated tunnel parameters"
 // @Success 200 {object} OperationResponse{data=TunnelWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel update","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id} [patch]
 func updateTunnel(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "tunnel_id")
@@ -244,7 +244,7 @@ func updateTunnel(ctx context.Context, actor identity, input map[string]string) 
 // @Param tunnel_id path string true "Decimal tunnel record ID"
 // @Success 200 {object} OperationResponse{data=TunnelDeleted}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel delete","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id} [delete]
 func deleteTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "tunnel_id")
@@ -268,7 +268,7 @@ func deleteTunnel(ctx context.Context, _ identity, input map[string]string) (any
 // @Param body body TunnelControlBody true "Tunnel control action"
 // @Success 200 {object} OperationResponse{data=TunnelControlResult}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel control","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id}/control [post]
 func controlTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "tunnel_id")
@@ -320,7 +320,7 @@ func controlTunnel(ctx context.Context, _ identity, input map[string]string) (an
 // @Param body body TunnelServiceSaveBody true "L4 service definition"
 // @Success 200 {object} OperationResponse{data=TunnelServiceWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel service-save","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id}/services [post]
 func saveTunnelService(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	tunnelID, err := recordID(input, "tunnel_id")
@@ -371,7 +371,7 @@ func saveTunnelService(ctx context.Context, _ identity, input map[string]string)
 // @Param service_id path string true "Decimal L4 tunnel service ID"
 // @Success 200 {object} OperationResponse{data=TunnelDeleted}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"},"service_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel service-delete","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"},"service_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id}/services/{service_id} [delete]
 func deleteTunnelService(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	tunnelID, err := recordID(input, "tunnel_id")

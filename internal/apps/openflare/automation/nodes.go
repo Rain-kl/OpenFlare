@@ -422,7 +422,7 @@ func captureNodeLogLines(ctx context.Context, stream *websocket.RuntimeLogStream
 // @Param kind query string false "Filter by tag kind (ordinary or region)" Enums(ordinary,region)
 // @Success 200 {object} OperationResponse{data=NodeTagList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"nodes:read","effect":"read"}
+// @x-automation {"cli":"node-tag list","scope":"nodes:read","effect":"read"}
 // @Router /api/v1/automation/node-tags [get]
 func listNodeTags(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	items, err := node.ListTags(ctx, actor.userID, input["kind"])

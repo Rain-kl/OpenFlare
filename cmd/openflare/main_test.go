@@ -103,19 +103,12 @@ func TestSiteCommandUsesDefaultOrNamedConnection(t *testing.T) {
 func TestCLIRegistersAllOperations(t *testing.T) {
 	root := rootCommand()
 	for _, op := range automationcontract.Operations() {
-		if !op.SupportsCLI() {
-			require.Emptyf(t, op.CLI, "MCP-only operation %s must not declare a CLI command", op.ID)
-			continue
-		}
+		require.Truef(t, op.SupportsCLI(), "operation %s must support CLI", op.ID)
 		fields := strings.Fields(op.CLI)
 		cmd, rest, err := root.Find(fields)
 		require.NoErrorf(t, err, "resolve CLI %q for %s", op.CLI, op.ID)
 		require.Emptyf(t, rest, "leftover args %v resolving %q", rest, op.CLI)
 		require.Equalf(t, fields[len(fields)-1], cmd.Name(), "matched cmd for %q", op.CLI)
-	}
-	for _, excluded := range []string{"smartdns", "origin", "tunnel", "ping", "performance"} {
-		_, _, err := root.Find([]string{excluded})
-		require.Error(t, err, "MCP-only command group %q should not exist in CLI root", excluded)
 	}
 	for _, sub := range [][]string{{"compute", "pack"}, {"compute", "verify"}} {
 		cmd, rest, err := root.Find(sub)

@@ -128,7 +128,7 @@ func listAccessLogs(ctx context.Context, _ identity, input map[string]string) (a
 // @Param page_size query integer false "Records per page" minimum(1) maximum(200) default(20)
 // @Success 200 {object} OperationResponse{data=apply_log.ListResult}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"logs:read","effect":"read"}
+// @x-automation {"cli":"apply-logs list","scope":"logs:read","effect":"read"}
 // @Router /api/v1/automation/apply-logs [get]
 func listApplyLogsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	res, err := apply_log.ListPage(ctx, apply_log.ListQuery{
@@ -321,7 +321,7 @@ func nodeMetrics(ctx context.Context, _ identity, input map[string]string) (any,
 // @Param page_size query integer false "Records per page (summary mode)" minimum(1) maximum(200) default(20)
 // @Success 200 {object} OperationResponse{data=LogsIPStatsOutput}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"logs:read","effect":"read"}
+// @x-automation {"cli":"logs ip-stats","scope":"logs:read","effect":"read"}
 // @Router /api/v1/automation/logs/ip-stats [get]
 func queryLogsIPStats(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	if failure := validateHostFilter(input); failure != nil {

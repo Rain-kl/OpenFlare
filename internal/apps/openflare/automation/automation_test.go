@@ -124,8 +124,8 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	siteTokens := authorizeTestClient(t, client, server.URL, cliClientID, redirect, apiURL, "sites:read", "read")
 	checkRead(siteTokens.AccessToken, "/sites", http.StatusOK)
 	require.NotContains(t, checkRead(siteTokens.AccessToken, "/operations", http.StatusOK), "openflare_site_overview")
-	require.NotContains(t, checkRead(apiTokens.AccessToken, "/operations", http.StatusOK), "openflare_smartdns_overview")
-	checkRead(apiTokens.AccessToken, "/smartdns/overview", http.StatusNotFound)
+	require.Contains(t, checkRead(apiTokens.AccessToken, "/operations", http.StatusOK), "openflare_smartdns_overview")
+	require.Contains(t, checkRead(apiTokens.AccessToken, "/smartdns/overview", http.StatusOK), "total_instances")
 	checkRead(siteTokens.AccessToken, "/sites/overview", http.StatusForbidden)
 	checkRead(apiTokens.AccessToken, "/nodes?page=1&page=2", http.StatusBadRequest)
 	checkRead(apiTokens.AccessToken, "/sites/42?site_id=1", http.StatusBadRequest)
@@ -394,7 +394,7 @@ func TestOperationsWorkflow(t *testing.T) {
 	require.Equal(t, snapshot.Version, nodePage.Detail.Node.DesiredVersion)
 	require.NotEqual(t, nodePage.Detail.Node.DesiredVersion, nodePage.Detail.Node.CurrentVersion)
 
-	testOperationRaw(t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/performance", "", "", http.StatusNotFound)
+	require.Contains(t, testOperationRaw(t, client, apiURL, writeTokens.AccessToken, "", http.MethodGet, "/performance", "", "", http.StatusOK), "policies")
 	var policies PerformanceList
 	require.NoError(t, json.Unmarshal(invoke("openflare_performance_list", nil, true), &policies))
 	require.NotEmpty(t, policies.Policies)

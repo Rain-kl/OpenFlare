@@ -107,7 +107,7 @@ func summarizeIPGroup(group waf.IPGroupView) IPGroupSummary {
 // @Param group_id query string false "Optional IP group ID for manual and synchronized entry details"
 // @Success 200 {object} OperationResponse{data=IPGroupList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"ip-group list","scope":"security:read","effect":"read","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/ip-groups [get]
 func listIPGroups(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	if groupPtr, err := optionalRecordID(input, paramGroupID); err != nil {
@@ -159,7 +159,7 @@ func mapIPGroupInput(body IPGroupWriteBody) (waf.IPGroupInput, error) {
 // @Param body body IPGroupWriteBody true "WAF IP group configuration"
 // @Success 200 {object} OperationResponse{data=IPGroupWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write"}
+// @x-automation {"cli":"ip-group save","scope":"security:write","effect":"write"}
 // @Router /api/v1/automation/waf/ip-groups [post]
 func saveIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body IPGroupWriteBody
@@ -217,7 +217,7 @@ func deleteIPGroup(ctx context.Context, _ identity, input map[string]string) (an
 // @Param group_id path string true "IP group ID from openflare_ip_group_list"
 // @Success 200 {object} OperationResponse{data=IPGroupSyncOutput}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"ip-group sync","scope":"security:write","effect":"write","parameters":{"group_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/waf/ip-groups/{group_id}/sync [post]
 func syncIPGroup(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, paramGroupID)

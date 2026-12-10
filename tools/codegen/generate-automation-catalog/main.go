@@ -192,6 +192,9 @@ func normalizeTransports(raw []string) ([]string, error) {
 		}
 		out = append(out, t)
 	}
+	if !slices.Contains(out, automationcontract.TransportCLI) {
+		return nil, errors.New("transports must include cli so MCP capability count never exceeds CLI")
+	}
 	return out, nil
 }
 

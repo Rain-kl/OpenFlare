@@ -205,7 +205,7 @@ func summarizeSmartDNSPolicy(p *cpdns.PolicyView) SmartDNSPolicySummary {
 // @Param window query string false "Time window: 1h, 6h, 24h, or 7d" Enums(1h,6h,24h,7d) default(24h)
 // @Success 200 {object} OperationResponse{data=SmartDNSOverview}
 // @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:read","effect":"read"}
+// @x-automation {"cli":"smartdns overview","scope":"dns:read","effect":"read"}
 // @Router /api/v1/automation/smartdns/overview [get]
 func getSmartDNSOverview(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	res, err := smartdns.GetOverview(ctx, strings.TrimSpace(input["instance_id"]), strings.TrimSpace(input["window"]))
@@ -228,7 +228,7 @@ func getSmartDNSOverview(ctx context.Context, _ identity, input map[string]strin
 // @Param has_ecs query boolean false "Simulate EDNS Client Subnet presence"
 // @Success 200 {object} OperationResponse{data=SmartDNSSimulateSummary}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:read","effect":"read","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"smartdns simulate","scope":"dns:read","effect":"read","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/smartdns/simulate [get]
 func simulateSmartDNS(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	policyID, err := optionalRecordID(input, "policy_id")
@@ -269,7 +269,7 @@ func simulateSmartDNS(ctx context.Context, _ identity, input map[string]string) 
 // @Security AutomationBearer
 // @Success 200 {object} OperationResponse{data=SmartDNSInstanceList}
 // @Failure 401,403,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:read","effect":"read"}
+// @x-automation {"cli":"smartdns instances","scope":"dns:read","effect":"read"}
 // @Router /api/v1/automation/smartdns/instances [get]
 func listSmartDNSInstances(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
 	items, err := cpdns.ListInstances(ctx)
@@ -293,7 +293,7 @@ func listSmartDNSInstances(ctx context.Context, _ identity, _ map[string]string)
 // @Param body body SmartDNSInstanceControlBody true "Instance control action and target parameters"
 // @Success 200 {object} OperationResponse{data=SmartDNSInstanceControlResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:write","effect":"write"}
+// @x-automation {"cli":"smartdns instance-control","scope":"dns:write","effect":"write"}
 // @Router /api/v1/automation/smartdns/instances/control [post]
 func controlSmartDNSInstances(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	var body SmartDNSInstanceControlBody
@@ -345,7 +345,7 @@ func controlSmartDNSInstances(ctx context.Context, _ identity, input map[string]
 // @Param policy_id query string false "Optional decimal SmartDNS policy ID"
 // @Success 200 {object} OperationResponse{data=SmartDNSPolicyList}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:read","effect":"read","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"smartdns policies","scope":"dns:read","effect":"read","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/smartdns/policies [get]
 func listSmartDNSPolicies(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	policyPtr, err := optionalRecordID(input, "policy_id")
@@ -379,7 +379,7 @@ func listSmartDNSPolicies(ctx context.Context, _ identity, input map[string]stri
 // @Param policy_id path string true "Decimal SmartDNS policy ID"
 // @Success 200 {object} OperationResponse{data=SmartDNSResourceState}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"transports":["mcp"],"scope":"dns:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"smartdns policy-default","scope":"dns:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/smartdns/policies/{policy_id}/default [post]
 func setDefaultSmartDNSPolicy(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "policy_id")

@@ -17192,10 +17192,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: admin audit
         effect: read
         scope: admin:read
-        transports:
-        - mcp
   /api/v1/automation/apply-logs:
     get:
       description: Return paginated node configuration synchronization apply logs,
@@ -17255,10 +17254,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: apply-logs list
         effect: read
         scope: logs:read
-        transports:
-        - mcp
   /api/v1/automation/certificates:
     get:
       description: Return certificate IDs, configured hostnames, expiration and issuance
@@ -17600,13 +17598,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: cf group-list
         effect: read
         parameters:
           group_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:read
-        transports:
-        - mcp
   /api/v1/automation/cloudflare/groups/{group_id}/sync:
     post:
       consumes:
@@ -17664,13 +17661,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: cf sync
         effect: write
         parameters:
           group_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:write
-        transports:
-        - mcp
   /api/v1/automation/compute:
     get:
       description: List Edge Compute applications with optional filtering and sorting,
@@ -18079,6 +18075,7 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: compute metrics
         effect: read
         parameters:
           deployment_id:
@@ -18086,8 +18083,6 @@ paths:
           project_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: compute:read
-        transports:
-        - mcp
   /api/v1/automation/compute/{project_id}/release:
     post:
       consumes:
@@ -18306,10 +18301,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: dns-account list
         effect: read
         scope: sites:read
-        transports:
-        - mcp
   /api/v1/automation/exec:
     post:
       consumes:
@@ -18628,10 +18622,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: logs ip-stats
         effect: read
         scope: logs:read
-        transports:
-        - mcp
   /api/v1/automation/metrics/traffic:
     get:
       description: Return request, visitor, bandwidth, status distribution, and bucketed
@@ -18913,10 +18906,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: nettools matrix
         effect: read
         scope: nettools:read
-        transports:
-        - mcp
   /api/v1/automation/network-tools/predict:
     get:
       description: Simulate SmartDNS quality matrix prediction and latency ranking
@@ -18997,10 +18989,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: nettools predict
         effect: read
         scope: nettools:read
-        transports:
-        - mcp
   /api/v1/automation/network-tools/probe:
     post:
       consumes:
@@ -19190,10 +19181,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: node-tag list
         effect: read
         scope: nodes:read
-        transports:
-        - mcp
   /api/v1/automation/nodes:
     get:
       description: Return managed node summaries with status and apply versions, pass
@@ -19738,13 +19728,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: origin list
         effect: read
         parameters:
           origin_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: sites:read
-        transports:
-        - mcp
     post:
       consumes:
       - application/json
@@ -19800,10 +19789,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: origin save
         effect: write
         scope: sites:write
-        transports:
-        - mcp
   /api/v1/automation/origins/{origin_id}:
     delete:
       description: Remove a shared origin entry. Deletion fails if any proxy route
@@ -19857,13 +19845,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: origin delete
         effect: write
         parameters:
           origin_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: sites:write
-        transports:
-        - mcp
   /api/v1/automation/pages:
     get:
       description: Return static Pages projects, or pass project_id for single-project
@@ -20296,13 +20283,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: pages source-update
         effect: write
         parameters:
           project_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: pages:write
-        transports:
-        - mcp
   /api/v1/automation/pages/{project_id}/source/action:
     post:
       consumes:
@@ -20409,10 +20395,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: performance list
         effect: read
         scope: performance:read
-        transports:
-        - mcp
   /api/v1/automation/performance/{policy_id}:
     patch:
       consumes:
@@ -20475,13 +20460,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: performance update
         effect: write
         parameters:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: performance:write
-        transports:
-        - mcp
   /api/v1/automation/performance/{policy_id}/assign:
     post:
       consumes:
@@ -20543,6 +20527,7 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: performance assign
         effect: write
         parameters:
           node_ids:
@@ -20551,8 +20536,6 @@ paths:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: performance:write
-        transports:
-        - mcp
   /api/v1/automation/ping-tasks:
     get:
       description: Return all ICMP, TCP, and HTTP latency probe tasks ordered by display
@@ -20593,10 +20576,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ping list
         effect: read
         scope: ping:read
-        transports:
-        - mcp
     post:
       consumes:
       - application/json
@@ -20649,14 +20631,13 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ping save
         effect: write
         parameters:
           clients:
             maxItems: 200
             minItems: 0
         scope: ping:write
-        transports:
-        - mcp
   /api/v1/automation/ping-tasks/{task_id}:
     delete:
       description: Delete one latency probe task and purge its historical ping measurements
@@ -20706,13 +20687,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ping delete
         effect: write
         parameters:
           task_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: ping:write
-        transports:
-        - mcp
   /api/v1/automation/sites:
     get:
       description: Resolve an existing site's name or hostname to its site_id and
@@ -21139,13 +21119,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: site set-pow
         effect: write
         parameters:
           site_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: security:write
-        transports:
-        - mcp
   /api/v1/automation/sites/{site_id}/waf:
     patch:
       consumes:
@@ -21339,10 +21318,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns instances
         effect: read
         scope: dns:read
-        transports:
-        - mcp
   /api/v1/automation/smartdns/instances/control:
     post:
       consumes:
@@ -21399,10 +21377,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns instance-control
         effect: write
         scope: dns:write
-        transports:
-        - mcp
   /api/v1/automation/smartdns/overview:
     get:
       description: Return instance online totals, QPS, latency percentiles, cache
@@ -21458,10 +21435,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns overview
         effect: read
         scope: dns:read
-        transports:
-        - mcp
   /api/v1/automation/smartdns/policies:
     get:
       description: List all configured SmartDNS routing policies in priority order,
@@ -21510,13 +21486,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns policies
         effect: read
         parameters:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:read
-        transports:
-        - mcp
   /api/v1/automation/smartdns/policies/{policy_id}/default:
     post:
       description: Promote a SmartDNS routing policy as the cluster default policy.
@@ -21565,13 +21540,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns policy-default
         effect: write
         parameters:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:write
-        transports:
-        - mcp
   /api/v1/automation/smartdns/simulate:
     get:
       description: Evaluate SmartDNS Geo/ASN detection, policy branches, and 4-stage
@@ -21646,13 +21620,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: smartdns simulate
         effect: read
         parameters:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:read
-        transports:
-        - mcp
   /api/v1/automation/topology:
     get:
       description: Return point-in-time topology nodes (edge, compute, connector)
@@ -21688,10 +21661,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: topology get
         effect: read
         scope: nettools:read
-        transports:
-        - mcp
   /api/v1/automation/tunnels:
     get:
       description: List logical tunnels (credentials omitted), optionally pass tunnel_id
@@ -21747,13 +21719,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel list
         effect: read
         parameters:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:read
-        transports:
-        - mcp
   /api/v1/automation/tunnels/{tunnel_id}:
     delete:
       description: Delete an unreferenced tunnel and its connector leases.
@@ -21806,13 +21777,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel delete
         effect: write
         parameters:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:write
-        transports:
-        - mcp
     patch:
       consumes:
       - application/json
@@ -21873,13 +21843,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel update
         effect: write
         parameters:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:write
-        transports:
-        - mcp
   /api/v1/automation/tunnels/{tunnel_id}/control:
     post:
       consumes:
@@ -21938,13 +21907,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel control
         effect: write
         parameters:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:write
-        transports:
-        - mcp
   /api/v1/automation/tunnels/{tunnel_id}/services:
     post:
       consumes:
@@ -22006,13 +21974,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel service-save
         effect: write
         parameters:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:write
-        transports:
-        - mcp
   /api/v1/automation/tunnels/{tunnel_id}/services/{service_id}:
     delete:
       description: Remove an L4 TCP/UDP exposed service from a tunnel.
@@ -22066,6 +22033,7 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: tunnel service-delete
         effect: write
         parameters:
           service_id:
@@ -22073,8 +22041,6 @@ paths:
           tunnel_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: tunnels:write
-        transports:
-        - mcp
   /api/v1/automation/waf/attack-groups:
     get:
       description: Read group IDs, category levels, and per-rule overrides. WAF flows
@@ -22115,10 +22081,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: attack-group list
         effect: read
         scope: security:read
-        transports:
-        - mcp
     post:
       consumes:
       - application/json
@@ -22176,10 +22141,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: attack-group save
         effect: write
         scope: security:write
-        transports:
-        - mcp
   /api/v1/automation/waf/attack-logs:
     get:
       description: Read aggregated WAF attack events (view=events), individual inspection
@@ -22421,13 +22385,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: waf update-meta
         effect: write
         parameters:
           flow_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: security:write
-        transports:
-        - mcp
   /api/v1/automation/waf/ip-groups:
     get:
       description: Read IP group IDs, entry counts, flow reference counts, and synchronization
@@ -22477,13 +22440,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ip-group list
         effect: read
         parameters:
           group_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: security:read
-        transports:
-        - mcp
     post:
       consumes:
       - application/json
@@ -22540,10 +22502,9 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ip-group save
         effect: write
         scope: security:write
-        transports:
-        - mcp
   /api/v1/automation/waf/ip-groups/{group_id}:
     delete:
       description: Delete a WAF IP group. Fails with conflict while any WAF flow references
@@ -22656,13 +22617,12 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: ip-group sync
         effect: write
         parameters:
           group_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: security:write
-        transports:
-        - mcp
   /api/v1/automation/waf/whitelist:
     get:
       description: Return all global host-and-path exemptions that bypass WAF flows.
@@ -23245,6 +23205,7 @@ paths:
       tags:
       - automation
       x-automation:
+        cli: domain update
         effect: write
         parameters:
           certificate_id:
@@ -23254,8 +23215,6 @@ paths:
           zone_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: sites:write
-        transports:
-        - mcp
   /api/v1/config/public:
     get:
       consumes:
