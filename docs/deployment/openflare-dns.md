@@ -66,7 +66,7 @@ docker run -d --name openflare-dns --restart unless-stopped \
   ghcr.io/rain-kl/openflare-dns:latest
 ```
 
-若使用仓库根目录的 `docker-compose.yaml`，设置上述环境变量后执行 `docker compose up -d dns`。全部容器环境变量见 [配置项参考](../reference/configuration.md)。
+使用仓库的开发编排 `docker-compose.dev.yaml`（其中含 `dns` 服务）时，在 `.env` 设置上述 `OPENFLARE_DNS_*` 变量后执行 `docker compose -f docker-compose.dev.yaml up -d dns`。全部容器环境变量见 [配置项参考](../reference/configuration.md)。
 
 ## 验证与卸载
 

@@ -16,7 +16,7 @@ flowchart LR
     Connector --> Private[内网 Compute]
 ```
 
-Compute 的独立进程只暴露 UDS HTTP，没有公网 TCP 监听。同机 Edge 通过 Unix socket 调用；异机 Compute 主动向所属用户的接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。两条路径共用同一现役部署和 Ed25519 调用授权。Compute 的公网直连（`--direct-listen` / `--direct-url` / `--tls-cert` / `--tls-key`）已移除，全部外部调用必须经 Edge 接入。
+Compute 的独立进程只暴露 UDS HTTP，没有公网 TCP 监听。同机 Edge 通过 Unix socket 调用；异机 Compute 主动向所属用户的接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。两条路径共用同一现役部署和 Ed25519 调用授权。Compute 的公网直连已移除，全部外部调用必须经 Edge 接入，迁移步骤见 [Compute 部署指南](../deployment/openflare-compute.md)。
 
 ## 节点能力
 

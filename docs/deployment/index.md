@@ -38,8 +38,8 @@ flowchart TD
 1. **部署控制面**：按 [Server 部署](./server.md) 启动 OpenFlare Server（测试用 SQLite，生产用 PostgreSQL 与 Redis）。
 2. **部署边缘网关**：按 [部署 OpenFlare Edge](./openflare-edge.md) 接入边缘节点，并在控制台分配性能策略。
 3. **部署权威 DNS（可选）**：按 [部署 OpenFlare DNS](./openflare-dns.md) 部署独立解析节点并配置 NS 委派。
-4. **部署隧道组件（可选）**：在 Edge 节点详情启用内网穿透，在内网主机部署 [OpenFlared](./openflared.md)。
-5. **部署边缘计算（可选）**：按 [Compute 部署指南](./openflare-compute.md) 安装节点，再[导入 Wasm 并绑定域名](../guide/automation.md#6-准备和激活边缘函数部署)。
+4. **部署隧道组件（可选）**：在 Edge 节点详情启用内网穿透，在内网主机部署 [OpenFlared](./openflared.md)；从旧独立中继迁移见 [迁移独立内网穿透中继](./relay.md)。
+5. **部署边缘计算（可选）**：按 [Compute 部署指南](./openflare-compute.md) 安装节点，再按 [部署边缘计算应用](../guide/automation.md#6-部署边缘计算应用) 导入运行包并绑定站点。
 6. **规划与维护**：端口与资源规划见 [部署规划与基线](./deployment.md)，更新与回滚见 [升级与维护](./upgrade.md)。
 
 

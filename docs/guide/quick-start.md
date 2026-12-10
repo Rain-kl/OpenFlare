@@ -4,42 +4,7 @@
 
 ## 1. 启动 Server
 
-创建 `docker-compose.yaml`（轻量体验使用 SQLite + Valkey；生产 PostgreSQL 与 ClickHouse 编排见 [Server 部署](../deployment/server.md)）：
-
-```yaml
-services:
-  openflare:
-    image: ghcr.io/rain-kl/openflare:latest
-    container_name: openflare-server
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    volumes:
-      - ./openflare-data:/data
-      - ./uploads:/app/uploads
-    environment:
-      TZ: Asia/Shanghai
-      APP_SESSION_SECRET: 'replace-with-a-long-random-string'
-      DB_ENABLED: "false"
-      SQLITE_PATH: "/data/openflare.db"
-      REDIS_ENABLED: "true"
-      REDIS_ADDR: "redis:6379"
-    depends_on:
-      redis:
-        condition: service_healthy
-
-  redis:
-    image: valkey/valkey:8.0-alpine
-    restart: unless-stopped
-    command: ["valkey-server", "--appendonly", "yes"]
-    volumes:
-      - ./data/valkey:/data
-    healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-```
+复制 [Server 部署 · 方案 1](../deployment/server.md#方案-1轻量单机sqlite--redis) 的 `docker-compose.yaml`（轻量体验使用 SQLite + Valkey；生产 PostgreSQL 与 ClickHouse 编排见同页方案 2、3），并将 `APP_SESSION_SECRET` 换成随机长串。
 
 启动服务并确认日志输出 `server listening`：
 
@@ -50,7 +15,7 @@ docker compose up -d && docker compose logs -f openflare
 打开 `http://localhost:3000`，使用默认账号 `admin` 与密码 `12345678` 登录。
 
 > [!WARNING]
-> 登录后立即修改默认密码，并在公网环境前替换 `APP_SESSION_SECRET`。
+> 登录后立即修改默认密码。
 
 ## 2. 获取节点令牌
 
