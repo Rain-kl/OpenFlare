@@ -84,7 +84,7 @@
 
 - **提交与推送**：每完成一个功能点或修复须提交 commit，遵循 `<type>(<scope>): <subject>`；**除非用户明确提及“推送”，默认严禁 `git push`**。禁止纯格式化、临时调试等无意义提交。
 - **工作区安全**：仅提交本次任务明确修改的文件（严禁 `git add .` / `git commit -a`）；严禁还原或覆盖工作区其他施工中文件。若无关施工文件导致全局测试失败，仅跑本次相关测试并告知跳过原因。
-- **Agent Note**：涉及技术选型、架构重构、核心改动或踩坑复盘时，须将 `.agents/notes/...` 与代码同批原子提交。
+- **Agent Note**：涉及技术选型、架构重构、核心改动或踩坑复盘时，需使用 of-write-notes skills 来生成笔记并提交。
 - **文档与 Changelog**：功能变更同步更新**中文文档**（更新 `.md` 后无需跑文档站构建测试）。代码/配置变更写入 `docs/changelog/index.md` 的 `[Unreleased]`（合并同类项、中文完整句说明用户可感知的效果、不含敏感信息；纯文档/格式化/无关重构不写）。
 
 ## Skills（匹配任务时必读）
@@ -102,6 +102,7 @@
 | `of-cache-framework` | 业务缓存（RAM/Redis/DB）、失效、多节点同步 |
 | `of-push-notification` | 通知推送事件、统一触发器、带推送的业务 |
 | `of-release-guide` | Version Bump |
+| `of-write-notes` | 进行功能开发设计修改时留下的面向 Agents 的笔记 |
 | `product-design` + `ui-design` | 开发任何前端界面必读（先 `product-design` 后 `ui-design`） |
 | `Humanizer` | 系统文案、文档编写、前端提示等文字变更 |
 
