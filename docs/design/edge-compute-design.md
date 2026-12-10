@@ -43,7 +43,7 @@ flowchart LR
 
 ## 部署与发布
 
-控制面由 Compute 模块维护部署目标、准备修订和副本就绪租约。Edge 与独立 Compute 心跳都在保存节点状态后调用同一调度入口。发布模块从同一数据库快照读取站点绑定、节点资格和 Compute 部署状态。仅支持主区域语义的 Edge 接收主区域目标及该版本的就绪副本。支持滚动发布的 Edge 按区域接收目标，以及该区域内仍可服务的副本及其实际版本。 [控制面迁移计划](./control-plane-architecture-migration-plan.md#阶段-1--迁移站点到-compute-的完整链路)
+控制面由 Compute 模块维护部署目标、准备修订和副本就绪租约。Edge 与独立 Compute 心跳都在保存节点状态后调用同一调度入口。发布模块从同一数据库快照读取站点绑定、节点资格和 Compute 部署状态。仅支持主区域语义的 Edge 接收主区域目标及该版本的就绪副本。支持滚动发布的 Edge 按区域接收目标，以及该区域内仍可服务的副本及其实际版本。 [控制面架构设计](./control-plane-architecture-design.md)
 
 部署接口接受上传的 `.wasm`、公网 HTTPS 直链或 GitHub Release 资产。三种入口共用文件摄取和校验。原始 Wasm 封装成部署 ZIP，已有 ZIP 可直接导入。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。 [部署接口](../guide/automation.md#6-准备和激活边缘函数部署)
 
@@ -59,10 +59,9 @@ flowchart LR
 
 Compute 在权限为 `0700` 的目录提供独立的控制和调用 Unix socket。执行进程复用 Wasmtime Engine 及已编译的组件，每次请求创建独立 Store。当前默认并发为 `4`，最多同时驻留四个版本，请求和响应各限 `1 MiB`。请求体和响应体分块流过 Edge、Tunnel 与执行器。执行器从收到请求到完成响应流的期限为 `1` 秒。发送响应头后如果执行中断，响应流以错误结束。Wasm 指令和执行时间由 fuel 与 epoch 约束，进程总量由部署环境限制。执行器首版关闭宿主文件系统映射和应用 HTTP 出站。 [Wasmtime 实例化](https://docs.wasmtime.dev/examples-fast-instantiation.html) · [Linux cgroup](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
-## 开发主线与验收
+## 相关设计
 
-| 主线 | 实施任务 | 验收 |
-| --- | --- | --- |
-| 公网 Edge 互联及寻路 | 管理连接额度、探测和双端确认图谱。复用已确认路径和延迟观测。服务访问统一本机、认证直连与 Tunnel。 | 入口在首选路径失效时切往同版本可达路径。断链后的取块回到备用节点或权威源。 |
-| OFC 与 OFPD | 完成带版本校验的批量缺页、冷热准入、预热和扩散。按站点接入 Pingora 公共 HTTP 缓存。 | 冷读不等待整包，重复缺页合并回源。在低额度节点上比较首字节、尾延迟和回源字节。 |
-| Wasmtime 应用托管 | 支持独立包、三个产物来源、节点条件与副本、版本管理、域名和指标。 | 从不同公网 Edge 访问同机、公网和内网实例，发布第二版后回滚，并在控制台确认版本、节点和请求指标。 |
+- [控制面架构设计](./control-plane-architecture-design.md)
+- [边缘运行时与资源分发设计](./edge-runtime-design.md)
+- [边缘计算调度与接入设计](./edge-compute-placement-design.md)
+- [OFPD 与 OFC 格式](./ofpd-ofc-design.md)

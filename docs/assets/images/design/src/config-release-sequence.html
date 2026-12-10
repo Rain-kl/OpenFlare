@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>配置如何从控制台到达边缘节点</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-soft: #687082;
+      --color-accent: #4f46e5;
+      --color-link: #0f766e;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; line-height: 1.25; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .diagram-container > svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) { body { padding: 1.5rem 1rem; align-items: flex-start; } .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin-bottom: 0.5rem; } }
+    @media print { .diagram-container { overflow-x: visible; } .diagram-container > svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">控制面 · 配置发布链路</p>
+    <h1>配置如何从控制台到达边缘节点</h1>
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="config-release-sequence-title config-release-sequence-desc">
+        <title id="config-release-sequence-title">配置发布时序图</title>
+        <desc id="config-release-sequence-desc">控制台保存配置后，发布模块读取一致快照、编译并计算摘要，以 CAS 提交版本；WebSocket 唤醒或心跳发现新版本后，Edge 拉取清单与资源，校验摘要并原子切换，最后回报应用结果。</desc>
+        <defs>
+          <marker id="arrow-filled" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 生命线 -->
+        <line x1="80"  y1="56" x2="80"  y2="476" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <line x1="304" y1="56" x2="304" y2="476" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <line x1="528" y1="56" x2="528" y2="476" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <line x1="752" y1="56" x2="752" y2="476" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <line x1="976" y1="56" x2="976" y2="476" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+
+        <!-- 参与者 -->
+        <rect x="0" y="0" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="80" y="24" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">控制台</text>
+        <text x="80" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">站点与安全配置</text>
+
+        <rect x="224" y="0" width="160" height="56" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+        <text x="304" y="24" fill="#4f46e5" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布模块</text>
+        <text x="304" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">编译与版本提交</text>
+
+        <rect x="448" y="0" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="528" y="24" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">主库</text>
+        <text x="528" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务表与发布表</text>
+
+        <rect x="672" y="0" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="752" y="24" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Edge</text>
+        <text x="752" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">config_sync v1</text>
+
+        <rect x="896" y="0" width="104" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="948" y="24" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">DNS / 计算</text>
+        <text x="948" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">独立快照线</text>
+
+        <!-- 激活条 -->
+        <rect x="300" y="100" width="8" height="296" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="0.8"/>
+        <rect x="748" y="272" width="8" height="128" rx="2" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+
+        <!-- 消息 -->
+        <rect x="144" y="72" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="192" y="84" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">保存配置</text>
+        <line x1="80" y1="100" x2="304" y2="100" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+
+        <rect x="368" y="116" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="416" y="128" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读取快照</text>
+        <line x1="304" y1="144" x2="528" y2="144" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+
+        <rect x="368" y="160" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="416" y="172" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">一致视图</text>
+        <line x1="528" y1="188" x2="308" y2="188" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-filled)"/>
+
+        <path d="M 312,216 H 352 V 248 H 312" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+        <text x="360" y="236" fill="#525866" font-size="11" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">编译 + SHA-256</text>
+
+        <rect x="368" y="264" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="416" y="276" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CAS 提交</text>
+        <line x1="304" y1="292" x2="528" y2="292" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+
+        <rect x="512" y="308" width="64" height="16" rx="2" fill="#ffffff"/>
+        <text x="544" y="320" fill="#0f766e" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">唤醒</text>
+        <line x1="304" y1="336" x2="752" y2="336" stroke="#0f766e" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+
+        <rect x="512" y="352" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="560" y="364" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">心跳 / 清单</text>
+        <line x1="752" y1="380" x2="304" y2="380" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+
+        <rect x="520" y="396" width="80" height="16" rx="2" fill="#ffffff"/>
+        <text x="560" y="408" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">资源摘要</text>
+        <line x1="304" y1="424" x2="748" y2="424" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-filled)"/>
+
+        <path d="M 760,444 H 800 V 468 H 760" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+        <text x="808" y="458" fill="#525866" font-size="11" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">校验并原子切换</text>
+
+        <rect x="808" y="480" width="96" height="16" rx="2" fill="#ffffff"/>
+        <text x="856" y="492" fill="#4f46e5" font-size="11" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">应用回报</text>
+        <line x1="752" y1="508" x2="304" y2="508" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+
+        <line x1="0" y1="544" x2="1000" y2="544" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="0" y="562" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" letter-spacing="0.1em">图例</text>
+        <line x1="72" y1="558" x2="100" y2="558" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-filled)"/>
+        <text x="108" y="562" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">同步调用</text>
+        <line x1="216" y1="558" x2="244" y2="558" stroke="#0f766e" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <text x="252" y="562" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">唤醒事件</text>
+        <line x1="352" y1="558" x2="380" y2="558" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="388" y="562" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">主线完成结果</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1000 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="system-architecture-title system-architecture-desc" id="system-architecture-root">
+        <title id="system-architecture-title">OpenFlare 请求链路与控制面下发</title>
+        <desc id="system-architecture-desc">上方展示客户端经 Edge、上游选择到源站与内网服务的数据面请求链路，下方展示控制台经 Server API、业务模块到配置发布的控制面链路，配置发布通过心跳与 WebSocket 下发到 Edge。</desc>
+        <defs>
+      <style>#system-architecture-root { --paper: #ffffff;
+      --ink: #14171f;
+      --muted: #525866;
+      --accent: #4f46e5;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace; }
+      #system-architecture-root { font-family: var(--font-sans); color: var(--ink); }
+      #system-architecture-root .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+      #system-architecture-root .diagram-container > svg { width: 100%; min-width: 1000px; display: block; }
+      #system-architecture-root .scroll-hint { display: none; }
+      @media screen and (max-width: 600px) {
+#system-architecture-root .scroll-hint { display: block; color: var(--muted); font-size: 0.75rem; margin-bottom: 0.5rem; }
+}
+      @media print {
+#system-architecture-root .diagram-container { overflow-x: visible; }
+      #system-architecture-root .diagram-container > svg { min-width: 0; }
+}</style>
+          <marker id="system-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="system-architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+          <marker id="system-architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 分区 -->
+        <rect x="0" y="16" width="1000" height="168" rx="8" fill="#14171f" stroke="#14171f" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="16" y="20" width="152" height="16" rx="2" fill="#ffffff"/>
+        <text x="92" y="33" fill="#687082" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据面 · 请求路径</text>
+
+        <rect x="0" y="208" width="1000" height="168" rx="8" fill="#14171f" stroke="#14171f" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="16" y="212" width="152" height="16" rx="2" fill="#ffffff"/>
+        <text x="92" y="225" fill="#687082" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">控制面 · 配置发布</text>
+
+        <rect x="0" y="400" width="1000" height="152" rx="8" fill="#14171f" stroke="#14171f" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="16" y="404" width="104" height="16" rx="2" fill="#ffffff"/>
+        <text x="68" y="417" fill="#687082" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">基础设施</text>
+
+        <!-- 数据面连线，先于节点绘制 -->
+        <line x1="144" y1="112" x2="184" y2="112" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+        <line x1="384" y1="112" x2="432" y2="112" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#system-architecture-arrow-accent)"/>
+        <line x1="608" y1="112" x2="656" y2="112" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+
+        <rect x="136" y="80" width="56" height="16" rx="2" fill="#ffffff"/>
+        <text x="164" y="92" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">HTTPS</text>
+        <rect x="376" y="80" width="64" height="16" rx="2" fill="#ffffff"/>
+        <text x="408" y="92" fill="#4f46e5" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">站点匹配</text>
+        <rect x="608" y="80" width="40" height="16" rx="2" fill="#ffffff"/>
+        <text x="628" y="92" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">转发</text>
+
+        <!-- 控制面连线 -->
+        <line x1="144" y1="304" x2="184" y2="304" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+        <line x1="384" y1="304" x2="432" y2="304" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+        <line x1="608" y1="304" x2="656" y2="304" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+        <rect x="136" y="272" width="40" height="16" rx="2" fill="#ffffff"/>
+        <text x="156" y="284" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">登录</text>
+        <rect x="376" y="272" width="48" height="16" rx="2" fill="#ffffff"/>
+        <text x="400" y="284" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">用例</text>
+        <rect x="608" y="272" width="40" height="16" rx="2" fill="#ffffff"/>
+        <text x="628" y="284" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">编译</text>
+
+        <!-- 配置下发的正交折线 -->
+        <path d="M820 264 V196 Q820 188 812 188 H292 Q284 188 284 180 V152" fill="none" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#system-architecture-arrow-link)"/>
+        <rect x="516" y="164" width="112" height="16" rx="2" fill="#ffffff"/>
+        <text x="572" y="176" fill="#525866" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清单 / 摘要</text>
+
+        <!-- 基础设施连线 -->
+        <line x1="520" y1="376" x2="520" y2="440" stroke="#525866" stroke-width="1.2" marker-end="url(#system-architecture-arrow)"/>
+        <line x1="720" y1="264" x2="720" y2="440" stroke="#525866" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#system-architecture-arrow)"/>
+
+        <!-- 数据面节点 -->
+        <rect x="16" y="72" width="128" height="80" rx="8" fill="#ffffff"/>
+        <rect x="16" y="72" width="128" height="80" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1" stroke-opacity="0.20"/>
+        <text x="80" y="108" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">客户端</text>
+        <text x="80" y="130" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">浏览器 / API</text>
+
+        <rect x="184" y="64" width="200" height="96" rx="8" fill="#ffffff"/>
+        <rect x="184" y="64" width="200" height="96" rx="8" fill="#4f46e5" stroke="#4f46e5" stroke-width="1.5" fill-opacity="0.08"/>
+        <text x="284" y="104" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">OpenFlare Edge</text>
+        <text x="284" y="126" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">TLS · WAF · PoW · 缓存</text>
+        <text x="284" y="146" fill="#4f46e5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">内存快照运行</text>
+
+        <rect x="432" y="72" width="176" height="80" rx="8" fill="#ffffff"/>
+        <rect x="432" y="72" width="176" height="80" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1" stroke-opacity="0.20"/>
+        <text x="520" y="108" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">上游选择</text>
+        <text x="520" y="130" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">按站点绑定分发</text>
+
+        <rect x="656" y="72" width="328" height="80" rx="8" fill="#ffffff"/>
+        <rect x="656" y="72" width="328" height="80" rx="8" fill="#14171f" stroke="#525866" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.50"/>
+        <text x="820" y="104" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">源站 · Pages · Compute · 内网服务</text>
+        <text x="820" y="126" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">直连、Noise 隧道或本机 Unix socket</text>
+
+        <!-- 控制面节点 -->
+        <rect x="16" y="264" width="128" height="80" rx="8" fill="#ffffff"/>
+        <rect x="16" y="264" width="128" height="80" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1" stroke-opacity="0.20"/>
+        <text x="80" y="300" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">控制台</text>
+        <text x="80" y="322" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理端前端</text>
+
+        <rect x="184" y="264" width="200" height="80" rx="8" fill="#ffffff"/>
+        <rect x="184" y="264" width="200" height="80" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1" stroke-opacity="0.20"/>
+        <text x="284" y="300" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Server API</text>
+        <text x="284" y="322" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">路由 · 鉴权 · 绑定</text>
+
+        <rect x="432" y="264" width="176" height="80" rx="8" fill="#ffffff"/>
+        <rect x="432" y="264" width="176" height="80" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1" stroke-opacity="0.20"/>
+        <text x="520" y="300" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务模块</text>
+        <text x="520" y="322" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">站点 · WAF · 证书</text>
+
+        <rect x="656" y="264" width="328" height="80" rx="8" fill="#ffffff"/>
+        <rect x="656" y="264" width="328" height="80" rx="8" fill="#4f46e5" stroke="#4f46e5" stroke-width="1.5" fill-opacity="0.08"/>
+        <text x="820" y="300" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">配置发布</text>
+        <text x="820" y="322" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">版本化快照 · 清单 · 应用回报</text>
+
+        <!-- 基础设施节点 -->
+        <rect x="40" y="440" width="240" height="80" rx="8" fill="#ffffff"/>
+        <rect x="40" y="440" width="240" height="80" rx="8" fill="#14171f" stroke="#525866" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.50"/>
+        <text x="160" y="476" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">PostgreSQL / SQLite</text>
+        <text x="160" y="498" fill="#525866" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务主库与事务</text>
+
+        <rect x="400" y="440" width="240" height="80" rx="8" fill="#ffffff"/>
+        <rect x="400" y="440" width="240" height="80" rx="8" fill="#14171f" stroke="#525866" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.50"/>
+        <text x="520" y="476" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Redis / Valkey</text>
+        <text x="520" y="498" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="11" text-anchor="middle" fill="#525866">Asynq · 缓存 · WebSocket</text>
+
+        <rect x="760" y="440" width="200" height="80" rx="8" fill="#ffffff"/>
+        <rect x="760" y="440" width="200" height="80" rx="8" fill="#14171f" stroke="#525866" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.50"/>
+        <text x="860" y="476" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">日志与分析库</text>
+        <text x="860" y="498" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="11" text-anchor="middle" fill="#525866">ClickHouse / SQL</text>
+
+        <line x1="0" y1="556" x2="1000" y2="556" stroke="#14171f" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="16" y="552" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" fill="#525866">实线：请求与用例调用　·　虚线：配置下发与日志写入</text>
+      </svg>
