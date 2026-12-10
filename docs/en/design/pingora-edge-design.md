@@ -90,7 +90,7 @@ Each node can attach to an explicit performance policy (falling back to built-in
 
 ### 5.3 Access-Log Buffering and Spooling
 
-Request logs queue into a bounded `AccessLogBuffer` (`QUEUE_CAPACITY = 2048`, `16 MiB` semaphore budget) and flush every `256` entries or `100 ms` under `access-logs.lock` (`flock`) to `$STATE_DIR/access-logs.jsonl` (`0600`). Disk spooling enforces hard caps of `2048` entries and `4 MiB` to protect disk space when disconnected. Heartbeats peek up to `1024` records (`MAX_HEARTBEAT_ACCESS_LOGS`), sample kernel `TCP_INFO` only while buffer capacity permits, and truncate acknowledged records via `spool.commit()` strictly after control-plane HTTP 200 acknowledgement.
+The buffer capacity, flush thresholds, disk spool caps, and heartbeat reporting rules are documented in [Edge Observability and Traffic Statistics](../design/observability-design.md#2-data-flow-cadence-and-buffering).
 
 ### 5.4 Public IP Detection and Three-Slot Self-Update
 

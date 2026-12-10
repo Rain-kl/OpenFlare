@@ -20,7 +20,7 @@ You can switch sources at any time without removing active or historical deploym
 
 ![Pages GitHub Release deployment source configuration modal](../../assets/images/pages-deployment-source.png)
 
-> Package uploads are bounded by `pages_max_package_size_mb` (default `100 MiB`, range `1–2048 MiB`), `4x` extracted size (minimum `100 MiB`), and `1,000` regular files; symlinks, hard links, and path traversal entries are rejected.
+> For archive formats and the size, count, and safety limits applied during ingestion, see [Pages Static Hosting Design](../design/pages-design.md#31-server-inspection-and-retention).
 
 ## 3. Configure SPA Fallback & API Proxy
 

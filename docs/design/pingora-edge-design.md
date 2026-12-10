@@ -90,7 +90,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ### 5.3 访问日志缓冲与磁盘 Spool
 
-请求访问明细先写入内存有界队列 `AccessLogBuffer`（容量 `2048` 条、`16 MiB` 信号量预算），每满 `256` 条或间隔 `100 ms` 批量刷写至带文件锁（`access-logs.lock`）的 `$STATE_DIR/access-logs.jsonl`（权限 `0600`）。磁盘 spool 严格限制在 `2048` 条与 `4 MiB` 上限内，防止断网期间磁盘写满；心跳每次最多提取 `1024` 条上报并在控制面返回 HTTP 200 后截断已确认前缀。
+访问明细的缓冲容量、刷写阈值、磁盘 spool 上限与心跳上报口径见[边缘可观测性与流量统计架构](./observability-design.md#21-采集与发送机制)。
 
 ### 5.4 公网 IP 探测与自更新通道
 

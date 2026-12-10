@@ -105,17 +105,7 @@ openflare-edge attack-rule-catalog
 openflare-edge probe-worker --idle-timeout-secs 300
 ```
 
-`openflare-edge run` flag details:
-
-| Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `--server-url` | `string` | yes | none | OpenFlare control-plane URL |
-| `--token-type` | `string` | no | `discovery` | Auth token type: `discovery` for initial enrollment; `node` for dedicated node credential |
-| `--token-file` | `path` | yes | none | Local path to auth token file |
-| `--state-dir` | `path` | yes | none | Persistent storage and snapshot state directory (e.g. `/var/lib/openflare-edge`) |
-| `--http-listen` | `string` | no | `127.0.0.1:8080` | HTTP listening socket (`0.0.0.0:80` in systemd services) |
-| `--tls-listen` | `string` | no | empty | HTTPS/TLS listening socket (`0.0.0.0:443` in systemd services) |
-| `--upgrade` | `bool` | no | `false` | Upgrade mode; requires restoring existing active snapshot |
+All `openflare-edge run` flags, defaults, and container environment variable mappings are listed in [Configuration Reference](./configuration.md#openflare-edge-flags--env-vars).
 
 ### 2. Build, Lint, and Test Targets
 
@@ -222,14 +212,7 @@ Executes verification steps in order:
 
 ## Swagger Specification Generation
 
-Whenever API annotations change, regenerate OpenAPI / Swagger specs:
-
-```bash
-make swagger
-# Output files: api/swagger/swagger.json, api/swagger/swagger.yaml
-```
-
-Interactive console in non-production environments: `http://localhost:3000/api/swagger/index.html`.
+The regeneration command and the conditions for enabling the online Swagger UI are documented in [API and Protocol Reference](./api.md#specification-files-and-interactive-console).
 
 ---
 
