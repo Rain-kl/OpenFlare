@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>结账慢有两种慢法 · 山脊图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">山脊图</p>
+    <h1>结账慢有两种慢法</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-ridgeline-title example-ridgeline-desc">
+<title id="example-ridgeline-title">结账慢有两种慢法 · 山脊图</title>
+<desc id="example-ridgeline-desc">五个服务一周请求时延分布的山脊图：每脊是落在 40ms 桶里的请求占比，共用同一振幅刻度；结账接口在 300ms 外拖着其他四个都没有的第二峰</desc>
+  <text transform="rotate(-90 12 264)" x="12" y="264" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">请求占比（%）</text>
+  <!-- 每脊一条基线（0 请求所在处，不能挪）、行距 56 -->
+  <line x1="320" y1="152" x2="680" y2="152" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <line x1="320" y1="208" x2="680" y2="208" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <line x1="320" y1="264" x2="680" y2="264" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <line x1="320" y1="320" x2="680" y2="320" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <line x1="320" y1="376" x2="680" y2="376" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <!-- 脊：同一振幅（1% = 2.4px）、桶间直线段、路径闭合——不样条 -->
+  <path d="M320,152 L350,89.6 L380,70.4 L410,101.6 L440,125.6 L470,140.0 L500,147.2 L530,149.6 L560,152.0 L590,152.0 L620,152.0 L650,152.0 L680,152.0 Z" fill="rgba(82,88,102,0.18)" stroke="#525866" stroke-width="1.2" stroke-linejoin="round"/>
+  <text x="304" y="155.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">静态资源</text>
+  <text x="696" y="155.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">40–280 ms</text>
+  <path d="M320,208 L350,193.6 L380,140.8 L410,121.6 L440,164.8 L470,191.2 L500,200.8 L530,205.6 L560,205.6 L590,208.0 L620,208.0 L650,208.0 L680,208.0 Z" fill="rgba(82,88,102,0.18)" stroke="#525866" stroke-width="1.2" stroke-linejoin="round"/>
+  <text x="304" y="211.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">认证接口</text>
+  <text x="696" y="211.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">40–320 ms</text>
+  <path d="M320,264 L350,261.6 L380,242.4 L410,211.2 L440,199.2 L470,218.4 L500,237.6 L530,249.6 L560,256.8 L590,261.6 L620,261.6 L650,264.0 L680,264.0 Z" fill="rgba(82,88,102,0.18)" stroke="#525866" stroke-width="1.2" stroke-linejoin="round"/>
+  <text x="304" y="267.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">搜索接口</text>
+  <text x="696" y="267.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">40–400 ms</text>
+  <path d="M320,320 L350,317.6 L380,308.0 L410,286.4 L440,262.4 L470,272.0 L500,291.2 L530,303.2 L560,298.4 L590,288.8 L620,303.2 L650,312.8 L680,317.6 Z" fill="rgba(79,70,229,0.15)" stroke="#4f46e5" stroke-width="1.8" stroke-linejoin="round"/>
+  <text x="304" y="323.5" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结账接口</text>
+  <text x="696" y="323.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">40–480 ms</text>
+  <path d="M320,376 L350,371.2 L380,356.8 L410,335.2 L440,320.8 L470,337.6 L500,352.0 L530,361.6 L560,366.4 L590,371.2 L620,376.0 L650,376.0 L680,376.0 Z" fill="rgba(82,88,102,0.18)" stroke="#525866" stroke-width="1.2" stroke-linejoin="round"/>
+  <text x="304" y="379.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">报表导出</text>
+  <text x="696" y="379.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">40–360 ms</text>
+  <!-- 共享 x 刻度：桶下沿 -->
+  <text x="320" y="400" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0</text>
+  <text x="410" y="400" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">120</text>
+  <text x="500" y="400" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">240</text>
+  <text x="590" y="400" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">360</text>
+  <text x="680" y="400" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">480</text>
+  <text x="680" y="424" fill="#525866" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">请求时延（ms · 桶下沿）</text>
+  <!-- 图例 -->
+  <line x1="0" y1="480" x2="1000" y2="480" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="498" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="490" width="16" height="12" fill="rgba(79,70,229,0.15)"/>
+  <line x1="72" y1="496" x2="100" y2="496" stroke="#4f46e5" stroke-width="1.8"/>
+  <text x="108" y="498" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结账接口 · 300ms 外的第二峰</text>
+  <rect x="348" y="490" width="16" height="12" fill="rgba(82,88,102,0.18)"/>
+  <line x1="348" y1="496" x2="376" y2="496" stroke="#525866" stroke-width="1.2"/>
+  <text x="384" y="498" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">其余服务 · 面积即占比</text>
+  <text x="1000" y="498" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">各脊同一振幅 · 不逐脊归一</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<!-- reskin:blueprint -->
+<!-- diagram-style:{"schema":1,"colors":{"paper":"#f4f7fb","paper-2":"#e8eef5","ink":"#1a2744","muted":"#3d4f72","soft":"#4a6285","accent":"#1b4f9c","link":"#305e99","paper-dark":"#eef3fa","dark-bg":"#1b2436","muted-dark":"#b7c3d4","soft-dark":"#8fa0b8","accent-dark":"#7eb3f0","link-dark":"#a2c7f2","series-1":"#6b7f93","series-2":"#5a7390","series-3":"#7a8aa0","series-4":"#4e6780","series-5":"#77849a","series-1-dark":"#8fa3b8","series-2-dark":"#7e97b0","series-3-dark":"#9aabc0","series-4-dark":"#7290a8","series-5-dark":"#a8b4c2","sem-security":"#b85450","sem-observability":"#5a7d9a","sem-governance":"#7a8c47","sem-backup":"#8c6d3f","sem-workspace":"#c9a23a","sem-security-dark":"#bf6561","sem-observability-dark":"#5e83a1","sem-governance-dark":"#7a8c47","sem-backup-dark":"#9b7946","sem-workspace-dark":"#c9a23a"},"uses":[{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"#eef3fa"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"soft-dark","value":"#8fa0b8"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"dark-bg","value":"#1b2436"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"dark-bg","value":"#1b2436"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"dark-bg","value":"#1b2436"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.03)"},{"role":"paper-dark","value":"rgba(238,243,250,0.30)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.30)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.30)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"paper-dark","value":"#eef3fa"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.30)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"paper-dark","value":"#eef3fa"},{"role":"dark-bg","value":"#1b2436"},{"role":"accent-dark","value":"rgba(126,179,240,0.10)"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"paper-dark","value":"#eef3fa"},{"role":"accent-dark","value":"#7eb3f0"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.03)"},{"role":"paper-dark","value":"rgba(238,243,250,0.20)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"muted-dark","value":"#b7c3d4"},{"role":"dark-bg","value":"#1b2436"},{"role":"paper-dark","value":"rgba(238,243,250,0.03)"},{"role":"paper-dark","value":"rgba(238,243,250,0.20)"},{"role":"paper-dark","value":"#eef3fa"},{"role":"muted-dark","value":"#b7c3d4"}]} -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>线上告警何时回滚？</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #1b2436;
+      --color-ink:     #eef3fa;
+      --color-muted:   #b7c3d4;
+      --color-soft:    #8fa0b8;
+      --color-accent:  #7eb3f0;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      text-wrap: balance;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .diagram-container > svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      .diagram-container > svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">同图换肤 · 蓝图</p>
+    <h1>线上告警何时回滚？</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-preset-blueprint-dark-title example-preset-blueprint-dark-desc">
+      <title id="example-preset-blueprint-dark-title">线上告警何时回滚？</title>
+      <desc id="example-preset-blueprint-dark-desc">流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#b7c3d4"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#7eb3f0"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#1b2436"/>
+
+      <!-- 主轨连接线（水平从左到右，先于节点绘制） -->
+      <line x1="128" y1="96" x2="176" y2="96" stroke="#b7c3d4" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="324" y1="96" x2="368" y2="96" stroke="#b7c3d4" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="528" y1="96" x2="584" y2="96" stroke="#7eb3f0" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+      <line x1="744" y1="96" x2="808" y2="96" stroke="#7eb3f0" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+
+      <!-- 旁路分支（垂直向下） -->
+      <line x1="448" y1="144" x2="448" y2="208" stroke="#b7c3d4" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="664" y1="144" x2="664" y2="208" stroke="#b7c3d4" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+      <!-- 分支标签（不透明纸色遮罩 + 6px 净空，不压线） -->
+      <rect x="542" y="72" width="28" height="16" rx="2" fill="#1b2436"/>
+      <text x="556" y="84" fill="#7eb3f0" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">受损</text>
+
+      <rect x="756" y="72" width="40" height="16" rx="2" fill="#1b2436"/>
+      <text x="776" y="84" fill="#7eb3f0" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可修复</text>
+
+      <rect x="456" y="168" width="38" height="16" rx="2" fill="#1b2436"/>
+      <text x="475" y="180" fill="#b7c3d4" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">未受损</text>
+
+      <rect x="672" y="168" width="38" height="16" rx="2" fill="#1b2436"/>
+      <text x="691" y="180" fill="#b7c3d4" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">来不及</text>
+
+      <!-- 起点：线上告警（胶囊） -->
+      <rect x="8" y="64" width="120" height="64" rx="32" fill="#1b2436"/>
+      <rect x="8" y="64" width="120" height="64" rx="32" fill="rgba(238,243,250,0.03)" stroke="rgba(238,243,250,0.30)" stroke-width="1"/>
+      <text x="68" y="92" fill="#eef3fa" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">线上告警</text>
+      <text x="68" y="112" fill="#b7c3d4" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">监控通知值班</text>
+
+      <!-- 步骤：值班定级（圆角矩形） -->
+      <rect x="176" y="64" width="148" height="64" rx="8" fill="#1b2436"/>
+      <rect x="176" y="64" width="148" height="64" rx="8" fill="#1b2436" stroke="rgba(238,243,250,0.30)" stroke-width="1"/>
+      <text x="250" y="92" fill="#eef3fa" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">值班定级</text>
+      <text x="250" y="112" fill="#b7c3d4" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">确认影响范围</text>
+
+      <!-- 判断 1：紧凑菱形 160×96 -->
+      <polygon points="448,48 528,96 448,144 368,96" fill="#1b2436" stroke="rgba(238,243,250,0.30)" stroke-width="1"/>
+      <text x="448" y="92" fill="#eef3fa" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心链路</text>
+      <text x="448" y="110" fill="#eef3fa" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">受损？</text>
+
+      <!-- 判断 2：紧凑菱形 160×96 -->
+      <polygon points="664,48 744,96 664,144 584,96" fill="#1b2436" stroke="rgba(238,243,250,0.30)" stroke-width="1"/>
+      <text x="664" y="92" fill="#eef3fa" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">30 分钟内</text>
+      <text x="664" y="110" fill="#eef3fa" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可修复？</text>
+
+      <!-- 焦点终点：热修并验证 -->
+      <rect x="808" y="64" width="184" height="64" rx="32" fill="#1b2436"/>
+      <rect x="808" y="64" width="184" height="64" rx="32" fill="rgba(126,179,240,0.10)" stroke="#7eb3f0" stroke-width="1.5"/>
+      <text x="900" y="92" fill="#eef3fa" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">热修并验证</text>
+      <text x="900" y="112" fill="#7eb3f0" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">确认核心链路恢复</text>
+
+      <!-- 分支终点 1：观察跟进 -->
+      <rect x="364" y="208" width="168" height="60" rx="30" fill="#1b2436"/>
+      <rect x="364" y="208" width="168" height="60" rx="30" fill="rgba(238,243,250,0.03)" stroke="rgba(238,243,250,0.20)" stroke-width="1"/>
+      <text x="448" y="234" fill="#eef3fa" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">观察跟进</text>
+      <text x="448" y="254" fill="#b7c3d4" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">记录告警和影响范围</text>
+
+      <!-- 分支终点 2：立即回滚 -->
+      <rect x="580" y="208" width="168" height="60" rx="30" fill="#1b2436"/>
+      <rect x="580" y="208" width="168" height="60" rx="30" fill="rgba(238,243,250,0.03)" stroke="rgba(238,243,250,0.20)" stroke-width="1"/>
+      <text x="664" y="234" fill="#eef3fa" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">立即回滚</text>
+      <text x="664" y="254" fill="#b7c3d4" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">恢复服务后排查根因</text>
+
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

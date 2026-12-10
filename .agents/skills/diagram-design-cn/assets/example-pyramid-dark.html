@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用户参与金字塔 · 金字塔图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-soft:    #687082;
+      --color-accent:  #818cf8;
+      --color-paper-2: #0c0e14;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">金字塔</p>
+    <h1>用户参与金字塔 · 少数人创造多数价值</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-pyramid-dark-title example-pyramid-dark-desc">
+      <title id="example-pyramid-dark-title">用户参与金字塔 · 少数人创造多数价值</title>
+      <desc id="example-pyramid-dark-desc">金字塔图：社区用户按参与深度分层——潜水用户约九成只浏览，互动用户点赞评论，贡献用户产出内容；塔尖的核心创作者（约千分之一）定义社区调性，是全图焦点；越往上越稀有、影响越大。</desc>
+
+      <rect width="100%" height="100%" fill="#0c0e14"/>
+
+      <!-- 左缘轴：稀有度方向 -->
+      <line x1="60" y1="16" x2="60" y2="296" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+      <polygon points="56,16 64,16 60,4" fill="rgba(236,238,244,0.40)"/>
+      <text x="40" y="192" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" transform="rotate(-90 40 192)" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">更稀有 · 更少数 · 影响更大</text>
+
+      <!-- 基座层：潜水用户 -->
+      <polygon points="244,256 756,256 820,320 180,320" fill="#0c0e14" stroke="rgba(236,238,244,0.12)" stroke-width="1"/>
+      <text x="500" y="284" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">潜水用户</text>
+      <text x="500" y="300" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">只浏览 · 不发声</text>
+      <text x="836" y="292" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">90%</text>
+
+      <!-- 三层：互动用户 -->
+      <polygon points="308,192 692,192 756,256 244,256" fill="#0c0e14" stroke="rgba(236,238,244,0.12)" stroke-width="1"/>
+      <text x="500" y="220" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">互动用户</text>
+      <text x="500" y="236" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">点赞 · 评论 · 收藏</text>
+      <text x="776" y="228" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">9%</text>
+
+      <!-- 二层：贡献用户 -->
+      <polygon points="372,128 628,128 692,192 308,192" fill="#0c0e14" stroke="rgba(236,238,244,0.12)" stroke-width="1"/>
+      <text x="500" y="156" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">贡献用户</text>
+      <text x="500" y="172" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">发帖 · 测评 · 攻略</text>
+      <text x="716" y="164" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">0.9%</text>
+
+      <!-- 塔尖：核心创作者（焦点三角，与下层同坡） -->
+      <polygon points="500,0 628,128 372,128" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+      <text x="500" y="96" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心创作者</text>
+      <text x="500" y="112" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">定调性 · 立标杆</text>
+      <text x="656" y="88" fill="#818cf8" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">0.1%</text>
+
+      <!-- 塔底脚注 -->
+      <text x="500" y="360" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">基座撑起塔尖，塔尖定义基座。</text>
+
+      <!-- 图例横条 -->
+      <line x1="0" y1="420" x2="1000" y2="420" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+      <text x="0" y="438" fill="#9ca3b5" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="428" width="16" height="12" rx="2" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+      <text x="96" y="438" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">塔尖——最稀有、杠杆最大</text>
+
+      <rect x="264" y="428" width="16" height="12" rx="2" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+      <text x="288" y="438" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">支撑层——体量工作</text>
+
+      <text x="1000" y="438" text-anchor="end" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">层宽诚实：越窄 = 越稀有</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

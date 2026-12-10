@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OAuth Bearer 调用 · 带刷新分支 · 时序图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">时序图</p>
+    <h1>OAuth Bearer 调用 · 带刷新分支</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-sequence-oauth-full-title example-sequence-oauth-full-desc">
+<title id="example-sequence-oauth-full-title">OAuth Bearer 调用 · 带刷新分支 · 时序图</title>
+<desc id="example-sequence-oauth-full-desc">客户端带 Bearer token 调用 API 的时序图：alt 组合片段给出两条路径——token 有效直接返回 200，token 过期则收到 401 后向认证服务刷新令牌、再带新 Bearer 重试成功</desc>
+  <defs>
+    <marker id="example-sequence-oauth-arrow-filled" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+    <marker id="example-sequence-oauth-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+    <marker id="example-sequence-oauth-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+  </defs>
+  <!-- 参与者：小程序（焦点）· API 网关 · 认证服务 -->
+  <rect x="0" y="0" width="120" height="40" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.4"/>
+  <text x="60" y="25" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">小程序</text>
+  <rect x="440" y="0" width="120" height="40" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="500" y="25" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">API 网关</text>
+  <rect x="880" y="0" width="120" height="40" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="940" y="25" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">认证服务</text>
+  <line x1="60" y1="40" x2="60" y2="520" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="500" y1="40" x2="500" y2="520" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="940" y1="40" x2="940" y2="520" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+  <!-- 激活条 -->
+  <rect x="496" y="88" width="8" height="112" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+  <rect x="56" y="304" width="8" height="216" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+  <rect x="936" y="344" width="8" height="56" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+  <rect x="496" y="424" width="8" height="56" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+  <!-- M1 带 Bearer 调用（alt 片段之前） -->
+  <rect x="216" y="72" width="128" height="12" rx="2" fill="#ffffff"/>
+  <text x="280" y="82" fill="#0f766e" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">GET /resource + Bearer</text>
+  <line x1="60" y1="88" x2="496" y2="88" stroke="#0f766e" stroke-width="1.2" marker-end="url(#example-sequence-oauth-arrow-link)"/>
+  <!-- alt 组合片段：token 有效直接 200；过期则刷新后重试 -->
+  <rect x="8" y="120" width="984" height="400" rx="4" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+  <rect x="8" y="120" width="40" height="16" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+  <text x="28" y="132" fill="#525866" font-size="8" text-anchor="middle" letter-spacing="0.12em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">ALT</text>
+  <text x="20" y="152" fill="#525866" font-size="8" letter-spacing="0.04em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">[token valid]</text>
+  <rect x="236" y="184" width="88" height="12" rx="2" fill="#ffffff"/>
+  <text x="280" y="194" fill="#4f46e5" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">200 · body</text>
+  <line x1="496" y1="200" x2="64" y2="200" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#example-sequence-oauth-arrow-accent)"/>
+  <line x1="8" y1="248" x2="992" y2="248" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+  <text x="20" y="272" fill="#525866" font-size="8" letter-spacing="0.04em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">[token expired]</text>
+  <rect x="248" y="296" width="64" height="12" rx="2" fill="#ffffff"/>
+  <text x="280" y="306" fill="#525866" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">401</text>
+  <line x1="496" y1="312" x2="64" y2="312" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#example-sequence-oauth-arrow-filled)"/>
+  <rect x="412" y="336" width="176" height="12" rx="2" fill="#ffffff"/>
+  <text x="500" y="346" fill="#0f766e" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">POST /token + refresh_token</text>
+  <line x1="64" y1="352" x2="936" y2="352" stroke="#0f766e" stroke-width="1.2" marker-end="url(#example-sequence-oauth-arrow-link)"/>
+  <rect x="412" y="376" width="176" height="12" rx="2" fill="#ffffff"/>
+  <text x="500" y="386" fill="#525866" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">200 · token</text>
+  <line x1="936" y1="392" x2="64" y2="392" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#example-sequence-oauth-arrow-filled)"/>
+  <rect x="216" y="416" width="128" height="12" rx="2" fill="#ffffff"/>
+  <text x="280" y="426" fill="#0f766e" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">GET /resource · retry</text>
+  <line x1="64" y1="432" x2="496" y2="432" stroke="#0f766e" stroke-width="1.2" marker-end="url(#example-sequence-oauth-arrow-link)"/>
+  <rect x="248" y="456" width="64" height="12" rx="2" fill="#ffffff"/>
+  <text x="280" y="466" fill="#525866" font-size="8" text-anchor="middle" letter-spacing="0.08em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">200</text>
+  <line x1="496" y1="472" x2="64" y2="472" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#example-sequence-oauth-arrow-filled)"/>
+  <!-- 图例 -->
+  <line x1="0" y1="576" x2="1000" y2="576" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="594" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="584" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.4"/>
+  <text x="96" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">焦点参与者</text>
+  <rect x="204" y="580" width="4" height="16" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="0.8"/>
+  <text x="216" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">激活条</text>
+  <line x1="294" y1="590" x2="322" y2="590" stroke="#0f766e" stroke-width="1.2" marker-end="url(#example-sequence-oauth-arrow-link)"/>
+  <text x="330" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">HTTP 调用</text>
+  <line x1="426" y1="590" x2="454" y2="590" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#example-sequence-oauth-arrow-filled)"/>
+  <text x="462" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">返回</text>
+  <line x1="522" y1="590" x2="550" y2="590" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#example-sequence-oauth-arrow-accent)"/>
+  <text x="558" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">焦点返回</text>
+  <rect x="648" y="584" width="16" height="12" rx="2" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+  <text x="672" y="594" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">alt 片段</text>
+  <text x="1000" y="594" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">守卫条件选分支 · 虚线分隔两区</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>恰好 2 个：小程序 + 200 主线返回</h3></div>
+        <p>焦点参与者是发起并扛住整个刷新链路的客户端，焦点消息是 alt 第一分支的 200 成功返回——重试路径的 200 走普通返回档，不抢焦点。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>alt 片段：守卫条件选分支</h3></div>
+        <ul>
+          <li>[token valid] / [token expired] 守卫决定走哪区</li>
+          <li>虚线分隔两区，一区一个分支</li>
+          <li>激活条 = 该参与者持有控制的区间</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>alt ≤1、区域 ≤2</h3></div>
+        <p>组合片段全图至多一个（嵌套至多一层）、alt 内区域至多两条——第三条路径出现时拆图或并分支；刷新链路按真实协议画，不发明端点。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>OAuth Bearer 调用与刷新</span>
+    </footer>
+  </div>
+</body>
+</html>

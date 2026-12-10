@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "灰阶印刷",
+  "slug": "mono-print",
+  "notes": "用墨色深浅和线宽区分重点，适合打印与 PDF。",
+  "colors": {
+    "paper": "#f7f7f7",
+    "dark-bg": "#1c1c1c",
+    "paper-2": "#ececec",
+    "ink": "#2b2b2b",
+    "paper-dark": "#f4f4f4",
+    "muted": "#4a4a4a",
+    "muted-dark": "#c8c8c8",
+    "soft": "#5c5c5c",
+    "soft-dark": "#9a9a9a",
+    "accent": "#111111",
+    "accent-dark": "#f0f0f0",
+    "link": "#383838",
+    "link-dark": "#dddddd",
+    "series-1": "#5a5a5a",
+    "series-1-dark": "#b0b0b0",
+    "series-2": "#6e6e6e",
+    "series-2-dark": "#a0a0a0",
+    "series-3": "#484848",
+    "series-3-dark": "#c4c4c4",
+    "series-4": "#7a7a7a",
+    "series-4-dark": "#8e8e8e",
+    "series-5": "#404040",
+    "series-5-dark": "#d0d0d0"
+  }
+}

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<!-- reskin:graphite -->
+<!-- diagram-style:{"schema":1,"colors":{"paper":"#f3f1ec","paper-2":"#e8e4db","ink":"#22201d","muted":"#4f4b44","soft":"#6b665c","accent":"#a04b26","link":"#8a4a24","paper-dark":"#eeebe4","dark-bg":"#1c1b19","muted-dark":"#c8c3b8","soft-dark":"#a39e92","accent-dark":"#e89a5c","link-dark":"#e8a070","series-1":"#6b6458","series-2":"#5c564c","series-3":"#7a7266","series-4":"#4f4a42","series-5":"#777067","series-1-dark":"#a39a8c","series-2-dark":"#b8b0a2","series-3-dark":"#8e867a","series-4-dark":"#c4bcb0","series-5-dark":"#90867a","sem-security":"#b85450","sem-observability":"#5a7d9a","sem-governance":"#7a8c47","sem-backup":"#8c6d3f","sem-workspace":"#c9a23a","sem-security-dark":"#bf6561","sem-observability-dark":"#5e83a1","sem-governance-dark":"#7a8c47","sem-backup-dark":"#9b7946","sem-workspace-dark":"#c9a23a"},"uses":[{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"#22201d"},{"role":"muted","value":"#4f4b44"},{"role":"soft","value":"#6b665c"},{"role":"accent","value":"#a04b26"},{"role":"ink","value":"rgba(34,32,29,0.10)"},{"role":"ink","value":"rgba(34,32,29,0.10)"},{"role":"ink","value":"rgba(34,32,29,0.10)"},{"role":"ink","value":"rgba(34,32,29,0.03)"},{"role":"muted","value":"#4f4b44"},{"role":"accent","value":"#a04b26"},{"role":"paper","value":"#f3f1ec"},{"role":"muted","value":"#4f4b44"},{"role":"muted","value":"#4f4b44"},{"role":"accent","value":"#a04b26"},{"role":"accent","value":"#a04b26"},{"role":"muted","value":"#4f4b44"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"accent","value":"#a04b26"},{"role":"paper","value":"#f3f1ec"},{"role":"accent","value":"#a04b26"},{"role":"paper","value":"#f3f1ec"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.03)"},{"role":"ink","value":"rgba(34,32,29,0.30)"},{"role":"ink","value":"#22201d"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.30)"},{"role":"ink","value":"#22201d"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.30)"},{"role":"ink","value":"#22201d"},{"role":"ink","value":"#22201d"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.30)"},{"role":"ink","value":"#22201d"},{"role":"ink","value":"#22201d"},{"role":"paper","value":"#f3f1ec"},{"role":"accent","value":"rgba(160,75,38,0.08)"},{"role":"accent","value":"#a04b26"},{"role":"ink","value":"#22201d"},{"role":"accent","value":"#a04b26"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.03)"},{"role":"ink","value":"rgba(34,32,29,0.20)"},{"role":"ink","value":"#22201d"},{"role":"muted","value":"#4f4b44"},{"role":"paper","value":"#f3f1ec"},{"role":"ink","value":"rgba(34,32,29,0.03)"},{"role":"ink","value":"rgba(34,32,29,0.20)"},{"role":"ink","value":"#22201d"},{"role":"muted","value":"#4f4b44"}]} -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>线上告警何时回滚？</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f3f1ec;
+      --color-ink:     #22201d;
+      --color-muted:   #4f4b44;
+      --color-soft:    #6b665c;
+      --color-accent:  #a04b26;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      text-wrap: balance;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 2rem;
+    }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 8px; border: 1px solid rgba(34,32,29,0.10); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(34,32,29,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .diagram-container > svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    .footer { margin-top: 1rem; border-top: 1px solid rgba(34,32,29,0.10); padding-top: 1.5rem; }
+    .footer h2 { font-size: 1.0625rem; margin-bottom: 0.5rem; }
+    .footer p { color: var(--color-muted); font-size: 0.875rem; line-height: 1.6; }
+    .footer pre { margin: 0.75rem 0; padding: 0.875rem; background: rgba(34,32,29,0.03); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .footer code { font-family: var(--font-mono); font-size: 0.8125rem; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      .diagram-container > svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">同图换肤 · 石墨</p>
+    <h1>线上告警何时回滚？</h1>
+    <p class="subtitle">先判断告警是否影响核心链路，再按 30 分钟修复窗口决定热修或回滚。</p>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-preset-graphite-full-title example-preset-graphite-full-desc">
+      <title id="example-preset-graphite-full-title">线上告警何时回滚？</title>
+      <desc id="example-preset-graphite-full-desc">流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f4b44"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#a04b26"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#f3f1ec"/>
+
+      <!-- 主轨连接线（水平从左到右，先于节点绘制） -->
+      <line x1="128" y1="96" x2="176" y2="96" stroke="#4f4b44" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="324" y1="96" x2="368" y2="96" stroke="#4f4b44" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="528" y1="96" x2="584" y2="96" stroke="#a04b26" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+      <line x1="744" y1="96" x2="808" y2="96" stroke="#a04b26" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+
+      <!-- 旁路分支（垂直向下） -->
+      <line x1="448" y1="144" x2="448" y2="208" stroke="#4f4b44" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <line x1="664" y1="144" x2="664" y2="208" stroke="#4f4b44" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+      <!-- 分支标签（不透明纸色遮罩 + 6px 净空，不压线） -->
+      <rect x="542" y="72" width="28" height="16" rx="2" fill="#f3f1ec"/>
+      <text x="556" y="84" fill="#a04b26" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">受损</text>
+
+      <rect x="756" y="72" width="40" height="16" rx="2" fill="#f3f1ec"/>
+      <text x="776" y="84" fill="#a04b26" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可修复</text>
+
+      <rect x="456" y="168" width="38" height="16" rx="2" fill="#f3f1ec"/>
+      <text x="475" y="180" fill="#4f4b44" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">未受损</text>
+
+      <rect x="672" y="168" width="38" height="16" rx="2" fill="#f3f1ec"/>
+      <text x="691" y="180" fill="#4f4b44" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">来不及</text>
+
+      <!-- 起点：线上告警（胶囊） -->
+      <rect x="8" y="64" width="120" height="64" rx="32" fill="#f3f1ec"/>
+      <rect x="8" y="64" width="120" height="64" rx="32" fill="rgba(34,32,29,0.03)" stroke="rgba(34,32,29,0.30)" stroke-width="1"/>
+      <text x="68" y="92" fill="#22201d" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">线上告警</text>
+      <text x="68" y="112" fill="#4f4b44" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">监控通知值班</text>
+
+      <!-- 步骤：值班定级（圆角矩形） -->
+      <rect x="176" y="64" width="148" height="64" rx="8" fill="#f3f1ec"/>
+      <rect x="176" y="64" width="148" height="64" rx="8" fill="#f3f1ec" stroke="rgba(34,32,29,0.30)" stroke-width="1"/>
+      <text x="250" y="92" fill="#22201d" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">值班定级</text>
+      <text x="250" y="112" fill="#4f4b44" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">确认影响范围</text>
+
+      <!-- 判断 1：紧凑菱形 160×96 -->
+      <polygon points="448,48 528,96 448,144 368,96" fill="#f3f1ec" stroke="rgba(34,32,29,0.30)" stroke-width="1"/>
+      <text x="448" y="92" fill="#22201d" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心链路</text>
+      <text x="448" y="110" fill="#22201d" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">受损？</text>
+
+      <!-- 判断 2：紧凑菱形 160×96 -->
+      <polygon points="664,48 744,96 664,144 584,96" fill="#f3f1ec" stroke="rgba(34,32,29,0.30)" stroke-width="1"/>
+      <text x="664" y="92" fill="#22201d" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">30 分钟内</text>
+      <text x="664" y="110" fill="#22201d" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可修复？</text>
+
+      <!-- 焦点终点：热修并验证 -->
+      <rect x="808" y="64" width="184" height="64" rx="32" fill="#f3f1ec"/>
+      <rect x="808" y="64" width="184" height="64" rx="32" fill="rgba(160,75,38,0.08)" stroke="#a04b26" stroke-width="1.5"/>
+      <text x="900" y="92" fill="#22201d" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">热修并验证</text>
+      <text x="900" y="112" fill="#a04b26" font-size="11" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">确认核心链路恢复</text>
+
+      <!-- 分支终点 1：观察跟进 -->
+      <rect x="364" y="208" width="168" height="60" rx="30" fill="#f3f1ec"/>
+      <rect x="364" y="208" width="168" height="60" rx="30" fill="rgba(34,32,29,0.03)" stroke="rgba(34,32,29,0.20)" stroke-width="1"/>
+      <text x="448" y="234" fill="#22201d" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">观察跟进</text>
+      <text x="448" y="254" fill="#4f4b44" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">记录告警和影响范围</text>
+
+      <!-- 分支终点 2：立即回滚 -->
+      <rect x="580" y="208" width="168" height="60" rx="30" fill="#f3f1ec"/>
+      <rect x="580" y="208" width="168" height="60" rx="30" fill="rgba(34,32,29,0.03)" stroke="rgba(34,32,29,0.20)" stroke-width="1"/>
+      <text x="664" y="234" fill="#22201d" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">立即回滚</text>
+      <text x="664" y="254" fill="#4f4b44" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">恢复服务后排查根因</text>
+
+    </svg>
+    </div>
+    <section class="cards">
+      <article class="card">
+        <p class="eyebrow">主处置轨</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>30 分钟热修止血</h3></div>
+        <p>核心链路受损且可快速修复时，沿靛蓝主轨直接进入热修并验证，减少值班人员的决策迟疑。</p>
+      </article>
+      <article class="card">
+        <p class="eyebrow">构图取舍</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>水平决策轨道</h3></div>
+        <p>把连续的两个判断放在同一条水平线上，将观察和回滚分别放在对应判断下方，值班人员沿线即可找到处置动作。</p>
+      </article>
+      <article class="card">
+        <p class="eyebrow">分支标签</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>标签直接写判断结果</h3></div>
+        <p>「未受损」对应观察，「来不及」对应回滚。标签与箭头之间留出净空，单独截取图面时也能读懂。</p>
+      </article>
+    </section>
+    <footer class="footer" aria-labelledby="preset-heading">
+      <h2 id="preset-heading">石墨预设</h2>
+      <p>暖色焦点突出热修路径；切换深色档可以查看暖炭背景下的对比度。</p>
+      <pre><code>python3 scripts/profiles.py load graphite --project .</code></pre>
+    </footer>
+  </div>
+</body>
+</html>

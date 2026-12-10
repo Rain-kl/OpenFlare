@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>文章生命周期 · 状态机</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">内容生产 · 状态机</p>
+    <h1>文章生命周期 · 从草稿到归档</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-state-dark-title example-state-dark-desc">
+      <title id="example-state-dark-title">文章生命周期状态机</title>
+      <desc id="example-state-dark-desc">状态机：文章从草稿起步，提交后进入审核中，通过后发布上线（焦点强调），过期后归档并最终清理；驳回时带修改意见退回草稿。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#9ca3b5"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#818cf8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#0c0e14"/>
+
+        <!-- 转移线（先画） -->
+        <!-- 起点 → 草稿 -->
+        <line x1="12" y1="112" x2="160" y2="112" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 草稿 → 审核中 -->
+        <line x1="320" y1="112" x2="480" y2="112" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 审核中 → 已发布（焦瑚 · 正向主路径） -->
+        <line x1="640" y1="112" x2="800" y2="112" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- 已发布 → 已归档（向下） -->
+        <line x1="880" y1="152" x2="880" y2="212" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 已归档 → 终点（向下） -->
+        <line x1="880" y1="312" x2="880" y2="344" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 审核中 → 草稿（驳回回退，虚线弧） -->
+        <path d="M 560 68 C 560 4, 240 4, 240 68" fill="none" stroke="#9ca3b5" stroke-width="1.2" stroke-dasharray="4,3" stroke-dashoffset="6.01" marker-end="url(#arrow)"/>
+
+        <!-- 转移标签：中文事件词 sans 10px · 0.12em -->
+        <rect x="66" y="92" width="40" height="16" rx="2" fill="#0c0e14"/>
+        <text x="86" y="104" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">创建</text>
+
+        <rect x="384" y="92" width="40" height="16" rx="2" fill="#0c0e14"/>
+        <text x="404" y="104" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">提交</text>
+
+        <rect x="698" y="92" width="44" height="16" rx="2" fill="#0c0e14"/>
+        <text x="720" y="104" fill="#818cf8" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">通过</text>
+
+        <rect x="856" y="172" width="48" height="16" rx="2" fill="#0c0e14"/>
+        <text x="880" y="184" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">过期</text>
+
+        <rect x="852" y="324" width="56" height="16" rx="2" fill="#0c0e14"/>
+        <text x="880" y="336" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清理</text>
+
+        <!-- 驳回 · 修改（回退弧上的标签） -->
+        <rect x="360" y="8" width="80" height="16" rx="2" fill="#0c0e14"/>
+        <text x="400" y="20" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">驳回 · 修改</text>
+
+        <!-- 起点实心圆 -->
+        <circle cx="4" cy="112" r="6" fill="#eceef4"/>
+
+        <!-- 状态：草稿 -->
+        <rect x="160" y="72" width="160" height="80" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <text x="240" y="120" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">草稿</text>
+        <text x="240" y="138" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">未发布 · 可编辑</text>
+
+        <!-- 状态：审核中 -->
+        <rect x="480" y="72" width="160" height="80" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <text x="560" y="120" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">审核中</text>
+        <text x="560" y="138" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">等待编辑审批</text>
+
+        <!-- 状态：已发布（焦点） -->
+        <rect x="800" y="72" width="160" height="80" rx="8" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.4"/>
+        <text x="880" y="120" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">已发布</text>
+        <text x="880" y="138" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">对外可见 · 收录生效</text>
+
+        <!-- 状态：已归档 -->
+        <rect x="800" y="212" width="160" height="100" rx="8" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="1"/>
+        <text x="880" y="260" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">已归档</text>
+        <text x="880" y="278" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">noindex · 隐藏</text>
+        <text x="880" y="296" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">旧链接跳转保留</text>
+
+        <!-- 终点双环圆 -->
+        <circle cx="880" cy="352" r="8" fill="none" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <circle cx="880" cy="352" r="5" fill="#eceef4"/>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

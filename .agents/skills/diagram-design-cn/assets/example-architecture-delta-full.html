@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>订单履约：改造前与改造后 · 架构变更对比</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 1080px; display: block; overflow: visible; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">架构图 · 变更对比</p>
+    <h1>订单履约：改造前与改造后</h1>
+
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1200 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-architecture-delta-full-title example-architecture-delta-full-desc">
+      <title id="example-architecture-delta-full-title">订单履约：改造前与改造后</title>
+      <desc id="example-architecture-delta-full-desc">架构变更对比：持久化订单队列取代老派单器，订单服务从 v1 升到 v2，履约 worker 换位置不改实现，用户端小程序与订单库保持不变——两张快照之间共七处组件与关系变更。</desc>
+        <defs>
+          <marker id="archdelta-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <text x="24" y="28" fill="#14171f" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">改造前</text>
+        <text x="24" y="52" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">同步派单 · v1</text>
+        <text x="424" y="28" fill="#14171f" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">变更台账</text>
+        <text x="424" y="52" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">四处组件 · 三处关系</text>
+        <text x="840" y="28" fill="#14171f" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">改造后</text>
+        <text x="840" y="52" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">队列化履约 · v2</text>
+        <path d="M 392 8 V 576 M 808 8 V 576" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+
+        <g transform="translate(24 96)">
+      <!-- 关系先于组件；端点贴组件边界。虚线/点线编码变更状态，不编码协议 -->
+<g>
+<path d="M 168 64 V 96" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="72" width="84" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="83" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r1 · HTTPS</text>
+<path d="M 168 160 V 192" fill="none" stroke="#525866" stroke-width="1.2" stroke-dasharray="8 3 2 3" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="168" width="76" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="179" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r2 · 改接</text>
+<path d="M 168 256 V 272 Q 168 280 160 280 H 88 Q 80 280 80 288 V 304" fill="none" stroke="#525866" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="260" width="76" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="271" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r3 · 移除</text>
+<path d="M 80 368 V 384 Q 80 392 88 392 H 160 Q 168 392 168 400 V 416" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="396" width="68" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="407" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r5 · SQL</text>
+<g>
+<rect x="96" y="0" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2"/>
+<text x="108" y="16" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">= storefront · 不变</text>
+<text x="108" y="36" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">用户端小程序</text>
+<text x="108" y="53" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">web:v1</text>
+</g>
+<g>
+<rect x="96" y="96" width="144" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+<path d="M 97 108 V 148" fill="none" stroke="#4f46e5" stroke-width="3"/>
+<text x="108" y="112" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">~ api · 变更</text>
+<text x="108" y="132" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单服务</text>
+<text x="108" y="149" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">/orders · v1</text>
+</g>
+<g>
+<rect x="96" y="192" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2" stroke-dasharray="4 4"/>
+<text x="108" y="208" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">− legacy · 移除</text>
+<text x="108" y="228" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">老派单器</text>
+<text x="108" y="245" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">dispatcher:v1</text>
+</g>
+<g>
+<rect x="8" y="304" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2" stroke-dasharray="1 4" stroke-linecap="round"/>
+<text x="20" y="320" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">↔ worker · 迁移</text>
+<text x="20" y="340" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">履约 worker</text>
+<text x="20" y="357" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">fulfilment:v1</text>
+</g>
+<g>
+<rect x="96" y="416" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2"/>
+<text x="108" y="432" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">= db · 不变</text>
+<text x="108" y="452" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单库</text>
+<text x="108" y="469" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">PostgreSQL</text>
+</g>
+<text x="192" y="332" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">同一个 worker，</text>
+<text x="192" y="352" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">右移一格 →</text>
+</g>
+        </g>
+
+<text x="424" y="110" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">01</text>
+<text x="456" y="108" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">变更 · api<tspan x="456" y="131" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单服务 v1 → v2</tspan></text>
+<path d="M 456 148 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="170" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">02</text>
+<text x="456" y="168" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">移除 · legacy<tspan x="456" y="191" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">退役老派单器</tspan></text>
+<path d="M 456 208 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="230" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">03</text>
+<text x="456" y="228" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">新增 · queue<tspan x="456" y="251" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">引入持久化订单队列</tspan></text>
+<path d="M 456 268 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="290" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">04</text>
+<text x="456" y="288" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">迁移 · worker<tspan x="456" y="311" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">履约 worker：左列 → 右列</tspan></text>
+<path d="M 456 328 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="350" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">05</text>
+<text x="456" y="348" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">改接 · r2<tspan x="456" y="371" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单服务：派单器 → 队列</tspan></text>
+<path d="M 456 388 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="410" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">06</text>
+<text x="456" y="408" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">移除 · r3<tspan x="456" y="431" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">派单器 → 履约 worker</tspan></text>
+<path d="M 456 448 H 776" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+<text x="424" y="470" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">07</text>
+<text x="456" y="468" fill="#525866" font-size="10" letter-spacing="0.06em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">新增 · r4<tspan x="456" y="491" fill="#14171f" font-size="12" letter-spacing="0" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单队列 → 履约 worker</tspan></text>
+
+        <text x="424" y="544" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">保持不变</text>
+        <text x="424" y="564" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">用户端小程序 · 订单库 · r1 · r5</text>
+
+        <g transform="translate(840 96)">
+<g>
+<path d="M 168 64 V 96" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="72" width="84" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="83" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r1 · HTTPS</text>
+<path d="M 168 160 V 192" fill="none" stroke="#525866" stroke-width="1.2" stroke-dasharray="8 3 2 3" marker-end="url(#archdelta-arrow)"/>
+<rect x="176" y="168" width="76" height="14" rx="2" fill="#ffffff"/>
+<text x="180" y="179" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">r2 · 改接</text>
+<path d="M 168 256 V 272 Q 168 280 176 280 H 248 Q 256 280 256 288 V 304" fill="none" stroke="#525866" stroke-width="2" marker-end="url(#archdelta-arrow)"/>
+<rect x="68" y="260" width="76" height="14" rx="2" fill="#ffffff"/>
+<text x="140" y="271" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="end">r4 · 新增</text>
+<path d="M 256 368 V 384 Q 256 392 248 392 H 176 Q 168 392 168 400 V 416" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#archdelta-arrow)"/>
+<rect x="92" y="396" width="68" height="14" rx="2" fill="#ffffff"/>
+<text x="156" y="407" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="end">r5 · SQL</text>
+<g>
+<rect x="96" y="0" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2"/>
+<text x="108" y="16" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">= storefront · 不变</text>
+<text x="108" y="36" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">用户端小程序</text>
+<text x="108" y="53" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">web:v1</text>
+</g>
+<g>
+<rect x="96" y="96" width="144" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+<path d="M 97 108 V 148" fill="none" stroke="#4f46e5" stroke-width="3"/>
+<text x="108" y="112" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">~ api · 变更</text>
+<text x="108" y="132" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单服务</text>
+<text x="108" y="149" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">/orders · v2</text>
+</g>
+<g>
+<rect x="96" y="192" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2"/>
+<rect x="100" y="196" width="136" height="56" rx="4" fill="none" stroke="#525866" stroke-width="0.8"/>
+<text x="108" y="208" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">+ queue · 新增</text>
+<text x="108" y="228" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单队列</text>
+<text x="108" y="245" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">durable · v1</text>
+</g>
+<g>
+<rect x="184" y="304" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2" stroke-dasharray="1 4" stroke-linecap="round"/>
+<text x="196" y="320" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">↔ worker · 迁移</text>
+<text x="196" y="340" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">履约 worker</text>
+<text x="196" y="357" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">fulfilment:v1</text>
+</g>
+<g>
+<rect x="96" y="416" width="144" height="64" rx="8" fill="#ffffff" stroke="#525866" stroke-width="1.2"/>
+<text x="108" y="432" fill="#525866" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">= db · 不变</text>
+<text x="108" y="452" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订单库</text>
+<text x="108" y="469" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">PostgreSQL</text>
+</g>
+<text x="16" y="332" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">同一个 worker，</text>
+<text x="16" y="352" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">新的位置。</text>
+</g>
+        </g>
+
+        <path d="M 24 608 H 1176" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <rect x="24" y="624" width="20" height="16" rx="3" fill="none" stroke="#525866" stroke-width="1"/>
+        <text x="56" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">= 不变</text>
+        <rect x="220" y="624" width="20" height="16" rx="3" fill="none" stroke="#525866" stroke-width="1"/>
+        <rect x="224" y="628" width="12" height="8" rx="1" fill="none" stroke="#525866" stroke-width="0.8"/>
+        <text x="252" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">+ 新增</text>
+        <rect x="416" y="624" width="20" height="16" rx="3" fill="none" stroke="#525866" stroke-width="1" stroke-dasharray="4 4"/>
+        <text x="448" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">− 移除</text>
+        <rect x="612" y="624" width="20" height="16" rx="3" fill="none" stroke="#525866" stroke-width="1"/>
+        <path d="M 613 628 V 636" stroke="#525866" stroke-width="3"/>
+        <text x="644" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">~ 变更</text>
+        <rect x="808" y="624" width="20" height="16" rx="3" fill="none" stroke="#525866" stroke-width="1" stroke-dasharray="1 4" stroke-linecap="round"/>
+        <text x="840" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">↔ 迁移</text>
+        <path d="M 1004 632 H 1024" fill="none" stroke="#525866" stroke-width="1.2" stroke-dasharray="8 3 2 3" marker-end="url(#archdelta-arrow)"/>
+        <text x="1036" y="636" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">⇢ 改接</text>
+        <text x="24" y="660" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">ID 跨快照不变；虚线与点线编码变更，不编码协议。</text>
+        <text x="1176" y="660" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">6 组件 · 5 关系 · 7 处变更</text>
+    </svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>变更只有一处着色：订单服务升 v2</h3></div>
+        <p>accent 淡染与左缘竖条只落在升 v2 的订单服务上——它是唯一改了实现的组件。队列是新组件、worker 只挪位置、派单器是删除：三种状态各有记号，不共享 accent。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>先看台账，再对快照</h3></div>
+        <ul>
+          <li>中栏台账是入口：七处变更各带编号与目标 ID</li>
+          <li>左右快照的组件角标（= + − ~ ↔）与台账一一对应</li>
+          <li>「保持不变」区点名未动项——改造没碰的东西同样要说清</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>ID 跨快照不变</h3></div>
+        <p>同一对象在两栏用同一 ID（api、worker、r2），读者才能逐项对号。虚线与点线编码的是变更状态，不编码协议——协议写在关系标签上（HTTPS、SQL）。示意架构。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>订单履约改造的组件与关系变更（架构变更对比）</span>
+    </footer>
+
+  </div>
+</body>
+</html>

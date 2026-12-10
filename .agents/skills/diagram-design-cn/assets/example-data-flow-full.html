@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据平台 · 数据流</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据平台 · 数据流图</p>
+    <h1>数据平台 · 谁在哪个阶段碰数据</h1>
+    <p class="subtitle">四个角色在五步管道中交接数据：管理员定权限，工程师采集加工，分析师建模发布，使用者只读消费。</p>
+
+    <div class="diagram-container">
+
+    <!-- 几何：type-data-flow.md §2 重标定网格。label_col 160 · slot 136 · 节点 124×80 · 道槽 104（容器 96）· 表头 40 · 图例底横条 4 行含配色（分隔线锚最下内容底 +56 · 右缘贯通 0→1000 · 画布高按 40 步进） -->
+    <svg viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-data-flow-full-title example-data-flow-full-desc">
+      <title id="example-data-flow-full-title">数据平台数据流图</title>
+      <desc id="example-data-flow-full-desc">数据流图：管理员、工程师、分析师、使用者四条角色道，采集、存储、加工、分析、发布五个步骤；焦点为分析步骤的探索建模节点与工程师向分析师的匿名数据交接；权限管控节点锈红标注治理关注点。</desc>
+        <defs>
+          <marker id="arr-muted"  markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#525866"/></marker>
+          <marker id="arr-accent" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#4f46e5"/></marker>
+          <marker id="arr-link"   markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#0f766e"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 角色行容器：标签区与节点区连体同色（中性灰），道间留缝 -->
+        <rect x="0" y="36"  width="984" height="96" rx="8" fill="rgba(20,23,31,0.03)"/>
+        <rect x="0" y="140" width="984" height="96" rx="8" fill="rgba(20,23,31,0.03)"/>
+        <rect x="0" y="244" width="984" height="96" rx="8" fill="rgba(20,23,31,0.03)"/>
+        <rect x="0" y="348" width="984" height="96" rx="8" fill="rgba(20,23,31,0.03)"/>
+
+
+        <!-- 道标签 -->
+        <text x="68" y="88"  fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理员</text>
+        <text x="68" y="192" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工程师</text>
+        <text x="68" y="296" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分析师</text>
+        <text x="68" y="400" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">使用者</text>
+
+        <!-- 步骤表头：芯片 + 步骤名（焦点 = 04 分析） -->
+        <rect x="194" y="0" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="206" y="11" fill="#14171f" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">01</text>
+        <text x="206" y="28" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">采集</text>
+
+        <rect x="370" y="0" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="382" y="11" fill="#14171f" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">02</text>
+        <text x="382" y="28" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">存储</text>
+
+        <rect x="546" y="0" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="558" y="11" fill="#14171f" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">03</text>
+        <text x="558" y="28" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">加工</text>
+
+        <rect x="722" y="0" width="24" height="16" rx="8" fill="rgba(79,70,229,0.20)"/>
+        <text x="734" y="11" fill="#4f46e5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">04</text>
+        <text x="734" y="28" fill="#4f46e5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分析</text>
+
+        <rect x="898" y="0" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="910" y="11" fill="#14171f" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">05</text>
+        <text x="910" y="28" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布</text>
+
+        <!-- 连接线（先于一切节点矩形） -->
+        <line x1="268" y1="84" x2="320" y2="84" stroke="rgba(82,88,102,0.60)" stroke-width="1" marker-end="url(#arr-muted)"/>
+        <line x1="206" y1="124" x2="206" y2="148" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/>
+        <line x1="382" y1="124" x2="382" y2="148" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/>
+        <line x1="268" y1="188" x2="320" y2="188" stroke="rgba(82,88,102,0.60)" stroke-width="1" marker-end="url(#arr-muted)"/>
+        <line x1="444" y1="188" x2="496" y2="188" stroke="rgba(82,88,102,0.60)" stroke-width="1" marker-end="url(#arr-muted)"/>
+        <!-- 焦点交接：清洗加工 → 探索建模（唯一 accent，带标注） -->
+        <path d="M 620,188 H 726 Q 734,188 734,196 V 252" fill="none" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arr-accent)"/>
+        <rect x="710" y="216" width="48" height="16" rx="2" fill="#ffffff"/>
+        <text x="734" y="228" fill="#4f46e5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">匿名数据</text>
+        <line x1="796" y1="292" x2="848" y2="292" stroke="rgba(82,88,102,0.60)" stroke-width="1" marker-end="url(#arr-muted)"/>
+        <line x1="910" y1="332" x2="910" y2="356" stroke="#0f766e" stroke-width="1" marker-end="url(#arr-link)"/>
+
+        <!-- 节点：ADM s0 项目启动 -->
+        <rect x="144" y="44" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="148" y="48" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="158" y="57" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ADM</text>
+        <text x="206" y="74" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">项目启动</text>
+        <text x="206" y="91" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">建 bucket · 配权限</text>
+        <text x="206" y="106" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">MinIO · LDAP</text>
+
+        <!-- 节点：ADM s1 权限管控（锈红 · 治理关注点） -->
+        <rect x="320" y="44" width="124" height="80" rx="4" fill="rgba(184,84,80,0.06)" stroke="rgba(184,84,80,0.45)" stroke-width="1"/>
+        <rect x="324" y="48" width="20" height="12" rx="2" fill="rgba(184,84,80,0.18)"/>
+        <text x="334" y="57" fill="#b85450" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ADM</text>
+        <text x="382" y="74" fill="#b85450" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">权限管控</text>
+        <text x="382" y="91" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">桶策略 · 目录同步</text>
+        <text x="382" y="106" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">LDAP 控制台</text>
+
+        <!-- 节点：ENG s0 源头接入（WB 入 / DB 出） -->
+        <rect x="144" y="148" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="148" y="152" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="158" y="161" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ENG</text>
+        <text x="206" y="178" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">源头接入</text>
+        <text x="206" y="195" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">外部源 → 原始层</text>
+        <text x="206" y="210" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">NiFi · Kafka</text>
+        <rect x="148" y="214" width="20" height="10" rx="2" fill="#3ba272"/>
+        <text x="158" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+        <rect x="244" y="214" width="20" height="10" rx="2" fill="#5470c6"/>
+        <text x="254" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+
+        <!-- 节点：ENG s1 原始落地（DB / DB） -->
+        <rect x="320" y="148" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="324" y="152" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="334" y="161" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ENG</text>
+        <text x="382" y="178" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">原始落地</text>
+        <text x="382" y="195" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">原始数据入湖</text>
+        <text x="382" y="210" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">MinIO</text>
+        <rect x="324" y="214" width="20" height="10" rx="2" fill="#5470c6"/>
+        <text x="334" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+        <rect x="420" y="214" width="20" height="10" rx="2" fill="#5470c6"/>
+        <text x="430" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+
+        <!-- 节点：ENG s2 清洗加工（DB 入 / TB 出） -->
+        <rect x="496" y="148" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="500" y="152" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="510" y="161" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ENG</text>
+        <text x="558" y="178" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清洗加工</text>
+        <text x="558" y="195" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">原始 → 分析表</text>
+        <text x="558" y="210" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">NiFi · Trino</text>
+        <rect x="500" y="214" width="20" height="10" rx="2" fill="#5470c6"/>
+        <text x="510" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+        <rect x="596" y="214" width="20" height="10" rx="2" fill="#ed7d31"/>
+        <text x="606" y="222" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">TB</text>
+
+        <!-- 节点：SCI s3 探索建模（焦点 · TB 入 / FL 出） -->
+        <rect x="672" y="252" width="124" height="80" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+        <rect x="676" y="256" width="20" height="12" rx="2" fill="rgba(79,70,229,0.20)"/>
+        <text x="686" y="265" fill="#4f46e5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">SCI</text>
+        <text x="734" y="282" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">探索建模</text>
+        <text x="734" y="299" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">匿名数据 → 洞察</text>
+        <text x="734" y="314" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">JupyterHub</text>
+        <rect x="676" y="318" width="20" height="10" rx="2" fill="#ed7d31"/>
+        <text x="686" y="326" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">TB</text>
+        <rect x="772" y="318" width="20" height="10" rx="2" fill="#d9605b"/>
+        <text x="782" y="326" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+
+        <!-- 节点：SCI s4 发布洞察（FL / FL） -->
+        <rect x="848" y="252" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="852" y="256" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="862" y="265" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">SCI</text>
+        <text x="910" y="282" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布洞察</text>
+        <text x="910" y="299" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">模型 → 看板</text>
+        <text x="910" y="314" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">Superset</text>
+        <rect x="852" y="318" width="20" height="10" rx="2" fill="#d9605b"/>
+        <text x="862" y="326" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+        <rect x="948" y="318" width="20" height="10" rx="2" fill="#d9605b"/>
+        <text x="958" y="326" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+
+        <!-- 节点：CON s4 查询消费（TB / TB） -->
+        <rect x="848" y="356" width="124" height="80" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="852" y="360" width="20" height="12" rx="2" fill="rgba(20,23,31,0.12)"/>
+        <text x="862" y="369" fill="#525866" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">CON</text>
+        <text x="910" y="386" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">查询消费</text>
+        <text x="910" y="403" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">聚合视图 · 只读</text>
+        <text x="910" y="418" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">Trino</text>
+        <rect x="852" y="422" width="20" height="10" rx="2" fill="#ed7d31"/>
+        <text x="862" y="430" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">TB</text>
+        <rect x="948" y="422" width="20" height="10" rx="2" fill="#3ba272"/>
+        <text x="958" y="430" fill="#ffffff" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">WB</text>
+
+        <!-- 图例 · 顶部分隔线 + 行 1 步骤 -->
+        <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="0" y="518" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">步骤</text>
+        <rect x="76" y="506" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="88" y="517" fill="#14171f" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">01</text>
+        <text x="108" y="518" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">采集</text>
+        <rect x="164" y="506" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="176" y="517" fill="#14171f" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">02</text>
+        <text x="196" y="518" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">存储</text>
+        <rect x="252" y="506" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="264" y="517" fill="#14171f" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">03</text>
+        <text x="284" y="518" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">加工</text>
+        <rect x="340" y="506" width="24" height="16" rx="8" fill="rgba(79,70,229,0.20)"/>
+        <text x="352" y="517" fill="#4f46e5" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">04</text>
+        <text x="372" y="518" fill="#4f46e5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分析</text>
+        <rect x="428" y="506" width="24" height="16" rx="8" fill="rgba(20,23,31,0.12)"/>
+        <text x="440" y="517" fill="#14171f" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">05</text>
+        <text x="460" y="518" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布</text>
+
+        <!-- 图例 · 行 2 数据类型 -->
+        <text x="0" y="548" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">数据类型</text>
+        <rect x="76" y="538" width="16" height="12" rx="2" fill="#9a6fb8"/>
+        <text x="98" y="548" fill="#525866" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">WB</text>
+        <rect x="196" y="538" width="16" height="12" rx="2" fill="#ed7d31"/>
+        <text x="218" y="548" fill="#525866" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">TB</text>
+        <rect x="256" y="538" width="16" height="12" rx="2" fill="#d9605b"/>
+        <text x="278" y="548" fill="#525866" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+        <rect x="316" y="538" width="16" height="12" rx="2" fill="#3ba272"/>
+        <text x="338" y="548" fill="#525866" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+
+        <!-- 图例 · 行 3 关注点 -->
+        <text x="0" y="578" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">关注点</text>
+        <rect x="76" y="568" width="16" height="12" rx="2" fill="rgba(184,84,80,0.06)" stroke="#b85450" stroke-width="0.8"/>
+        <text x="98" y="578" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">权限治理</text>
+        <rect x="176" y="568" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="0.8"/>
+        <text x="198" y="578" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点</text>
+
+        <!-- 图例 · 行 4 流向 -->
+        <text x="0" y="608" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">流向</text>
+        <line x1="76" y1="604" x2="104" y2="604" stroke="rgba(82,88,102,0.60)" stroke-width="1" marker-end="url(#arr-muted)"/>
+        <text x="112" y="608" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">常规交接</text>
+        <line x1="196" y1="604" x2="224" y2="604" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/>
+        <text x="232" y="608" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">治理触发</text>
+        <line x1="316" y1="604" x2="344" y2="604" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arr-accent)"/>
+        <text x="352" y="608" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点交接</text>
+        <line x1="436" y1="604" x2="464" y2="604" stroke="#0f766e" stroke-width="1" marker-end="url(#arr-link)"/>
+        <text x="472" y="608" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">对外消费</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>探索建模 · 唯一焦点节点</h3></div>
+        <p>焦点节点芯片 accent 填充、步骤头数字与名同色；全图恰好一条 accent 跨角色交接——工程师 → 分析师，标注「匿名数据」。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>左入右出 · 芯片码字</h3></div>
+        <ul>
+          <li>节点进左缘、出右缘——载荷流向不靠箭头猜</li>
+          <li>节点上下芯片是数据类型码字（mono 反白），进 = 上、出 = 下</li>
+          <li>四角色五步：管 / 工 / 析 / 用各占一行，跨行即跨角色</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>泳道 vs 数据流</h3></div>
+        <p>跨部门业务流程用泳道；带类型化载荷与角色边界的数据管道才用数据流。五种载荷：流 → 集 → 表 → 报 → 视图。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>数据平台 · 数据流图</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>平台访问矩阵 · 安全矩阵</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据平台 · 安全矩阵</p>
+    <h1>平台访问矩阵</h1>
+    <p class="subtitle">四个 AD 组对八个平台组件的访问矩阵：管理员全量持有，工程师读写，科学家按数据层级只读，消费者仅经 Trino 指标目录的 SELECT 出口取数。</p>
+
+    <div class="diagram-container">
+
+    <svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-dp-security-matrix-full-title example-dp-security-matrix-full-desc">
+      <title id="example-dp-security-matrix-full-title">平台访问矩阵</title>
+      <desc id="example-dp-security-matrix-full-desc">权限矩阵：四个 AD 组（数据管理员、数据工程师、数据科学家、数据消费者）对八个平台组件的访问权限；焦点格是数据消费者对 Trino 指标目录仅有 SELECT——唯一消费出口。</desc>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 表头：组件列表头 + 四条角色横幅 -->
+      <rect x="0" y="0" width="208" height="52" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="104" y="22" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">组件</text>
+      <text x="104" y="40" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">vs. AD group</text>
+
+      <rect x="264" y="0" width="148" height="52" rx="8" fill="#14171f"/>
+      <text x="338" y="22" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据管理员</text>
+      <text x="338" y="40" fill="#ffffff" opacity="0.85" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">DL-DataAdmins</text>
+
+      <rect x="444" y="0" width="148" height="52" rx="8" fill="#14171f"/>
+      <text x="518" y="22" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据工程师</text>
+      <text x="518" y="40" fill="#ffffff" opacity="0.85" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">DL-DataEngineers</text>
+
+      <rect x="624" y="0" width="148" height="52" rx="8" fill="#14171f"/>
+      <text x="698" y="22" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据科学家</text>
+      <text x="698" y="40" fill="#ffffff" opacity="0.85" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">DL-DataScientists</text>
+
+      <rect x="804" y="0" width="148" height="52" rx="8" fill="#14171f"/>
+      <text x="878" y="22" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据消费者</text>
+      <text x="878" y="40" fill="#ffffff" opacity="0.85" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">DL-DataConsumers</text>
+
+      <!-- 行 0：Keycloak -->
+      <rect x="0" y="68" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="91" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Keycloak</text>
+      <text x="196" y="91" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">SSO</text>
+      <rect x="264" y="68" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="91" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理</text>
+      <rect x="444" y="68" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="91" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">登录</text>
+      <rect x="624" y="68" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="91" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">登录</text>
+      <rect x="804" y="68" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="91" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">登录</text>
+
+      <!-- 行 1：MinIO raw -->
+      <rect x="0" y="108" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="131" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">MinIO</text>
+      <text x="196" y="131" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">raw 桶</text>
+      <rect x="264" y="108" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="131" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">完全</text>
+      <rect x="444" y="108" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="131" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="108" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="131" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+      <rect x="804" y="108" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="131" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 行 2：MinIO 脱敏 / staging / 指标 -->
+      <rect x="0" y="148" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="171" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">MinIO</text>
+      <text x="196" y="171" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">脱敏 · staging · 指标</text>
+      <rect x="264" y="148" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="171" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">完全</text>
+      <rect x="444" y="148" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="171" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="148" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="171" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">只读</text>
+      <rect x="804" y="148" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="171" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 行 3：Trino raw -->
+      <rect x="0" y="188" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="211" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino</text>
+      <text x="196" y="211" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">raw 目录</text>
+      <rect x="264" y="188" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="211" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">完全</text>
+      <rect x="444" y="188" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="211" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="188" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="211" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+      <rect x="804" y="188" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="211" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 行 4：Trino 脱敏-staging -->
+      <rect x="0" y="228" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="251" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino</text>
+      <text x="196" y="251" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">脱敏-staging</text>
+      <rect x="264" y="228" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="251" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">完全</text>
+      <rect x="444" y="228" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="251" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="228" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="251" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SELECT</text>
+      <rect x="804" y="228" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="251" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 行 5：Trino 指标（焦点格在列 3） -->
+      <rect x="0" y="268" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="291" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino</text>
+      <text x="196" y="291" fill="#525866" font-size="10" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">指标</text>
+      <rect x="264" y="268" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="291" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">完全</text>
+      <rect x="444" y="268" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="291" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="268" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="291" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SELECT</text>
+      <rect x="804" y="268" width="148" height="36" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.4"/>
+      <text x="878" y="285" fill="#4f46e5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">仅 SELECT</text>
+      <text x="878" y="298" fill="#4f46e5" opacity="0.85" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">唯一消费出口</text>
+
+      <!-- 行 6：JupyterHub -->
+      <rect x="0" y="308" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="331" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">JupyterHub</text>
+      <rect x="264" y="308" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="331" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理</text>
+      <rect x="444" y="308" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="331" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="308" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="331" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="804" y="308" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="331" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 行 7：NiFi -->
+      <rect x="0" y="348" width="208" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.8"/>
+      <text x="12" y="371" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">NiFi</text>
+      <rect x="264" y="348" width="148" height="36" rx="4" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="338" y="371" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理</text>
+      <rect x="444" y="348" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="518" y="371" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+      <rect x="624" y="348" width="148" height="36" rx="4" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="698" y="371" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">只读</text>
+      <rect x="804" y="348" width="148" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="878" y="371" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <!-- 图例条 -->
+      <line x1="0" y1="440" x2="1000" y2="440" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="458" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="448" width="16" height="12" rx="2" fill="rgba(20,23,31,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="96" y="458" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理 / 完全</text>
+
+      <rect x="192" y="448" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="216" y="458" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读写</text>
+
+      <rect x="280" y="448" width="16" height="12" rx="2" fill="rgba(82,88,102,0.08)" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="304" y="458" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">只读 / 登录</text>
+
+      <rect x="400" y="448" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.12)" stroke-width="0.6"/>
+      <text x="424" y="458" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">无访问</text>
+
+      <rect x="500" y="448" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.4"/>
+      <text x="524" y="458" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点：关键访问规则</text>
+    </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>唯一消费出口 · 至多一格</h3></div>
+        <p>焦点格全图至多 1 个，把 level 覆写为焦点样式——此图：数据消费者对 Trino · 指标目录仅 SELECT，32 格中唯一向消费侧开放。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>行组件 × 列角色</h3></div>
+        <ul>
+          <li>每行一个平台组件、每列一个角色 / AD 组，交叉格放权限值</li>
+          <li>等级走封闭词表 full / rw / read / none——填充描边文字色随等级，深浅即权限梯度</li>
+          <li>完全 / 管理 8 格全归数据管理员</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>粒度拆行 · AD 组即列</h3></div>
+        <p>MinIO 桶与 Trino 目录按层级拆行（raw / 脱敏 / staging / 指标）——拆到权限真正不同的层为止；列即 AD 组（Admins / Engineers / Scientists / Consumers）。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>数据平台 · 安全矩阵</span>
+    </footer>
+  </div>
+</body>
+</html>

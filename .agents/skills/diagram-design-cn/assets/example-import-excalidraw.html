@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Excalidraw 导入 · 无效线索怎么退回修正？</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-soft:    #687082;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .diagram-container > svg { width: 100%; min-width: 1000px; display: block; overflow: visible; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      .diagram-container > svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">流程图 · Excalidraw 导入</p>
+    <h1>无效线索怎么退回修正？</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 464" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-import-excalidraw-title example-import-excalidraw-desc">
+      <title id="example-import-excalidraw-title">线索接收流程</title>
+      <desc id="example-import-excalidraw-desc">网页表单与 CSV 导入的线索进入接收 API，经「记录有效？」判断：有效则交给 CRM 同步服务去重后写入 CRM 库，无效则退回接收 API 修正。</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 分区：源里的两个 frame（先画分区，再画线，最后画盒） -->
+      <rect id="z-capture" x="0" y="0" width="200" height="272" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+      <text x="16" y="24" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">线索采集</text>
+      <rect id="z-pipeline" x="320" y="0" width="640" height="440" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+      <text x="336" y="24" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">处理管道</text>
+
+      <!-- 连接线（画在盒子下层）；退回修正 = 虚线 4,3 -->
+      <path id="e-web-api" data-source="n-web" data-target="n-api" d="M 180,96 H 360" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path id="e-csv-api" data-source="n-csv" data-target="n-api" d="M 180,224 H 336 Q 344,224 344,216 V 136 Q 344,128 352,128 H 360" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path id="e-api-valid" data-source="n-api" data-target="n-valid" d="M 520,112 H 592" fill="none" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+      <path id="e-valid-sync" data-source="n-valid" data-target="n-sync" d="M 736,112 H 832 Q 840,112 840,128 V 240" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path id="e-valid-api" data-source="n-valid" data-target="n-api" d="M 664,180 V 248 Q 664,256 656,256 H 448 Q 440,256 440,248 V 144" fill="none" stroke="rgba(82,88,102,0.60)" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+      <path id="e-sync-db" data-source="n-sync" data-target="n-db" d="M 840,304 V 320 Q 840,328 832,328 H 728 Q 720,328 720,336 V 368" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+      <!-- 中文连线标签放在线旁，遮罩留出净空 -->
+      <rect x="240" y="72" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-web-api" x="262" y="84" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">提交</text>
+      <rect x="240" y="200" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-csv-api" x="262" y="212" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">逐行</text>
+      <rect x="534" y="88" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-api-valid" x="556" y="100" fill="#4f46e5" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">校验</text>
+      <rect x="848" y="168" width="32" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-valid-sync" x="864" y="180" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">是</text>
+      <rect x="508" y="232" width="92" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-valid-api" x="554" y="244" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">无效 · 退回修正</text>
+      <rect x="768" y="304" width="40" height="16" rx="2" fill="#ffffff"/>
+      <text id="l-sync-db" x="788" y="316" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">写入</text>
+
+      <!-- 节点（6 个 = 8 可画 − 2 个框架；便签、logo 图片、手绘笔迹已进保真台账） -->
+      <rect id="n-web" x="20" y="68" width="160" height="56" rx="8" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1"/>
+      <text x="100" y="101" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">网页表单</text>
+
+      <rect id="n-csv" x="20" y="196" width="160" height="56" rx="8" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1"/>
+      <text x="100" y="229" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CSV 导入</text>
+
+      <rect id="n-api" x="360" y="80" width="160" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+      <text x="440" y="108" fill="#4f46e5" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">接收 API</text>
+      <text x="440" y="126" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">线索统一入口</text>
+
+      <polygon id="n-valid" points="664,44 736,112 664,180 592,112" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="664" y="116" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">记录有效？</text>
+
+      <rect id="n-sync" x="760" y="240" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="840" y="268" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CRM 同步</text>
+      <text x="840" y="286" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">去重 · 写回</text>
+
+      <rect id="n-db" x="640" y="368" width="160" height="56" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+      <text x="720" y="394" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CRM 库</text>
+      <text x="720" y="410" fill="#525866" font-size="9" letter-spacing="0.04em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">leads</text>
+
+    </svg>
+    </div>
+    <p>提取时把连线折点计入源画布。重绘时据此预留回线空间。</p>
+  </div>
+</body>
+</html>

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TypeScript 单仓 · 依赖结构 · 依赖图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">依赖图</p>
+    <h1>TypeScript 单仓 · 依赖结构</h1>
+
+    <div class="diagram-container">
+
+<svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-dependency-full-title example-dependency-full-desc">
+<title id="example-dependency-full-title">TypeScript 单仓依赖图：shared-types 四方扇入，utils 回指一处环</title>
+<desc id="example-dependency-full-desc">rank 分层依赖图：web 与 admin 两个入口，shared-types 以四个依赖方成为结构故事；utils 回指 shared-types 构成唯一环（回边虚线标注 CYCLE），zod 为外部依赖</desc>
+  <defs>
+    <marker id="example-dependency-full-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+    <marker id="example-dependency-full-arrow-a" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+  </defs>
+  <!-- rank 层标签 -->
+  <text x="0" y="52" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">第 0 层</text>
+  <text x="0" y="172" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">第 1 层</text>
+  <text x="0" y="292" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">第 2 层</text>
+  <text x="0" y="412" fill="#525866" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">第 3 层</text>
+  <!-- 依赖边（盒前画）：正交圆角肘 r=8，交越处跳线 -->
+  <line x1="400" y1="80" x2="400" y2="144" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 360,80 V 96 Q 360,104 368,104 H 392 a 8,8 0 0,1 16,0 H 552 Q 560,104 560,112 V 144" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <line x1="600" y1="80" x2="600" y2="144" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 640,80 V 112 Q 640,120 632,120 H 568 a 8,8 0 0,0 -16,0 H 448 Q 440,120 440,128 V 144" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <line x1="400" y1="200" x2="400" y2="264" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 440,200 V 248 Q 440,256 448,256 H 592 Q 600,256 600,264" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 572,200 V 224 Q 572,232 564,232 H 448 a 8,8 0 0,0 -16,0 H 408 a 8,8 0 0,0 -16,0 H 368 Q 360,232 360,240 V 264" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 628,200 V 208 Q 628,216 620,216 H 580 a 8,8 0 0,0 -16,0 H 448 a 8,8 0 0,0 -16,0 H 408 a 8,8 0 0,0 -16,0 H 188 Q 180,216 180,224 V 404 Q 180,412 188,412 H 220" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <line x1="520" y1="292" x2="480" y2="292" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 372,320 V 344 Q 372,352 380,352 H 492 Q 500,352 500,360 V 384" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <path d="M 428,320 V 332 Q 428,340 436,340 H 692 Q 700,340 700,348 V 384" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-dependency-full-arrow)"/>
+  <!-- 环回边：utils → shared-types，绕外侧，跳线跨 ui-kit→tokens 到达段 -->
+  <path d="M 440,440 V 444 Q 440,452 432,452 H 204 Q 196,452 196,444 V 420 a 8,8 0 0,0 0,-16 V 300 Q 196,292 204,292 H 320" fill="none" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#example-dependency-full-arrow-a)"/>
+  <rect x="204" y="448" width="40" height="12" rx="2" fill="#ffffff"/>
+  <text x="224" y="457" fill="#4f46e5" font-size="11" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">循环依赖</text>
+  <!-- web -->
+  <rect x="320" y="24" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="444" y="30" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="458" y="39" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0 IN</text>
+  <text x="400" y="58" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">web</text>
+  <text x="400" y="74" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">apps/web</text>
+  <!-- admin -->
+  <rect x="520" y="24" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="644" y="30" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="658" y="39" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0 IN</text>
+  <text x="600" y="58" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">admin</text>
+  <text x="600" y="74" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">apps/admin</text>
+  <!-- api -->
+  <rect x="320" y="144" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="444" y="150" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="458" y="159" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2 IN</text>
+  <text x="400" y="178" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">api</text>
+  <text x="400" y="194" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">services/api</text>
+  <!-- ui-kit -->
+  <rect x="520" y="144" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="644" y="150" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="658" y="159" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2 IN</text>
+  <text x="600" y="178" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">ui-kit</text>
+  <text x="600" y="194" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">packages/ui-kit</text>
+  <!-- shared-types -->
+  <rect x="320" y="264" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="444" y="270" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="458" y="279" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4 IN</text>
+  <text x="400" y="298" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">shared-types</text>
+  <text x="400" y="314" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">packages/shared-types</text>
+  <!-- db -->
+  <rect x="520" y="264" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="644" y="270" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="658" y="279" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1 IN</text>
+  <text x="600" y="298" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">db</text>
+  <text x="600" y="314" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">services/db</text>
+  <!-- tokens -->
+  <rect x="220" y="384" width="160" height="56" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <rect x="344" y="390" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="358" y="399" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1 IN</text>
+  <text x="300" y="418" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">tokens</text>
+  <text x="300" y="434" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">packages/tokens</text>
+  <!-- utils -->
+  <rect x="420" y="384" width="160" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="544" y="390" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="558" y="399" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1 IN</text>
+  <text x="500" y="418" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">utils</text>
+  <text x="500" y="434" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">packages/utils</text>
+  <!-- zod -->
+  <rect x="620" y="384" width="160" height="56" rx="8" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <rect x="744" y="390" width="28" height="12" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="758" y="399" fill="#525866" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1 IN</text>
+  <text x="700" y="418" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">zod</text>
+  <text x="700" y="434" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">v3.23 · npm</text>
+  <!-- 图例 -->
+  <line x1="0" y1="516" x2="1000" y2="516" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="534" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="524" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="96" y="534" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">内部包</text>
+  <rect x="164" y="524" width="16" height="12" rx="2" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="188" y="534" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">外部 / 第三方</text>
+  <rect x="308" y="524" width="16" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="332" y="534" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">叶子（无出边）</text>
+  <line x1="452" y1="530" x2="480" y2="530" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#example-dependency-full-arrow-a)"/>
+  <text x="492" y="534" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">环（回边）</text>
+  <text x="1000" y="534" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">徽章即扇入——树表达不了汇聚</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>恰好 2 个：环回边 + CYCLE 标签</h3></div>
+        <p>唯一的回边（utils 回指 shared-types）连同它的标签就是全部焦点预算；环触碰的两个节点保持常规处理——accent 落在节点上就把预算花错了地方。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>rank 分层，前向边向下</h3></div>
+        <ul>
+          <li>按依赖深度排行：入口在顶、被依赖者在下；前向边只向下或同层横走</li>
+          <li>右上徽章即扇入——shared-types 的 4 IN 是全图的结构故事</li>
+          <li>唯一的向上回边是环，虚线 5,4 绕外侧走并标 CYCLE</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>每个节点是一个包，不是一个文件</h3></div>
+        <p>数据是纯树（人人单亲、无环）就用树形图，明说换类型；外部依赖带版本与来源（v3.23 · npm），不留隐式。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>TypeScript 单仓依赖结构</span>
+    </footer>
+  </div>
+</body>
+</html>

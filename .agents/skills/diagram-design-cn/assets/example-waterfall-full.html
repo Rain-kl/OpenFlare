@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>云成本预算桥 · 瀑布图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">瀑布图</p>
+    <h1>云成本预算桥 · 2025 → 2026</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-waterfall-full-title example-waterfall-full-desc">
+      <title id="example-waterfall-full-title">云成本预算桥 · 2025 → 2026</title>
+      <desc id="example-waterfall-full-desc">瀑布图：2025 年月度云成本基线 240 千元，经扩容增配 +64、预留实例 -40、AI 训练负载 +24、存储分层 -52 四步桥接，汇至 2026 计划 236 千元；存储分层为最大降幅焦点。</desc>
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- y 轴题（竖排，基线补偿 x=12） -->
+      <text transform="rotate(-90 12 190)" x="12" y="190" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">月度云成本（千元/月）</text>
+
+      <!-- 网格线（极淡，画在柱下） -->
+      <line x1="80" y1="20"  x2="960" y2="20"  stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="80"  x2="960" y2="80"  stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="140" x2="960" y2="140" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="200" x2="960" y2="200" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="260" x2="960" y2="260" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="320" x2="960" y2="320" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+
+      <!-- 轴线：y 轴顶贴 0，x 轴基线 380（总量锚底） -->
+      <line x1="80" y1="0"   x2="80"  y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="80" y1="380" x2="960" y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+      <!-- y 轴刻度（纯数字 mono 9px，右对齐 x=48） -->
+      <text x="48" y="384" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">0</text>
+      <text x="48" y="324" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">60</text>
+      <text x="48" y="264" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">120</text>
+      <text x="48" y="204" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">180</text>
+      <text x="48" y="144" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">240</text>
+      <text x="48" y="84"  fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">300</text>
+      <text x="48" y="24"  fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">360</text>
+
+      <!-- carry 线：传运累计值，柱边到柱边，画在柱下 -->
+      <line x1="160" y1="140" x2="232" y2="140" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      <line x1="304" y1="76"  x2="376" y2="76"  stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      <line x1="448" y1="116" x2="520" y2="116" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      <line x1="592" y1="92"  x2="664" y2="92"  stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      <line x1="736" y1="144" x2="808" y2="144" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+
+      <!-- 柱（宽 72 / 步距 144 / 首柱 x=88）。累计：240 → 304 → 264 → 288 → 236 → 236 -->
+      <!-- 2025 基线：总量 240，锚底（总量=ink@0.18 重档，描边随家族 muted 实色） -->
+      <rect x="88" y="140" width="72" height="240" fill="rgba(20,23,31,0.18)" stroke="#525866" stroke-width="1"/>
+      <!-- 扩容增配：+64，自 240 升至 304 -->
+      <rect x="232" y="76" width="72" height="64" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+      <!-- 预留实例：-40，自 304 降至 264（hollow = 降） -->
+      <rect x="376" y="76" width="72" height="40" fill="#ffffff" stroke="#525866" stroke-width="1"/>
+      <!-- AI 训练负载：+24，自 264 升至 288 -->
+      <rect x="520" y="92" width="72" height="24" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+      <!-- 存储分层（焦点）：-52，自 288 降至 236，最大降幅 -->
+      <rect x="664" y="92" width="72" height="52" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1"/>
+      <!-- 2026 计划：总量 236 = 240 + 64 - 40 + 24 - 52，锚底 -->
+      <rect x="808" y="144" width="72" height="236" fill="rgba(20,23,31,0.18)" stroke="#525866" stroke-width="1"/>
+
+      <!-- 数值标签：总量与增印柱顶上方，降印柱底下方（上方是 carry 到达位） -->
+      <text x="124" y="132" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">240</text>
+      <text x="268" y="68"  fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">+64</text>
+      <text x="412" y="128" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">-40</text>
+      <text x="556" y="84"  fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">+24</text>
+      <text x="700" y="140" fill="#4f46e5" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">-52</text>
+      <text x="844" y="136" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">236</text>
+
+      <!-- x 轴类目标签（基线 = 轴 + 24） -->
+      <text x="124" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">2025 基线</text>
+      <text x="268" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">扩容增配</text>
+      <text x="412" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">预留实例</text>
+      <text x="556" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">AI 训练负载</text>
+      <text x="700" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">存储分层</text>
+      <text x="844" y="404" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">2026 计划</text>
+
+      <!-- 图例条：分隔线距类目底 56 -->
+      <line x1="0" y1="460" x2="1000" y2="460" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="478" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="468" width="16" height="12" rx="2" fill="rgba(20,23,31,0.18)" stroke="#525866" stroke-width="1"/>
+      <text x="96" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">期初 / 期末总量</text>
+
+      <rect x="240" y="468" width="16" height="12" rx="2" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+      <text x="264" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">成本增加</text>
+
+      <rect x="392" y="468" width="16" height="12" rx="2" fill="#ffffff" stroke="#525866" stroke-width="1"/>
+      <text x="416" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">成本减少</text>
+
+      <rect x="528" y="468" width="16" height="12" rx="2" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1"/>
+      <text x="552" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">存储分层 · 最大降幅</text>
+
+      <text x="1000" y="478" fill="#525866" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">单位：千元 / 月 · 示意数据</text>
+    </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>存储分层 -52，唯一焦点桥</h3></div>
+        <p>四条桥里只给最大降幅配 accent@0.12——它一项抵掉扩容增配的八成，是这张账里唯一配讲的故事。方向本身不靠颜色：增是实心、减是空心，色只标「配讲的那条」。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>横线传运值，标签跟着符号走</h3></div>
+        <ul>
+          <li>柱间横线 carry 传运累计值，ink@0.50 比网格重一档</li>
+          <li>增印柱顶上方、减印柱底下方——减的上方是横线到达位</li>
+          <li>期初 / 期末锚底落地，起终点先于桥被看见</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>k=1 恒等，账必须平</h3></div>
+        <p>单位千元 / 月，示意数据；240 + 64 - 40 + 24 - 52 = 236，全程 k=1。账不平的瀑布不是大约对，是错。单一收窄量改用金字塔 / 漏斗——瀑布的存在理由是带符号的分步走账。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>云成本预算桥 · 2025 → 2026</span>
+    </footer>
+  </div>
+</body>
+</html>

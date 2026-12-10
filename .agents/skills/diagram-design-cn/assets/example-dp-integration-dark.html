@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据平台集成拓扑 · 集成图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据平台 · 集成图</p>
+    <h1>数据平台集成拓扑</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 536" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-dp-integration-dark-title example-dp-integration-dark-desc">
+      <title id="example-dp-integration-dark-title">数据平台集成拓扑（深色）</title>
+      <desc id="example-dp-integration-dark-desc">集成图：三个源（业务数据库、POS 导出、事件流）接入数据平台——对象存储（焦点）承载版本化数据对象，查询引擎（焦点）对外提供联邦 SQL；调度器触发组件，BI 工具、笔记本、合作方 API 分别经 JDBC、内核、HTTPS 消费；统一身份与集中日志作为层内服务接入整个平台层。</desc>
+      <defs>
+        <marker id="arrow"        markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#9ca3b5"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#818cf8"/></marker>
+        <marker id="arrow-sm"     markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto"><polygon points="0 0, 6 2.5, 0 5" fill="#9ca3b5"/></marker>
+        <g id="ico-db" fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="0" cy="-5" rx="7" ry="3"/><path d="M-7-5V5c0 2 14 2 14 0V-5M-7 0c0 2 14 2 14 0"/></g>
+        <g id="ico-sftp" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M-6-8H2l4 4V8H-6ZM2-8v4h4"/></g>
+        <g id="ico-stream" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M-8-5H2M-4 0H8M-8 5H2"/><path d="m0-8 3 3-3 3M6-3l3 3-3 3M0 2l3 3-3 3"/></g>
+        <g id="ico-chart" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M-8 8H8M-6 6V0H-2V6M0 6V-7H4V6M6 6V-3H9"/></g>
+        <g id="ico-notebook" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="-7" y="-8" width="14" height="16" rx="2"/><path d="M-3-8V8M0-3h4M0 1h4"/></g>
+        <g id="ico-api" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M-3-8c-3 0-3 2-3 4v2c0 2-1 2-3 2 2 0 3 0 3 2v2c0 2 0 4 3 4M3-8c3 0 3 2 3 4v2c0 2 1 2 3 2-2 0-3 0-3 2v2c0 2 0 4-3 4"/></g>
+        <g id="ico-key" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="-4" cy="0" r="4"/><path d="M0 0H9M6 0v3M3 0v2"/></g>
+        <g id="ico-log" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M-8 6h16M-6 3l3-4 3 2 4-7 3 2"/></g>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#0c0e14"/>
+
+      <!-- 平台分区（先于连接线——线压过分区边框走） -->
+      <rect x="220" y="8" width="536" height="336" rx="8" fill="none" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+
+      <!-- 连接线（先于一切节点 rect） -->
+      <path d="M 160,60 H 200 Q 208,60 208,68 V 116 Q 208,124 216,124 H 320" fill="none" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <line x1="160" y1="148" x2="320" y2="148" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <path d="M 160,236 H 200 Q 208,236 208,228 V 180 Q 208,172 216,172 H 320" fill="none" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <line x1="480" y1="148" x2="496" y2="148" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <path d="M 656,124 H 760 Q 768,124 768,116 V 68 Q 768,60 776,60 H 800" fill="none" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <line x1="656" y1="148" x2="800" y2="148" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <path d="M 656,172 H 760 Q 768,172 768,180 V 228 Q 768,236 776,236 H 800" fill="none" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <line x1="400" y1="96" x2="400" y2="112" stroke="#9ca3b5" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-sm)"/>
+      <line x1="576" y1="96" x2="576" y2="112" stroke="#9ca3b5" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-sm)"/>
+      <line x1="440" y1="396" x2="440" y2="344" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+      <line x1="520" y1="396" x2="520" y2="344" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+
+      <!-- 协议标签（遮罩 + 与线 8px 净空） -->
+      <rect x="164" y="40" width="40" height="12" rx="2" fill="#0c0e14"/>
+      <text x="184" y="49" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">JDBC</text>
+      <rect x="172" y="128" width="44" height="12" rx="2" fill="#0c0e14"/>
+      <text x="194" y="137" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">CSV</text>
+      <rect x="164" y="216" width="40" height="12" rx="2" fill="#0c0e14"/>
+      <text x="184" y="225" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">EVENTS</text>
+      <rect x="504" y="128" width="44" height="12" rx="2" fill="#0c0e14"/>
+      <text x="526" y="137" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">READ</text>
+      <rect x="668" y="104" width="44" height="12" rx="2" fill="#0c0e14"/>
+      <text x="690" y="113" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">JDBC</text>
+      <rect x="668" y="128" width="56" height="12" rx="2" fill="#0c0e14"/>
+      <text x="696" y="137" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">KERNEL</text>
+      <rect x="668" y="152" width="52" height="12" rx="2" fill="#0c0e14"/>
+      <text x="694" y="161" fill="#818cf8" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">HTTPS</text>
+      <!-- 分区标签（骑顶边框） -->
+      <rect x="428" y="0" width="120" height="16" rx="2" fill="#0c0e14"/>
+      <text x="488" y="12" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据平台</text>
+
+      <!-- 源（左列） -->
+      <g>
+        <rect x="0" y="28" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="0" y="28" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-db" transform="translate(24 60)" style="color:#9ca3b5"/>
+        <text x="80" y="56" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务数据库</text>
+        <text x="80" y="76" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">客户主数据</text>
+      </g>
+      <g>
+        <rect x="0" y="116" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="0" y="116" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-sftp" transform="translate(24 148)" style="color:#9ca3b5"/>
+        <text x="80" y="144" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">POS 导出</text>
+        <text x="80" y="164" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">每日 CSV 批次</text>
+      </g>
+      <g>
+        <rect x="0" y="204" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="0" y="204" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-stream" transform="translate(24 236)" style="color:#9ca3b5"/>
+        <text x="80" y="232" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">事件流</text>
+        <text x="80" y="252" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">近实时事件</text>
+      </g>
+
+      <!-- 调度条（非焦点 bar；纸色 mask 垫底，线从条后走） -->
+      <rect x="236" y="52" width="504" height="44" rx="8" fill="#0c0e14"/>
+      <rect x="236" y="52" width="504" height="44" rx="8" fill="rgba(236,238,244,0.05)" stroke="rgba(236,238,244,0.30)" stroke-width="0.8"/>
+      <text x="488" y="72" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">调度器</text>
+      <text x="488" y="88" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">调度 · 重试 · 血缘</text>
+
+      <!-- 行节点：对象存储（焦点）与查询引擎（焦点） -->
+      <rect x="320" y="112" width="160" height="72" rx="8" fill="#0c0e14"/>
+      <rect x="320" y="112" width="160" height="72" rx="8" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+      <text x="400" y="152" fill="#818cf8" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">对象存储</text>
+      <text x="400" y="170" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">版本化数据对象</text>
+
+      <rect x="496" y="112" width="160" height="72" rx="8" fill="#0c0e14"/>
+      <rect x="496" y="112" width="160" height="72" rx="8" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+      <text x="576" y="152" fill="#818cf8" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">查询引擎</text>
+      <text x="576" y="170" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">联邦 SQL 访问</text>
+
+      <!-- 消费（右列） -->
+      <g>
+        <rect x="800" y="28" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="800" y="28" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-chart" transform="translate(824 60)" style="color:#9ca3b5"/>
+        <text x="880" y="56" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">BI 工具</text>
+        <text x="880" y="76" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">看板 · 报表</text>
+      </g>
+      <g>
+        <rect x="800" y="116" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="800" y="116" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-notebook" transform="translate(824 148)" style="color:#9ca3b5"/>
+        <text x="880" y="144" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">笔记本</text>
+        <text x="880" y="164" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Python · 探索</text>
+      </g>
+      <g>
+        <rect x="800" y="204" width="160" height="64" rx="8" fill="#0c0e14"/>
+        <rect x="800" y="204" width="160" height="64" rx="8" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+        <use href="#ico-api" transform="translate(824 236)" style="color:#9ca3b5"/>
+        <text x="880" y="232" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">合作方 API</text>
+        <text x="880" y="252" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">受控数据产品</text>
+      </g>
+
+      <!-- 层内服务底条：统一身份（铁锈红）与集中日志（岩蓝）并排垫在分区下方，各自以虚线只连分区下缘，互不穿越 -->
+      <rect x="0" y="396" width="472" height="56" rx="8" fill="#0c0e14"/>
+      <rect x="0" y="396" width="472" height="56" rx="8" fill="rgba(191,101,97,0.06)" stroke="rgba(191,101,97,0.45)" stroke-width="1"/>
+      <use href="#ico-key" transform="translate(32 424)" style="color:#bf6561"/>
+      <text x="56" y="422" fill="#bf6561" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">统一身份</text>
+      <text x="56" y="438" fill="#9ca3b5" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SSO · 服务身份 · 策略组</text>
+
+      <rect x="488" y="396" width="472" height="56" rx="8" fill="#0c0e14"/>
+      <rect x="488" y="396" width="472" height="56" rx="8" fill="rgba(94,131,161,0.06)" stroke="rgba(94,131,161,0.45)" stroke-width="1"/>
+      <use href="#ico-log" transform="translate(520 424)" style="color:#5e83a1"/>
+      <text x="544" y="422" fill="#5e83a1" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">集中日志</text>
+      <text x="544" y="438" fill="#9ca3b5" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">平台事件 · 审计追踪 · 留存</text>
+
+      <!-- 图例（分隔线锚最下内容底 452 + 56 = 508；基线 526、色块 516、线样 522；线贯通 0→1000） -->
+      <line x1="0" y1="508" x2="1000" y2="508" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+      <text x="0" y="526" fill="#9ca3b5" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="516" width="16" height="12" rx="2" fill="rgba(156,163,181,0.05)" stroke="#7c8499" stroke-width="1"/>
+      <text x="96" y="526" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">源 / 消费</text>
+
+      <rect x="180" y="516" width="16" height="12" rx="2" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+      <text x="204" y="526" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点平台面</text>
+
+      <rect x="292" y="516" width="16" height="12" rx="2" fill="rgba(236,238,244,0.05)" stroke="rgba(236,238,244,0.30)" stroke-width="0.8"/>
+      <text x="316" y="526" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">调度</text>
+
+      <line x1="367" y1="522" x2="395" y2="522" stroke="#818cf8" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <text x="403" y="526" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">主数据路径</text>
+
+      <line x1="490" y1="522" x2="518" y2="522" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+      <text x="526" y="526" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">层内服务</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

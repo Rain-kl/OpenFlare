@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>每个字段都有固定的位范围 · 中文图表</title>
+<style>
+:root{--font-sans:'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;--font-serif:'Noto Serif SC', 'Songti SC', 'SimSun', serif;--font-mono:'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:#ffffff;color:#14171f;font-family:'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;padding:3rem 0}
+.frame{max-width:1320px;margin:0 auto; min-width: 0;padding-right:4%}
+.eyebrow{color:#4f46e5;font-size:0.75rem;font-weight:500;letter-spacing:.3em;margin-bottom:0.5rem}
+h1{font-family:'Noto Serif SC', 'Songti SC', 'SimSun', serif;font-size:clamp(1.5rem, 2.4vw + 0.75rem, 2rem);line-height:1.1;margin:0;margin-bottom:1.5rem}
+.subtitle{font-size:20px;line-height:1.4;color:#525866;margin:0 0 28px}
+.canvas{overflow-x:auto}
+svg{display:block;width:100%;min-width:1200px}
+.cards{display:grid;grid-template-columns:1.1fr 1fr .9fr;gap:20px;margin-top:2rem}
+.cards section{border-top:2px solid #687082;padding-top:16px}
+.cards h2{font-family:'Noto Serif SC', 'Songti SC', 'SimSun', serif;font-size:20px;margin:0 0 8px}
+.cards p{font-size:16px;line-height:1.5;color:#525866;margin:0}
+@media(max-width:720px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="frame">
+<p class="eyebrow">数据包结构图</p>
+<h1>每个字段都有固定的位范围</h1>
+<p class="subtitle">以一帧 64 位示意数据为例，每行 32 位。</p>
+<div class="canvas">
+<p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1200 600" role="img" data-diagram-type="packet-structure" aria-labelledby="example-packet-structure-title example-packet-structure-desc">
+<title id="example-packet-structure-title">数据帧示例</title>
+<desc id="example-packet-structure-desc">五个字段填满两行。首行含版本、标志、长度和类型，序号独占第二行。</desc>
+<rect width="1200" height="600" fill="#ffffff"/>
+<text x="128" y="48" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">位边界 · 每行 32 位</text>
+<g data-packet-axis="32" data-packet-source="数据帧示例">
+<line data-packet-baseline="true" x1="128" x2="1152" y1="112" y2="112" stroke="#525866" stroke-width="2"/>
+<g data-bit-boundary="0">
+<line x1="128" x2="128" y1="104" y2="120" stroke="#525866" stroke-width="2"/>
+<text x="128" y="88" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="middle">0</text>
+</g>
+<g data-bit-boundary="8">
+<line x1="384" x2="384" y1="104" y2="120" stroke="#525866" stroke-width="2"/>
+<text x="384" y="88" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="middle">8</text>
+</g>
+<g data-bit-boundary="16">
+<line x1="640" x2="640" y1="104" y2="120" stroke="#525866" stroke-width="2"/>
+<text x="640" y="88" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="middle">16</text>
+</g>
+<g data-bit-boundary="24">
+<line x1="896" x2="896" y1="104" y2="120" stroke="#525866" stroke-width="2"/>
+<text x="896" y="88" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="middle">24</text>
+</g>
+<g data-bit-boundary="32">
+<line x1="1152" x2="1152" y1="104" y2="120" stroke="#525866" stroke-width="2"/>
+<text x="1152" y="88" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="middle">32</text>
+</g>
+</g>
+<g data-packet-row="0">
+<text data-packet-row-label="true" x="64" y="216" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0</text>
+<g data-packet-field="version" data-field-name="版本" data-bit-offset="0" data-bit-width="4">
+<rect x="128" y="156" width="128" height="104" fill="#ffffff" stroke="#525866" stroke-width="2"/>
+<text data-packet-label="name" x="140" y="192" fill="#14171f" font-size="16" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">版本</text>
+<text data-packet-label="range" x="140" y="232" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0–3 / 4b</text>
+</g>
+<g data-packet-field="flags" data-field-name="标志" data-bit-offset="4" data-bit-width="4">
+<rect x="256" y="156" width="128" height="104" fill="#ffffff" stroke="#525866" stroke-width="2"/>
+<text data-packet-label="name" x="268" y="192" fill="#14171f" font-size="16" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">标志</text>
+<text data-packet-label="range" x="268" y="232" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4–7 / 4b</text>
+</g>
+<g data-packet-field="length" data-field-name="长度" data-bit-offset="8" data-bit-width="16">
+<rect x="384" y="156" width="512" height="104" fill="#ffffff" stroke="#525866" stroke-width="2"/>
+<text data-packet-label="name" x="396" y="192" fill="#14171f" font-size="16" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">长度</text>
+<text data-packet-label="range" x="396" y="232" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">8–23 / 16b</text>
+</g>
+<g data-packet-field="kind" data-field-name="类型" data-bit-offset="24" data-bit-width="8">
+<rect x="896" y="156" width="256" height="104" fill="#ffffff" stroke="#4f46e5" stroke-width="2"/>
+<text data-packet-label="name" x="908" y="192" fill="#14171f" font-size="16" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">类型</text>
+<text data-packet-label="range" x="908" y="232" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">24–31 / 8b</text>
+</g>
+</g>
+<g data-packet-row="32">
+<text data-packet-row-label="true" x="64" y="384" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">32</text>
+<g data-packet-field="sequence" data-field-name="序号" data-bit-offset="32" data-bit-width="32">
+<rect x="128" y="324" width="1024" height="104" fill="#ffffff" stroke="#525866" stroke-width="2"/>
+<text data-packet-label="name" x="140" y="360" fill="#14171f" font-size="16" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">序号</text>
+<text data-packet-label="range" x="140" y="400" fill="#525866" font-size="12" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">32–63 / 32b</text>
+</g>
+</g>
+<text data-packet-source-label="true" x="128" y="536" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">数据帧示例 · 64 bits</text>
+</svg>
+    </div>
+</div>
+</div>
+</body>
+</html>

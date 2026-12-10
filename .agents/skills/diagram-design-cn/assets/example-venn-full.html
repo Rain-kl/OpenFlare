@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>维恩图 · 完整版</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+  
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据团队 · 维恩图</p>
+    <h1>数据团队成员画像</h1>
+    <p class="subtitle">三环各表一类角色，公共交集实色即焦点——既懂业务又能建模还贴近现场的甜点位。</p>
+
+    <div class="diagram-container">
+
+    <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-venn-full-title example-venn-full-desc">
+      <title id="example-venn-full-title">数据团队成员画像</title>
+      <desc id="example-venn-full-desc">维恩图：工程、分析、业务三个能力集合交叠，三环共同交出的甜点位是数据产品负责人（焦点）。</desc>
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <defs>
+        <!-- 链式裁剪隔离三环公共区：裁到工程，再裁到分析，最后用业务圆填色 -->
+        <clipPath id="clip-eng">
+          <circle cx="500" cy="140" r="140"/>
+        </clipPath>
+        <clipPath id="clip-ana">
+          <circle cx="428" cy="280" r="140"/>
+        </clipPath>
+      </defs>
+
+      <!-- 三个集合圆（描边分档 ink / muted / soft；极低淡染在交叠区自然叠深） -->
+      <circle cx="500" cy="140" r="140" fill="rgba(20,23,31,0.05)"   stroke="#14171f" stroke-width="1"/>
+      <circle cx="428" cy="280" r="140" fill="rgba(82,88,102,0.05)"  stroke="#525866" stroke-width="1"/>
+      <circle cx="572" cy="280" r="140" fill="rgba(104,112,130,0.05)" stroke="#687082" stroke-width="1"/>
+
+      <!-- 焦点：三环公共区填 ink 实色，标签反白 -->
+      <g clip-path="url(#clip-eng)">
+        <g clip-path="url(#clip-ana)">
+          <circle cx="572" cy="280" r="140" fill="#14171f"/>
+        </g>
+      </g>
+
+      <!-- 集合名：放在各圆专属耳叶（不与其他圆交叠）内，整体收在圆内、距描边留边距 -->
+      <text x="500" y="56" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工程</text>
+      <text x="500" y="72" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">写代码 · 建管道</text>
+
+      <text x="382" y="340" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分析</text>
+      <text x="382" y="356" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">看数据 · 讲证据</text>
+
+      <text x="618" y="340" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务</text>
+      <text x="618" y="356" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">提需求 · 定价值</text>
+
+      <!-- 焦点标签：ink 实色底上反白 -->
+      <text x="500" y="228" fill="#ffffff" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据产品负责人</text>
+      <text x="500" y="244" fill="rgba(255,255,255,0.72)" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">三环交汇的甜点位</text>
+    </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>三环公共区 · 唯一实色块</h3></div>
+        交集用 ink 实色（链式 clipPath 隔离）+ 反白标签；accent 只留给线条类强调，不在圆内铺色块。
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>集合名放耳叶</h3></div>
+        <ul><li>圆描边发丝线三档（ink / muted / soft），淡染 @0.05 交叠自然叠深</li><li>集合名放圆内专属耳叶，不压描边</li><li>两两交集不逐个命名——只标三集合 + 一个焦点</li></ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>2–3 圆上限</h3></div>
+        4 个圆以上放弃（不可读，改矩阵）；等径或按真实比例，不为好看把悬殊画成等径。
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>数据团队成员画像</span>
+    </footer>
+  </div>
+</body>
+</html>

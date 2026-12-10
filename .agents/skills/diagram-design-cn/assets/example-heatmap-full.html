@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>支付在迭代 4 出的事故 · 热力图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">热力图</p>
+    <h1>支付在迭代 4 出的事故</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-heatmap-full-title example-heatmap-full-desc">
+<title id="example-heatmap-full-title">支付在迭代 4 出的事故 · 热力图</title>
+<desc id="example-heatmap-full-desc">五个服务在六个双周迭代里的 CI 流水线失败率热力图：支付在迭代 4 因发版回归飙到 47%（焦点格），迭代 6 恢复到 4%；结算基线最高，迭代 3 时 9%</desc>
+  <!-- 值坡道 = ink α 九档（1..9% 逐档）；≥0.40 档格内数值换纸色；焦点格不入坡道 -->
+  <text transform="rotate(-90 12 212)" x="12" y="212" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">服务</text>
+  <text x="518" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代（双周）</text>
+  <text x="218" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 1</text>
+  <text x="338" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 2</text>
+  <text x="458" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 3</text>
+  <text x="578" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 4</text>
+  <text x="698" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 5</text>
+  <text x="818" y="48" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">迭代 6</text>
+  <text x="148" y="96" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">认证</text>
+  <rect x="160" y="64" width="116" height="56" fill="rgba(20,23,31,0.20)"/>
+  <text x="218" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4%</text>
+  <rect x="280" y="64" width="116" height="56" fill="rgba(20,23,31,0.30)"/>
+  <text x="338" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5%</text>
+  <rect x="400" y="64" width="116" height="56" fill="rgba(20,23,31,0.40)"/>
+  <text x="458" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">6%</text>
+  <rect x="520" y="64" width="116" height="56" fill="rgba(20,23,31,0.15)"/>
+  <text x="578" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3%</text>
+  <rect x="640" y="64" width="116" height="56" fill="rgba(20,23,31,0.12)"/>
+  <text x="698" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2%</text>
+  <rect x="760" y="64" width="116" height="56" fill="rgba(20,23,31,0.12)"/>
+  <text x="818" y="96" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2%</text>
+  <text x="148" y="156" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">支付</text>
+  <rect x="160" y="124" width="116" height="56" fill="rgba(20,23,31,0.30)"/>
+  <text x="218" y="156" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5%</text>
+  <rect x="280" y="124" width="116" height="56" fill="rgba(20,23,31,0.45)"/>
+  <text x="338" y="156" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">7%</text>
+  <rect x="400" y="124" width="116" height="56" fill="rgba(20,23,31,0.60)"/>
+  <text x="458" y="156" fill="#ffffff" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">9%</text>
+  <rect x="520" y="124" width="116" height="56" fill="#ffffff"/>
+  <rect x="520" y="124" width="116" height="56" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1.2"/>
+  <text x="578" y="156" fill="#4f46e5" font-size="9" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">47%</text>
+  <rect x="640" y="124" width="116" height="56" fill="rgba(20,23,31,0.40)"/>
+  <text x="698" y="156" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">6%</text>
+  <rect x="760" y="124" width="116" height="56" fill="rgba(20,23,31,0.20)"/>
+  <text x="818" y="156" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4%</text>
+  <text x="148" y="216" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网关</text>
+  <rect x="160" y="184" width="116" height="56" fill="rgba(20,23,31,0.15)"/>
+  <text x="218" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3%</text>
+  <rect x="280" y="184" width="116" height="56" fill="rgba(20,23,31,0.20)"/>
+  <text x="338" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4%</text>
+  <rect x="400" y="184" width="116" height="56" fill="rgba(20,23,31,0.20)"/>
+  <text x="458" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4%</text>
+  <rect x="520" y="184" width="116" height="56" fill="rgba(20,23,31,0.30)"/>
+  <text x="578" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5%</text>
+  <rect x="640" y="184" width="116" height="56" fill="rgba(20,23,31,0.15)"/>
+  <text x="698" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3%</text>
+  <rect x="760" y="184" width="116" height="56" fill="rgba(20,23,31,0.15)"/>
+  <text x="818" y="216" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3%</text>
+  <text x="148" y="276" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结算</text>
+  <rect x="160" y="244" width="116" height="56" fill="rgba(20,23,31,0.40)"/>
+  <text x="218" y="276" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">6%</text>
+  <rect x="280" y="244" width="116" height="56" fill="rgba(20,23,31,0.50)"/>
+  <text x="338" y="276" fill="#ffffff" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">8%</text>
+  <rect x="400" y="244" width="116" height="56" fill="rgba(20,23,31,0.60)"/>
+  <text x="458" y="276" fill="#ffffff" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">9%</text>
+  <rect x="520" y="244" width="116" height="56" fill="rgba(20,23,31,0.45)"/>
+  <text x="578" y="276" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">7%</text>
+  <rect x="640" y="244" width="116" height="56" fill="rgba(20,23,31,0.30)"/>
+  <text x="698" y="276" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5%</text>
+  <rect x="760" y="244" width="116" height="56" fill="rgba(20,23,31,0.20)"/>
+  <text x="818" y="276" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4%</text>
+  <text x="148" y="336" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">通知</text>
+  <rect x="160" y="304" width="116" height="56" fill="rgba(20,23,31,0.12)"/>
+  <text x="218" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2%</text>
+  <rect x="280" y="304" width="116" height="56" fill="rgba(20,23,31,0.12)"/>
+  <text x="338" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2%</text>
+  <rect x="400" y="304" width="116" height="56" fill="rgba(20,23,31,0.15)"/>
+  <text x="458" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3%</text>
+  <rect x="520" y="304" width="116" height="56" fill="rgba(20,23,31,0.12)"/>
+  <text x="578" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2%</text>
+  <rect x="640" y="304" width="116" height="56" fill="rgba(20,23,31,0.06)"/>
+  <text x="698" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1%</text>
+  <rect x="760" y="304" width="116" height="56" fill="rgba(20,23,31,0.06)"/>
+  <text x="818" y="336" fill="#14171f" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1%</text>
+  <line x1="0" y1="416" x2="1000" y2="416" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="434" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <text x="52" y="434" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">低</text>
+  <rect x="60" y="424" width="16" height="12" fill="rgba(20,23,31,0.06)"/>
+  <rect x="80" y="424" width="16" height="12" fill="rgba(20,23,31,0.12)"/>
+  <rect x="100" y="424" width="16" height="12" fill="rgba(20,23,31,0.20)"/>
+  <rect x="120" y="424" width="16" height="12" fill="rgba(20,23,31,0.30)"/>
+  <rect x="140" y="424" width="16" height="12" fill="rgba(20,23,31,0.45)"/>
+  <rect x="160" y="424" width="16" height="12" fill="rgba(20,23,31,0.60)"/>
+  <text x="184" y="434" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">高</text>
+  <rect x="240" y="424" width="16" height="12" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1.2"/>
+  <text x="264" y="434" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">支付 · 迭代 4 = 47%（焦点，不入坡道）</text>
+  <text x="1000" y="434" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">行 = 服务 · 列 = 双周迭代 · 色深 = CI 失败率（1–9%）· 示意数据</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>唯一 accent 格：支付 · 迭代 4 = 47%</h3></div>
+        <p>发版回归把支付服务的失败率顶到 47%，迭代 6 已恢复到 4%。accent 标编辑焦点不标最大值；焦点格不入坡道刻度——47 若进刻度会把其余格全压成同色。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>色深是比较读数，数字是精确读数</h3></div>
+        <ul>
+          <li>单 ink 坡道编码量级：色深读「迭代 4 比迭代 3 深得多」</li>
+          <li>格内印精确值，无连续色标尺——要精确就读数字</li>
+          <li>≥0.50 深档的格内数值换纸色，保对比</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>行列表头完整，坡道只盖非焦点</h3></div>
+        <p>5 服务 × 6 迭代全部在图、无删减——悄悄丢一行高失败率的服务是读者看不见的过滤。坡道覆盖非焦点 1–9%；结算基线最高（迭代 3 时 9%）。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>服务 × 迭代的 CI 流水线失败率</span>
+    </footer>
+  </div>
+</body>
+</html>

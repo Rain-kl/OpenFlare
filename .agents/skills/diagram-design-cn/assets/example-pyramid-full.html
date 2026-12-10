@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>金字塔 / 漏斗 · 完整版</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+  
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">金字塔</p>
+    <h1>用户参与金字塔 · 少数人创造多数价值</h1>
+    <p class="subtitle">自上而下：塔尖最稀有最有价值，底座最基础；右缘侧注标占比，塔尖侧注 accent。</p>
+
+    <div class="diagram-container">
+
+    <svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-pyramid-full-title example-pyramid-full-desc">
+      <title id="example-pyramid-full-title">用户参与金字塔 · 少数人创造多数价值</title>
+      <desc id="example-pyramid-full-desc">金字塔图：社区用户按参与深度分层——潜水用户约九成只浏览，互动用户点赞评论，贡献用户产出内容；塔尖的核心创作者（约千分之一）定义社区调性，是全图焦点；越往上越稀有、影响越大。</desc>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 左缘轴：稀有度方向 -->
+      <line x1="60" y1="16" x2="60" y2="296" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <polygon points="56,16 64,16 60,4" fill="rgba(20,23,31,0.40)"/>
+      <text x="40" y="192" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" transform="rotate(-90 40 192)" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">更稀有 · 更少数 · 影响更大</text>
+
+      <!-- 基座层：潜水用户 -->
+      <polygon points="244,256 756,256 820,320 180,320" fill="#f6f7f9" stroke="rgba(20,23,31,0.12)" stroke-width="1"/>
+      <text x="500" y="284" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">潜水用户</text>
+      <text x="500" y="300" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">只浏览 · 不发声</text>
+      <text x="836" y="292" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">90%</text>
+
+      <!-- 三层：互动用户 -->
+      <polygon points="308,192 692,192 756,256 244,256" fill="#f6f7f9" stroke="rgba(20,23,31,0.12)" stroke-width="1"/>
+      <text x="500" y="220" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">互动用户</text>
+      <text x="500" y="236" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">点赞 · 评论 · 收藏</text>
+      <text x="776" y="228" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">9%</text>
+
+      <!-- 二层：贡献用户 -->
+      <polygon points="372,128 628,128 692,192 308,192" fill="#f6f7f9" stroke="rgba(20,23,31,0.12)" stroke-width="1"/>
+      <text x="500" y="156" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">贡献用户</text>
+      <text x="500" y="172" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">发帖 · 测评 · 攻略</text>
+      <text x="716" y="164" fill="#687082" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">0.9%</text>
+
+      <!-- 塔尖：核心创作者（焦点三角，与下层同坡） -->
+      <polygon points="500,0 628,128 372,128" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+      <text x="500" y="96" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心创作者</text>
+      <text x="500" y="112" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">定调性 · 立标杆</text>
+      <text x="656" y="88" fill="#4f46e5" font-size="9" letter-spacing="0.08em" font-family="'Geist Mono', ui-monospace, monospace">0.1%</text>
+
+      <!-- 塔底脚注 -->
+      <text x="500" y="360" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">基座撑起塔尖，塔尖定义基座。</text>
+
+      <!-- 图例横条 -->
+      <line x1="0" y1="420" x2="1000" y2="420" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="438" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="428" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+      <text x="96" y="438" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">塔尖——最稀有、杠杆最大</text>
+
+      <rect x="264" y="428" width="16" height="12" rx="2" fill="#f6f7f9" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="288" y="438" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">支撑层——体量工作</text>
+
+      <text x="1000" y="438" text-anchor="end" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">层宽诚实：越窄 = 越稀有</text>
+    </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>塔尖 · accent 侧注</h3></div>
+        焦点在塔尖——侧注用 accent、其余层侧注 soft；塔尖是单一三角形，不是梯形。
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>等高等坡 · 宽度诚实</h3></div>
+        <ul><li>每层等高（56–72px）、45° 等坡——这才是一座金字塔不是散梯形</li><li>层名居中 600 + mono 副标；占比放右缘侧注</li><li>真实漏斗数据宽度必须与数量成比例</li></ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>金字塔 / 漏斗二选一</h3></div>
+        尖朝上（价值层级）或尖朝下（转化漏斗）选一种，一张图不混用；数量级悬殊（90% vs 0.1%）改等距台阶 + 数字标注，不把 0.1% 画成一条缝。
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>用户参与金字塔</span>
+    </footer>
+  </div>
+</body>
+</html>

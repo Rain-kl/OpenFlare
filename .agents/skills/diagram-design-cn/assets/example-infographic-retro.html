@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>2026 Q3 研发效能治理复盘信息图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-accent: #4f46e5;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; line-height: 1.25; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin-bottom: 0.5rem; }
+    }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">2026 Q3 研发效能治理 · 季度复盘信息图</p>
+    <h1>发布提速 2.4 倍，但灰度发布仍占据近半交付耗时</h1>
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-infographic-retro-title example-infographic-retro-desc">
+        <title id="example-infographic-retro-title">2026 Q3 研发效能治理季度复盘</title>
+        <desc id="example-infographic-retro-desc">视觉叙事信息图：顶部突出三大季度核心指标（发布频率提升 2.4 倍、故障恢复缩至 14 分钟、交付总耗时 4.8 天）；下方按实际耗时占比展示四阶段条带——需求评审 18%、自动化测试 22%、灰度发布 46%（最大瓶颈焦点）、复盘闭环 14%，并附阶段诊断与下季优化重点。</desc>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 顶部核心指标锚定带（非均匀三卡，大字数字直接讲故事） -->
+        <rect x="0" y="0" width="320" height="104" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+        <text x="24" y="28" fill="#4f46e5" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">周均发布频率</text>
+        <text x="24" y="72" fill="#4f46e5" font-size="36" font-weight="600" font-family="&#x27;Geist Mono&#x27;, &#x27;Noto Sans SC&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, monospace">2.4×</text>
+        <text x="148" y="68" fill="#525866" font-size="12" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">较 Q2 提升 140%</text>
+
+        <rect x="340" y="0" width="320" height="104" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="364" y="28" fill="#525866" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">线上故障平均恢复（MTTR）</text>
+        <text x="364" y="72" fill="#0f766e" font-size="36" font-weight="600" font-family="&#x27;Geist Mono&#x27;, &#x27;Noto Sans SC&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, monospace">14m</text>
+        <text x="468" y="68" fill="#525866" font-size="12" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">较上季缩短 58%</text>
+
+        <rect x="680" y="0" width="320" height="104" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="704" y="28" fill="#525866" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">需求到全量平均周期</text>
+        <text x="704" y="72" fill="#14171f" font-size="36" font-weight="600" font-family="&#x27;Geist Mono&#x27;, &#x27;Noto Sans SC&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, monospace">4.8d</text>
+        <text x="820" y="68" fill="#525866" font-size="12" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">其中灰度等待 2.2 天</text>
+
+        <!-- 中段：按真实耗时占比缩放的比例分段条（18% / 22% / 46% / 14%） -->
+        <text x="0" y="144" fill="#14171f" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">交付链路四阶段耗时占比（总宽 = 100%）</text>
+        <text x="1000" y="144" fill="#4f46e5" font-size="11" font-weight="600" text-anchor="end" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">瓶颈集中于灰度人工审批与观察窗口</text>
+
+        <!-- 18% -> 176px (x=0..176) -->
+        <rect x="0" y="160" width="176" height="44" rx="8" fill="rgba(82,88,102,0.15)"/>
+        <text x="88" y="186" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">需求评审 · 18%</text>
+
+        <!-- 22% -> 216px (x=184..400) -->
+        <rect x="184" y="160" width="216" height="44" rx="8" fill="rgba(82,88,102,0.20)"/>
+        <text x="292" y="186" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">自动化测试 · 22%</text>
+
+        <!-- 46% -> 452px (x=408..860) 焦点瓶颈段 -->
+        <rect x="408" y="156" width="452" height="52" rx="8" fill="#4f46e5"/>
+        <text x="634" y="186" fill="#ffffff" font-size="14" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">灰度发布与人工审批 · 46%（最大瓶颈）</text>
+
+        <!-- 14% -> 132px (x=868..1000) -->
+        <rect x="868" y="160" width="132" height="44" rx="8" fill="rgba(82,88,102,0.15)"/>
+        <text x="934" y="186" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">复盘 · 14%</text>
+
+        <!-- 下段：与比例条精准对齐的四栏洞察说明 -->
+        <line x1="88"  y1="204" x2="88"  y2="232" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <line x1="292" y1="204" x2="292" y2="232" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <line x1="634" y1="208" x2="634" y2="232" stroke="#4f46e5" stroke-width="1.4"/>
+        <line x1="934" y1="204" x2="934" y2="232" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+
+        <rect x="0" y="232" width="176" height="128" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="16" y="260" fill="#14171f" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">0.9 天</text>
+        <text x="16" y="284" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">模板化 PRD 落地</text>
+        <text x="16" y="304" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">评审打回率降 31%</text>
+
+        <rect x="184" y="232" width="216" height="128" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="200" y="260" fill="#14171f" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">1.1 天</text>
+        <text x="200" y="284" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">核心链路单测覆盖 84%</text>
+        <text x="200" y="304" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">流水线并行提速 40%</text>
+
+        <rect x="408" y="232" width="452" height="128" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+        <text x="432" y="260" fill="#4f46e5" font-size="14" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">2.2 天 · Q4 治理头号抓手</text>
+        <text x="432" y="288" fill="#14171f" font-size="12" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">根因：跨团队人工值守放量 + 夜间禁止变更窗口叠加</text>
+        <text x="432" y="314" fill="#4f46e5" font-size="12" font-weight="500" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">动作：引入 SLO 自动放量与异常秒级熔断，目标压至 0.8 天</text>
+
+        <rect x="868" y="232" width="132" height="128" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="884" y="260" fill="#14171f" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">0.6 天</text>
+        <text x="884" y="284" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">指标自动归档</text>
+        <text x="884" y="304" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">周会同步改进</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

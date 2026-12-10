@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>被悄悄换掉的默认包 · 凹凸图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">凹凸图</p>
+    <h1>被悄悄换掉的默认包</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-bump-title example-bump-desc">
+<title id="example-bump-title">被悄悄换掉的默认包 · 凹凸图</title>
+<desc id="example-bump-desc">五个内部包按周下载量的季度排名凹凸图：旧版 HTTP 库从一季度第一一路跌到四季度垫底，新请求库二季度登顶并保持到年底</desc>
+  <!-- 排名是序数：每个顶点恰落在排名行 y=100+64×(名次-1) 上，每季名次恰为 1..5 的排列；
+       无网格线——圆点即可读位置，每系列首末端点自报名次 -->
+  <text transform="rotate(-90 12 230)" x="12" y="230" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">周下载量排名（1 = 最多）</text>
+  <!-- 每季一轴；轴即刻度，不画网格 -->
+  <line x1="320" y1="40" x2="320" y2="420" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="320" y="440" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">一季度</text>
+  <line x1="440" y1="40" x2="440" y2="420" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="440" y="440" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">二季度</text>
+  <line x1="560" y1="40" x2="560" y2="420" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="560" y="440" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">三季度</text>
+  <line x1="680" y1="40" x2="680" y2="420" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="680" y="440" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">四季度</text>
+  <!-- 系列：ink 透明度坡道按一季度名次（深浅记录开局次序，两档皮肤同真）；
+       相邻快照间直线段——曲线会在季与季之间发明没测过的名次轨迹 -->
+  <polyline points="320,164 440,228 560,228 680,164" fill="none" stroke="rgba(20,23,31,0.60)" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="320" cy="164" r="3" fill="rgba(20,23,31,0.60)"/>
+  <circle cx="440" cy="228" r="3" fill="rgba(20,23,31,0.60)"/>
+  <circle cx="560" cy="228" r="3" fill="rgba(20,23,31,0.60)"/>
+  <circle cx="680" cy="164" r="3" fill="rgba(20,23,31,0.60)"/>
+  <text x="272" y="167.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">鉴权库</text>
+  <text x="304" y="167.5" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#2</text>
+  <text x="696" y="167.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#2</text>
+  <text x="728" y="167.5" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">鉴权库</text>
+  <polyline points="320,228 440,100 560,100 680,100" fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="320" cy="228" r="3" fill="rgba(20,23,31,0.50)"/>
+  <circle cx="440" cy="100" r="3" fill="rgba(20,23,31,0.50)"/>
+  <circle cx="560" cy="100" r="3" fill="rgba(20,23,31,0.50)"/>
+  <circle cx="680" cy="100" r="3" fill="rgba(20,23,31,0.50)"/>
+  <text x="272" y="231.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">新请求库</text>
+  <text x="304" y="231.5" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#3</text>
+  <text x="696" y="103.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#1</text>
+  <text x="728" y="103.5" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">新请求库</text>
+  <polyline points="320,292 440,356 560,356 680,292" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="320" cy="292" r="3" fill="rgba(20,23,31,0.40)"/>
+  <circle cx="440" cy="356" r="3" fill="rgba(20,23,31,0.40)"/>
+  <circle cx="560" cy="356" r="3" fill="rgba(20,23,31,0.40)"/>
+  <circle cx="680" cy="292" r="3" fill="rgba(20,23,31,0.40)"/>
+  <text x="272" y="295.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">队列库</text>
+  <text x="304" y="295.5" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#4</text>
+  <text x="696" y="295.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#4</text>
+  <text x="728" y="295.5" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">队列库</text>
+  <polyline points="320,356 440,292 560,164 680,228" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="320" cy="356" r="3" fill="rgba(20,23,31,0.30)"/>
+  <circle cx="440" cy="292" r="3" fill="rgba(20,23,31,0.30)"/>
+  <circle cx="560" cy="164" r="3" fill="rgba(20,23,31,0.30)"/>
+  <circle cx="680" cy="228" r="3" fill="rgba(20,23,31,0.30)"/>
+  <text x="272" y="359.5" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">日志库</text>
+  <text x="304" y="359.5" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#5</text>
+  <text x="696" y="231.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#3</text>
+  <text x="728" y="231.5" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">日志库</text>
+  <!-- 旧版 HTTP 库焦点——跌落的那条：accent 标编辑焦点不标赢家；最后画，
+       让它的下坡从被超越的线上方压过 -->
+  <polyline points="320,100 440,164 560,292 680,356" fill="none" stroke="#4f46e5" stroke-width="1.8" stroke-linejoin="round"/>
+  <circle cx="320" cy="100" r="4" fill="#4f46e5"/>
+  <circle cx="440" cy="164" r="4" fill="#4f46e5"/>
+  <circle cx="560" cy="292" r="4" fill="#4f46e5"/>
+  <circle cx="680" cy="356" r="4" fill="#4f46e5"/>
+  <text x="272" y="103.5" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">旧版 HTTP 库</text>
+  <text x="304" y="103.5" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#1</text>
+  <text x="696" y="359.5" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">#5</text>
+  <text x="728" y="359.5" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">旧版 HTTP 库</text>
+  <!-- 图例 -->
+  <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="518" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <line x1="72" y1="514" x2="100" y2="514" stroke="#4f46e5" stroke-width="1.8"/>
+  <circle cx="86" cy="514" r="4" fill="#4f46e5"/>
+  <text x="108" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">旧版 HTTP 库 · 焦点，一年从第一跌到垫底</text>
+  <line x1="330" y1="514" x2="358" y2="514" stroke="rgba(20,23,31,0.60)" stroke-width="1.2"/>
+  <circle cx="344" cy="514" r="3" fill="rgba(20,23,31,0.60)"/>
+  <text x="366" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">其余包 · 深浅按一季度名次</text>
+  <text x="1000" y="518" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">并列沿用上季名次 · 同一口径逐季统计 · 示意数据</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

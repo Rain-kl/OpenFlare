@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据库不在交换机里 · 架构图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">架构图 · 嵌套作用域</p>
+    <h1>数据库不在交换机里</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 712" xmlns="http://www.w3.org/2000/svg" role="img"
+           aria-labelledby="example-architecture-containment-title example-architecture-containment-desc"
+           data-grammar="architecture-containment">
+        <title id="example-architecture-containment-title">数据库不在交换机里</title>
+        <desc id="example-architecture-containment-desc">架构图（嵌套作用域）：云账号与华东 1（杭州）地域两层管理边界内有两个经对等连接打通的 VPC；订单服务位于业务 VPC 的交换机内，私网终端节点位于共享服务 VPC 的交换机内，而它们指向的 RDS MySQL 与密钥管理 KMS 属于地域级托管服务，不在任何网络边界之内。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 作用域，由外到内。管理边界 = 虚线带（rx=4）；网络边界 = 实线框（rx=8） -->
+        <rect data-role="bounds" data-scope-id="account" data-scope-kind="admin"
+              x="40" y="24" width="920" height="620" rx="4"
+              fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+        <rect x="56" y="27" width="96" height="14" rx="2" fill="#ffffff"/>
+        <text x="104" y="38" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">云账号 · 主账号</text>
+
+        <rect data-role="bounds" data-scope-id="region" data-scope-kind="admin" data-parent="account"
+              x="56" y="56" width="888" height="572" rx="4"
+              fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.30)" stroke-width="0.8" stroke-dasharray="4,4"/>
+        <rect x="72" y="59" width="124" height="14" rx="2" fill="#ffffff"/>
+        <text x="134" y="70" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">地域 · 华东 1（杭州）</text>
+
+        <rect data-role="bounds" data-scope-id="vpc-biz" data-scope-kind="traffic" data-parent="region"
+              x="80" y="188" width="400" height="400" rx="8"
+              fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <rect x="96" y="192" width="72" height="14" rx="2" fill="#ffffff"/>
+        <text x="132" y="203" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">VPC · 业务</text>
+
+        <rect data-role="bounds" data-scope-id="vpc-shared" data-scope-kind="traffic" data-parent="region"
+              x="520" y="188" width="400" height="400" rx="8"
+              fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <rect x="536" y="192" width="92" height="14" rx="2" fill="#ffffff"/>
+        <text x="582" y="203" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">VPC · 共享服务</text>
+
+        <rect data-role="bounds" data-scope-id="vsw-app" data-scope-kind="traffic" data-parent="vpc-biz"
+              x="104" y="228" width="352" height="336" rx="8"
+              fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+        <rect x="120" y="232" width="100" height="14" rx="2" fill="#ffffff"/>
+        <text x="170" y="243" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">交换机 · vsw-app</text>
+
+        <rect data-role="bounds" data-scope-id="vsw-pe" data-scope-kind="traffic" data-parent="vpc-shared"
+              x="544" y="228" width="352" height="336" rx="8"
+              fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+        <rect x="560" y="232" width="96" height="14" rx="2" fill="#ffffff"/>
+        <text x="608" y="243" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle" letter-spacing="0.06em">交换机 · vsw-pe</text>
+
+        <!-- 连线画在节点之后的图层之下 -->
+        <line data-peering="biz-shared" data-from="vpc-biz" data-to="vpc-shared"
+              x1="480" y1="216" x2="520" y2="216"
+              stroke="#525866" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <path d="M 360,396 H 496 Q 504,396 504,388 V 340 Q 504,332 512,332 H 564"
+              fill="none" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <path d="M 636,300 V 180 Q 636,172 628,172 H 168 Q 160,172 160,164 V 144"
+              fill="none" stroke="#0f766e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+        <path d="M 804,300 V 168 Q 804,160 796,160 H 352 Q 344,160 344,152 V 144"
+              fill="none" stroke="#0f766e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+
+        <!-- 连线标签 -->
+        <rect x="468" y="194" width="64" height="14" rx="2" fill="#ffffff"/>
+        <text x="500" y="205" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">对等连接</text>
+        <rect x="400" y="376" width="72" height="12" rx="2" fill="#ffffff"/>
+        <text x="436" y="385" fill="#4f46e5" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MySQL:3306</text>
+        <rect x="648" y="208" width="56" height="14" rx="2" fill="#ffffff"/>
+        <text x="676" y="219" fill="#0f766e" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">私网访问</text>
+        <rect x="816" y="208" width="56" height="14" rx="2" fill="#ffffff"/>
+        <text x="844" y="219" fill="#0f766e" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">私网访问</text>
+
+        <!-- 托管服务：属于地域，不在任何网络边界之内 -->
+        <g data-node-id="rds" data-kind="managed" data-parent="region">
+          <rect data-role="bounds" x="80" y="80" width="160" height="64" rx="8" fill="#ffffff"/>
+          <rect x="80" y="80" width="160" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="1"/>
+          <text x="160" y="116" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">RDS MySQL</text>
+          <text x="160" y="132" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">托管服务</text>
+        </g>
+        <g data-node-id="kms" data-kind="managed" data-parent="region">
+          <rect data-role="bounds" x="264" y="80" width="160" height="64" rx="8" fill="#ffffff"/>
+          <rect x="264" y="80" width="160" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="1"/>
+          <rect x="272" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(82,88,102,0.50)" stroke-width="0.8"/>
+          <text x="286" y="97" fill="#525866" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">KMS</text>
+          <text x="344" y="116" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">密钥管理 KMS</text>
+          <text x="344" y="132" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">托管服务</text>
+        </g>
+
+        <!-- 业务负载：位于业务交换机内 -->
+        <g data-node-id="app" data-kind="compute" data-parent="vsw-app">
+          <rect data-role="bounds" x="200" y="364" width="160" height="64" rx="8" fill="#ffffff"/>
+          <rect x="200" y="364" width="160" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+          <text x="280" y="400" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">订单服务</text>
+          <text x="280" y="416" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">vsw-app</text>
+        </g>
+
+        <!-- 私网终端节点：位于共享服务交换机内 -->
+        <g data-node-id="pe-rds" data-kind="endpoint" data-parent="vsw-pe" data-target="rds">
+          <rect data-role="bounds" x="564" y="300" width="144" height="64" rx="8" fill="#ffffff"/>
+          <rect x="564" y="300" width="144" height="64" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+          <rect x="572" y="308" width="24" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+          <text x="584" y="317" fill="#14171f" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PE</text>
+          <text x="636" y="336" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">终端节点 · RDS</text>
+          <text x="636" y="352" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">vsw-pe</text>
+        </g>
+        <g data-node-id="pe-kms" data-kind="endpoint" data-parent="vsw-pe" data-target="kms">
+          <rect data-role="bounds" x="732" y="300" width="144" height="64" rx="8" fill="#ffffff"/>
+          <rect x="732" y="300" width="144" height="64" rx="8" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+          <rect x="740" y="308" width="24" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+          <text x="752" y="317" fill="#14171f" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PE</text>
+          <text x="804" y="336" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">终端节点 · KMS</text>
+          <text x="804" y="352" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">vsw-pe</text>
+        </g>
+
+        <!-- 图例 -->
+        <line x1="80" y1="660" x2="920" y2="660" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="80" y="684" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.1em">图例</text>
+        <rect x="124" y="674" width="28" height="12" rx="2" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+        <text x="160" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">管理边界</text>
+        <rect x="224" y="674" width="28" height="12" rx="2" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <text x="260" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">网络边界</text>
+        <rect x="324" y="674" width="14" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="1"/>
+        <text x="346" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">托管服务</text>
+        <rect x="410" y="674" width="14" height="12" rx="2" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+        <text x="432" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">私网终端节点</text>
+        <rect x="516" y="674" width="14" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+        <text x="538" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务负载</text>
+        <line x1="602" y1="680" x2="630" y2="680" stroke="#4f46e5" stroke-width="1.4"/>
+        <text x="638" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务流量</text>
+        <line x1="702" y1="680" x2="730" y2="680" stroke="#0f766e" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="738" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">私网访问</text>
+        <line x1="802" y1="680" x2="830" y2="680" stroke="#525866" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <text x="838" y="684" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">对等连接</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
