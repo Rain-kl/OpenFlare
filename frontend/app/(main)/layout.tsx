@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { AppSidebar } from '@/components/layout/sidebar';
 import { SiteHeader } from '@/components/layout/header';
+import { VersionNoticeModal } from '@/components/layout/version-notice-modal';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useAuthRedirect } from '@/hooks/use-auth-redirect';
 
@@ -33,6 +34,7 @@ export default function MainLayout({
           isFullWidth={isFullWidth}
           onToggleFullWidth={setIsFullWidth}
         />
+        <VersionNoticeModal />
         <div className='flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden overscroll-y-contain min-w-0 hide-scrollbar'>
           <div
             className={`w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 min-w-0 transition-all duration-300 ease-in-out ${!isFullWidth ? 'max-w-[1320px]' : 'max-w-full'}`}

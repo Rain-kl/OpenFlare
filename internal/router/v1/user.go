@@ -78,6 +78,14 @@ func registerUserRoutes(apiV1Router *gin.RouterGroup) {
 			tokenRouter.DELETE("/:id", user.DeleteAccessToken)
 			tokenRouter.POST("/:id/rotate", user.RotateAccessToken)
 		}
+
+		// Version Notices & Consent Acknowledgements
+		versionNotices := userRouter.Group("/version-notices")
+		versionNotices.Use(oauth.LoginRequired(), oauth.DisallowTokenAuth())
+		{
+			versionNotices.GET("/pending", user.GetPendingVersionNotices)
+			versionNotices.POST("/confirm", user.ConfirmVersionNotices)
+		}
 	}
 }
 

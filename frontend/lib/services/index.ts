@@ -174,6 +174,8 @@ export type {
   SystemStatus,
   LogDatabaseStatus,
   AppUpdateStatus,
+  VersionHistoryItem,
+  VersionUpgradesResponse,
   Schedule,
   CreateScheduleRequest,
   UpdateScheduleRequest,
@@ -191,7 +193,15 @@ export type {
 } from './admin';
 
 export { UserService } from './user';
-export type { AccessToken, CreateTokenResponse } from './user';
+export type {
+  AccessToken,
+  ConfirmVersionNoticesRequest,
+  CreateTokenResponse,
+  PendingVersionNotices,
+  VersionNoticeItem,
+  VersionNoticeKind,
+  VersionNoticeScope,
+} from './user';
 
 export {
   UploadService,

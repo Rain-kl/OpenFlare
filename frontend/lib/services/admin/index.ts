@@ -35,6 +35,8 @@ export type {
   SystemStatus,
   LogDatabaseStatus,
   AppUpdateStatus,
+  VersionHistoryItem,
+  VersionUpgradesResponse,
   Schedule,
   CreateScheduleRequest,
   UpdateScheduleRequest,

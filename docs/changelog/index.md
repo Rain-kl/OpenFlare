@@ -21,6 +21,10 @@ sidebar: false
 >[4.3.2] 生产环境禁止使用空值或默认占位符作为会话密钥，更换密钥前须先重加密库内凭证。详见 [v4.3.2](#v432---2026-12-05) 与[轮换 Session Secret](../guide/session-secret-rotation.md)。
 ## [Unreleased]
 
+### ✨ 新功能
+
+- 新增平台版本升级与确认通知框架（`w_app_versions`、`w_app_version_acks`）：支持跨版本升级时按语义化版本顺序依次执行后端升级钩子并更新各版本应用状态（遇到失败即时阻断并在修复重启后从断点继续，同时识别全新安装基线）；升级完成后向管理员聚合展示升级结果弹窗，并预留面向管理员或全员用户的隐私许可与使用说明同意弹窗能力，同时可在「系统设置 → 系统信息」查看历史版本升级与确认记录。
+
 ### 🛠 修复
 
 - 将 NetIntel、控制面 MMDB 与边缘节点 GeoIP 的在线静态数据集下载统一迁移至 `Rain-kl/OpenFlare-Data` GitHub Release 中转分发（CAIDA 仍保持默认关闭并按需直连），退役不再使用的 `netintel_bgptools_user_agent` 配置项，并将 HTTP 403 设为不可自动重试错误，避免触发上游访问限制。
@@ -30,6 +34,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 彻底移除残留的 OpenResty 兼容层（节点线缆状态/健康消息/连接数/重启标记与接口字段统一重构为 `edge_status`、`edge_message`、`edge_connections` 与 `restart_edge_requested`，删除旧引擎在线迁移、旧版 Agent 更新分支、`openresty_config` 快照别名、legacy 配置版本渲染字段、历史兼容迁移逻辑与无效配置数据）。
 - 精简收敛自动化契约与 CLI 命令体系：将原 242 个全量操作合并收敛为 **94** 个高内聚强类型操作并同步开放给 `openflare` CLI 与 MCP（保证 MCP 工具数永远 `<=` CLI 契约数，移除 `tools/list` 冗余 `outputSchema`，并严格将返回一次性安装命令/密钥的接口归还 Web 控制台），兼顾命令行完备性与 Agent 上下文效率。
 - 优化文档站点表格与长代码片段排版：为文档站 Markdown 表格增加虚线容器与响应式换行规则，并整理操作支持矩阵为 4 列对照台账，避免长路由与参数列表撑破阅读栏宽度。
 - WAF 发布时批量加载策略引用的 IP 组，边缘按预编译区间匹配 CIDR，减少数据库读和逐请求扫描。

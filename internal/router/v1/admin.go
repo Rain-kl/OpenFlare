@@ -81,6 +81,7 @@ func registerAdminDiagnosticRoutes(adminRouter *gin.RouterGroup) {
 	{
 		update.GET("", admin_updater.GetUpdateStatus)
 		update.POST("/apply", admin_updater.ApplyUpdate)
+		update.GET("/history", admin_updater.ListVersionUpgrades)
 	}
 
 	// System & access logs analytics

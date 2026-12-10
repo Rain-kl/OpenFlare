@@ -170,6 +170,28 @@
       "noContent": "当前没有任何记录"
     },
     "toggleSidebar": "切换侧边栏",
-    "mainNavigation": "主导航"
+    "mainNavigation": "主导航",
+    "versionNotice": {
+      "upgradeTitle": "平台已升级至 v{current}",
+      "upgradeFromToDesc": "系统已按序完成从 v{from} 到 v{current} 的版本升级与状态同步。",
+      "upgradeSingleDesc": "系统已完成 v{current} 的版本升级与状态同步。",
+      "consentTitle": "平台许可与使用说明确认",
+      "consentDesc": "请阅读以下重要说明或协议条款，确认后方可继续使用。",
+      "versionsAppliedBadge": "共应用 {count} 个版本",
+      "consentRequiredBadge": "需要同意后继续",
+      "kindUpgrade": "版本升级",
+      "kindConsent": "许可与说明",
+      "scopeAdmin": "管理员通知",
+      "scopeAllUsers": "全员确认",
+      "appliedAt": "应用时间：{date}",
+      "defaultSummary": "已完成当前版本的数据库迁移与应用升级检查。",
+      "consentCheckbox": "我已完整阅读并同意上述条款与使用说明。",
+      "remindLater": "稍后提醒",
+      "viewHistory": "查看升级记录",
+      "confirmUpgrade": "确认升级结果",
+      "acceptConsent": "同意并继续",
+      "confirmSuccess": "已确认版本升级通知",
+      "confirmFailed": "确认版本通知失败：{error}"
+    }
   }
 }
