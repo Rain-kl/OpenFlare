@@ -1,17 +1,7 @@
 import { BaseService } from '../core/base.service';
-import type {
-  AccessToken,
-  ConfirmVersionNoticesRequest,
-  CreateTokenResponse,
-  PendingVersionNotices,
-} from './types';
+import type { AccessToken, CreateTokenResponse } from './types';
 
-export type {
-  AccessToken,
-  ConfirmVersionNoticesRequest,
-  CreateTokenResponse,
-  PendingVersionNotices,
-};
+export type { AccessToken, CreateTokenResponse };
 
 /**
  * 用户服务
@@ -56,21 +46,5 @@ export class UserService extends BaseService {
    */
   static async rotateAccessToken(id: number): Promise<CreateTokenResponse> {
     return this.post<CreateTokenResponse>(`/access-tokens/${id}/rotate`);
-  }
-
-  /**
-   * 获取当前用户待确认的版本升级或协议同意通知
-   */
-  static async getPendingVersionNotices(): Promise<PendingVersionNotices> {
-    return this.get<PendingVersionNotices>('/version-notices/pending');
-  }
-
-  /**
-   * 提交版本升级或协议同意通知确认
-   */
-  static async confirmVersionNotices(
-    payload: ConfirmVersionNoticesRequest,
-  ): Promise<void> {
-    return this.post<void>('/version-notices/confirm', payload);
   }
 }

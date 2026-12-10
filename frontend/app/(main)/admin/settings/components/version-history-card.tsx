@@ -68,31 +68,10 @@ export function VersionHistoryCard() {
   };
 
   const renderConfirmBadge = (item: VersionHistoryItem) => {
-    if (item.notice_kind === 'silent') {
-      return <StatusBadge tone='neutral'>{t('silentNotice')}</StatusBadge>;
-    }
-    if (item.notice_scope === 'all_users') {
-      return (
-        <StatusBadge tone={item.ack_count > 0 ? 'info' : 'warning'}>
-          {t('ackCount', { count: item.ack_count })}
-        </StatusBadge>
-      );
-    }
     if (item.is_confirmed) {
       return <StatusBadge tone='success'>{t('confirmed')}</StatusBadge>;
     }
     return <StatusBadge tone='warning'>{t('awaitingConfirm')}</StatusBadge>;
-  };
-
-  const renderKindLabel = (kind: VersionHistoryItem['notice_kind']) => {
-    switch (kind) {
-      case 'consent':
-        return t('kindConsent');
-      case 'silent':
-        return t('kindSilent');
-      default:
-        return t('kindUpgrade');
-    }
   };
 
   return (
@@ -137,7 +116,6 @@ export function VersionHistoryCard() {
             <TableHeader>
               <TableRow>
                 <TableHead className='w-32'>{t('colVersion')}</TableHead>
-                <TableHead className='w-40'>{t('colType')}</TableHead>
                 <TableHead>{t('colSummary')}</TableHead>
                 <TableHead className='w-32'>{t('colApplyStatus')}</TableHead>
                 <TableHead className='w-36'>{t('colConfirmStatus')}</TableHead>
@@ -149,22 +127,6 @@ export function VersionHistoryCard() {
                 <TableRow key={item.id}>
                   <TableCell className='align-top font-mono text-xs font-semibold tabular-nums'>
                     {formatVersionLabel(item.version)}
-                  </TableCell>
-                  <TableCell className='align-top'>
-                    <div className='flex flex-wrap gap-1'>
-                      <StatusBadge
-                        tone={
-                          item.notice_kind === 'consent' ? 'info' : 'neutral'
-                        }
-                      >
-                        {renderKindLabel(item.notice_kind)}
-                      </StatusBadge>
-                      <StatusBadge tone='neutral'>
-                        {item.notice_scope === 'all_users'
-                          ? t('scopeAllUsers')
-                          : t('scopeAdmin')}
-                      </StatusBadge>
-                    </div>
                   </TableCell>
                   <TableCell className='max-w-md align-top whitespace-normal'>
                     <div className='space-y-1'>

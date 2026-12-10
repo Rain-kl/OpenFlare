@@ -175,23 +175,14 @@
       "upgradeTitle": "Platform upgraded to v{current}",
       "upgradeFromToDesc": "Database and platform upgrades completed sequentially from v{from} to v{current}.",
       "upgradeSingleDesc": "Database and platform upgrade tasks for v{current} completed.",
-      "consentTitle": "Notice and terms acknowledgement",
-      "consentDesc": "Review the following updates or usage notices before continuing.",
       "versionsAppliedBadge": "{count} versions applied",
-      "consentRequiredBadge": "Acceptance required",
-      "kindUpgrade": "Upgrade",
-      "kindConsent": "Agreement",
-      "scopeAdmin": "Administrators",
-      "scopeAllUsers": "All users",
       "appliedAt": "Applied at {date}",
       "defaultSummary": "Platform upgrade checks and status synchronization completed.",
-      "consentCheckbox": "I have read and agree to the notice and usage terms above.",
       "remindLater": "Remind later",
       "viewHistory": "View upgrade history",
       "confirmUpgrade": "Acknowledge upgrade",
-      "acceptConsent": "Accept and continue",
-      "confirmSuccess": "Version notice acknowledged",
-      "confirmFailed": "Failed to record acknowledgement: {error}"
+      "confirmSuccess": "Upgrade notification acknowledged",
+      "confirmFailed": "Failed to confirm upgrade notification: {error}"
     }
   }
 }

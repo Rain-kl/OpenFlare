@@ -68,22 +68,17 @@ func testAppVersionMigrations(t *testing.T, dialector gorm.Dialector, dialect, d
 	require.NoError(t, err)
 
 	assert.True(t, database.Migrator().HasTable(&model.AppVersion{}))
-	assert.True(t, database.Migrator().HasTable(&model.AppVersionAck{}))
 	assert.True(t, database.Migrator().HasIndex(&model.AppVersion{}, "idx_w_app_versions_is_applied"))
 	assert.True(t, database.Migrator().HasIndex(&model.AppVersion{}, "idx_w_app_versions_is_confirmed"))
-	assert.True(t, database.Migrator().HasIndex(&model.AppVersion{}, "idx_w_app_versions_notice_scope"))
-	assert.True(t, database.Migrator().HasIndex(&model.AppVersionAck{}, "uidx_w_app_version_acks_version_user"))
 
 	var baseline model.AppVersion
 	require.NoError(t, database.Where("version = ?", "4.3.5").First(&baseline).Error)
 	assert.True(t, baseline.IsApplied)
 	assert.True(t, baseline.IsConfirmed)
-	assert.Equal(t, model.AppVersionNoticeUpgrade, baseline.NoticeKind)
-	assert.Equal(t, model.AppVersionScopeAdmin, baseline.NoticeScope)
 }
 
 func TestFreshInstallAndUpgradeVersionStateReconciliation(t *testing.T) {
-	t.Run("fresh install marks upgrade rows applied and confirmed while keeping consent pending", func(t *testing.T) {
+	t.Run("fresh install marks unapplied and unconfirmed rows applied and confirmed", func(t *testing.T) {
 		sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 			DisableForeignKeyConstraintWhenMigrating: true,
 		})
@@ -103,36 +98,20 @@ func TestFreshInstallAndUpgradeVersionStateReconciliation(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, sqliteDB.Create(&model.AppVersion{
-			Version:        "4.4.0",
-			Title:          "Release 4.4.0",
-			NoticeKind:     model.AppVersionNoticeUpgrade,
-			NoticeScope:    model.AppVersionScopeAdmin,
-			IsApplied:      false,
-			IsConfirmed:    false,
-			RequireConsent: false,
-		}).Error)
-		require.NoError(t, sqliteDB.Create(&model.AppVersion{
-			Version:        "4.5.0",
-			Title:          "Privacy Terms",
-			NoticeKind:     model.AppVersionNoticeConsent,
-			NoticeScope:    model.AppVersionScopeAllUsers,
-			IsApplied:      false,
-			IsConfirmed:    false,
-			RequireConsent: true,
+			Version:     "4.4.0",
+			Title:       "Release 4.4.0",
+			IsApplied:   false,
+			IsConfirmed: false,
 		}).Error)
 
 		require.NoError(t, reconcileFreshInstallVersions(sqlDB, dialectSqlite))
 
-		var upgradeRow model.AppVersion
-		require.NoError(t, sqliteDB.Where("version = ?", "4.4.0").First(&upgradeRow).Error)
-		assert.True(t, upgradeRow.IsApplied)
-		assert.True(t, upgradeRow.IsConfirmed)
-		assert.NotNil(t, upgradeRow.AppliedAt)
-
-		var consentRow model.AppVersion
-		require.NoError(t, sqliteDB.Where("version = ?", "4.5.0").First(&consentRow).Error)
-		assert.True(t, consentRow.IsApplied)
-		assert.False(t, consentRow.IsConfirmed)
+		var row model.AppVersion
+		require.NoError(t, sqliteDB.Where("version = ?", "4.4.0").First(&row).Error)
+		assert.True(t, row.IsApplied)
+		assert.True(t, row.IsConfirmed)
+		assert.NotNil(t, row.AppliedAt)
+		assert.NotNil(t, row.ConfirmedAt)
 	})
 
 	t.Run("upgrade from existing db preserves fresh=false report flag", func(t *testing.T) {

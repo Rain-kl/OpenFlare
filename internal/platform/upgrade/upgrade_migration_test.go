@@ -24,24 +24,20 @@ func TestMigratedDatabaseEndToEndUpgradeWorkflow(t *testing.T) {
 		assert.True(t, baseline.IsApplied)
 		assert.True(t, baseline.IsConfirmed)
 
-		pendingBefore, err := ListPendingNotices(ctx, 1, true)
+		pendingBefore, err := ListPendingUpgradeNotices(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, pendingBefore.Notices)
 
 		// Simulate subsequent version migrations inserted by Goose (4.4.0, 4.5.0).
 		require.NoError(t, database.Create(&model.AppVersion{
-			Version:     "4.4.0",
-			Title:       "OpenFlare 4.4.0",
-			Summary:     "Upgrade step 1",
-			NoticeKind:  model.AppVersionNoticeUpgrade,
-			NoticeScope: model.AppVersionScopeAdmin,
+			Version: "4.4.0",
+			Title:   "OpenFlare 4.4.0",
+			Summary: "Upgrade step 1",
 		}).Error)
 		require.NoError(t, database.Create(&model.AppVersion{
-			Version:     "4.5.0",
-			Title:       "OpenFlare 4.5.0",
-			Summary:     "Upgrade step 2",
-			NoticeKind:  model.AppVersionNoticeUpgrade,
-			NoticeScope: model.AppVersionScopeAdmin,
+			Version: "4.5.0",
+			Title:   "OpenFlare 4.5.0",
+			Summary: "Upgrade step 2",
 		}).Error)
 
 		reg := NewRegistry()
@@ -69,18 +65,15 @@ func TestMigratedDatabaseEndToEndUpgradeWorkflow(t *testing.T) {
 		assert.Equal(t, []string{"4.4.0", "4.5.0"}, order)
 		assert.Equal(t, []string{"4.4.0", "4.5.0"}, report.AppliedVersions)
 
-		pendingAfter, err := ListPendingNotices(ctx, 1, true)
+		pendingAfter, err := ListPendingUpgradeNotices(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "4.3.5", pendingAfter.FromVersion)
 		assert.Equal(t, "4.5.0", pendingAfter.CurrentVersion)
 		require.Len(t, pendingAfter.Notices, 2)
 
-		require.NoError(t, ConfirmNotices(ctx, 1, true, ConfirmNoticesRequest{
-			Versions: []string{"4.4.0", "4.5.0"},
-			Accepted: true,
-		}))
+		require.NoError(t, ConfirmUpgradeNotices(ctx, 1, []string{"4.4.0", "4.5.0"}))
 
-		pendingConfirmed, err := ListPendingNotices(ctx, 1, true)
+		pendingConfirmed, err := ListPendingUpgradeNotices(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, pendingConfirmed.Notices)
 	})

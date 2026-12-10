@@ -494,7 +494,6 @@
         "emptyTitle": "暂无版本升级记录",
         "emptyDesc": "系统初始化并写入版本数据后，升级轨迹将显示在此处。",
         "colVersion": "版本号",
-        "colType": "类型与范围",
         "colSummary": "版本说明",
         "colApplyStatus": "应用状态",
         "colConfirmStatus": "弹窗确认",
@@ -504,13 +503,6 @@
         "applyFailed": "应用失败",
         "confirmed": "已确认",
         "awaitingConfirm": "待确认",
-        "silentNotice": "静默升级",
-        "ackCount": "{count} 人已确认",
-        "kindUpgrade": "版本升级",
-        "kindConsent": "协议确认",
-        "kindSilent": "静默",
-        "scopeAdmin": "管理员",
-        "scopeAllUsers": "全员",
         "noSummary": "暂无补充更新说明。"
       }
     },

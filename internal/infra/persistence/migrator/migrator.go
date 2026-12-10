@@ -217,21 +217,13 @@ func reconcileFreshInstallVersions(sqlDB *sql.DB, dialect string) error {
 		SET is_applied = TRUE,
 		    applied_at = COALESCE(applied_at, CURRENT_TIMESTAMP),
 		    apply_error = '',
-		    updated_at = CURRENT_TIMESTAMP
-		WHERE is_applied = FALSE
-	`); err != nil {
-		_ = tx.Rollback()
-		return fmt.Errorf("mark fresh install app versions applied: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE w_app_versions
-		SET is_confirmed = TRUE,
+		    is_confirmed = TRUE,
 		    confirmed_at = COALESCE(confirmed_at, CURRENT_TIMESTAMP),
 		    updated_at = CURRENT_TIMESTAMP
-		WHERE notice_kind <> 'consent' AND is_confirmed = FALSE
+		WHERE is_applied = FALSE OR is_confirmed = FALSE
 	`); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("mark fresh install app versions confirmed: %w", err)
+		return fmt.Errorf("reconcile fresh install app versions: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit fresh install version reconcile tx: %w", err)

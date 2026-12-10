@@ -3925,6 +3925,75 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/update/confirm-notice": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "将指定已应用版本标记为管理员已确认，不再重复弹出升级提示",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "确认版本升级弹窗",
+                "parameters": [
+                    {
+                        "description": "确认版本列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "确认成功",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "不允许使用 API Token",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无管理员权限或版本不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "确认失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/update/history": {
             "get": {
                 "security": [
@@ -3965,7 +4034,62 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
-                    "403": {
+                    "404": {
+                        "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "查询失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/update/pending-notice": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "返回已完成应用但尚未被管理员确认的版本升级记录列表，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "获取待确认版本升级提示",
+                "responses": {
+                    "200": {
+                        "description": "待确认升级提示",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
                         "description": "无管理员权限",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
@@ -34918,130 +35042,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/user/version-notices/confirm": {
-            "post": {
-                "security": [
-                    {
-                        "SessionCookie": []
-                    }
-                ],
-                "description": "记录当前用户对已应用版本升级弹窗或协议条款的确认状态",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "user"
-                ],
-                "summary": "确认版本通知",
-                "parameters": [
-                    {
-                        "description": "确认请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "确认成功",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "400": {
-                        "description": "参数错误或未勾选同意条款",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "未登录",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "无权限或不允许使用 API Token",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "版本通知不存在",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "确认失败",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/user/version-notices/pending": {
-            "get": {
-                "security": [
-                    {
-                        "SessionCookie": []
-                    }
-                ],
-                "description": "返回当前登录用户（或管理员）尚未确认的已应用版本升级提示或协议同意弹窗列表",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "user"
-                ],
-                "summary": "获取待确认版本通知",
-                "responses": {
-                    "200": {
-                        "description": "待确认通知",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "401": {
-                        "description": "未登录",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "不允许使用 API Token",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "查询失败",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/f/{id}": {
             "get": {
                 "description": "根据文件 ID 获取并提供已上传的临时或正式文件，若配置了缓存则优先走本地缓存，否则从 S3 等后端存储读取并流式返回",
@@ -53619,9 +53619,6 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest": {
             "type": "object",
             "properties": {
-                "accepted": {
-                    "type": "boolean"
-                },
                 "versions": {
                     "type": "array",
                     "items": {
@@ -53635,15 +53632,6 @@ const docTemplate = `{
             "properties": {
                 "applied_at": {
                     "type": "string"
-                },
-                "notice_kind": {
-                    "type": "string"
-                },
-                "notice_scope": {
-                    "type": "string"
-                },
-                "require_consent": {
-                    "type": "boolean"
                 },
                 "summary": {
                     "type": "string"
@@ -53676,9 +53664,6 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionHistoryItem": {
             "type": "object",
             "properties": {
-                "ack_count": {
-                    "type": "integer"
-                },
                 "applied_at": {
                     "type": "string"
                 },
@@ -53701,15 +53686,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_confirmed": {
-                    "type": "boolean"
-                },
-                "notice_kind": {
-                    "type": "string"
-                },
-                "notice_scope": {
-                    "type": "string"
-                },
-                "require_consent": {
                     "type": "boolean"
                 },
                 "summary": {

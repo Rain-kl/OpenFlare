@@ -63,12 +63,6 @@ const (
 	errCreateTokenFailed         = "failed to create token; please try again later"
 	errDeleteTokenFailed         = "failed to delete token; please try again later"
 	errRotateTokenFailed         = "failed to rotate token; please try again later"
-	errLoadVersionNoticesFailed  = "failed to load version notices"
-	errInvalidVersionNotice      = "invalid version notice selection"
-	errVersionConsentRequired    = "please confirm acceptance before continuing"
-	errVersionNoticeNotFound     = "version notice was not found"
-	errVersionNoticeForbidden    = "administrator permission is required for this notice"
-	errConfirmVersionNotice      = "failed to confirm version notices"
 	errInternalServer            = "Internal server error"
 )
 
