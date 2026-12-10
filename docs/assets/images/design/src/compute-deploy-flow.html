@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wasm 部署如何到达执行器</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-soft: #687082;
+      --color-accent: #4f46e5;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; line-height: 1.25; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .diagram-container > svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) { body { padding: 1.5rem 1rem; align-items: flex-start; } .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin-bottom: 0.5rem; } }
+    @media print { .diagram-container { overflow-x: visible; } .diagram-container > svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">边缘计算 · 部署与调用</p>
+    <h1>Wasm 部署如何到达执行器</h1>
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 324" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="compute-deploy-flow-title compute-deploy-flow-desc">
+        <title id="compute-deploy-flow-title">Wasm 部署与调用流程</title>
+        <desc id="compute-deploy-flow-desc">部署产物经过校验摄取、放置预留、拉取编译和就绪租约后发布现役版本；Edge 固定版本并选择本机、认证直连或 Noise 隧道路径，执行器完成本机准入后返回响应。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 上排：控制面准备 -->
+        <line x1="152" y1="88" x2="184" y2="88" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="328" y1="88" x2="360" y2="88" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="504" y1="88" x2="536" y2="88" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="680" y1="88" x2="712" y2="88" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 从就绪到现役 -->
+        <line x1="808" y1="128" x2="808" y2="208" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+
+        <!-- 下排：数据面调用，从右向左 -->
+        <line x1="712" y1="240" x2="680" y2="240" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <line x1="536" y1="240" x2="504" y2="240" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="360" y1="240" x2="328" y2="240" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="184" y1="240" x2="152" y2="240" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 上排节点 -->
+        <rect x="8" y="48" width="144" height="80" rx="8" fill="#ffffff"/>
+        <rect x="8" y="48" width="144" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="80" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">上传产物</text>
+        <text x="80" y="106" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="10" text-anchor="middle" fill="#525866">wasm / zip</text>
+
+        <rect x="184" y="48" width="144" height="80" rx="8" fill="#ffffff"/>
+        <rect x="184" y="48" width="144" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="256" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">校验摄取</text>
+        <text x="256" y="106" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">摘要与不可变包</text>
+
+        <rect x="360" y="48" width="144" height="80" rx="8" fill="#ffffff"/>
+        <rect x="360" y="48" width="144" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="432" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">放置预留</text>
+        <text x="432" y="106" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">资源与副本</text>
+
+        <rect x="536" y="48" width="144" height="80" rx="8" fill="#ffffff"/>
+        <rect x="536" y="48" width="144" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="608" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">拉取编译</text>
+        <text x="608" y="106" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">验证并实例化</text>
+
+        <rect x="712" y="48" width="192" height="80" rx="8" fill="#ffffff"/>
+        <rect x="712" y="48" width="192" height="80" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+        <text x="808" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">就绪租约</text>
+        <text x="808" y="106" fill="#4f46e5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">准备完成才入表</text>
+
+        <!-- 下排节点 -->
+        <rect x="712" y="208" width="192" height="64" rx="8" fill="#ffffff"/>
+        <rect x="712" y="208" width="192" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+        <text x="808" y="236" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布现役版本</text>
+        <text x="808" y="256" fill="#4f46e5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">版本 + 发布序号</text>
+
+        <rect x="536" y="208" width="144" height="64" rx="8" fill="#ffffff"/>
+        <rect x="536" y="208" width="144" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="608" y="236" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Edge 固定版本</text>
+        <text x="608" y="256" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">每次请求锁定</text>
+
+        <rect x="360" y="208" width="144" height="64" rx="8" fill="#ffffff"/>
+        <rect x="360" y="208" width="144" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="432" y="236" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">选择路径</text>
+        <text x="432" y="256" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">本机 / 直连 / 隧道</text>
+
+        <rect x="184" y="208" width="144" height="64" rx="8" fill="#ffffff"/>
+        <rect x="184" y="208" width="144" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="256" y="236" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">执行器准入</text>
+        <text x="256" y="256" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">本机并发许可</text>
+
+        <rect x="8" y="208" width="144" height="64" rx="32" fill="#ffffff"/>
+        <rect x="8" y="208" width="144" height="64" rx="32" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="80" y="236" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">返回响应</text>
+        <text x="80" y="256" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">流式回传</text>
+
+        <line x1="0" y1="304" x2="1000" y2="304" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="16" y="300" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">上排：控制面准备　·　下排：数据面调用（从右向左）</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
