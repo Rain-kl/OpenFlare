@@ -16,19 +16,19 @@ type RuntimeState = store.RuntimeState
 
 // PreviousRuntime contains the persisted state replaced by the current report.
 type PreviousRuntime struct {
-	Status          string
-	OpenrestyStatus string
-	LastSeenAt      *time.Time
+	Status     string
+	EdgeStatus string
+	LastSeenAt *time.Time
 }
 
 // SaveRuntime records an authenticated runtime report and returns the state it replaced.
 func SaveRuntime(ctx context.Context, id uint, accessToken string, previous, current RuntimeState) (PreviousRuntime, error) {
-	row, err := store.SaveRuntime(ctx, id, accessToken, previous.Engine, previous.Status, previous.OpenrestyStatus, previous.LastSeenAt,
+	row, err := store.SaveRuntime(ctx, id, accessToken, previous.Engine, previous.Status, previous.EdgeStatus, previous.LastSeenAt,
 		collectHeartbeatChanges(previous, current))
 	if err != nil {
 		return PreviousRuntime{}, err
 	}
-	return PreviousRuntime{Status: row.Status, OpenrestyStatus: row.OpenrestyStatus, LastSeenAt: row.LastSeenAt}, nil
+	return PreviousRuntime{Status: row.Status, EdgeStatus: row.EdgeStatus, LastSeenAt: row.LastSeenAt}, nil
 }
 
 // ExpireConnections claims expired nodes and publishes connection transitions.
@@ -44,7 +44,7 @@ func ExpireConnections(ctx context.Context, now time.Time) error {
 }
 
 func collectHeartbeatChanges(previous, current RuntimeState) map[string]any {
-	changes := map[string]any{"status": current.Status, "openresty_status": current.OpenrestyStatus}
+	changes := map[string]any{"status": current.Status, "edge_status": current.EdgeStatus}
 	appendIfChanged := func(key string, before any, after any) {
 		if before != after {
 			changes[key] = after
@@ -70,14 +70,14 @@ func collectHeartbeatChanges(previous, current RuntimeState) map[string]any {
 	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
 		changes["ofc_peer_links_at"] = utcTimePtr(current.OFCPeerLinksAt)
 	}
-	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
-	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
+	appendIfChanged("edge_message", previous.EdgeMessage, current.EdgeMessage)
+	appendIfChanged("edge_connections", previous.EdgeConnections, current.EdgeConnections)
 	appendIfChanged("current_version", previous.CurrentVersion, current.CurrentVersion)
 	appendIfChanged("last_error", previous.LastError, current.LastError)
 	appendIfChanged("update_requested", previous.UpdateRequested, current.UpdateRequested)
 	appendIfChanged("update_channel", previous.UpdateChannel, current.UpdateChannel)
 	appendIfChanged("update_tag", previous.UpdateTag, current.UpdateTag)
-	appendIfChanged("restart_openresty_requested", previous.RestartOpenrestyRequested, current.RestartOpenrestyRequested)
+	appendIfChanged("restart_edge_requested", previous.RestartEdgeRequested, current.RestartEdgeRequested)
 	if !coordinatesEqual(previous.GeoLatitude, current.GeoLatitude) {
 		changes["geo_latitude"] = current.GeoLatitude
 	}

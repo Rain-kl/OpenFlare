@@ -36,15 +36,12 @@ var edgeOptionValidators = map[string]func(key, value string) error{
 	model.ConfigKeySWOfflineDomains:              validateSWOfflineDomains,
 }
 
-var openRestyDefaultLimitRatePattern = regexp.MustCompile(`^\d+[kKmM]?$`)
+var edgeDefaultLimitRatePattern = regexp.MustCompile(`^\d+[kKmM]?$`)
 
 func validateEdgeOption(key, value string) error {
 	// HTML 按原始字节长度校验，避免 TrimSpace 影响上限判断
 	if key == model.ConfigKeyOriginErrorPageHTML || key == model.ConfigKeySWOfflineHTML || key == model.ConfigKeySiteAuthHTML {
 		return validateOriginErrorPageHTML(key, value)
-	}
-	if model.IsRetiredEdgeOption(key) {
-		return fmt.Errorf("OpenResty tuning is retired")
 	}
 	trimmed := strings.TrimSpace(value)
 	if validator, ok := edgeOptionValidators[key]; ok {
@@ -74,19 +71,19 @@ func validateEdgeDefaultLimitRate(key, trimmed string) error {
 	if trimmed == "" || trimmed == "0" {
 		return nil
 	}
-	if !openRestyDefaultLimitRatePattern.MatchString(strings.ToLower(trimmed)) {
+	if !edgeDefaultLimitRatePattern.MatchString(strings.ToLower(trimmed)) {
 		return fmt.Errorf("invalid %s format; use 512k, 1m or a number, or leave empty to disable", key)
 	}
 	return nil
 }
 
-var openRestyDefaultLimitReqPerIPPattern = regexp.MustCompile(`^\d+r/[sm]$`)
+var edgeDefaultLimitReqPerIPPattern = regexp.MustCompile(`^\d+r/[sm]$`)
 
 func validateEdgeDefaultLimitReqPerIP(key, trimmed string) error {
 	if trimmed == "" || trimmed == "0" {
 		return nil
 	}
-	if !openRestyDefaultLimitReqPerIPPattern.MatchString(strings.ToLower(trimmed)) {
+	if !edgeDefaultLimitReqPerIPPattern.MatchString(strings.ToLower(trimmed)) {
 		return fmt.Errorf("invalid %s format; use a rate such as 10r/s or 100r/m, or leave empty to disable", key)
 	}
 	return nil

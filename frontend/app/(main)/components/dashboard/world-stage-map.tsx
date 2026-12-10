@@ -25,8 +25,8 @@ import type {
 } from '@/lib/services/openflare';
 
 import {
+  getEdgeStatusLabel,
   getNodeStatusLabel,
-  getOpenrestyStatusLabel,
 } from '../../nodes/components/node-utils';
 import countryCentroidsJson from './data/country-centroids.json';
 import { ensureWorldMapRegistered } from './world-map-registry';
@@ -58,7 +58,7 @@ type MapNodeDatum = {
   errorCount: number;
   activeEventCount: number;
   status: DashboardNodeHealth['status'];
-  openrestyStatus: DashboardNodeHealth['openresty_status'];
+  edgeStatus: DashboardNodeHealth['edge_status'];
   value: [number, number, number];
   itemStyle: {
     color: string;
@@ -83,7 +83,7 @@ function buildNodeDetailHref(id?: number | null) {
 function getNodeTone(node: DashboardNodeHealth): Tone {
   if (
     node.status === 'offline' ||
-    node.openresty_status === 'unhealthy' ||
+    node.edge_status === 'unhealthy' ||
     node.active_event_count > 0
   ) {
     return 'danger';
@@ -316,7 +316,7 @@ function FlatWorldMap({
           errorCount: node.error_count,
           activeEventCount: node.active_event_count,
           status: node.status,
-          openrestyStatus: node.openresty_status,
+          edgeStatus: node.edge_status,
           value: [
             coordinates[0],
             coordinates[1],
@@ -411,8 +411,8 @@ function FlatWorldMap({
               events: data.activeEventCount,
               status: getNodeStatusLabel(data.status, tn),
             })}</div>`,
-            `<div>${t('openrestyStatus', {
-              status: getOpenrestyStatusLabel(data.openrestyStatus, tn),
+            `<div>${t('edgeStatus', {
+              status: getEdgeStatusLabel(data.edgeStatus, tn),
             })}</div>`,
           ].join('');
         },
@@ -612,8 +612,8 @@ export function WorldStageMap(props: {
                     events: node.active_event_count,
                     status: getNodeStatusLabel(node.status, tn),
                   }),
-                  t('openrestyStatus', {
-                    status: getOpenrestyStatusLabel(node.openresty_status, tn),
+                  t('edgeStatus', {
+                    status: getEdgeStatusLabel(node.edge_status, tn),
                   }),
                 ].join(' · '),
               };

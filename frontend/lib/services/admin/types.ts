@@ -516,6 +516,44 @@ export interface AppUpdateStatus {
   platform: string;
 }
 
+export interface VersionHistoryItem {
+  id: number;
+  version: string;
+  title: string;
+  summary: string;
+  is_applied: boolean;
+  applied_at?: string;
+  apply_error: string;
+  is_confirmed: boolean;
+  confirmed_by: number;
+  confirmed_at?: string;
+  created_at: string;
+}
+
+export interface VersionUpgradesResponse {
+  current_version: string;
+  build_version: string;
+  build_time: string;
+  items: VersionHistoryItem[];
+}
+
+export interface UpgradeNoticeItem {
+  version: string;
+  title: string;
+  summary: string;
+  applied_at?: string;
+}
+
+export interface PendingUpgradeNotices {
+  current_version: string;
+  from_version: string;
+  notices: UpgradeNoticeItem[];
+}
+
+export interface ConfirmUpgradeNoticesRequest {
+  versions: string[];
+}
+
 // ==================== 缓存管理 ====================
 
 /**

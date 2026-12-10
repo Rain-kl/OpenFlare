@@ -66,6 +66,7 @@ func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func())
 		&model.Template{},
 		&fixtures.AccessToken{},
 		&model.Schedule{},
+		&model.AppVersion{},
 	)
 	if err != nil {
 		t.Fatalf("failed to auto migrate tables: %v", err)

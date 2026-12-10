@@ -411,7 +411,7 @@
     "openapi_swagger_documentation_ccbcbc84": "OpenAPI / Swagger 接口文档",
     "developer_friendly_typescript_type_definitions_910a7909": "TypeScript 类型定义，开发友好",
     "code_samples_and_integration_guides_9e998a5a": "丰富的代码示例和集成指南",
-    "an_open_source_platform_for_managing_edge_317d8f34": "开源边缘节点与反向代理管理平台。基于 Go + React 构建，统一管理 OpenResty 节点、网站规则与 WAF 配置。",
+    "an_open_source_platform_for_managing_edge_317d8f34": "开源边缘节点与反向代理管理平台。基于 Go + React 构建，统一管理边缘节点、网站规则与 WAF 配置。",
     "product_aea82737": "产品",
     "dashboard_0853bf3c": "仪表盘",
     "personal_c2952a5f": "个人设置",

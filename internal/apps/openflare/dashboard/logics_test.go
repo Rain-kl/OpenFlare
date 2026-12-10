@@ -66,20 +66,20 @@ func TestGetOverviewStructure(t *testing.T) {
 	lastSeen := now.Add(-15 * time.Second) // within default 60s offline threshold
 
 	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareNode{
-		NodeID:          "node-dashboard-1",
-		Name:            "Edge 1",
-		IP:              "10.0.0.1",
-		Status:          "online",
-		OpenrestyStatus: "healthy",
-		CurrentVersion:  "v1.0.0",
-		LastSeenAt:      &lastSeen,
+		NodeID:         "node-dashboard-1",
+		Name:           "Edge 1",
+		IP:             "10.0.0.1",
+		Status:         "online",
+		EdgeStatus:     "healthy",
+		CurrentVersion: "v1.0.0",
+		LastSeenAt:     &lastSeen,
 	}).Error)
 	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareNode{
-		NodeID:          "node-dashboard-2",
-		Name:            "Edge 2",
-		IP:              "10.0.0.2",
-		Status:          "pending",
-		OpenrestyStatus: "unknown",
+		NodeID:     "node-dashboard-2",
+		Name:       "Edge 2",
+		IP:         "10.0.0.2",
+		Status:     "pending",
+		EdgeStatus: "unknown",
 	}).Error)
 
 	// Seed older + newer snapshots per node; health must use latest-per-node, not a global raw limit.

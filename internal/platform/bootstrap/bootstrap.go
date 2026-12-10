@@ -32,6 +32,7 @@ type Options struct {
 
 var (
 	registerTasksOnce               sync.Once
+	registerUpgradeStepsOnce        sync.Once
 	registerPushDomainEventsOnce    sync.Once
 	registerSecurityDomainEventOnce sync.Once
 	registerTaskListenersOnce       sync.Once
@@ -42,6 +43,11 @@ var (
 // RegisterTasks registers all built-in task handlers and metadata.
 func RegisterTasks() {
 	registerTasksOnce.Do(registerBuiltInTasks)
+}
+
+// RegisterUpgradeSteps registers built-in version upgrade hooks.
+func RegisterUpgradeSteps() {
+	registerUpgradeStepsOnce.Do(registerBuiltInUpgradeSteps)
 }
 
 // RegisterPushDomainEvents wires push notification handlers for domain events.
@@ -118,6 +124,7 @@ func RegisterTaskListeners() {
 // RegisterAPI wires integrations required by the HTTP API process.
 func RegisterAPI() {
 	RegisterTasks()
+	RegisterUpgradeSteps()
 	RegisterPushDomainEvents()
 	RegisterSecurityDomainEvents()
 	RegisterTunnelDomainEvents()
@@ -126,17 +133,20 @@ func RegisterAPI() {
 // RegisterWorker wires integrations required by the task worker process.
 func RegisterWorker() {
 	RegisterTasks()
+	RegisterUpgradeSteps()
 	RegisterTaskListeners()
 }
 
 // RegisterScheduler wires integrations required by the task scheduler process.
 func RegisterScheduler() {
 	RegisterTasks()
+	RegisterUpgradeSteps()
 }
 
 // RegisterAll wires integrations for fused mode (API + Worker + Scheduler).
 func RegisterAll() {
 	RegisterTasks()
+	RegisterUpgradeSteps()
 	RegisterPushDomainEvents()
 	RegisterSecurityDomainEvents()
 	RegisterTunnelDomainEvents()

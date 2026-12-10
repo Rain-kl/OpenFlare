@@ -11,7 +11,7 @@ NodePayload (schema_version=2, engine="pingora")
   ├─ access_logs[] + buffered[].access_logs ─▶ logstore.AccessLogs ─▶ of_node_access_logs ─▶ of_access_log_hourly (CH MV)
   │                                        └─▶ TCP_INFO + NetIntel ─▶ netquality.passive ─▶ of_network_quality_samples
   ├─ host_metrics + buffered[].host_metrics  ─▶ logstore.Observability ─▶ of_node_metric_snapshots ─▶ of_node_metric_capacity_hourly (CH MV)
-  ├─ edge_health + openresty_status/message  ─▶ Primary DB of_nodes latest state (of_node_edge_health removed)
+  ├─ edge_health + edge_status/edge_message  ─▶ Primary DB of_nodes latest state (of_node_edge_health removed)
   ├─ profile                                 ─▶ Primary DB of_node_system_profiles (upsert)
   └─ health_events[]                         ─▶ Primary DB health events (excluded from analytics lake)
 ```
@@ -38,10 +38,10 @@ Both HTTP heartbeats (`POST /api/v1/agent/nodes/heartbeat`) and WebSocket `statu
 | `engine` / `contract_version` / `config_sync_version` | `string` / `int` | Data-plane engine (`pingora`), contract version (`4`), config sync version (`1`) |
 | `edge_update_supported` / `edge_update_ready` | `bool` | Whether staged self-update is active and trial update passed readiness |
 | `last_error` | `string` | Latest configuration apply or runtime error |
-| `openresty_status` / `openresty_message` | `string` | Legacy wire keys preserved for compatibility; hold gateway health (`healthy` / `unhealthy` / `unknown`) written only to `of_nodes` |
+| `edge_status` / `edge_message` | `string` | Gateway health (`healthy` / `unhealthy` / `unknown`) and status message written only to `of_nodes` |
 | `profile` | `*NodeSystemProfile` | Komari-aligned OS/hardware profile (`of_node_system_profiles`) |
 | `host_metrics` | `*NodeMetricSnapshot` | L3 Komari-aligned instant readings and cumulative host counters |
-| `edge_health` | `*NodeEdgeHealth` | L2 instantaneous gateway status and `/proc/self/fd` connected sockets (`of_nodes.openresty_connections`) |
+| `edge_health` | `*NodeEdgeHealth` | L2 instantaneous gateway status and `/proc/self/fd` connected sockets (`of_nodes.edge_connections`) |
 | `access_logs` | `[]NodeAccessLog` | L1 per-request records (with optional `TCP_INFO` and WAF audit) |
 | `buffered` | `[]BufferedObservabilityRecord` | Offline replay batches carrying historical `host_metrics`, `edge_health`, and `access_logs` |
 | `health_events` | `[]NodeHealthEvent` | Edge runtime state transitions |
@@ -127,6 +127,6 @@ Contains `captured_at_unix`, `status` (`healthy`, `unhealthy`, `unknown`), `mess
 
 The following obsolete OpenResty, FRP, and pre-aggregation tables have been dropped across Goose migrations:
 
-* `of_node_edge_health` (dropped by `202611270006` in PG/SQLite and `202611270003` in ClickHouse; latest socket count moved to `of_nodes.openresty_connections`)
+* `of_node_edge_health` (dropped by `202611270006` in PG/SQLite and `202611270003` in ClickHouse; latest socket count moved to `of_nodes.edge_connections`)
 * `of_node_obs_frps`, `of_node_obs_frpc` (dropped by `202611230001` in ClickHouse)
 * `of_node_request_reports`, `of_node_traffic_hourly`, `of_node_obs_openresty`, `of_node_openresty_hourly`

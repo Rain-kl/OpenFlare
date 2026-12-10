@@ -484,7 +484,27 @@
       "confirmUpgrade": "确认升级",
       "devBuildNoUpgrade": "开发构建没有可比较的 Release 版本，不能执行自动升级。",
       "platformNotSupported": "当前平台暂不支持自动替换二进制，请从 Release 页面手动升级。",
-      "noUpgradeNeeded": "当前版本无需升级。"
+      "noUpgradeNeeded": "当前版本无需升级。",
+      "history": {
+        "title": "平台版本升级记录",
+        "description": "记录各发布版本的按序应用状态、升级失败原因与弹窗确认情况。",
+        "refresh": "刷新",
+        "loading": "正在加载版本升级记录...",
+        "loadFailed": "加载版本升级记录失败",
+        "emptyTitle": "暂无版本升级记录",
+        "emptyDesc": "系统初始化并写入版本数据后，升级轨迹将显示在此处。",
+        "colVersion": "版本号",
+        "colSummary": "版本说明",
+        "colApplyStatus": "应用状态",
+        "colConfirmStatus": "弹窗确认",
+        "colAppliedAt": "应用时间",
+        "applied": "已应用",
+        "pendingApply": "待应用",
+        "applyFailed": "应用失败",
+        "confirmed": "已确认",
+        "awaitingConfirm": "待确认",
+        "noSummary": "暂无补充更新说明。"
+      }
     },
     "operation": {
       "automationTitle": "CLI 与 MCP",

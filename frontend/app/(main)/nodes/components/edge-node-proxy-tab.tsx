@@ -53,13 +53,13 @@ import {
   formatUsageRatio,
   getApplyLabel,
   getApplyTone,
+  getEdgeStatusLabel,
+  getEdgeStatusTone,
   getErrorMessage,
   getHealthEventLabel,
   getHealthEventTone,
   getNodeStatusLabel,
   getNodeStatusTone,
-  getOpenrestyStatusLabel,
-  getOpenrestyStatusTone,
   isMeaningfulTime,
 } from './node-utils';
 
@@ -480,10 +480,10 @@ export function EdgeNodeProxyTab({ node }: { node: NodeItem }) {
                 tone={getNodeStatusTone(node.status)}
               />
             </NodeInfoRow>
-            <NodeInfoRow label={t('edge.openrestyHealth')}>
+            <NodeInfoRow label={t('edge.edgeHealth')}>
               <NodeStatusBadge
-                label={getOpenrestyStatusLabel(node.openresty_status, t)}
-                tone={getOpenrestyStatusTone(node.openresty_status)}
+                label={getEdgeStatusLabel(node.edge_status, t)}
+                tone={getEdgeStatusTone(node.edge_status)}
               />
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.lastSeen')}>
@@ -533,7 +533,7 @@ export function EdgeNodeProxyTab({ node }: { node: NodeItem }) {
             <NodeInfoRow label={t('edge.agentVersion')}>
               {node.version || 'unknown'}
             </NodeInfoRow>
-            <NodeInfoRow label={t('edge.nginxVersion')}>
+            <NodeInfoRow label={t('edge.edgeEngine')}>
               {node.ext_version || 'unknown'}
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.autoUpdate')}>

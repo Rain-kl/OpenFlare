@@ -231,11 +231,11 @@ type WebSocketConnection interface {
 	Close() error
 }
 
-// OpenrestyStatus constants define OpenResty health status values.
+// EdgeStatus constants define Edge runtime health status values.
 const (
-	OpenrestyStatusHealthy   = "healthy"
-	OpenrestyStatusUnhealthy = "unhealthy"
-	OpenrestyStatusUnknown   = "unknown"
+	EdgeStatusHealthy   = "healthy"
+	EdgeStatusUnhealthy = "unhealthy"
+	EdgeStatusUnknown   = "unknown"
 )
 
 // NodePayload is the agent node registration / heartbeat payload.
@@ -251,8 +251,8 @@ type NodePayload struct {
 	CurrentVersion           string                             `json:"current_version"`
 	LatestConfigVersion      string                             `json:"latest_config_version,omitempty"`
 	LastError                string                             `json:"last_error"`
-	OpenrestyStatus          string                             `json:"openresty_status"`
-	OpenrestyMessage         string                             `json:"openresty_message"`
+	EdgeStatus               string                             `json:"edge_status"`
+	EdgeMessage              string                             `json:"edge_message"`
 	Profile                  *NodeSystemProfile                 `json:"profile,omitempty"`
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
 	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
@@ -328,7 +328,7 @@ type MeshLSDB struct {
 	Edges   []OFCGraphEdge `json:"edges"`
 }
 
-// NodeEdgeHealth is an instantaneous OpenResty health snapshot (L2).
+// NodeEdgeHealth is an instantaneous Edge health snapshot (L2).
 type NodeEdgeHealth struct {
 	CapturedAtUnix int64  `json:"captured_at_unix"`
 	Status         string `json:"status"`

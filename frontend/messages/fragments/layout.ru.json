@@ -170,6 +170,19 @@
       "noContent": "Записи не найдены"
     },
     "toggleSidebar": "Переключить боковую панель",
-    "mainNavigation": "Основная навигация"
+    "mainNavigation": "Основная навигация",
+    "versionNotice": {
+      "upgradeTitle": "Платформа обновлена до v{current}",
+      "upgradeFromToDesc": "Обновление базы данных и платформы последовательно выполнено с v{from} до v{current}.",
+      "upgradeSingleDesc": "Задачи обновления базы данных и платформы для v{current} выполнены.",
+      "versionsAppliedBadge": "Применено версий: {count}",
+      "appliedAt": "Применено: {date}",
+      "defaultSummary": "Миграции базы данных и проверка состояния платформы выполнены.",
+      "remindLater": "Напомнить позже",
+      "viewHistory": "История обновлений",
+      "confirmUpgrade": "Подтвердить обновление",
+      "confirmSuccess": "Уведомление об обновлении подтверждено",
+      "confirmFailed": "Не удалось сохранить подтверждение: {error}"
+    }
   }
 }

@@ -3925,6 +3925,185 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/update/confirm-notice": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "将指定已应用版本标记为管理员已确认，不再重复弹出升级提示",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "确认版本升级弹窗",
+                "parameters": [
+                    {
+                        "description": "确认版本列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "确认成功",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "不允许使用 API Token",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无管理员权限或版本不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "确认失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/update/history": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "返回平台版本表中记录的版本升级应用状态、错误信息与弹窗确认记录，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "获取平台版本升级历史",
+                "responses": {
+                    "200": {
+                        "description": "版本升级历史",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionUpgradesResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "查询失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/update/pending-notice": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "返回已完成应用但尚未被管理员确认的版本升级记录列表，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "获取待确认版本升级提示",
+                "responses": {
+                    "200": {
+                        "description": "待确认升级提示",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "查询失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/uploads": {
             "get": {
                 "security": [
@@ -5726,7 +5905,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。支持当前配置契约的 OpenFlare Edge 使用原节点 Token 注册时，可接替已登记的 OpenResty 节点。",
+                "description": "使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22413,7 +22592,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "向指定节点下发 OpenResty 重启指令，需要管理员权限",
+                "description": "向指定节点下发 OpenFlare Edge 重启指令，需要管理员权限",
                 "produces": [
                     "application/json"
                 ],
@@ -43365,6 +43544,12 @@ const docTemplate = `{
                 "current_version": {
                     "type": "string"
                 },
+                "edge_message": {
+                    "type": "string"
+                },
+                "edge_status": {
+                    "type": "string"
+                },
                 "edge_update_supported": {
                     "type": "boolean"
                 },
@@ -43441,12 +43626,6 @@ const docTemplate = `{
                 "ofc_peer_listen_port": {
                     "type": "integer"
                 },
-                "openresty_message": {
-                    "type": "string"
-                },
-                "openresty_status": {
-                    "type": "string"
-                },
                 "owner_user_id": {
                     "type": "string",
                     "example": "0"
@@ -43457,7 +43636,7 @@ const docTemplate = `{
                 "quarantined_at": {
                     "type": "string"
                 },
-                "restart_openresty_requested": {
+                "restart_edge_requested": {
                     "type": "boolean"
                 },
                 "status": {
@@ -49462,6 +49641,9 @@ const docTemplate = `{
                 "disk_write_bytes": {
                     "type": "integer"
                 },
+                "edge_connections": {
+                    "type": "integer"
+                },
                 "gpu_usage_percent": {
                     "type": "number"
                 },
@@ -49497,9 +49679,6 @@ const docTemplate = `{
                 },
                 "node_id": {
                     "type": "string"
-                },
-                "openresty_connections": {
-                    "type": "integer"
                 },
                 "process_count": {
                     "type": "integer"
@@ -52272,6 +52451,12 @@ const docTemplate = `{
                 "edge_health": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
                 },
+                "edge_message": {
+                    "type": "string"
+                },
+                "edge_status": {
+                    "type": "string"
+                },
                 "edge_update_ready": {
                     "type": "boolean"
                 },
@@ -52313,12 +52498,6 @@ const docTemplate = `{
                 },
                 "ofc_peer": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement"
-                },
-                "openresty_message": {
-                    "type": "string"
-                },
-                "openresty_status": {
-                    "type": "string"
                 },
                 "profile": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeSystemProfile"
@@ -52672,6 +52851,12 @@ const docTemplate = `{
                 "edge_health": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
                 },
+                "edge_message": {
+                    "type": "string"
+                },
+                "edge_status": {
+                    "type": "string"
+                },
                 "edge_update_ready": {
                     "type": "boolean"
                 },
@@ -52713,12 +52898,6 @@ const docTemplate = `{
                 },
                 "ofc_peer": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement"
-                },
-                "openresty_message": {
-                    "type": "string"
-                },
-                "openresty_status": {
-                    "type": "string"
                 },
                 "profile": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeSystemProfile"
@@ -53437,6 +53616,109 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest": {
+            "type": "object",
+            "properties": {
+                "versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.NoticeItem": {
+            "type": "object",
+            "properties": {
+                "applied_at": {
+                    "type": "string"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse": {
+            "type": "object",
+            "properties": {
+                "current_version": {
+                    "type": "string"
+                },
+                "from_version": {
+                    "type": "string"
+                },
+                "notices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.NoticeItem"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionHistoryItem": {
+            "type": "object",
+            "properties": {
+                "applied_at": {
+                    "type": "string"
+                },
+                "apply_error": {
+                    "type": "string"
+                },
+                "confirmed_at": {
+                    "type": "string"
+                },
+                "confirmed_by": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_applied": {
+                    "type": "boolean"
+                },
+                "is_confirmed": {
+                    "type": "boolean"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionUpgradesResponse": {
+            "type": "object",
+            "properties": {
+                "build_time": {
+                    "type": "string"
+                },
+                "build_version": {
+                    "type": "string"
+                },
+                "current_version": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionHistoryItem"
+                    }
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_shared_response.Any": {
             "type": "object",
             "properties": {
@@ -53816,6 +54098,15 @@ const docTemplate = `{
                 "current_version": {
                     "type": "string"
                 },
+                "edge_connections": {
+                    "type": "integer"
+                },
+                "edge_message": {
+                    "type": "string"
+                },
+                "edge_status": {
+                    "type": "string"
+                },
                 "engine": {
                     "type": "string"
                 },
@@ -53867,15 +54158,6 @@ const docTemplate = `{
                 "ofc_peer_listen_port": {
                     "type": "integer"
                 },
-                "openresty_connections": {
-                    "type": "integer"
-                },
-                "openresty_message": {
-                    "type": "string"
-                },
-                "openresty_status": {
-                    "type": "string"
-                },
                 "owner_user_id": {
                     "type": "string",
                     "example": "0"
@@ -53886,7 +54168,7 @@ const docTemplate = `{
                 "quarantined_at": {
                     "type": "string"
                 },
-                "restart_openresty_requested": {
+                "restart_edge_requested": {
                     "type": "boolean"
                 },
                 "status": {

@@ -689,7 +689,7 @@ mod tests {
                     "origin_url": "http://127.0.0.1:9080", "enabled": true,
                     "enable_https": cert != 0, "enable_http2": cert != 0, "redirect_http": false
                 }],
-                "openresty_config": {}, "waf": {"rule_groups": [], "bindings": []}
+                "edge_config": {}, "waf": {"rule_groups": [], "bindings": []}
             },
             "assets": { "certificates": {} }
         }).to_string()
@@ -854,7 +854,7 @@ mod tests {
                     "enable_http2": true,
                     "redirect_http": false
                 }],
-                "openresty_config": {},
+                "edge_config": {},
                 "waf": {"rule_groups": [], "bindings": []}
             },
             "assets": {
@@ -983,7 +983,7 @@ mod tests {
                     "upstream_type": "tunnel",
                     "tunnel_id": 7
                 }],
-                "openresty_config": {},
+                "edge_config": {},
                 "waf": {"rule_groups": [], "bindings": []}
             },
             "assets": { "certificates": {} }

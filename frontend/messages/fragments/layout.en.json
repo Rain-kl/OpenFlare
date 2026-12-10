@@ -170,6 +170,19 @@
       "noContent": "No records found"
     },
     "toggleSidebar": "Toggle sidebar",
-    "mainNavigation": "Main navigation"
+    "mainNavigation": "Main navigation",
+    "versionNotice": {
+      "upgradeTitle": "Platform upgraded to v{current}",
+      "upgradeFromToDesc": "Database and platform upgrades completed sequentially from v{from} to v{current}.",
+      "upgradeSingleDesc": "Database and platform upgrade tasks for v{current} completed.",
+      "versionsAppliedBadge": "{count} versions applied",
+      "appliedAt": "Applied at {date}",
+      "defaultSummary": "Platform upgrade checks and status synchronization completed.",
+      "remindLater": "Remind later",
+      "viewHistory": "View upgrade history",
+      "confirmUpgrade": "Acknowledge upgrade",
+      "confirmSuccess": "Upgrade notification acknowledged",
+      "confirmFailed": "Failed to confirm upgrade notification: {error}"
+    }
   }
 }

@@ -26,7 +26,7 @@ func TestNodeReportReplacesCommittedStatus(t *testing.T) {
 	expiredAt := now.Add(-2 * OpenFlareNodeHeartbeatTimeout)
 	before := openFlareNodeRow{
 		NodeID: "race-edge", Name: "Edge", AccessToken: "race-edge-token",
-		Engine: "pingora", Status: "online", OpenrestyStatus: "healthy", LastSeenAt: &expiredAt,
+		Engine: "pingora", Status: "online", EdgeStatus: "healthy", LastSeenAt: &expiredAt,
 	}
 	require.NoError(t, db.DB(ctx).Create(&before).Error)
 
@@ -39,14 +39,14 @@ func TestNodeReportReplacesCommittedStatus(t *testing.T) {
 	require.Empty(t, expired)
 
 	report := before
-	report.OpenrestyStatus = "unhealthy"
-	replaced, err := SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.OpenrestyStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "openresty_status": report.OpenrestyStatus})
+	report.EdgeStatus = "unhealthy"
+	replaced, err := SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.EdgeStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "edge_status": report.EdgeStatus})
 	require.NoError(t, err)
 	assert.Equal(t, "offline", replaced.Status)
-	assert.Equal(t, "healthy", replaced.OpenrestyStatus)
+	assert.Equal(t, "healthy", replaced.EdgeStatus)
 
-	replaced, err = SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.OpenrestyStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "openresty_status": report.OpenrestyStatus})
+	replaced, err = SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.EdgeStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "edge_status": report.EdgeStatus})
 	require.NoError(t, err)
 	assert.Equal(t, "online", replaced.Status)
-	assert.Equal(t, "unhealthy", replaced.OpenrestyStatus)
+	assert.Equal(t, "unhealthy", replaced.EdgeStatus)
 }

@@ -11,7 +11,7 @@ Metrics from the three layers carry distinct physical semantics and are never ex
 | Layer | Question Answered | Primary Source | Storage Target | Typical Product Metrics |
 | :--- | :--- | :--- | :--- | :--- |
 | **L1 Business Delivery** | How many requests and response bytes did the proxy deliver? | Per-request records from `openflare-edge` (`access_logs`) | `of_node_access_logs` (with ClickHouse `of_access_log_hourly` MV) | Data provided (`sum(bytes_sent)`), data received (`sum(request_length)`), requests, unique visitors (`uniqExact(remote_addr)`), status distribution, top domains, WAF audits, client region |
-| **L2 Edge Health** | Is the proxy healthy and how many sockets are open? | Edge heartbeat state + `edge_health` snapshot | Primary DB `of_nodes` (`openresty_status`, `openresty_message`, `openresty_connections`) | Online/unhealthy badge, offline detection, current connected socket count |
+| **L2 Edge Health** | Is the proxy healthy and how many sockets are open? | Edge heartbeat state + `edge_health` snapshot | Primary DB `of_nodes` (`edge_status`, `edge_message`, `edge_connections`) | Online/unhealthy badge, offline detection, current connected socket count |
 | **L3 Host Capacity & Active Probes** | How loaded is the host OS and what is its latency? | `openflare-probe` OS metrics (Komari-aligned) + isolated probe worker | `of_node_metric_snapshots`, `of_node_system_profiles`, `of_node_ping_records` | CPU/GPU/RAM/swap/load/temp/disk I/O, host NIC `net_in`/`net_out`/`net_total_*`, Ping task latency curves |
 
 Passive `tcp_rtt_us` and `tcp_retrans` signals also feed the [Network Intelligence & Link Quality Architecture](./network-quality-design.md) (`of_network_quality_samples`), whereas `runtime_logs` stream transiently on demand over WebSocket/SSE without writing to analytical tables.
@@ -78,7 +78,7 @@ Dashboard summaries, node views, and Zone analytics share identical query semant
 * **WAF audits & cache status**: Stores `waf_action`, `waf_audit`, and raw `cache_status` (`HIT`, `MISS`, `BYPASS`, `EXPIRED`, `STALE`, `UPDATING`, `REVALIDATED`, `-`), mapped in UI presentation to Hit / Origin / Uncached.
 
 > [!NOTE]
-> `NodePayload` retains JSON keys `openresty_status` and `openresty_message` alongside `of_nodes.openresty_connections` strictly for wire and schema compatibility; all live telemetry originates from `openflare-edge` (`engine = "pingora"`).
+> Top-level `NodePayload` fields `edge_status` and `edge_message`, together with `of_nodes.edge_connections`, store live runtime health and connected socket telemetry emitted by `openflare-edge` (`engine = "pingora"`).
 
 ---
 

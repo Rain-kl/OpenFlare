@@ -203,7 +203,7 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 	}))
 	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", OwnerUserID: 10,
-		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, OpenrestyConnections: 250,
+		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, EdgeConnections: 250,
 	}))
 	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareMetricSnapshot{
 		NodeID: "edge-fast", CPUUsagePercent: 88, TCPConnections: 300, CapturedAt: now,

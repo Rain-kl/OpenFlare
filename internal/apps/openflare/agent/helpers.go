@@ -27,27 +27,26 @@ import (
 )
 
 const (
-	openrestyStatusHealthy   = "healthy"
-	openrestyStatusUnhealthy = "unhealthy"
-	openrestyStatusUnknown   = "unknown"
-	releaseChannelStable     = "stable"
-	maxDatabaseTextLength    = 16000
+	edgeStatusHealthy     = "healthy"
+	edgeStatusUnhealthy   = "unhealthy"
+	edgeStatusUnknown     = "unknown"
+	releaseChannelStable  = "stable"
+	maxDatabaseTextLength = 16000
 
 	defaultAgentHeartbeatInterval = 3000 // 默认心跳间隔 3 秒（毫秒）
 	enginePingora                 = "pingora"
-	engineOpenResty               = "openresty"
 	nodeTypeEdge                  = "edge_node"
 	unspecifiedNodeIP             = "0.0.0.0"
 )
 
-func normalizeOpenrestyStatus(status string) string {
+func normalizeEdgeStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case openrestyStatusHealthy:
-		return openrestyStatusHealthy
-	case openrestyStatusUnhealthy:
-		return openrestyStatusUnhealthy
+	case edgeStatusHealthy:
+		return edgeStatusHealthy
+	case edgeStatusUnhealthy:
+		return edgeStatusUnhealthy
 	default:
-		return openrestyStatusUnknown
+		return edgeStatusUnknown
 	}
 }
 
@@ -58,8 +57,8 @@ func normalizeNodePayload(payload protocol.NodePayload) protocol.NodePayload {
 	payload.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	payload.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
 	payload.LastError = truncateForDatabase(payload.LastError, maxDatabaseTextLength)
-	payload.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
-	payload.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
+	payload.EdgeStatus = normalizeEdgeStatus(payload.EdgeStatus)
+	payload.EdgeMessage = truncateForDatabase(payload.EdgeMessage, maxDatabaseTextLength)
 	payload.Engine = normalizeEngine(payload.Engine)
 	if payload.ContractVersion < 0 {
 		payload.ContractVersion = 0
@@ -72,24 +71,19 @@ func normalizeEdgeHealthPayload(payload *protocol.NodePayload) {
 	if payload == nil || payload.EdgeHealth == nil {
 		return
 	}
-	if s := strings.TrimSpace(payload.EdgeHealth.Status); s != "" && (payload.OpenrestyStatus == "" || payload.OpenrestyStatus == openrestyStatusUnknown) {
-		payload.OpenrestyStatus = normalizeOpenrestyStatus(s)
+	if s := strings.TrimSpace(payload.EdgeHealth.Status); s != "" && (payload.EdgeStatus == "" || payload.EdgeStatus == edgeStatusUnknown) {
+		payload.EdgeStatus = normalizeEdgeStatus(s)
 	}
-	if m := strings.TrimSpace(payload.EdgeHealth.Message); m != "" && payload.OpenrestyMessage == "" {
-		payload.OpenrestyMessage = truncateForDatabase(m, maxDatabaseTextLength)
+	if m := strings.TrimSpace(payload.EdgeHealth.Message); m != "" && payload.EdgeMessage == "" {
+		payload.EdgeMessage = truncateForDatabase(m, maxDatabaseTextLength)
 	}
 	payload.EdgeHealth.Connections = max(payload.EdgeHealth.Connections, 0)
-	payload.EdgeHealth.Status = payload.OpenrestyStatus
-	payload.EdgeHealth.Message = payload.OpenrestyMessage
+	payload.EdgeHealth.Status = payload.EdgeStatus
+	payload.EdgeHealth.Message = payload.EdgeMessage
 }
 
 func normalizeEngine(engine string) string {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case enginePingora:
-		return enginePingora
-	default:
-		return engineOpenResty
-	}
+	return strings.ToLower(strings.TrimSpace(engine))
 }
 
 func validateNodePayload(payload protocol.NodePayload) error {
@@ -145,10 +139,10 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 		node.TunnelIngressLivePort = report.Port
 	}
 	applyOFCPeerAndCapabilities(ctx, node, payload.OFCPeer)
-	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
-	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
+	node.EdgeStatus = normalizeEdgeStatus(payload.EdgeStatus)
+	node.EdgeMessage = truncateForDatabase(payload.EdgeMessage, maxDatabaseTextLength)
 	if payload.EdgeHealth != nil {
-		node.OpenrestyConnections = max(payload.EdgeHealth.Connections, 0)
+		node.EdgeConnections = max(payload.EdgeHealth.Connections, 0)
 	}
 	node.Status = nodeStatusOnline
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)

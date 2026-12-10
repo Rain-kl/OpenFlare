@@ -24,6 +24,11 @@ const (
 	errUpgradeAlreadyRunning   = "an update is already in progress"
 	errAutomaticUpgradeBlocked = "automatic binary replacement is not supported on this platform"
 	errUpgradePrepareFailed    = "failed to prepare application update"
+	errVersionHistoryLoad      = "failed to load version upgrade history"
+	errPendingUpgradeLoad      = "failed to load pending upgrade notices"
+	errInvalidUpgradeSelection = "invalid version selection"
+	errUpgradeNoticeNotFound   = "upgrade version notice was not found"
+	errConfirmUpgradeNotice    = "failed to confirm upgrade notices"
 )
 
 type apiError struct {

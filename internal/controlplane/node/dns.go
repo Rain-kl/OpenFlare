@@ -53,7 +53,7 @@ func ListDNSCandidates(ctx context.Context) ([]DNSCandidate, error) {
 			Quarantined: row.IsQuarantined(), ASN: row.ASN,
 			GeoLatitude: row.GeoLatitude, GeoLongitude: row.GeoLongitude,
 			CapacityBandwidthMbps: row.CapacityBandwidthMbps, CapacityConnections: row.CapacityConnections,
-			CapacityWeight: row.CapacityWeight, Connections: row.OpenrestyConnections,
+			CapacityWeight: row.CapacityWeight, Connections: row.EdgeConnections,
 		})
 		ids = append(ids, row.NodeID)
 	}

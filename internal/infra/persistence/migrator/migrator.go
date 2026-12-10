@@ -44,10 +44,11 @@ const (
 
 // Report describes the database migration state observed during startup.
 type Report struct {
-	Backend string
-	Enabled bool
-	Version int64
-	Applied bool
+	Backend      string
+	Enabled      bool
+	Version      int64
+	Applied      bool
+	FreshInstall bool
 }
 
 func gooseDialect() string {
@@ -97,6 +98,7 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	if err != nil {
 		return Report{}, fmt.Errorf("get goose version failed: %w", err)
 	}
+	freshInstall := previousVersion == 0
 
 	// 1) SQL up to zone-import marker (includes of_zones DDL; still has legacy columns).
 	if err := goose.UpTo(sqlDB, dir, zoneImportSQLVersion); err != nil {
@@ -110,6 +112,11 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	if err := goose.Up(sqlDB, dir); err != nil {
 		return Report{}, fmt.Errorf("goose migrate failed: %w", err)
 	}
+	if freshInstall {
+		if err := reconcileFreshInstallVersions(sqlDB, dialect); err != nil {
+			return Report{}, fmt.Errorf("reconcile fresh install app versions failed: %w", err)
+		}
+	}
 
 	currentVersion, err := goose.GetDBVersion(sqlDB)
 	if err != nil {
@@ -117,10 +124,11 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	}
 
 	return Report{
-		Backend: backend,
-		Enabled: true,
-		Version: currentVersion,
-		Applied: currentVersion != previousVersion,
+		Backend:      backend,
+		Enabled:      true,
+		Version:      currentVersion,
+		Applied:      currentVersion != previousVersion,
+		FreshInstall: freshInstall,
 	}, nil
 }
 
@@ -191,4 +199,55 @@ func clearSystemConfigCache(backend string) {
 	if err := settings.InvalidateAllSystemConfigCaches(context.Background()); err != nil {
 		log.Printf("[%s] clear system config cache failed: %v\n", backend, err)
 	}
+}
+
+func reconcileFreshInstallVersions(sqlDB *sql.DB, dialect string) error {
+	ctx := context.Background()
+	exists, err := hasAppVersionsTable(ctx, sqlDB, dialect)
+	if err != nil || !exists {
+		return err
+	}
+
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin fresh install version reconcile tx: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE w_app_versions
+		SET is_applied = TRUE,
+		    applied_at = COALESCE(applied_at, CURRENT_TIMESTAMP),
+		    apply_error = '',
+		    is_confirmed = TRUE,
+		    confirmed_at = COALESCE(confirmed_at, CURRENT_TIMESTAMP),
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE is_applied = FALSE OR is_confirmed = FALSE
+	`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("reconcile fresh install app versions: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit fresh install version reconcile tx: %w", err)
+	}
+	return nil
+}
+
+func hasAppVersionsTable(ctx context.Context, sqlDB *sql.DB, dialect string) (bool, error) {
+	if dialect == dialectPostgres {
+		var exists bool
+		err := sqlDB.QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'w_app_versions')",
+		).Scan(&exists)
+		if err != nil {
+			return false, fmt.Errorf("check w_app_versions existence failed: %w", err)
+		}
+		return exists, nil
+	}
+
+	var count int
+	if err := sqlDB.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'w_app_versions'",
+	).Scan(&count); err != nil {
+		return false, fmt.Errorf("check sqlite w_app_versions existence failed: %w", err)
+	}
+	return count > 0, nil
 }
