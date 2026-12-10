@@ -37,13 +37,7 @@ OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns` 与 `openfl
 CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 ```
 
-支持的子命令：
-- `all`：单进程融合运行 API + Worker + Scheduler（默认）。
-- `api`：仅启动控制面与节点通信 HTTP/WS API。
-- `worker`：仅启动 Asynq 异步任务消费 Worker。
-- `scheduler`：仅启动 Cron 定时调度器。
-- `reset-passwd`：重置指定用户密码（支持 `--user` 与 `--password`）。
-- `rotate-credentials`：预检（默认）或在单事务内重加密（`--apply`）库中加密凭证，用于安全轮换 `app.session_secret`。
+`openflare-server` 的全部子命令（`all` / `api` / `worker` / `scheduler` / `reset-passwd` / `rotate-credentials`）及参数示例见[命令与脚本](./cli.md#1-命令行子命令与参数)。
 
 ---
 

@@ -1,5 +1,8 @@
 # 边缘计算与产物分发实现评审
 
+> [!IMPORTANT]
+> 本文为开发前的选型评审记录，其中独立 Relay、Relay Gateway 与旧 `edge/` 目录布局的描述对应 4.3.0 之前的实现，现已退役；相关链接指向评审时的固定提交。现行接入与部署见[部署 OpenFlare Compute](../deployment/openflare-compute.md)、[内网穿透隧道设计](./tunnel-design.md)与[边缘计算设计](./edge-compute-design.md)。本文用于追溯选型依据，不作为现行部署步骤。
+
 评审核对了 OpenFlare 当前源码、锁定依赖及上游文档。优先采用已在仓库中的传输、存储和任务框架，再为产物格式、资源准入和执行语义补齐缺少的能力。
 
 | 开发前须验证的决策 | 通过条件 |

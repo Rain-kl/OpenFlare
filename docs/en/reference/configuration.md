@@ -37,13 +37,7 @@ Supported configuration sources, fields, environment variables, and defaults acr
 CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 ```
 
-Supported subcommands:
-- `all`: runs API + Worker + Scheduler in one process (default).
-- `api`: runs control-plane HTTP/WebSocket API only.
-- `worker`: runs Asynq background worker only.
-- `scheduler`: runs cron scheduler only.
-- `reset-passwd`: resets an account password (`--user`, `--password`).
-- `rotate-credentials`: dry-runs (default) or transactionally re-encrypts (`--apply`) DB credentials before changing `app.session_secret`.
+All `openflare-server` subcommands (`all` / `api` / `worker` / `scheduler` / `reset-passwd` / `rotate-credentials`) and their arguments are listed in [Command Reference](./cli.md#control-plane-service-openflare-server).
 
 ---
 

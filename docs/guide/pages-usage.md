@@ -20,7 +20,7 @@
 
 ![配置 Pages GitHub Release 部署来源](../assets/images/pages-deployment-source.png)
 
-> 压缩包上限由 `pages_max_package_size_mb`（默认 `100 MiB`，范围 `1–2048 MiB`）限制；解压单文件与总大小上限为 `4x`（至少 `100 MiB`），最多 `1,000` 个常规文件，拒绝符号链接、硬链接与 `..` 路径穿越。
+> 归档格式、体积与数量限制及安全校验见[Pages 静态托管设计](../design/pages-design.md#31-控制面入库约束)。
 
 ## 3. 配置 SPA 回退与 API 反代
 
