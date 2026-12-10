@@ -17,10 +17,7 @@ pub const PROBE_REPLY_HEADER: &str = "x-openflare-compute-probe";
 pub const PROBE_READY: &str = "ready";
 pub const PROBE_NOT_READY: &str = "not-ready";
 pub const RELAY_ERROR_HEADER: &str = "x-openflare-relay-error";
-pub const RELAY_ERR_UPSTREAM_CONNECT: &str = "upstream_connect_failed";
 pub const PATH_KIND_LOCAL_UNIX: &str = "local_unix";
-pub const PATH_KIND_DIRECT: &str = "direct";
-pub const PATH_KIND_RELAY: &str = "relay";
 const MAX_GRANT_LIFETIME: u64 = 120;
 const DIRECT_KEY_CONTEXT: &[u8] = b"openflare:compute-direct:v1";
 
