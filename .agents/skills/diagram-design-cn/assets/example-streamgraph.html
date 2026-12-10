@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>多出来的构建时间都去哪了 · 流图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow { font-family: var(--font-sans); font-size: 0.75rem; font-weight: 500; letter-spacing: normal; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-sans); font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; letter-spacing: 0; line-height: 1.25; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">流图</p>
+    <h1>多出来的构建时间都去哪了</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-streamgraph-title example-streamgraph-desc">
+<title id="example-streamgraph-title">多出来的构建时间都去哪了 · 流图</title>
+<desc id="example-streamgraph-desc">五条流水线十二周的构建分钟流图，对称基线上包络高度即每周总量：端到端从 12 涨到 118 分钟并在第八周超过单元流水线（焦点层），文档流水线在第五、六周归零后恢复（1.25px = 1 分钟）</desc>
+  <!-- 对称基线 y=230（派生线，不画）；包络高 = 周总量（1.25px/分钟）；无刻度无网格——形状即故事 -->
+  <text transform="rotate(-90 12 230)" x="12" y="230" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">每周构建分钟数</text>
+  <path d="M 80 152.5 C 93.3 151.7, 133.3 149.1, 160 147.5 C 186.7 145.9, 213.3 144.7, 240 143.1 C 266.7 141.6, 293.3 139.8, 320 138.1 C 346.7 136.5, 373.3 135.7, 400 133.1 C 426.7 130.5, 453.3 126.1, 480 122.5 C 506.7 118.9, 533.3 115.5, 560 111.2 C 586.7 107.0, 613.3 101.1, 640 96.9 C 666.7 92.6, 693.3 88.9, 720 85.6 C 746.7 82.4, 773.3 80.8, 800 77.5 C 826.7 74.2, 853.3 69.2, 880 65.6 C 906.7 62.1, 946.7 57.8, 960 56.2 L 960 76.2 C 946.7 77.6, 906.7 81.0, 880 84.4 C 853.3 87.7, 826.7 93.1, 800 96.2 C 773.3 99.4, 746.7 100.1, 720 103.1 C 693.3 106.1, 666.7 110.3, 640 114.4 C 613.3 118.4, 586.7 123.2, 560 127.5 C 533.3 131.8, 506.7 136.4, 480 140.0 C 453.3 143.6, 426.7 147.2, 400 149.4 C 373.3 151.6, 346.7 151.5, 320 153.1 C 293.3 154.8, 266.7 157.8, 240 159.4 C 213.3 160.9, 186.7 161.1, 160 162.5 C 133.3 163.9, 93.3 166.7, 80 167.5 Z" fill="rgba(20,23,31,0.30)" stroke="#ffffff" stroke-width="1"/>
+  <path d="M 80 167.5 C 93.3 166.7, 133.3 163.9, 160 162.5 C 186.7 161.1, 213.3 160.9, 240 159.4 C 266.7 157.8, 293.3 154.8, 320 153.1 C 346.7 151.5, 373.3 151.6, 400 149.4 C 426.7 147.2, 453.3 143.6, 480 140.0 C 506.7 136.4, 533.3 131.8, 560 127.5 C 586.7 123.2, 613.3 118.4, 640 114.4 C 666.7 110.3, 693.3 106.1, 720 103.1 C 746.7 100.1, 773.3 99.4, 800 96.2 C 826.7 93.1, 853.3 87.7, 880 84.4 C 906.7 81.0, 946.7 77.6, 960 76.2 L 960 223.8 C 946.7 223.0, 906.7 220.6, 880 219.4 C 853.3 218.1, 826.7 217.9, 800 216.2 C 773.3 214.6, 746.7 211.4, 720 209.4 C 693.3 207.4, 666.7 205.9, 640 204.4 C 613.3 202.8, 586.7 201.4, 560 200.0 C 533.3 198.6, 506.7 197.6, 480 196.2 C 453.3 194.9, 426.7 193.6, 400 191.9 C 373.3 190.1, 346.7 187.1, 320 185.6 C 293.3 184.2, 266.7 183.9, 240 183.1 C 213.3 182.4, 186.7 181.4, 160 181.2 C 133.3 181.1, 93.3 182.3, 80 182.5 Z" fill="rgba(79,70,229,0.20)" stroke="#ffffff" stroke-width="1"/>
+  <path d="M 80 182.5 C 93.3 182.3, 133.3 181.1, 160 181.2 C 186.7 181.4, 213.3 182.4, 240 183.1 C 266.7 183.9, 293.3 184.2, 320 185.6 C 346.7 187.1, 373.3 190.1, 400 191.9 C 426.7 193.6, 453.3 194.9, 480 196.2 C 506.7 197.6, 533.3 198.6, 560 200.0 C 586.7 201.4, 613.3 202.8, 640 204.4 C 666.7 205.9, 693.3 207.4, 720 209.4 C 746.7 211.4, 773.3 214.6, 800 216.2 C 826.7 217.9, 853.3 218.1, 880 219.4 C 906.7 220.6, 946.7 223.0, 960 223.8 L 960 316.2 C 946.7 315.1, 906.7 311.7, 880 309.4 C 853.3 307.1, 826.7 304.6, 800 302.5 C 773.3 300.4, 746.7 299.1, 720 296.9 C 693.3 294.7, 666.7 292.0, 640 289.4 C 613.3 286.8, 586.7 283.0, 560 281.2 C 533.3 279.5, 506.7 280.3, 480 278.8 C 453.3 277.2, 426.7 274.7, 400 271.9 C 373.3 269.1, 346.7 263.8, 320 261.9 C 293.3 260.0, 266.7 261.6, 240 260.6 C 213.3 259.7, 186.7 257.2, 160 256.2 C 133.3 255.3, 93.3 255.2, 80 255.0 Z" fill="rgba(20,23,31,0.60)" stroke="#ffffff" stroke-width="1"/>
+  <path d="M 80 255.0 C 93.3 255.2, 133.3 255.3, 160 256.2 C 186.7 257.2, 213.3 259.7, 240 260.6 C 266.7 261.6, 293.3 260.0, 320 261.9 C 346.7 263.8, 373.3 269.1, 400 271.9 C 426.7 274.7, 453.3 277.2, 480 278.8 C 506.7 280.3, 533.3 279.5, 560 281.2 C 586.7 283.0, 613.3 286.8, 640 289.4 C 666.7 292.0, 693.3 294.7, 720 296.9 C 746.7 299.1, 773.3 300.4, 800 302.5 C 826.7 304.6, 853.3 307.1, 880 309.4 C 906.7 311.7, 946.7 315.1, 960 316.2 L 960 392.5 C 946.7 390.9, 906.7 386.5, 880 383.1 C 853.3 379.8, 826.7 375.6, 800 372.5 C 773.3 369.4, 746.7 367.4, 720 364.4 C 693.3 361.4, 666.7 358.0, 640 354.4 C 613.3 350.7, 586.7 345.3, 560 342.5 C 533.3 339.7, 506.7 340.1, 480 337.5 C 453.3 334.9, 426.7 330.7, 400 326.9 C 373.3 323.0, 346.7 317.5, 320 314.4 C 293.3 311.2, 266.7 310.3, 240 308.1 C 213.3 305.9, 186.7 303.0, 160 301.2 C 133.3 299.5, 93.3 298.1, 80 297.5 Z" fill="rgba(20,23,31,0.45)" stroke="#ffffff" stroke-width="1"/>
+  <path d="M 80 297.5 C 93.3 298.1, 133.3 299.5, 160 301.2 C 186.7 303.0, 213.3 305.9, 240 308.1 C 266.7 310.3, 293.3 311.2, 320 314.4 C 346.7 317.5, 373.3 323.0, 400 326.9 C 426.7 330.7, 453.3 334.9, 480 337.5 C 506.7 340.1, 533.3 339.7, 560 342.5 C 586.7 345.3, 613.3 350.7, 640 354.4 C 666.7 358.0, 693.3 361.4, 720 364.4 C 746.7 367.4, 773.3 369.4, 800 372.5 C 826.7 375.6, 853.3 379.8, 880 383.1 C 906.7 386.5, 946.7 390.9, 960 392.5 L 960 403.8 C 946.7 402.2, 906.7 397.9, 880 394.4 C 853.3 390.8, 826.7 385.8, 800 382.5 C 773.3 379.2, 746.7 377.6, 720 374.4 C 693.3 371.1, 666.7 367.4, 640 363.1 C 613.3 358.9, 586.7 353.0, 560 348.8 C 533.3 344.5, 506.7 341.1, 480 337.5 C 453.3 333.9, 426.7 329.5, 400 326.9 C 373.3 324.3, 346.7 323.5, 320 321.9 C 293.3 320.2, 266.7 318.4, 240 316.9 C 213.3 315.3, 186.7 314.1, 160 312.5 C 133.3 310.9, 93.3 308.3, 80 307.5 Z" fill="rgba(20,23,31,0.15)" stroke="#ffffff" stroke-width="1"/>
+  <line x1="640" y1="52" x2="640" y2="92" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="640" y="44" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">端到端超过单元</text>
+  <text x="80" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W01</text>
+  <text x="160" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W02</text>
+  <text x="240" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W03</text>
+  <text x="320" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W04</text>
+  <text x="400" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W05</text>
+  <text x="480" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W06</text>
+  <text x="560" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W07</text>
+  <text x="640" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W08</text>
+  <text x="720" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W09</text>
+  <text x="800" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W10</text>
+  <text x="880" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W11</text>
+  <text x="960" y="440" fill="#525866" font-size="9" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">W12</text>
+  <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="518" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="60" y="509" width="16" height="8" fill="rgba(79,70,229,0.20)"/>
+  <text x="82" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">端到端 · 688 分钟 · 焦点</text>
+  <rect x="230" y="509" width="16" height="8" fill="rgba(20,23,31,0.60)"/>
+  <text x="252" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">单元 · 789 分钟</text>
+  <rect x="352" y="509" width="16" height="8" fill="rgba(20,23,31,0.45)"/>
+  <text x="374" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">集成 · 572 分钟</text>
+  <rect x="474" y="509" width="16" height="8" fill="rgba(20,23,31,0.30)"/>
+  <text x="496" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">代码检查 · 163 分钟</text>
+  <rect x="616" y="509" width="16" height="8" fill="rgba(20,23,31,0.15)"/>
+  <text x="638" y="518" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">文档 · 76 分钟</text>
+  <text x="1000" y="518" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">对称基线 · 包络高 = 周总量 · 周桶 · 示意数据</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>只有一个服务反着走 · 斜率图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">斜率图</p>
+    <h1>只有一个服务反着走</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-slopegraph-dark-title example-slopegraph-dark-desc">
+<title id="example-slopegraph-dark-title">只有一个服务反着走 · 斜率图</title>
+<desc id="example-slopegraph-dark-desc">加缓存层前后各服务 P95 响应时间的斜率图，两轴同一 100–550ms 刻度：四个服务变快，推荐服务反而变慢并越过了其中三条线</desc>
+  <!-- 两轴同一 100–550ms 刻度——这是斜率图的全部主张；无网格线，轴即刻度 -->
+  <line x1="320" y1="40" x2="320" y2="420" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+  <line x1="680" y1="40" x2="680" y2="420" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+  <text x="320" y="440" fill="#9ca3b5" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">改造前</text>
+  <text x="680" y="440" fill="#9ca3b5" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">改造后</text>
+  <text transform="rotate(-90 12 230)" x="12" y="230" fill="#9ca3b5" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">P95 响应时间（ms）</text>
+  <!-- 系列：ink 透明度坡道（改造前越慢色越重）+ 唯一 accent 焦点；两端都画圆点 -->
+  <line x1="320" y1="72.1" x2="680" y2="328.8" stroke="rgba(236,238,244,0.60)" stroke-width="1.2"/>
+  <circle cx="320" cy="72.1" r="3" fill="rgba(236,238,244,0.60)"/>
+  <circle cx="680" cy="328.8" r="3" fill="rgba(236,238,244,0.60)"/>
+  <text x="272" y="75.6" fill="#eceef4" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">搜索</text>
+  <text x="304" y="75.6" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">512</text>
+  <text x="696" y="332.3" fill="#9ca3b5" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">208</text>
+  <text x="728" y="332.3" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">搜索</text>
+  <line x1="320" y1="186.9" x2="680" y2="366.0" stroke="rgba(236,238,244,0.50)" stroke-width="1.2"/>
+  <circle cx="320" cy="186.9" r="3" fill="rgba(236,238,244,0.50)"/>
+  <circle cx="680" cy="366.0" r="3" fill="rgba(236,238,244,0.50)"/>
+  <text x="272" y="190.4" fill="#eceef4" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">目录</text>
+  <text x="304" y="190.4" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">376</text>
+  <text x="696" y="369.5" fill="#9ca3b5" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">164</text>
+  <text x="728" y="369.5" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">目录</text>
+  <line x1="320" y1="258.7" x2="680" y2="383.7" stroke="rgba(236,238,244,0.30)" stroke-width="1.2"/>
+  <circle cx="320" cy="258.7" r="3" fill="rgba(236,238,244,0.40)"/>
+  <circle cx="680" cy="383.7" r="3" fill="rgba(236,238,244,0.40)"/>
+  <text x="272" y="262.2" fill="#eceef4" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结账</text>
+  <text x="304" y="262.2" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">291</text>
+  <text x="696" y="387.2" fill="#9ca3b5" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">143</text>
+  <text x="728" y="387.2" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结账</text>
+  <line x1="320" y1="374.4" x2="680" y2="402.3" stroke="rgba(236,238,244,0.30)" stroke-width="1.2"/>
+  <circle cx="320" cy="374.4" r="3" fill="rgba(236,238,244,0.30)"/>
+  <circle cx="680" cy="402.3" r="3" fill="rgba(236,238,244,0.30)"/>
+  <text x="272" y="377.9" fill="#eceef4" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">认证</text>
+  <text x="304" y="377.9" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">154</text>
+  <text x="696" y="405.8" fill="#9ca3b5" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">121</text>
+  <text x="728" y="405.8" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">认证</text>
+  <line x1="320" y1="303.5" x2="680" y2="140.5" stroke="#818cf8" stroke-width="1.8"/>
+  <circle cx="320" cy="303.5" r="4" fill="#818cf8"/>
+  <circle cx="680" cy="140.5" r="4" fill="#818cf8"/>
+  <text x="272" y="307.0" fill="#eceef4" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">推荐</text>
+  <text x="304" y="307.0" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">238</text>
+  <text x="696" y="144.0" fill="#9ca3b5" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">431</text>
+  <text x="728" y="144.0" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">推荐</text>
+  <!-- 图例 -->
+  <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+  <text x="0" y="518" font-size="10" fill="#9ca3b5" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <line x1="72" y1="514" x2="100" y2="514" stroke="#818cf8" stroke-width="1.8"/>
+  <circle cx="86" cy="514" r="4" fill="#818cf8"/>
+  <text x="108" y="518" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">推荐 · 唯一劣化</text>
+  <line x1="300" y1="514" x2="328" y2="514" stroke="rgba(236,238,244,0.60)" stroke-width="1.2"/>
+  <circle cx="314" cy="514" r="3" fill="rgba(236,238,244,0.60)"/>
+  <text x="336" y="518" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">其余服务 · 深浅按改造前基线</text>
+  <text x="1000" y="518" font-size="10" fill="#9ca3b5" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">两轴同刻度 100–550ms · 示意数据</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

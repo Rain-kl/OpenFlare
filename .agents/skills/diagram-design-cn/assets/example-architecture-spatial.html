@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>金融级多租户实时风控空间隔离架构</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-accent: #4f46e5;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; line-height: 1.25; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin-bottom: 0.5rem; }
+    }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">金融级实时风控 · 四层空间隔离与信任边界</p>
+    <h1>核心决策域在毫秒级完成规则、特征与模型协同判定</h1>
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-architecture-spatial-title example-architecture-spatial-desc">
+        <title id="example-architecture-spatial-title">金融级多租户实时风控空间隔离架构</title>
+        <desc id="example-architecture-spatial-desc">自上而下四层空间隔离架构：公网边缘接入平面（WAF 防护、边缘限流）进入业务网关平面（mTLS 鉴权与租户路由），进入焦点核心风控决策隔离域（规则引擎、实时特征计算、模型评分三模块协同），落入多租户数据隔离底座（租户分片主库与只读合规审计归档）。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 平面 1：公网边缘接入（最外层，轻灰底） -->
+        <rect x="0" y="0" width="1000" height="84" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="20" y="34" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">公网边缘平面</text>
+        <text x="20" y="54" fill="#525866" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">零信任入口防线</text>
+
+        <!-- 平面 2：业务网关平面 -->
+        <rect x="0" y="108" width="1000" height="84" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="20" y="142" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">DMZ 网关平面</text>
+        <text x="20" y="162" fill="#525866" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">租户隔离路由</text>
+
+        <!-- 平面 3：核心风控决策隔离域（焦点域） -->
+        <rect x="0" y="216" width="1000" height="128" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+        <text x="20" y="254" fill="#4f46e5" font-size="12" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">核心风控决策域</text>
+        <text x="20" y="276" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">焦点隔离区</text>
+        <text x="20" y="296" fill="#4f46e5" font-size="10" font-weight="500" font-family="&#x27;Geist Mono&#x27;, &#x27;Noto Sans SC&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, monospace">P99 &lt; 25ms</text>
+
+        <!-- 平面 4：多租户数据隔离底座 -->
+        <rect x="0" y="384" width="1000" height="92" rx="8" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="20" y="420" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">数据隔离底座</text>
+        <text x="20" y="440" fill="#525866" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">加密分片与审计</text>
+
+        <!-- 垂直跨平面连线（先于节点绘制） -->
+        <!-- WAF & 边缘限流 -> 业务网关（各从底边中心出发） -->
+        <line x1="380" y1="68" x2="380" y2="124" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="778" y1="68" x2="778" y2="124" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 业务网关 -> 核心风控决策域（主链路 accent） -->
+        <line x1="580" y1="176" x2="580" y2="244" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+        <!-- 规则引擎 -> 特征计算 -> 模型评分（横向内部协同） -->
+        <line x1="428" y1="280" x2="464" y2="280" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <line x1="696" y1="280" x2="732" y2="280" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- 决策域 -> 租户分片主库 -->
+        <line x1="392" y1="316" x2="392" y2="404" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 决策域 -> 合规审计归档（只读异步 link） -->
+        <line x1="772" y1="316" x2="772" y2="404" stroke="#0f766e" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+
+        <!-- 跨边界标签（净空 8px） -->
+        <rect x="588" y="192" width="84" height="16" rx="2" fill="#ffffff"/>
+        <text x="630" y="204" fill="#4f46e5" font-size="10" font-weight="500" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">mTLS 隔离透传</text>
+
+        <rect x="400" y="352" width="76" height="16" rx="2" fill="#ffffff"/>
+        <text x="438" y="364" fill="#525866" font-size="10" font-weight="500" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">按租户读写</text>
+
+        <rect x="780" y="352" width="92" height="16" rx="2" fill="#ffffff"/>
+        <text x="826" y="364" fill="#0f766e" font-size="10" font-weight="500" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">只读不可篡改流</text>
+
+        <!-- 平面 1 内节点 -->
+        <rect x="196" y="16" width="368" height="52" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="380" y="46" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">WAF 防护 · DDoS 清洗</text>
+
+        <rect x="584" y="16" width="388" height="52" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="778" y="46" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">边缘限流 · 设备指纹预检</text>
+
+        <!-- 平面 2 内节点 -->
+        <rect x="196" y="124" width="776" height="52" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="584" y="154" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">多租户业务网关 · 双向证书校验（mTLS）· 租户上下文注入</text>
+
+        <!-- 平面 3 内节点（三模块协同） -->
+        <rect x="196" y="244" width="232" height="72" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="312" y="276" fill="#4f46e5" font-size="14" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">规则引擎</text>
+        <text x="312" y="296" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">黑白名单 · 动态策略热更新</text>
+
+        <rect x="464" y="244" width="232" height="72" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="580" y="276" fill="#4f46e5" font-size="14" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">实时特征计算</text>
+        <text x="580" y="296" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">滑动窗口 · 关联图谱查询</text>
+
+        <rect x="732" y="244" width="240" height="72" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="852" y="276" fill="#4f46e5" font-size="14" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">实时模型评分</text>
+        <text x="852" y="296" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">GBDT / 图神经 · 风险分决策</text>
+
+        <!-- 平面 4 内节点 -->
+        <rect x="196" y="404" width="376" height="56" rx="8" fill="#ffffff" stroke="rgba(82,88,102,0.50)" stroke-width="1"/>
+        <text x="384" y="428" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">租户分片主库（独立 KMS 密钥）</text>
+        <text x="384" y="448" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">物理隔离策略与案件记录</text>
+
+        <rect x="596" y="404" width="376" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="784" y="428" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">只读合规审计归档（WORM）</text>
+        <text x="784" y="448" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">全量决策留痕 · 监管追溯</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

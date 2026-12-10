@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>近 12 周活跃用户趋势 · 折线图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">用户运营 · 折线图</p>
+    <h1>近 12 周活跃用户趋势</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-line-title example-line-desc">
+      <title id="example-line-title">近 12 周活跃用户趋势</title>
+      <desc id="example-line-desc">折线图：十二周内三条用户曲线——付费版（焦点）从 1.2 万稳步涨到 4.4 万，总活跃从 7.2 万涨到 10.6 万，试用版在 4 万到 5 万间徘徊；付费版是增长主线。</desc>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- y 轴网格线（0–12 万，每 2 万一条） -->
+      <line x1="80" y1="20"  x2="960" y2="20"  stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="80" x2="960" y2="80" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="140" x2="960" y2="140" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="200" x2="960" y2="200" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="260" x2="960" y2="260" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+      <line x1="80" y1="320" x2="960" y2="320" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+
+      <!-- 坐标轴 -->
+      <line x1="80" y1="0" x2="80" y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="80" y1="380" x2="960" y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+      <!-- y 轴刻度 -->
+      <text x="48" y="384" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">0</text>
+      <text x="48" y="324" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">2</text>
+      <text x="48" y="264" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">4</text>
+      <text x="48" y="204" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">6</text>
+      <text x="48" y="144" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">8</text>
+      <text x="48" y="84" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">10</text>
+      <text x="48" y="24"  fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">12</text>
+
+      <!-- y 轴竖排标题：单位并入标题，刻度保持裸数字 -->
+      <text transform="rotate(-90 12 190)" x="12" y="190" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">每周活跃用户（万）</text>
+
+      <!-- 非焦点系列：只画线，不画点 -->
+      <polyline points="80,164 160,155 240,146 320,140 400,128 480,122 560,110 640,104 720,95 800,86 880,74 960,62"
+                fill="none" stroke="#3ba272" stroke-width="1.2" stroke-linejoin="round"/>
+      <polyline points="80,260 160,263 240,257 320,254 400,260 480,248 560,245 640,251 720,242 800,236 880,239 960,230"
+                fill="none" stroke="#ed7d31" stroke-width="1.2" stroke-linejoin="round"/>
+
+      <!-- 焦点系列面积：闭回基线的极淡强调色，画在焦点线之下 -->
+      <polygon points="80,344 160,338 240,335 320,326 400,320 480,308 560,302 640,293 720,284 800,272 880,260 960,248 960,380 80,380"
+               fill="rgba(79,70,229,0.05)"/>
+
+      <!-- 焦点系列：1.8px + 顶点圆点 -->
+      <polyline points="80,344 160,338 240,335 320,326 400,320 480,308 560,302 640,293 720,284 800,272 880,260 960,248"
+                fill="none" stroke="#4f46e5" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="80"  cy="344" r="4" fill="#4f46e5"/>
+      <circle cx="160" cy="338" r="4" fill="#4f46e5"/>
+      <circle cx="240" cy="335" r="4" fill="#4f46e5"/>
+      <circle cx="320" cy="326" r="4" fill="#4f46e5"/>
+      <circle cx="400" cy="320" r="4" fill="#4f46e5"/>
+      <circle cx="480" cy="308" r="4" fill="#4f46e5"/>
+      <circle cx="560" cy="302" r="4" fill="#4f46e5"/>
+      <circle cx="640" cy="293" r="4" fill="#4f46e5"/>
+      <circle cx="720" cy="284" r="4" fill="#4f46e5"/>
+      <circle cx="800" cy="272" r="4" fill="#4f46e5"/>
+      <circle cx="880" cy="260" r="4" fill="#4f46e5"/>
+      <circle cx="960" cy="248" r="4" fill="#4f46e5"/>
+
+      <!-- x 轴周标签 -->
+      <text x="80" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W01</text>
+      <text x="160" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W02</text>
+      <text x="240" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W03</text>
+      <text x="320" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W04</text>
+      <text x="400" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W05</text>
+      <text x="480" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W06</text>
+      <text x="560" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W07</text>
+      <text x="640" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W08</text>
+      <text x="720" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W09</text>
+      <text x="800" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W10</text>
+      <text x="880" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W11</text>
+      <text x="960" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">W12</text>
+
+      <!-- 图例横条 -->
+      <line x1="0" y1="460" x2="1000" y2="460" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="478" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <line x1="72" y1="474" x2="100" y2="474" stroke="#4f46e5" stroke-width="1.8"/>
+      <circle cx="86" cy="474" r="4" fill="#4f46e5"/>
+      <text x="108" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">付费版（焦点）</text>
+
+      <line x1="232" y1="474" x2="260" y2="474" stroke="#3ba272" stroke-width="1.8"/>
+      <text x="268" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">总活跃</text>
+
+      <line x1="344" y1="474" x2="372" y2="474" stroke="#ed7d31" stroke-width="1.8"/>
+      <text x="380" y="478" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">试用版</text>
+
+      <text x="1000" y="478" text-anchor="end" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">顶点圆点只属于焦点系列</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

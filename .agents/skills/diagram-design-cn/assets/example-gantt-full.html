@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>App 2.0 重构 · 十二周排期</title>
+<style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">项目排期 · 甘特图</p>
+    <h1>App 2.0 重构 · 十二周排期</h1>
+    <p class="subtitle">十二周分设计、开发、发布三个阶段，前端重构为关键路径焦点任务；时间轴按月分刻度（9–11 月），条形长度按周距如实换算。</p>
+
+    <div class="diagram-container">
+
+<svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-gantt-full-title example-gantt-full-desc">
+      <title id="example-gantt-full-title">App 2.0 重构十二周排期甘特图</title>
+      <desc id="example-gantt-full-desc">甘特图：十二周排期（9–11 月）分三个阶段——设计（设计稿、设计评审）、开发（前端重构为焦点任务、接口联调）、发布（灰度放量、全量发布）。任务名列与时间轴以轴线分隔，按月分刻度。</desc>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 阶段分区（贯通标签列与时间轴） -->
+        <rect x="0" y="36" width="976" height="96" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <rect x="0" y="148" width="976" height="96" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <rect x="0" y="260" width="976" height="96" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+
+        <!-- 月份分隔线（月界虚线） -->
+        <line x1="440" y1="0" x2="440" y2="372" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,3"/>
+        <line x1="692" y1="0" x2="692" y2="372" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,3"/>
+
+        <!-- 周刻度竖线（月内界线） -->
+        <line x1="251" y1="24" x2="251" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="314" y1="24" x2="314" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="377" y1="24" x2="377" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="503" y1="24" x2="503" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="566" y1="24" x2="566" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="629" y1="24" x2="629" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="755" y1="24" x2="755" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="818" y1="24" x2="818" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="881" y1="24" x2="881" y2="372" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+
+        <!-- 时间轴轴线：轴头横线 + 左分隔线 -->
+        <line x1="188" y1="24" x2="944" y2="24" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <line x1="188" y1="0" x2="188" y2="372" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+        <!-- 月份标签（含汉字：sans 12px） -->
+        <text x="314" y="16" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">9 月</text>
+        <text x="566" y="16" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">10 月</text>
+        <text x="818" y="16" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">11 月</text>
+
+        <!-- 阶段 eyebrow（左列，与任务名左对齐；中文：sans 10px · 0.3em） -->
+        <text x="8" y="52" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">阶段一 · 设计</text>
+        <text x="8" y="164" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">阶段二 · 开发</text>
+        <text x="8" y="276" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">阶段三 · 发布</text>
+
+        <!-- 阶段一 -->
+        <rect x="0" y="56" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="72" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">设计稿</text>
+        <rect x="188" y="56" width="126" height="24" rx="4" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+
+        <rect x="0" y="96" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="112" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">设计评审</text>
+        <rect x="314" y="96" width="126" height="24" rx="4" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+
+        <!-- 阶段二 -->
+        <rect x="0" y="168" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="184" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">前端重构</text>
+        <rect x="440" y="168" width="189" height="24" rx="4" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1"/>
+        <text x="534" y="184" fill="#4f46e5" font-size="10" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">关键路径</text>
+
+        <rect x="0" y="208" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="224" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">接口联调</text>
+        <rect x="566" y="208" width="126" height="24" rx="4" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+
+        <!-- 阶段三 -->
+        <rect x="0" y="280" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="296" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">灰度放量</text>
+        <rect x="755" y="280" width="126" height="24" rx="4" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+
+        <rect x="0" y="320" width="188" height="24" fill="rgba(82,88,102,0.08)"/>
+        <text x="8" y="336" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">全量发布</text>
+        <rect x="881" y="320" width="63" height="24" rx="4" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+
+        <!-- 图例横条 -->
+        <line x1="0" y1="412" x2="1000" y2="412" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="0" y="430" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+        <rect x="72" y="420" width="16" height="12" rx="2" fill="rgba(79,70,229,0.12)" stroke="#4f46e5" stroke-width="1"/>
+        <text x="96" y="430" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点任务</text>
+
+        <rect x="184" y="420" width="16" height="12" rx="2" fill="rgba(82,88,102,0.15)" stroke="#525866" stroke-width="1"/>
+        <text x="208" y="430" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">常规任务</text>
+      </svg>
+
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>前端重构 · 恰好 1 条焦点条</h3></div>
+        <p>焦点任务恰好 1 条——accent 淡染填充 + accent 描边、条内可居中标注；此图取 W5–8 关键路径，与接口联调重叠两周。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>阶段分区 · 标签列</h3></div>
+        <ul>
+          <li>阶段分组垫淡色分区 rect，贯通标签列与时间轴</li>
+          <li>左侧标签列 x=0–188 坐在分区底色上：任务名 600、阶段名 eyebrow 式小签</li>
+          <li>三阶段各两项：设计串行、开发并行、发布收口</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>周粒度 · 无依赖箭头</h3></div>
+        <p>十二周（9–11 月每月 4 周），条形长度即工期、月界虚线分隔；不画任务间依赖箭头、不加今日线——时点强调交给焦点条或旁注。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>App 2.0 重构 · 十二周排期</span>
+    </footer>
+  </div>
+</body>
+</html>

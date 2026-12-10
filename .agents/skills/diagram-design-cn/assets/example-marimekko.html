@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>移动端没清的快照，吃掉全公司近两成云开销 · 马赛克图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">云账单 · 马赛克图</p>
+    <h1>移动端没清的快照，吃掉全公司近两成云开销</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-marimekko-title example-marimekko-desc">
+      <title id="example-marimekko-title">移动端没清的快照，吃掉全公司近两成云开销</title>
+      <desc id="example-marimekko-desc">马赛克图：2026 年第三季度 9,840 万元云开销按五条产品线 × 三类资源分解——列宽 = 产品线占总额份额，段高 = 资源在列内份额，面积 = 联合份额；移动端的存储段（测试快照未清理）独占 1,947 万元，约为全公司云账单的 19.8%；风控线未采购存储故无存储段；内部工具列太窄以圆点标记。</desc>
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 列宽 = 产品线份额 × 984（贴 4px 网格，零舍入）；每列全高 380 段纵铺，
+           段高 = 列内份额（段界是数据，落整像素）；系列序固定 计算→存储→网络（总量降序）；
+           系列坡道 ink@{0.16, 0.10, 0.05} 整组；焦点段 accent 淡染加描边，不入坡道 -->
+      <!-- 交易平台 · 3,080 万 · 31.3% · x 0 w 308 -->
+      <rect x="0" y="0" width="308" height="260" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="16" y="22" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">计算</text>
+      <text x="16" y="40" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">2,100 万 · 68%</text>
+      <rect x="0" y="260" width="308" height="44" rx="2" fill="rgba(20,23,31,0.10)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="16" y="275" fill="#14171f" font-size="11" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+      <text x="16" y="290" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">372 万 · 12%</text>
+      <rect x="0" y="304" width="308" height="76" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="16" y="326" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网络</text>
+      <text x="16" y="344" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">608 万 · 20%</text>
+      <text x="154.0" y="402" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">交易平台 · 31%</text>
+      <!-- 风控 · 2,760 万 · 28.0% · x 312 w 276 -->
+      <rect x="312" y="0" width="276" height="332" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="328" y="22" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">计算</text>
+      <text x="328" y="40" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">2,424 万 · 88%</text>
+      <rect x="312" y="332" width="276" height="48" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="328" y="347" fill="#14171f" font-size="11" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网络</text>
+      <text x="328" y="362" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">336 万 · 12%</text>
+      <text x="450.0" y="402" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">风控 · 28% · 无存储段</text>
+      <!-- 移动端 · 2,360 万 · 24.0% · x 592 w 236 -->
+      <rect x="592" y="0" width="236" height="68" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="608" y="22" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">计算</text>
+      <text x="608" y="40" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">413 万 · 18%</text>
+      <rect x="592" y="68" width="236" height="312" rx="2" fill="rgba(79,70,229,0.15)" stroke="#4f46e5" stroke-width="1.4"/>
+<text x="608" y="90" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+      <text x="608" y="108" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">1,947 万 · 82%</text>
+      <text x="710.0" y="402" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">移动端 · 24% · 无网络段</text>
+      <!-- 数据平台 · 1,360 万 · 13.8% · x 832 w 136 -->
+      <rect x="832" y="0" width="136" height="304" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="848" y="22" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">计算</text>
+      <text x="848" y="40" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">1,088 万 · 80%</text>
+      <rect x="832" y="304" width="136" height="76" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+<text x="848" y="326" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网络</text>
+      <text x="848" y="344" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">272 万 · 20%</text>
+      <text x="900.0" y="402" fill="#525866" font-size="10" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">数据平台 · 14% · 无存储段</text>
+      <!-- 内部工具 · 280 万 · 2.8% · x 972 w 28 -->
+      <rect x="972" y="0" width="28" height="380" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <circle cx="986.0" cy="190" r="5" fill="#14171f"/>
+      <text x="986.0" y="193" fill="#ffffff" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">i</text>
+
+      <!-- 图例与数据源行 -->
+      <line x1="0" y1="464" x2="1000" y2="464" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="482" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+      <text x="1000" y="482" fill="#525866" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">宽 = 产品线份额 · 高 = 列内份额 · 面积 = 联合份额 · 2026 Q3 · 示意数据</text>
+
+      <rect x="72" y="472" width="16" height="12" rx="2" fill="rgba(79,70,229,0.15)" stroke="#4f46e5" stroke-width="1.4"/>
+      <text x="96" y="482" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">移动端 × 存储（焦点）</text>
+
+      <rect x="248" y="472" width="16" height="12" rx="2" fill="rgba(20,23,31,0.16)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="272" y="482" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">计算</text>
+
+      <rect x="320" y="472" width="16" height="12" rx="2" fill="rgba(20,23,31,0.10)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="344" y="482" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+
+      <rect x="392" y="472" width="16" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="416" y="482" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网络</text>
+
+      <circle cx="470" cy="478" r="5" fill="#14171f"/>
+      <text x="477" y="478" fill="#ffffff" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">i</text>
+      <text x="484" y="482" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">内部工具 · 280 万 · 3%</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

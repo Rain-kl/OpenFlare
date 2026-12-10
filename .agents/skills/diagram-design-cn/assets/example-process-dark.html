@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>季度入户调查 · 流程</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">流程</p>
+    <h1>季度入户调查 · 从问卷设计到公开发布</h1>
+
+    <!-- 几何：type-process.md §2 重标定网格。label_col 80 · slot 128 · 节点 124×80 · 道高 96 · 表头 32 · 图例横条 3 行（分隔线锚最下内容底 +56 · 右缘贯通 0→1000 · 行距 30 · 画布高按 40 步进） -->
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-process-dark-title example-process-dark-desc">
+      <title id="example-process-dark-title">季度入户调查流程图</title>
+      <desc id="example-process-dark-desc">流程图：研究设计、数据工程、现场执行、质控审核、内容发布五条角色道，设计、分配、采集、审核、清洗、制表、发布七个步骤接力；焦点为采集步骤的数据采集节点；现场异常以虚线触发上报回数据工程。</desc>
+        <defs>
+          <marker id="arrow"        markerWidth="8" markerHeight="6" refX="7" refY="3"   orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#9ca3b5"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3"   orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#818cf8"/></marker>
+          <marker id="arrow-sm"     markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto"><polygon points="0 0, 6 2.5, 0 5" fill="#9ca3b5"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#0c0e14"/>
+
+        <!-- 交替道染色（道 0、2、4） -->
+        <rect x="80" y="32"  width="920" height="96" fill="rgba(236,238,244,0.02)"/>
+        <rect x="80" y="224" width="920" height="96" fill="rgba(236,238,244,0.02)"/>
+        <rect x="80" y="416" width="920" height="96" fill="rgba(236,238,244,0.02)"/>
+
+        <!-- 道分隔（末线 512 = 步骤条收底；图例顶线独立，锚 512+56） -->
+        <line x1="80" y1="32"  x2="1000" y2="32"  stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="128" x2="1000" y2="128" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="224" x2="1000" y2="224" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="320" x2="1000" y2="320" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="416" x2="1000" y2="416" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="512" x2="1000" y2="512" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <line x1="80" y1="32" x2="80" y2="512" stroke="rgba(236,238,244,0.20)" stroke-width="1"/>
+
+        <!-- 道标签 -->
+        <text x="40" y="84"  fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">研究设计</text>
+        <text x="40" y="180" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据工程</text>
+        <text x="40" y="276" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">现场执行</text>
+        <text x="40" y="372" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">质控审核</text>
+        <text x="40" y="468" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">内容发布</text>
+
+        <!-- 步骤表头（焦点 = 3 采集） -->
+        <rect x="140" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="150" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">1</text>
+        <text x="150" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">设计</text>
+
+        <rect x="268" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="278" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">2</text>
+        <text x="278" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分配</text>
+
+        <rect x="396" y="0" width="20" height="16" rx="8" fill="rgba(129,140,248,0.20)"/>
+        <text x="406" y="11" fill="#818cf8" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">3</text>
+        <text x="406" y="28" fill="#818cf8" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">采集</text>
+
+        <rect x="524" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="534" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">4</text>
+        <text x="534" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">审核</text>
+
+        <rect x="652" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="662" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">5</text>
+        <text x="662" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清洗</text>
+
+        <rect x="780" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="790" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">6</text>
+        <text x="790" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">制表</text>
+
+        <rect x="908" y="0" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="918" y="11" fill="#eceef4" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">7</text>
+        <text x="918" y="28" fill="#9ca3b5" font-size="10" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布</text>
+
+        <!-- 连接线（先于一切节点矩形；单拐角右出 · 顶/底入） -->
+        <path d="M 212,80 H 270 Q 278,80 278,88 V 136"    fill="none" stroke="rgba(156,163,181,0.60)" stroke-width="1"   marker-end="url(#arrow)"/>
+        <path d="M 340,176 H 398 Q 406,176 406,184 V 232" fill="none" stroke="#818cf8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <path d="M 468,272 H 526 Q 534,272 534,280 V 328" fill="none" stroke="#818cf8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <path d="M 596,368 H 654 Q 662,368 662,360 V 216" fill="none" stroke="rgba(156,163,181,0.60)" stroke-width="1"   marker-end="url(#arrow)"/>
+        <path d="M 724,176 H 782 Q 790,176 790,184 V 328" fill="none" stroke="rgba(156,163,181,0.60)" stroke-width="1"   marker-end="url(#arrow)"/>
+        <path d="M 852,368 H 910 Q 918,368 918,376 V 424" fill="none" stroke="rgba(156,163,181,0.60)" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- 触发上报（虚线）：现场异常 → 数据工程——出数据采集左边缘中点（440,280），向左行进的 r=8 圆角在 x=374 收水平段（366+8） -->
+        <path d="M 344,272 H 286 Q 278,272 278,264 V 216" fill="none" stroke="rgba(156,163,181,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-sm)"/>
+
+        <!-- 节点：RDE s0 问卷设计（首步无入芯片） -->
+        <rect x="88" y="40" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="92" y="44" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="102" y="53" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">RDE</text>
+        <text x="150" y="70" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">问卷设计</text>
+        <text x="150" y="87" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">抽样 · 题目设计</text>
+        <text x="150" y="102" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">Excel</text>
+        <rect x="188" y="106" width="20" height="10" rx="2" fill="#5fbf93"/>
+        <text x="198" y="114" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+
+        <!-- 节点：ENG s1 任务分配（LS / LS） -->
+        <rect x="216" y="136" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="220" y="140" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="230" y="149" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ENG</text>
+        <text x="278" y="166" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">任务分配</text>
+        <text x="278" y="183" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">样本 → 外勤任务</text>
+        <text x="278" y="198" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">调度平台</text>
+        <rect x="220" y="202" width="20" height="10" rx="2" fill="#5fbf93"/>
+        <text x="230" y="210" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+        <rect x="316" y="202" width="20" height="10" rx="2" fill="#5fbf93"/>
+        <text x="326" y="210" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+
+        <!-- 节点：FLD s2 数据采集（焦点 · LS 入 / DB 出） -->
+        <rect x="344" y="232" width="124" height="80" rx="4" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.2"/>
+        <rect x="348" y="236" width="20" height="12" rx="2" fill="rgba(129,140,248,0.20)"/>
+        <text x="358" y="245" fill="#818cf8" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FLD</text>
+        <text x="406" y="262" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据采集</text>
+        <text x="406" y="279" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">→ 10464 户</text>
+        <text x="406" y="294" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">平板 · App</text>
+        <rect x="348" y="298" width="20" height="10" rx="2" fill="#5fbf93"/>
+        <text x="358" y="306" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+        <rect x="444" y="298" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="454" y="306" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+
+        <!-- 节点：QC s3 总部审核（DB / DB） -->
+        <rect x="472" y="328" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="476" y="332" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="486" y="341" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">QC</text>
+        <text x="534" y="358" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">总部审核</text>
+        <text x="534" y="375" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">提交 → 审核通过</text>
+        <text x="534" y="390" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">质控系统</text>
+        <rect x="476" y="394" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="486" y="402" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+        <rect x="572" y="386" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="582" y="394" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+
+        <!-- 节点：ENG s4 错误校验（DB / DB） -->
+        <rect x="600" y="136" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="604" y="140" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="614" y="149" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">ENG</text>
+        <text x="662" y="166" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">错误校验</text>
+        <text x="662" y="183" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">通过 → 清洁数据</text>
+        <text x="662" y="198" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SAS · 脚本</text>
+        <rect x="604" y="202" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="614" y="210" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+        <rect x="700" y="202" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="710" y="210" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+
+        <!-- 节点：QC s5 报表制作（DB 入 / FL 出） -->
+        <rect x="728" y="328" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="732" y="332" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="742" y="341" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">QC</text>
+        <text x="790" y="358" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">报表制作</text>
+        <text x="790" y="375" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清洁 → 汇总报表</text>
+        <text x="790" y="390" fill="#687082" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">Excel · SAS</text>
+        <rect x="732" y="394" width="20" height="10" rx="2" fill="#8498dc"/>
+        <text x="742" y="402" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">DB</text>
+        <rect x="828" y="386" width="20" height="10" rx="2" fill="#e78c88"/>
+        <text x="838" y="394" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+
+        <!-- 节点：COM s6 对外发布（FL 入 / WB 出） -->
+        <rect x="856" y="424" width="124" height="80" rx="4" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+        <rect x="860" y="428" width="20" height="12" rx="2" fill="rgba(236,238,244,0.12)"/>
+        <text x="870" y="437" fill="#9ca3b5" font-size="7" font-weight="600" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">COM</text>
+        <text x="918" y="454" fill="#eceef4" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">对外发布</text>
+        <text x="918" y="471" fill="#9ca3b5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">报表 → 公开发布</text>
+        <text x="918" y="486" fill="#687082" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布会</text>
+        <rect x="860" y="490" width="20" height="10" rx="2" fill="#e78c88"/>
+        <text x="870" y="498" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+        <rect x="956" y="490" width="20" height="10" rx="2" fill="#b795cf"/>
+        <text x="966" y="498" fill="#0c0e14" font-size="7" font-weight="700" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">WB</text>
+
+        <!-- 图例 · 顶部分隔线（步骤条底 512 + 56 = 568 · 贯通 0→1000） -->
+        <line x1="0" y1="568" x2="1000" y2="568" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+
+        <!-- 图例 · 行 1 步骤（首行基线 = 分隔线 +18 = 586 · 行距 30） -->
+        <text x="0" y="586" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">步骤</text>
+        <rect x="76" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="86" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">1</text>
+        <text x="104" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">设计</text>
+        <rect x="164" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="174" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">2</text>
+        <text x="192" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">分配</text>
+        <rect x="252" y="574" width="20" height="16" rx="8" fill="rgba(129,140,248,0.20)"/>
+        <text x="262" y="585" fill="#818cf8" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">3</text>
+        <text x="280" y="586" fill="#818cf8" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">采集</text>
+        <rect x="340" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="350" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">4</text>
+        <text x="368" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">审核</text>
+        <rect x="428" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="438" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">5</text>
+        <text x="456" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清洗</text>
+        <rect x="516" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="526" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">6</text>
+        <text x="544" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">制表</text>
+        <rect x="604" y="574" width="20" height="16" rx="8" fill="rgba(236,238,244,0.12)"/>
+        <text x="614" y="585" fill="#eceef4" font-size="7" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">7</text>
+        <text x="632" y="586" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布</text>
+
+        <!-- 图例 · 行 2 数据类型（色块 16×12 · y = 基线−10 · 块底 = 基线+2） -->
+        <text x="0" y="616" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">数据类型</text>
+        <rect x="76" y="606" width="16" height="12" rx="2" fill="#5fbf93"/>
+        <text x="98" y="616" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">LS</text>
+        <rect x="196" y="606" width="16" height="12" rx="2" fill="#e78c88"/>
+        <text x="218" y="616" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">FL</text>
+        <rect x="256" y="606" width="16" height="12" rx="2" fill="#b795cf"/>
+        <text x="278" y="616" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">WB</text>
+        <text x="336" y="616" fill="#687082" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">左入 · 右出</text>
+
+        <!-- 图例 · 行 3 流向（线样 y = 基线−4） -->
+        <text x="0" y="646" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">流向</text>
+        <line x1="76" y1="642" x2="104" y2="642" stroke="rgba(156,163,181,0.60)" stroke-width="1" marker-end="url(#arrow)"/>
+        <text x="112" y="646" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">常规交接</text>
+        <line x1="196" y1="642" x2="224" y2="642" stroke="#818cf8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="232" y="646" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点进出</text>
+        <line x1="316" y1="642" x2="344" y2="642" stroke="rgba(156,163,181,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-sm)"/>
+        <text x="352" y="646" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">触发上报</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

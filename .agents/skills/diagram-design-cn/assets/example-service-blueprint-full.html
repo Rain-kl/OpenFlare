@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>线上挂号就诊——患者看不见的那一半 · 服务蓝图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:       #ffffff;
+      --color-paper-2:     #f6f7f9;
+      --color-ink:         #14171f;
+      --color-muted:       #525866;
+      --color-soft:        #687082;
+      --color-rule:        rgba(20,23,31,0.10);
+      --color-accent:      #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+    .container { max-width: 1280px; margin: 0 auto; }
+    .header { margin-bottom: 2.5rem; }
+    .header-eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.1;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+    }
+    .diagram-container {
+      background: var(--color-paper-2);
+      border-radius: 8px;
+      border: 1px solid var(--color-rule);
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+    .cards { display: grid; grid-template-columns: 1.15fr 1fr 0.85fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--color-paper);
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+    .card .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(20,23,31,0.10);
+    }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card p { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.6; }
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <p class="header-eyebrow">服务蓝图 · 医院线上挂号</p>
+      <h1>线上挂号就诊——患者看不见的那一半</h1>
+      <p class="subtitle">从预约挂号到取药离院共五个阶段。患者在「诊间缴费」只看到支付失败、于是重新点击；真正卡住的是可见线之下的医保结算接口超时。</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-service-blueprint-full-title example-service-blueprint-full-desc">
+        <title id="example-service-blueprint-full-title">线上挂号就诊——患者看不见的那一半</title>
+        <desc id="example-service-blueprint-full-desc">服务蓝图：医院线上挂号就诊的五个阶段，有形证据、患者行为与前台接触位于可见线之上，后台行为与支撑流程位于可见线之下；焦点是「诊间缴费」阶段后台的医保结算超时，而患者那一行只显示「重新点击支付」。</desc>
+        <rect width="1280" height="512" fill="#ffffff"/>
+        <!-- below-the-line band: backstage + support -->
+        <rect x="96" y="280" width="1104" height="120" fill="rgba(20,23,31,0.02)"/>
+        <!-- stage headers: one rect per column origin -->
+        <rect x="96" y="24" width="208" height="48" fill="none" data-stage="book"/>
+        <text x="200" y="42" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">阶段 1</text>
+        <text x="200" y="62" fill="#14171f" font-size="13" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">预约挂号</text>
+        <rect x="320" y="24" width="208" height="48" fill="none" data-stage="checkin"/>
+        <text x="424" y="42" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">阶段 2</text>
+        <text x="424" y="62" fill="#14171f" font-size="13" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">到院签到</text>
+        <rect x="544" y="24" width="208" height="48" fill="none" data-stage="visit"/>
+        <text x="648" y="42" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">阶段 3</text>
+        <text x="648" y="62" fill="#14171f" font-size="13" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">候诊就诊</text>
+        <rect x="768" y="24" width="208" height="48" fill="none" data-stage="pay"/>
+        <text x="872" y="42" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">阶段 4</text>
+        <text x="872" y="62" fill="#14171f" font-size="13" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">诊间缴费</text>
+        <rect x="992" y="24" width="208" height="48" fill="none" data-stage="pharmacy"/>
+        <text x="1096" y="42" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">阶段 5</text>
+        <text x="1096" y="62" fill="#14171f" font-size="13" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">取药离院</text>
+        <!-- the three lines: interaction / visibility (load-bearing) / internal interaction -->
+        <line x1="96" y1="204" x2="1200" y2="204" stroke="rgba(20,23,31,0.20)" stroke-width="1" data-role="interaction"/>
+        <line x1="96" y1="276" x2="1200" y2="276" stroke="rgba(20,23,31,0.60)" stroke-width="2" data-role="visibility"/>
+        <line x1="96" y1="348" x2="1200" y2="348" stroke="rgba(20,23,31,0.20)" stroke-width="1" data-role="internal-interaction"/>
+        <text x="1208" y="208" fill="#525866" font-size="10" font-weight="400" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">互动线</text>
+        <text x="1208" y="280" fill="#14171f" font-size="10" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可见线</text>
+        <text x="1208" y="352" fill="#525866" font-size="10" font-weight="400" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">内部互动线</text>
+        <g data-layer="evidence">
+          <text x="88" y="108" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">有形证据</text>
+          <rect x="96" y="80" width="208" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="book" data-name="预约成功短信"/>
+          <text x="200" y="108" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">预约成功短信</text>
+          <rect x="320" y="80" width="208" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="checkin" data-name="签到二维码"/>
+          <text x="424" y="108" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">签到二维码</text>
+          <rect x="544" y="80" width="208" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="visit" data-name="叫号大屏"/>
+          <text x="648" y="108" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">叫号大屏</text>
+          <rect x="768" y="80" width="208" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pay" data-name="缴费订单页"/>
+          <text x="872" y="108" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">缴费订单页</text>
+          <rect x="992" y="80" width="208" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pharmacy" data-name="电子发票"/>
+          <text x="1096" y="108" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">电子发票</text>
+        </g>
+        <g data-layer="customer">
+          <text x="88" y="172" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">患者行为</text>
+          <rect x="96" y="136" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="book" data-name="小程序选号源"/>
+          <text x="200" y="172" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">小程序选号源</text>
+          <rect x="320" y="136" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="checkin" data-name="扫码签到"/>
+          <text x="424" y="172" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">扫码签到</text>
+          <rect x="544" y="136" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="visit" data-name="候诊并看诊"/>
+          <text x="648" y="172" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">候诊并看诊</text>
+          <rect x="768" y="136" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pay" data-name="重新点击支付"/>
+          <text x="872" y="172" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">重新点击支付</text>
+          <rect x="992" y="136" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pharmacy" data-name="窗口取药"/>
+          <text x="1096" y="172" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">窗口取药</text>
+        </g>
+        <g data-layer="frontstage">
+          <text x="88" y="244" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">前台接触</text>
+          <rect x="96" y="208" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="book" data-name="号源日历"/>
+          <text x="200" y="244" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">号源日历</text>
+          <rect x="320" y="208" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="checkin" data-name="自助机确认"/>
+          <text x="424" y="244" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">自助机确认</text>
+          <rect x="544" y="208" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="visit" data-name="分诊台叫号"/>
+          <text x="648" y="244" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">分诊台叫号</text>
+          <rect x="768" y="208" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pay" data-name="支付结果弹窗"/>
+          <text x="872" y="244" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">支付结果弹窗</text>
+          <rect x="992" y="208" width="208" height="64" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pharmacy" data-name="药房窗口发药"/>
+          <text x="1096" y="244" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">药房窗口发药</text>
+        </g>
+        <g data-layer="backstage">
+          <text x="88" y="316" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">后台行为</text>
+          <rect x="96" y="280" width="208" height="64" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="book" data-name="HIS 锁定号源"/>
+          <text x="200" y="316" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">HIS 锁定号源</text>
+          <rect x="320" y="280" width="208" height="64" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="checkin" data-name="挂号排队入列"/>
+          <text x="424" y="316" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">挂号排队入列</text>
+          <rect x="544" y="280" width="208" height="64" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="visit" data-name="医生开具处方"/>
+          <text x="648" y="316" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">医生开具处方</text>
+          <rect x="768" y="280" width="208" height="64" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" data-stage="pay" data-name="医保结算超时" data-focal="true"/>
+          <text x="872" y="310" fill="#4f46e5" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">医保结算超时</text>
+          <text x="872" y="328" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">医保平台接口 · 等待 30 秒</text>
+          <rect x="992" y="280" width="208" height="64" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pharmacy" data-name="处方审核"/>
+          <text x="1096" y="316" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">处方审核</text>
+        </g>
+        <g data-layer="support">
+          <text x="88" y="380" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">支撑流程</text>
+          <rect x="96" y="352" width="208" height="48" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="book" data-name="短信网关"/>
+          <text x="200" y="380" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">短信网关</text>
+          <rect x="320" y="352" width="208" height="48" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="checkin" data-name="实名核验"/>
+          <text x="424" y="380" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">实名核验</text>
+          <rect x="544" y="352" width="208" height="48" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="visit" data-name="叫号系统"/>
+          <text x="648" y="380" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">叫号系统</text>
+          <rect x="768" y="352" width="208" height="48" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pay" data-name="医保统筹平台"/>
+          <text x="872" y="380" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">医保统筹平台</text>
+          <rect x="992" y="352" width="208" height="48" rx="4" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1" data-stage="pharmacy" data-name="—"/>
+          <text x="1096" y="380" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">—</text>
+        </g>
+        <!-- legend -->
+        <line x1="96" y1="432" x2="1200" y2="432" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="96" y="456" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" letter-spacing="0.3em">图例</text>
+        <line x1="96" y1="480" x2="124" y2="480" stroke="rgba(20,23,31,0.60)" stroke-width="2"/>
+        <text x="132" y="484" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可见线 · 前台与后台的分界</text>
+        <rect x="288" y="474" width="16" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="312" y="484" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">后台层 · 患者看不见</text>
+        <rect x="440" y="474" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+        <text x="464" y="484" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点单元格 · 医保结算超时</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">结论</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>医保结算超时</h3></div>
+        <p>在「诊间缴费」这一列，患者行为写的是「重新点击支付」，前台只弹出支付结果。超时发生在可见线之下的后台——是医保平台接口等了 30 秒，不是缴费页面的文案问题，改按钮救不了它。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>那条线就是论点</h3></div>
+        <p>阶段是等宽的列，层是带标签的行。粗线之上患者看得见，之下看不见。整张图没有箭头：阶段顺序就是先后，等待时长写在单元格里。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>普查而非流程</h3></div>
+        <p>每个阶段的患者、前台、后台三格都填满；「取药离院」的支撑流程确实没有独立系统，就写「—」，不留空白。焦点只给一格。</p>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>线上挂号就诊 · 服务蓝图</span>
+      <span>示例 · diagram-design-cn</span>
+    </div>
+  </div>
+</body>
+</html>

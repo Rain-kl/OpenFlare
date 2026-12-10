@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "蓝图",
+  "slug": "blueprint",
+  "notes": "冷白或海军蓝背景，适合部署与技术规格。",
+  "colors": {
+    "paper": "#f4f7fb",
+    "dark-bg": "#1b2436",
+    "paper-2": "#e8eef5",
+    "ink": "#1a2744",
+    "paper-dark": "#eef3fa",
+    "muted": "#3d4f72",
+    "muted-dark": "#b7c3d4",
+    "soft": "#4a6285",
+    "soft-dark": "#8fa0b8",
+    "accent": "#1b4f9c",
+    "accent-dark": "#7eb3f0",
+    "link": "#305e99",
+    "link-dark": "#a2c7f2",
+    "series-1": "#6b7f93",
+    "series-1-dark": "#8fa3b8",
+    "series-2": "#5a7390",
+    "series-2-dark": "#7e97b0",
+    "series-3": "#7a8aa0",
+    "series-3-dark": "#9aabc0",
+    "series-4": "#4e6780",
+    "series-4-dark": "#7290a8",
+    "series-5": "#77849a",
+    "series-5-dark": "#a8b4c2"
+  }
+}

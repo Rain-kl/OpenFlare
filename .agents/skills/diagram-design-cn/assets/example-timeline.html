@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>App 2.0 跨年五个关键里程碑 · 时间线</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">产品发布节奏 · 2025–2026</p>
+    <h1>App 2.0 历时 18 个月完成从立项到增长复盘</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-timeline-title example-timeline-desc">
+      <title id="example-timeline-title">App 2.0 关键节点时间线 · 2025–2026</title>
+      <desc id="example-timeline-desc">时间线：2025-02 立项、2025-05 设计定稿、2025-11 灰度 10%、2026-03 全量发布（重大里程碑）、2026-07 增长复盘；节点间距按真实经过时间等比分布。</desc>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 年份大字水印 -->
+      <text x="112" y="212" fill="rgba(20,23,31,0.05)" font-size="72" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace">2025</text>
+      <text x="656" y="212" fill="rgba(20,23,31,0.05)" font-size="72" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace">2026</text>
+
+      <!-- 主时间轴（留左右安全边距 x=36..956，确保端标签完全在画布内） -->
+      <line x1="36" y1="112" x2="956" y2="112" stroke="rgba(82,88,102,0.50)" stroke-width="1.2"/>
+      <line x1="36" y1="104" x2="36" y2="120" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+      <line x1="956" y1="104" x2="956" y2="120" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+
+      <!-- 年份交界刻度（2026-01，11/17 处 ≈ x=628） -->
+      <line x1="628" y1="104" x2="628" y2="120" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+      <text x="628" y="136" fill="#687082" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2026-01</text>
+
+      <!-- 2025-02 立项（下方，x=44） -->
+      <line x1="44" y1="112" x2="44" y2="164" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <circle cx="44" cy="112" r="4" fill="#14171f"/>
+      <text x="44" y="182" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">2025-02</text>
+      <text x="44" y="200" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">立项启动</text>
+
+      <!-- 2025-05 设计定稿（上方，x=204） -->
+      <line x1="204" y1="60" x2="204" y2="112" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <circle cx="204" cy="112" r="4" fill="#14171f"/>
+      <text x="204" y="32" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">2025-05</text>
+      <text x="204" y="50" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">设计定稿</text>
+
+      <!-- 2025-11 灰度 10%（下方，x=520） -->
+      <line x1="520" y1="112" x2="520" y2="164" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <circle cx="520" cy="112" r="4" fill="#14171f"/>
+      <text x="520" y="182" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">2025-11</text>
+      <text x="520" y="200" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">灰度 10%</text>
+
+      <!-- 2026-03 全量发布（上方焦点里程碑，x=736） -->
+      <line x1="736" y1="52" x2="736" y2="112" stroke="#4f46e5" stroke-width="1.5"/>
+      <circle cx="736" cy="112" r="6" fill="#4f46e5"/>
+      <text x="736" y="24" fill="#4f46e5" font-size="9" font-weight="600" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">2026-03</text>
+      <text x="736" y="42" fill="#4f46e5" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">全量发布</text>
+
+      <!-- 2026-07 增长复盘（下方，x=948） -->
+      <line x1="948" y1="112" x2="948" y2="164" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <circle cx="948" cy="112" r="4" fill="#14171f"/>
+      <text x="948" y="182" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">2026-07</text>
+      <text x="948" y="200" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">增长复盘</text>
+
+      <!-- 底部图例横条 -->
+      <line x1="0" y1="268" x2="1000" y2="268" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="286" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">图例</text>
+
+      <circle cx="78" cy="282" r="6" fill="#4f46e5"/>
+      <text x="92" y="286" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">重大里程碑</text>
+
+      <circle cx="194" cy="282" r="4" fill="#14171f"/>
+      <text x="206" y="286" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">常规节点</text>
+
+      <text x="1000" y="286" fill="#687082" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">节点间距按真实经过时间等比分布</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

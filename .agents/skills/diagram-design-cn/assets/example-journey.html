@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>协作工具试用转付费 · 第一周 · 用户旅程</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">用户旅程</p>
+    <h1>协作工具试用转付费 · 第一周</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-journey-title example-journey-desc">
+<title id="example-journey-title">协作工具试用转付费 · 第一周 · 用户旅程</title>
+<desc id="example-journey-desc">新用户试用协作工具的第一周旅程：注册开通、首次上手、邀请团队、撞到限额、升级付费五个阶段的用户行为与触点，情绪曲线在撞到限额阶段跌至谷底，升级付费后回升</desc>
+  <text x="148" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阶段 1</text>
+  <text x="148" y="40" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">注册开通</text>
+  <text x="340" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阶段 2</text>
+  <text x="340" y="40" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">首次上手</text>
+  <text x="532" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阶段 3</text>
+  <text x="532" y="40" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">邀请团队</text>
+  <text x="724" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阶段 4</text>
+  <text x="724" y="40" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">撞到限额</text>
+  <text x="916" y="20" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阶段 5</text>
+  <text x="916" y="40" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">升级付费</text>
+  <!-- 情绪带：档位发丝线与标签（序数五档，只标用到的档） -->
+  <line x1="64" y1="80" x2="1000" y2="80" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="56" y="84" fill="#525866" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">高</text>
+  <line x1="64" y1="160" x2="1000" y2="160" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="56" y="164" fill="#525866" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">中</text>
+  <line x1="64" y1="240" x2="1000" y2="240" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="56" y="244" fill="#525866" font-size="10" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">低</text>
+  <!-- 情绪曲线：数据线不走连接线规则；谷底段+谷底点为两处焦点之一 -->
+  <polyline points="148,80 340,160" fill="none" stroke="#525866" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="340,160 532,80" fill="none" stroke="#525866" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="532,80 724,240" fill="none" stroke="#4f46e5" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="724,240 916,160" fill="none" stroke="#525866" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="148" cy="80" r="4" fill="#525866"/>
+  <circle cx="340" cy="160" r="4" fill="#525866"/>
+  <circle cx="532" cy="80" r="4" fill="#525866"/>
+  <circle cx="724" cy="240" r="4" fill="#4f46e5"/>
+  <circle cx="916" cy="160" r="4" fill="#525866"/>
+  <line x1="64" y1="260" x2="1000" y2="260" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="56" y="308" fill="#525866" font-size="12" font-weight="500" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">行为</text>
+  <text x="56" y="392" fill="#525866" font-size="12" font-weight="500" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">触点</text>
+  <!-- 行为行 -->
+  <text x="148" y="280" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">创建企业空间</text>
+  <text x="340" y="280" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">导入首批文档</text>
+  <text x="532" y="280" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">拉同事进空间</text>
+  <text x="724" y="280" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">导出在周报中途被拦</text>
+  <text x="916" y="280" fill="#14171f" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">选定年度套餐</text>
+  <!-- 痛点标记：只挂谷底阶段 -->
+  <rect x="644" y="292" width="160" height="16" rx="2" fill="rgba(79,70,229,0.08)" stroke="rgba(79,70,229,0.50)" stroke-width="0.8" stroke-dasharray="4,3"/>
+  <text x="724" y="304" fill="#4f46e5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">用量 80% 无提醒</text>
+  <rect x="644" y="312" width="160" height="16" rx="2" fill="rgba(79,70,229,0.08)" stroke="rgba(79,70,229,0.50)" stroke-width="0.8" stroke-dasharray="4,3"/>
+  <text x="724" y="324" fill="#4f46e5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">价格页要跳三次</text>
+  <line x1="64" y1="356" x2="1000" y2="356" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <!-- 触点行 -->
+  <text x="148" y="392" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">注册页</text>
+  <text x="340" y="392" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">新手引导</text>
+  <text x="532" y="392" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">企业微信通知</text>
+  <text x="724" y="392" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">应用内弹窗</text>
+  <text x="916" y="392" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">订购页</text>
+  <!-- 图例 -->
+  <line x1="0" y1="448" x2="1000" y2="448" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="466" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <line x1="72" y1="462" x2="100" y2="462" stroke="#525866" stroke-width="1.8"/>
+  <circle cx="86" cy="462" r="4" fill="#525866"/>
+  <text x="108" y="466" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">情绪曲线</text>
+  <line x1="188" y1="462" x2="216" y2="462" stroke="#4f46e5" stroke-width="1.8"/>
+  <circle cx="202" cy="462" r="4" fill="#4f46e5"/>
+  <text x="224" y="466" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">低谷段</text>
+  <rect x="292" y="456" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="rgba(79,70,229,0.50)" stroke-width="0.8" stroke-dasharray="4,3"/>
+  <text x="316" y="466" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">痛点标记</text>
+  <text x="1000" y="466" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">情绪为序数五档 · 非数值打分</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

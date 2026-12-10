@@ -1,0 +1,30 @@
+{
+ "label": "默认（现行值快照）",
+ "source": "references/style-guide.md",
+ "note": "identity 皮肤；配合 --dry-run 即颜色出处普查器。深色五槽全量在表。",
+ "colors": {
+  "paper": "#ffffff",
+  "paper-2": "#f6f7f9",
+  "ink": "#14171f",
+  "muted": "#525866",
+  "soft": "#687082",
+  "accent": "#4f46e5",
+  "paper-dark": "#eceef4",
+  "dark-bg": "#0c0e14",
+  "muted-dark": "#9ca3b5",
+  "soft-dark": "#7c8499",
+  "accent-dark": "#818cf8",
+  "series-1": "#3ba272",
+  "series-2": "#ed7d31",
+  "series-3": "#d9605b",
+  "series-4": "#5470c6",
+  "series-5": "#9a6fb8",
+  "series-1-dark": "#5fbf93",
+  "series-2-dark": "#f2a267",
+  "series-3-dark": "#e78c88",
+  "series-4-dark": "#8498dc",
+  "series-5-dark": "#b795cf",
+  "link": "#0f766e",
+  "link-dark": "#2dd4bf"
+ }
+}

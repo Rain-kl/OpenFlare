@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>汇聚排队与入口瓶颈分析</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --paper: #ffffff;
+      --paper-2: #f6f7f9;
+      --ink: #14171f;
+      --muted: #525866;
+      --soft: #687082;
+      --rule: rgba(20,23,31,0.12);
+      --rule-strong: rgba(20,23,31,0.30);
+      --accent: #4f46e5;
+      --accent-tint: rgba(79,70,229,0.08);
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+      --motion-fast: 160ms;
+      --motion-step: 480ms;
+      --motion-hold: 720ms;
+      --motion-total: 3600ms;
+      --motion-ease: cubic-bezier(.2,.8,.2,1);
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--font-sans);
+      display: flex;
+      justify-content: center;
+    }
+    [data-motion-root] {
+      width: min(100%, 1200px);
+      padding-left: 4%;
+    }
+    .page-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4rem;
+      margin-bottom: 4rem;
+    }
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: normal;
+    }
+    h1 {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 1.75rem;
+      font-weight: 600;
+      line-height: 1.08;
+      letter-spacing: 0;
+    }
+    .lede {
+      flex: 0 1 420px;
+      max-width: 420px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1.55;
+    }
+    .diagram-wrap {
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+    svg { display: block; width: 100%; min-width: 900px; overflow: visible; }
+
+    @media (max-width: 800px) {
+      .page-header { display: block; }
+      .lede { margin-top: 12px; }
+    }
+
+    /* 动效条目状态：幽灵预显（见 animation.md）——
+       未揭示 = opacity .12 压暗预告；transition 挂基态，显隐双向平滑。 */
+    .motion-ready [data-motion-item] {
+      opacity: .12;
+      transform: translateY(8px);
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: opacity var(--motion-step) var(--motion-ease),
+                  transform var(--motion-step) var(--motion-ease);
+    }
+    .motion-ready [data-motion-item].is-visible,
+    .motion-ready[data-frame="end"] [data-motion-item],
+    .motion-ready[data-frame="static"] [data-motion-item] {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* 队列深度徽章切换：到达第 2 步后隐藏第 1 步的 2/5 徽章；
+       g 带 display="none" 属性兜底裸 SVG 抽取（= 静态终态），第 1 步由本条规则显示 */
+    [data-step-current="1"] .queue-depth-step1 { display: inline; }
+    [data-step-current="2"] .queue-depth-step1,
+    [data-step-current="3"] .queue-depth-step1,
+    [data-step-current="4"] .queue-depth-step1,
+    [data-step-current="5"] .queue-depth-step1,
+    [data-frame="end"] .queue-depth-step1,
+    [data-frame="static"] .queue-depth-step1 {
+      display: none !important;
+    }
+
+    html[data-motion="static"] [data-motion-controls] { display: none !important; }
+    html[data-motion="static"] [data-motion-item] {
+      opacity: 1 !important;
+      transform: none !important;
+      transition: none !important;
+    }
+    html[data-motion="step"] [data-motion-controls],
+    html[data-motion="step"] [data-motion-decorative] { display: none !important; }
+    html[data-motion="step"] [data-motion-item] {
+      animation: none !important;
+      transition: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .001ms !important;
+      }
+      [data-motion-item] { opacity: 1 !important; transform: none !important; }
+      [data-motion-decorative] { display: none !important; }
+      [data-motion-controls] { display: none !important; }
+    }
+    @media print {
+      body { padding: 0; }
+      [data-motion-controls], [data-motion-decorative] { display: none !important; }
+      [data-motion-item] { opacity: 1 !important; transform: none !important; }
+    }
+
+    [data-motion-controls] {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      margin-top: 1rem;
+      padding: 0;
+    }
+    .motion-ready [data-motion-controls] { display: flex; }
+    [data-motion-controls][hidden] { display: none !important; }
+    [data-motion-controls] button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 12px;
+      border: 1px solid var(--muted);
+      border-radius: 4px;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+    }
+    [data-motion-controls] button:hover { border-color: var(--accent); }
+    [data-motion-controls] button:focus-visible,
+    [data-motion-root]:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+    [data-motion-controls] button:disabled { cursor: not-allowed; opacity: .45; }
+    .keyboard-help {
+      margin-left: 8px;
+      color: var(--soft);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    [data-motion-status-visible] {
+      margin-left: auto;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+    [data-motion-status] {
+      display: block;
+      min-width: 272px;
+      min-height: 16px;
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+      text-align: right;
+    }
+    noscript p {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  
+  </style>
+</head>
+<body>
+  <main data-motion-root data-motion-mode="step" data-step-count="5" data-step-current="5" data-frame="static" data-static-frame="complete" tabindex="-1">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">语义模式 · 汇聚排队 / 瓶颈</p>
+        <h1>汇聚排队与入口瓶颈分析</h1>
+      </div>
+      <p class="lede">
+        多个入口流量源先汇聚进容量 5 槽的有界队列缓冲，再由受限的工作服务处理；高峰时靠背压丢弃多余流量。
+      </p>
+    </header>
+
+    <div class="diagram-wrap">
+      <svg role="img" aria-labelledby="example-queue-animated-title example-queue-animated-desc" viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" data-motion-primitive="fan-in-queue">
+        <title id="example-queue-animated-title">汇聚排队与瓶颈分析</title>
+        <desc id="example-queue-animated-desc">分步演示请求汇聚入口、队列缓冲、限流背压与工作服务处理的全过程。</desc>
+        <rect width="1000" height="600" fill="#ffffff"/>
+        <defs>
+          <marker id="arrow-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#14171f" />
+          </marker>
+          <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f46e5" />
+          </marker>
+        </defs>
+
+        <g transform="translate(0 -40)">
+          <!-- 基础布局：入口流量来源分区（静态） -->
+          <rect x="0" y="40" width="220" height="512" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+          <rect x="12" y="58" width="118" height="22" fill="#ffffff" />
+          <text x="16" y="74" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">入口流量来源</text>
+
+          <!-- 生产者 1：Web 控制台（平稳流 4 请求/秒） -->
+          <rect x="16" y="96" width="188" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="32" y="128" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">Web 控制台</text>
+          <text x="32" y="148" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">速率：4 请求/秒（平稳）</text>
+
+          <!-- 生产者 2：移动端 API（平稳流 3 请求/秒） -->
+          <rect x="16" y="196" width="188" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="32" y="228" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">移动端 API</text>
+          <text x="32" y="248" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">速率：3 请求/秒（平稳）</text>
+
+          <!-- 生产者 3：支付回调（尖峰流 8 请求/秒） -->
+          <rect x="16" y="296" width="188" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="32" y="328" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">支付回调</text>
+          <text x="32" y="348" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">速率：8 请求/秒（尖峰）</text>
+
+          <!-- 生产者 4：遗留 ERP 批任务（尖峰流 12 请求/秒） -->
+          <rect x="16" y="396" width="188" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="32" y="428" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">遗留 ERP 批任务</text>
+          <text x="32" y="448" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">速率：12 请求/秒（尖峰）</text>
+
+          <!-- 中央队列缓冲分区 -->
+          <rect x="260" y="152" width="368" height="320" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+          <rect x="272" y="165" width="136" height="20" fill="#ffffff" />
+          <text x="280" y="184" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">中央入口队列缓冲</text>
+          <text x="280" y="204" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">容量：5 槽（有界 FIFO）</text>
+
+        <!-- 第 1 步：平稳入口先占两个槽（附初始 2/5 深度徽章） -->
+        <g data-motion-item="" data-step="1" aria-label="第 1 步：Web 控制台与移动端 API 以合计 7 请求/秒的平稳流量进入队列槽 1、2">
+          <path d="M 204 132 H 240 Q 248 132 248 140 V 226 Q 248 234 256 234 H 280" fill="none" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <path d="M 204 232 H 232 Q 240 232 240 240 V 270 Q 240 278 248 278 H 280" fill="none" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+
+          <rect x="280" y="216" width="252" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="292" y="239" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">槽 1 · req_web_8019 [GET /api]</text>
+
+          <rect x="280" y="260" width="252" height="36" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="292" y="283" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">槽 2 · req_mob_4412 [POST /auth]</text>
+
+          <g class="queue-depth-step1" display="none">
+            <rect x="548" y="216" width="60" height="212" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+            <text x="578" y="300" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">深度</text>
+            <text x="578" y="330" text-anchor="middle" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="600">2/5</text>
+          </g>
+        </g>
+
+        <!-- 第 2 步：尖峰涌满队列（槽 3–5 + 满载 5/5 预警徽章） -->
+        <g data-motion-item="" data-step="2" aria-label="第 2 步：支付与 ERP 尖峰流量合计 20 请求/秒把队列填满至 5/5 槽">
+          <path d="M 204 332 H 252 Q 260 332 260 324 V 322 Q 260 314 268 314 H 280" fill="none" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)" />
+          <path d="M 204 432 H 240 Q 248 432 248 424 V 370 Q 248 362 256 362 H 280" fill="none" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)" />
+
+          <rect x="280" y="304" width="252" height="36" rx="4" fill="#ffffff" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="292" y="327" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">槽 3 · req_pay_9920 [WEBHOOK]</text>
+
+          <rect x="280" y="348" width="252" height="36" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="292" y="371" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="600">槽 4 · req_erp_1044 [BATCH]</text>
+
+          <rect x="280" y="392" width="252" height="36" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="292" y="415" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="600">槽 5 · req_erp_1045 [FULL]</text>
+
+          <rect x="548" y="216" width="60" height="212" rx="4" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="578" y="290" text-anchor="middle" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="600">满载</text>
+          <text x="578" y="325" text-anchor="middle" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="600">5/5</text>
+          <text x="578" y="355" text-anchor="middle" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="600">预警</text>
+        </g>
+
+        <!-- 第 3 步：限流器分流多余流量（429 丢弃槽） -->
+        <g data-motion-item="" data-step="3" aria-label="第 3 步：溢出背压激活，把多余的 19 请求/秒卸载到 429 限流丢弃槽">
+          <path d="M 520 152 V 100 Q 520 92 528 92 H 660" fill="none" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#arrow-accent)" />
+
+          <rect x="660" y="48" width="340" height="84" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="676" y="80" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">429 限流器与溢出槽</text>
+          <text x="676" y="104" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">状态：429 背压（丢弃 19 请求/秒）</text>
+        </g>
+
+        <!-- 第 4 步：工作服务处理与下游产出 -->
+        <g data-motion-item="" data-step="4" aria-label="第 4 步：受限工作节点以最高 8 请求/秒处理队列，向下游发出 200 OK 响应">
+          <path d="M 608 310 H 636 Q 644 310 644 302 V 290 Q 644 282 652 282 H 660" fill="none" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+
+          <rect x="660" y="216" width="340" height="132" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="676" y="248" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">受限工作服务</text>
+          <text x="676" y="272" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">实例：Worker-Node-01</text>
+          <text x="676" y="294" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">服务容量：8 请求/秒上限</text>
+          <text x="676" y="316" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">状态：处理中 [FIFO]</text>
+
+          <path d="M 830 348 V 412" fill="none" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+
+          <rect x="660" y="412" width="340" height="84" rx="8" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="676" y="442" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">下游数据库与核心 API</text>
+          <text x="676" y="468" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">结果：200 OK 已接纳流量（8 请求/秒）</text>
+        </g>
+
+        <!-- 第 5 步：均衡状态与指标小结 -->
+        <g data-motion-item="" data-step="5" aria-label="第 5 步：系统进入受控均衡，工作节点受保护，多余流量被卸载">
+          <rect x="260" y="492" width="360" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="280" y="518" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">系统状态：受控均衡</text>
+          <text x="280" y="540" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">工作节点受保护 · 背压已激活</text>
+        </g>
+
+        </g>
+
+        <!-- SVG 图例 -->
+        <g aria-label="图例">
+          <line x1="0" y1="572" x2="1000" y2="572" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+          <text x="0" y="594" fill="#525866" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="10" letter-spacing="1">图例</text>
+          <line x1="72" y1="590" x2="100" y2="590" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <text x="108" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">已接纳流</text>
+          <line x1="200" y1="590" x2="228" y2="590" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)" />
+          <text x="236" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">高峰入口</text>
+          <line x1="328" y1="590" x2="356" y2="590" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arrow-accent)" />
+          <text x="364" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">429 背压</text>
+          <rect x="460" y="584" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="484" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">常规槽位</text>
+          <rect x="584" y="584" width="16" height="12" rx="2" fill="#ffffff" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="608" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">容量预警</text>
+          <rect x="708" y="584" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+          <text x="732" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">溢出（429）</text>
+          <rect x="844" y="584" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+          <text x="868" y="594" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">深度徽章</text>
+        </g>
+      </svg>
+    </div>
+
+    <!-- 播放控件 -->
+    <div data-motion-controls role="group" aria-label="图表播放控件">
+      <button type="button" data-motion-action="prev">上一步</button>
+      <button type="button" data-motion-action="play" aria-pressed="false">播放</button>
+      <button type="button" data-motion-action="pause" aria-pressed="true">暂停</button>
+      <button type="button" data-motion-action="next">下一步</button>
+      <button type="button" data-motion-action="replay">重放</button>
+      <span class="keyboard-help">←/→ 单步 · 空格 播放/暂停 · R 重放 · Home/End 跳转</span>
+      <span data-motion-status-visible aria-hidden="true">第 <span data-motion-step-label>5</span> 步 / 共 5 步</span>
+    </div>
+    <p class="sr-only" data-motion-status role="status" aria-live="polite" aria-atomic="true"></p>
+    <noscript><p>动效播放控件需要 JavaScript。上方展示的已是完整成品图。</p></noscript>
+  </main>
+
+  <script data-diagram-controls>
+    (() => {
+      const params = new URLSearchParams(location.search);
+      const staticOverride = params.get('motion') === 'static' || document.documentElement.dataset.motion === 'static';
+      const requestedStep = params.get('step');
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+      document.fonts.ready.then(() => { document.documentElement.dataset.fontsReady = 'true'; });
+
+      document.querySelectorAll('[data-motion-root]').forEach((root) => {
+        const count = Number(root.dataset.stepCount);
+        const hold = parseFloat(getComputedStyle(root).getPropertyValue('--motion-hold')) || 720;
+        const parsedStep = requestedStep !== null && /^\d+$/.test(requestedStep) ? Number(requestedStep) : null;
+        const exactStep = params.get('motion') === 'step' && Number.isSafeInteger(parsedStep) && parsedStep >= 0 && parsedStep <= count ? parsedStep : null;
+        const items = [...root.querySelectorAll('[data-motion-item]')];
+        const labels = Array.from({ length: count + 1 }, (_, index) => index === 0
+          ? '就绪'
+          : items.filter((item) => !item.hasAttribute('data-motion-decorative') && Number(item.dataset.step) === index)
+              .map((item) => item.getAttribute('aria-label')).join('；'));
+        const controls = root.querySelector('[data-motion-controls]');
+        const status = root.querySelector('[data-motion-status]');
+        const visibleStep = root.querySelector('[data-motion-step-label]');
+        let step = count;
+        let timer = 0;
+        let playing = false;
+        let stepBeforeReduce = 0;
+        let resumeAfterReduce = root.dataset.motionMode === 'reveal';
+
+        const buttons = (action) => controls.querySelector(`[data-motion-action="${action}"]`);
+        const clearClock = () => { window.clearTimeout(timer); timer = 0; };
+        const announce = () => { status.textContent = `第 ${step} 步 / 共 ${count} 步：${labels[step] || '已完成'}`; };
+        const setControlsAvailable = (available) => {
+          controls.hidden = !available;
+          controls.setAttribute('aria-hidden', String(!available));
+          controls.dataset.playbackDisabled = String(!available);
+          controls.querySelectorAll('button').forEach((control) => { control.disabled = !available; });
+        };
+
+        function render(next, userInitiated = false) {
+          step = Math.max(0, Math.min(count, next));
+          root.dataset.stepCurrent = String(step);
+          root.dataset.frame = step === count ? 'end' : step === 0 ? 'start' : 'step';
+          items.forEach((item) => {
+            const itemStep = Number(item.dataset.step);
+            item.classList.toggle('is-visible', itemStep <= step);
+            item.classList.toggle('is-current', itemStep === step);
+          });
+          if (visibleStep) visibleStep.textContent = String(step);
+          const unavailable = controls.dataset.playbackDisabled === 'true';
+          buttons('prev').disabled = unavailable || step === 0;
+          buttons('next').disabled = unavailable || step === count;
+          if (userInitiated) announce();
+        }
+
+        function pause(userInitiated = false) {
+          clearClock();
+          playing = false;
+          root.classList.remove('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'false');
+          buttons('pause').setAttribute('aria-pressed', 'true');
+          if (userInitiated) status.textContent = `已暂停 · 第 ${step} 步 / 共 ${count} 步`;
+        }
+
+        function finish() {
+          pause(false);
+          root.dataset.frame = 'end';
+          status.textContent = `播放完成 · 第 ${count} 步 / 共 ${count} 步`;
+        }
+
+        function tick() {
+          if (!playing) return;
+          if (step >= count) { finish(); return; }
+          render(step + 1, false);
+          if (step >= count) { finish(); return; }
+          timer = window.setTimeout(tick, hold);
+        }
+
+        function play(fromStart = false, userInitiated = false) {
+          clearClock();
+          if (fromStart || step >= count) render(0, userInitiated);
+          playing = true;
+          root.classList.add('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'true');
+          buttons('pause').setAttribute('aria-pressed', 'false');
+          timer = window.setTimeout(tick, hold);
+        }
+
+        controls.addEventListener('click', (event) => {
+          const button = event.target.closest('[data-motion-action]');
+          if (!button) return;
+          const action = button.dataset.motionAction;
+          if (action === 'play') play(false, true);
+          if (action === 'pause') pause(true);
+          if (action === 'replay') play(true, true);
+          if (action === 'prev') { pause(false); render(step - 1, true); }
+          if (action === 'next') { pause(false); render(step + 1, true); }
+        });
+
+        root.addEventListener('keydown', (event) => {
+          if (event.target.matches('input, textarea, select, a[href]')) return;
+          const keys = { ArrowLeft: step - 1, ArrowRight: step + 1, Home: 0, End: count };
+          if (event.code === 'Space' && !event.target.closest('button')) {
+            event.preventDefault();
+            playing ? pause(true) : play(false, true);
+            return;
+          }
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+            event.preventDefault();
+            play(true, true);
+            return;
+          }
+          if (!(event.key in keys)) return;
+          event.preventDefault();
+          pause(false);
+          render(keys[event.key], true);
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden' && playing) pause(false);
+        });
+        reduce.addEventListener('change', (event) => {
+          if (event.matches && root.dataset.motionState !== 'reduced') {
+            stepBeforeReduce = step;
+            resumeAfterReduce = playing;
+          }
+          pause(false);
+          if (event.matches) {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'reduced';
+            status.textContent = '已减弱动效 · 完整静态画面 · 播放控件不可用';
+          } else if (staticOverride || root.dataset.motionMode === 'none') {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'static';
+            status.textContent = '静态画面 · 完整图表 · 播放控件不可用';
+          } else {
+            delete root.dataset.motionState;
+            if (exactStep !== null) {
+              setControlsAvailable(false);
+              render(exactStep, false);
+              root.dataset.frame = 'step';
+              root.dataset.motionState = 'test';
+              status.textContent = `测试画面 · 第 ${step} 步 / 共 ${count} 步 · 播放控件不可用`;
+            } else {
+              setControlsAvailable(true);
+              render(stepBeforeReduce, false);
+              status.textContent = `就绪 · 第 ${step} 步 / 共 ${count} 步`;
+              if (resumeAfterReduce && root.dataset.motionMode === 'reveal') {
+                play(false, false);
+              }
+            }
+            resumeAfterReduce = false;
+          }
+        });
+
+        if (staticOverride) {
+          document.documentElement.dataset.motion = 'static';
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = 'static';
+          status.textContent = '静态画面 · 完整图表 · 播放控件不可用';
+        } else if (reduce.matches || root.dataset.motionMode === 'none') {
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = reduce.matches ? 'reduced' : 'static';
+          status.textContent = reduce.matches
+            ? '已减弱动效 · 完整静态画面 · 播放控件不可用'
+            : '静态画面 · 完整图表 · 播放控件不可用';
+        } else if (exactStep !== null) {
+          document.documentElement.dataset.motion = 'step';
+          pause(false);
+          setControlsAvailable(false);
+          render(exactStep, false);
+          root.dataset.frame = 'step';
+          root.dataset.motionState = 'test';
+          status.textContent = `测试画面 · 第 ${step} 步 / 共 ${count} 步 · 播放控件不可用`;
+        } else if (root.dataset.motionMode === 'reveal') {
+          setControlsAvailable(true);
+          render(0, false);
+          play(false, false);
+        } else {
+          pause(false);
+          setControlsAvailable(true);
+          render(0, false);
+          status.textContent = `就绪 · 第 0 步 / 共 ${count} 步`;
+        }
+        root.classList.add('motion-ready');
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>改版后，哪些自助流程更容易一次完成？· 哑铃图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-paper-2: #f6f7f9;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-soft: #687082;
+      --color-rule: rgba(20,23,31,0.10);
+      --color-accent: #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link: #0f766e;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="frame">
+    <p class="eyebrow">产品体验 · 哑铃图</p>
+    <h1>改版后，哪些自助流程更容易一次完成？</h1>
+    <p class="subtitle">五类流程有所提升，账单查询回落 3 个百分点；示意数据按变化绝对值降序排列。</p>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-dumbbell-full-title example-dumbbell-full-desc">
+        <title id="example-dumbbell-full-title">改版后，哪些自助流程更容易一次完成？</title>
+        <desc id="example-dumbbell-full-desc">哑铃图比较六类自助流程改版前后的首次完成率：权限调整 47% 到 82%、账号找回 42% 到 68%、退款申请 34% 到 57%、工单升级 55% 到 73%、新成员接入 31% 到 44%、账单查询 64% 到 61%。示意数据，按变化绝对值降序。</desc>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 共用横轴刻度的竖向网格；0% 刻度由轴线承载。 -->
+        <line x1="320" y1="56" x2="320" y2="408" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="480" y1="56" x2="480" y2="408" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="640" y1="56" x2="640" y2="408" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="800" y1="56" x2="800" y2="408" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="960" y1="56" x2="960" y2="408" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+        <line x1="160" y1="40" x2="160" y2="420" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+        <!-- 0–100% 共用尺度：每格 20 个百分点。 -->
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="160" y="440" fill="#525866" font-size="9" text-anchor="middle">0</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="320" y="440" fill="#525866" font-size="9" text-anchor="middle">20</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="480" y="440" fill="#525866" font-size="9" text-anchor="middle">40</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="640" y="440" fill="#525866" font-size="9" text-anchor="middle">60</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="800" y="440" fill="#525866" font-size="9" text-anchor="middle">80</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="960" y="440" fill="#525866" font-size="9" text-anchor="middle">100</text>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="560" y="460" fill="#525866" font-size="10" text-anchor="middle">首次完成率（%）</text>
+
+        <!-- 权限调整：47% → 82%，变化绝对值 35 个百分点。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="80" fill="#14171f" font-size="12" font-weight="600">权限调整</text>
+        <line x1="542" y1="76" x2="810" y2="76" stroke="rgba(20,23,31,0.60)" stroke-width="1.2"/>
+        <circle cx="536" cy="76" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.60)" stroke-width="1.5"/>
+        <circle cx="816" cy="76" r="6" fill="rgba(20,23,31,0.60)" stroke="rgba(20,23,31,0.60)" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="524" y="80" fill="#525866" font-size="9" text-anchor="end">47</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="828" y="80" fill="#525866" font-size="9">82</text>
+
+        <!-- 账号找回：42% → 68%，变化绝对值 26 个百分点。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="144" fill="#14171f" font-size="12" font-weight="600">账号找回</text>
+        <line x1="502" y1="140" x2="698" y2="140" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+        <circle cx="496" cy="140" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.50)" stroke-width="1.5"/>
+        <circle cx="704" cy="140" r="6" fill="rgba(20,23,31,0.50)" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="484" y="144" fill="#525866" font-size="9" text-anchor="end">42</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="716" y="144" fill="#525866" font-size="9">68</text>
+
+        <!-- 退款申请：34% → 57%，变化绝对值 23 个百分点。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="208" fill="#14171f" font-size="12" font-weight="600">退款申请</text>
+        <line x1="438" y1="204" x2="610" y2="204" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+        <circle cx="432" cy="204" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1.5"/>
+        <circle cx="616" cy="204" r="6" fill="rgba(20,23,31,0.40)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="420" y="208" fill="#525866" font-size="9" text-anchor="end">34</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="628" y="208" fill="#525866" font-size="9">57</text>
+
+        <!-- 工单升级：55% → 73%，变化绝对值 18 个百分点。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="272" fill="#14171f" font-size="12" font-weight="600">工单升级</text>
+        <line x1="606" y1="268" x2="738" y2="268" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+        <circle cx="600" cy="268" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1.5"/>
+        <circle cx="744" cy="268" r="6" fill="rgba(20,23,31,0.30)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="588" y="272" fill="#525866" font-size="9" text-anchor="end">55</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="756" y="272" fill="#525866" font-size="9">73</text>
+
+        <!-- 新成员接入：31% → 44%，变化绝对值 13 个百分点。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="336" fill="#14171f" font-size="12" font-weight="600">新成员接入</text>
+        <line x1="414" y1="332" x2="506" y2="332" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+        <circle cx="408" cy="332" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1.5"/>
+        <circle cx="512" cy="332" r="6" fill="rgba(20,23,31,0.30)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="396" y="336" fill="#525866" font-size="9" text-anchor="end">31</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="524" y="336" fill="#525866" font-size="9">44</text>
+
+        <!-- 账单查询：改版后 61% 低于改版前 64%，不得按系列顺序摆标签。 -->
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="0" y="400" fill="#14171f" font-size="12" font-weight="600">账单查询</text>
+        <line x1="654" y1="396" x2="666" y2="396" stroke="#4f46e5" stroke-width="1.8"/>
+        <circle cx="672" cy="396" r="6" fill="#ffffff" stroke="#4f46e5" stroke-width="1.5"/>
+        <circle cx="648" cy="396" r="6" fill="#4f46e5" stroke="#4f46e5" stroke-width="1"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="636" y="400" fill="#525866" font-size="9" text-anchor="end">61</text>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="684" y="400" fill="#525866" font-size="9">64</text>
+
+        <!-- 图例：颜色与轮廓都标明两个时点，顺序按图中端点定义。 -->
+        <line x1="0" y1="520" x2="1000" y2="520" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" x="0" y="538" fill="#525866" font-size="10" letter-spacing="0.1em">图例</text>
+        <circle cx="78" cy="534" r="6" fill="#ffffff" stroke="rgba(20,23,31,0.60)" stroke-width="1.5"/>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="96" y="538" fill="#525866" font-size="10">改版前</text>
+        <circle cx="174" cy="534" r="6" fill="rgba(20,23,31,0.60)" stroke="rgba(20,23,31,0.60)" stroke-width="1"/>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="192" y="538" fill="#525866" font-size="10">改版后</text>
+        <line x1="280" y1="534" x2="308" y2="534" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="318" y="538" fill="#525866" font-size="10">墨色深浅表示变化幅度</text>
+        <line x1="530" y1="534" x2="558" y2="534" stroke="#4f46e5" stroke-width="1.8"/>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="568" y="538" fill="#525866" font-size="10">唯一回落</text>
+        <text font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif" x="1000" y="538" fill="#687082" font-size="10" text-anchor="end">示意数据 · 按变化绝对值降序</text>
+      </svg>
+    </div>
+    <div class="cards">
+      <section class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>账单查询是唯一回落</h3></div>
+        <p>首次完成率从 64% 降到 61%，回落 3 个百分点。</p>
+      </section>
+      <section class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>位置与距离共同表达变化</h3></div>
+        <ul>
+          <li>横轴共用 0–100% 刻度，点位就是首次完成率。</li>
+          <li>空心点表示改版前，实心点表示改版后。</li>
+          <li>连线方向表示升降，长度表示变化幅度。</li>
+        </ul>
+      </section>
+      <section class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>六类流程使用同一指标</h3></div>
+        <p>数值均为示意数据，单位为首次完成率百分比；各流程按变化绝对值降序排列。</p>
+      </section>
+    </div>
+    <footer class="footer">
+      <span>自助流程首次完成率改版前后对比</span>
+    </footer>
+  </main>
+</body>
+</html>

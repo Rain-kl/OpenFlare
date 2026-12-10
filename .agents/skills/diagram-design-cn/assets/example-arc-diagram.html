@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>收银台仍在依赖鉴权 · 弧线图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:  #ffffff;
+      --color-ink:    #14171f;
+      --color-muted:  #525866;
+      --color-accent: #4f46e5;
+      --font-sans:    'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:   'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:    'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-family: var(--font-sans); font-size: 0.75rem; font-weight: 500; letter-spacing: normal; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-sans); font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; letter-spacing: 0; line-height: 1.25; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 760px; display: block; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">弧线图 · 依赖关系</p>
+    <h1>收银台仍在依赖鉴权</h1>
+
+    <!-- 席位轨道在 y=400，自 x=80 起每 140px 一个席位。弧高表示依赖跨越的席位数：
+         相邻依赖是 r=70 的半圆，跨 5 个席位就是 r=350。半径必须等于 跨越数 × 70，
+         同样的跨度永远画出同样的高度。 -->
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-arc-diagram-title example-arc-diagram-desc">
+      <title id="example-arc-diagram-title">收银台仍在依赖鉴权</title>
+      <desc id="example-arc-diagram-desc">弧线图：七个前端包排在同一条基线上，弧高表示一次依赖跨越的席位数。收银台位于最右端，却仍直接依赖鉴权——全图最高的一条弧，跨越 5 个席位。</desc>
+      <rect width="100%" height="100%" fill="#ffffff"/>
+      <line x1="80" y1="400" x2="920" y2="400" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+      <!-- 先画跨 3、再画跨 2、再画相邻依赖，焦点长弧最后画在最上层 -->
+      <path data-from="网关" data-to="搜索" data-span="3"
+            d="M 80,400 A 210,210 0 0 1 500,400"
+            fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+      <path data-from="鉴权" data-to="搜索" data-span="2"
+            d="M 220,400 A 140,140 0 0 1 500,400"
+            fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1.2"/>
+      <path data-from="网关" data-to="鉴权" data-span="1"
+            d="M 80,400 A 70,70 0 0 1 220,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="鉴权" data-to="商品" data-span="1"
+            d="M 220,400 A 70,70 0 0 1 360,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="商品" data-to="搜索" data-span="1"
+            d="M 360,400 A 70,70 0 0 1 500,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="搜索" data-to="计费" data-span="1"
+            d="M 500,400 A 70,70 0 0 1 640,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="计费" data-to="账务" data-span="1"
+            d="M 640,400 A 70,70 0 0 1 780,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="账务" data-to="收银台" data-span="1"
+            d="M 780,400 A 70,70 0 0 1 920,400"
+            fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <path data-from="收银台" data-to="鉴权" data-span="5"
+            d="M 220,400 A 350,350 0 0 1 920,400"
+            fill="none" stroke="#4f46e5" stroke-width="1.6"/>
+      <!-- 唯一一条逆着排列方向的依赖：箭头落在被依赖的鉴权上 -->
+      <polygon points="215,382 225,382 220,392" fill="#4f46e5"/>
+
+      <circle cx="80" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="网关" cx="80" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="网关" x="80" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">网关</text>
+      <text x="80" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/gateway</text>
+      <circle cx="220" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="鉴权" cx="220" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="鉴权" x="220" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">鉴权</text>
+      <text x="220" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/auth</text>
+      <circle cx="360" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="商品" cx="360" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="商品" x="360" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">商品</text>
+      <text x="360" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/catalog</text>
+      <circle cx="500" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="搜索" cx="500" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="搜索" x="500" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">搜索</text>
+      <text x="500" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/search</text>
+      <circle cx="640" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="计费" cx="640" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="计费" x="640" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">计费</text>
+      <text x="640" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/billing</text>
+      <circle cx="780" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="账务" cx="780" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="账务" x="780" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">账务</text>
+      <text x="780" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/ledger</text>
+      <circle cx="920" cy="400" r="6" fill="#ffffff"/>
+      <circle data-name="收银台" cx="920" cy="400" r="6" fill="rgba(20,23,31,0.60)" stroke="#525866" stroke-width="0.75"/>
+      <text data-name="收银台" x="920" y="428" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">收银台</text>
+      <text x="920" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">@shop/checkout</text>
+
+      <text x="500" y="464" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">包按依赖层级从左到右排列 · 每条弧：左侧包依赖右侧包 · 弧高 = 跨越的席位数</text>
+
+      <line x1="40" y1="476" x2="960" y2="476" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="40" y="496" fill="#525866" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.1em">图例</text>
+      <line x1="80" y1="492" x2="104" y2="492" stroke="#4f46e5" stroke-width="1.6"/>
+      <text x="112" y="496" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">收银台 → 鉴权 · 逆着排列方向跨回 5 个席位，拆分时最先疼的依赖</text>
+      <line x1="440" y1="492" x2="464" y2="492" stroke="rgba(20,23,31,0.50)" stroke-width="1.2"/>
+      <text x="472" y="496" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">相邻依赖 · 跨 1 个席位</text>
+      <text x="960" y="496" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">弧高 = 跨越席位数</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

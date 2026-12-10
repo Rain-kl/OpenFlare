@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>团队 AI 自动化机会 · 象限</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">象限图</p>
+    <h1>团队 AI 自动化机会 · 2026 H2</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-quadrant-dark-title example-quadrant-dark-desc">
+      <title id="example-quadrant-dark-title">团队 AI 自动化机会象限</title>
+      <desc id="example-quadrant-dark-desc">象限图：横轴为工作量（左低右高），纵轴为影响力（下低上高），八个 AI 自动化候选项目按两个维度定位，代码评审助手是优先启动项。</desc>
+        <defs>
+          <marker id="arrow-ink" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eceef4"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#0c0e14"/>
+
+        <!-- 轴：单端箭头，一个词的标签在尖端外 -->
+        <line x1="500" y1="452" x2="500" y2="12" stroke="rgba(236,238,244,0.30)" stroke-width="1" marker-end="url(#arrow-ink)"/>
+        <line x1="80" y1="232" x2="920" y2="232" stroke="rgba(236,238,244,0.30)" stroke-width="1" marker-end="url(#arrow-ink)"/>
+        <text x="500" y="0" fill="#eceef4" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle">影响力</text>
+        <text x="932" y="232" fill="#eceef4" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="start" dominant-baseline="middle">工作量</text>
+
+        <!-- 四角动作词 -->
+        <text x="488" y="52" fill="#687082" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="end">优先做</text>
+        <text x="512" y="52" fill="#687082" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="start">重点投入</text>
+        <text x="488" y="412" fill="#687082" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="end">顺手做</text>
+        <text x="512" y="412" fill="#687082" font-size="10" font-weight="500"
+              font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="start">暂缓</text>
+
+        <!-- 条目：圆点 + 标签（不压轴线）；焦点 = 右上"先做"项 -->
+        <circle cx="296" cy="68" r="8" fill="rgba(129,140,248,0.12)"/>
+        <circle cx="296" cy="68" r="4" fill="#818cf8"/>
+        <text x="308" y="72" fill="#818cf8" font-size="11" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">代码评审助手</text>
+
+        <circle cx="216" cy="144" r="4" fill="#eceef4"/>
+        <text x="228" y="148" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">周报自动生成</text>
+
+        <circle cx="168" cy="192" r="4" fill="#eceef4"/>
+        <text x="180" y="196" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">会议纪要提取</text>
+
+        <circle cx="392" cy="104" r="4" fill="#eceef4"/>
+        <text x="404" y="108" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">客服知识库</text>
+
+        <circle cx="700" cy="52" r="4" fill="#eceef4"/>
+        <text x="712" y="56" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">合同条款审查</text>
+
+        <circle cx="620" cy="320" r="4" fill="#eceef4"/>
+        <text x="632" y="324" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">销售话术推荐</text>
+
+        <circle cx="796" cy="396" r="4" fill="#eceef4"/>
+        <text x="808" y="400" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">竞品价格监控</text>
+
+        <circle cx="280" cy="344" r="4" fill="#eceef4"/>
+        <text x="292" y="348" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">告警自动分级</text>
+
+        <!-- 图例横条 -->
+        <line x1="0" y1="472" x2="1000" y2="472" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <text x="0" y="490" fill="#9ca3b5" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+        <circle cx="76" cy="486" r="4" fill="#818cf8"/>
+        <text x="88" y="490" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点（先做）</text>
+
+        <circle cx="196" cy="486" r="4" fill="#eceef4"/>
+        <text x="208" y="490" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">常规机会</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>2027 组织形态 · 远程 × AI · 象限图（顾问式）</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">象限图（顾问式）</p>
+    <h1>2027 组织形态 · 远程 × AI</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-quadrant-consultant-title example-quadrant-consultant-desc">
+<title id="example-quadrant-consultant-title">2027 组织形态 · 远程 × AI · 象限图（顾问式）</title>
+<desc id="example-quadrant-consultant-desc">顾问式 2×2 情景矩阵：以远程到坐班、人力到 AI 两根双端轴框定四种组织未来——分布式团队、Agent 团队、经典办公室、智能园区，Agent 团队是主打赌注</desc>
+  <defs>
+    <marker id="example-quadrant-consultant-axis-end" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#14171f"/></marker>
+    <marker id="example-quadrant-consultant-axis-start" markerWidth="9" markerHeight="7" refX="1" refY="3.5" orient="auto"><polygon points="9 0, 0 3.5, 9 7" fill="#14171f"/></marker>
+  </defs>
+  <!-- 焦点象限底衬（TR） -->
+  <rect x="560" y="72" width="280" height="180" fill="rgba(79,70,229,0.05)"/>
+  <!-- 命名情景格：焦点格 accent，其余 store 处理 -->
+  <rect x="160" y="72" width="280" height="180" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="176" y="96" fill="#525866" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">01 · 远程 / 人力</text>
+  <text x="176" y="136" fill="#14171f" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">分布式团队</text>
+  <text x="176" y="168" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">异步协作、全球招聘，</text>
+  <text x="176" y="184" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">流程靠人扛，</text>
+  <text x="176" y="200" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">AI 渗透率低。</text>
+  <rect x="560" y="72" width="280" height="180" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+  <text x="576" y="96" fill="#4f46e5" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">02 · 远程 / AI</text>
+  <text x="576" y="136" fill="#14171f" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">Agent 团队 <tspan fill="#4f46e5" font-size="13">●</tspan></text>
+  <text x="576" y="168" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">人做编排，AI 扛例行层，</text>
+  <text x="576" y="184" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">小而高效的核心团队，</text>
+  <text x="576" y="200" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">招聘竞争转向编排力。</text>
+  <rect x="160" y="348" width="280" height="180" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="176" y="372" fill="#525866" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">03 · 坐班 / 人力</text>
+  <text x="176" y="412" fill="#14171f" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">经典办公室</text>
+  <text x="176" y="444" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">强制返岗、手工流程，</text>
+  <text x="176" y="460" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">惯性延续现状，</text>
+  <text x="176" y="476" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">组织变革成本最高。</text>
+  <rect x="560" y="348" width="280" height="180" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="576" y="372" fill="#525866" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">04 · 坐班 / AI</text>
+  <text x="576" y="412" fill="#14171f" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">智能园区</text>
+  <text x="576" y="444" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">智能办公空间，</text>
+  <text x="576" y="460" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">现场协作由 AI 辅助，</text>
+  <text x="576" y="476" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">重资产路线。</text>
+  <!-- 轴：双端箭头、1.2px，十字从格间穿过 -->
+  <line x1="500" y1="40" x2="500" y2="560" stroke="#14171f" stroke-width="1.2" marker-start="url(#example-quadrant-consultant-axis-start)" marker-end="url(#example-quadrant-consultant-axis-end)"/>
+  <line x1="120" y1="300" x2="880" y2="300" stroke="#14171f" stroke-width="1.2" marker-start="url(#example-quadrant-consultant-axis-start)" marker-end="url(#example-quadrant-consultant-axis-end)"/>
+  <text x="500" y="28" fill="#14171f" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">远程</text>
+  <text x="500" y="580" fill="#14171f" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">坐班</text>
+  <text x="108" y="300" fill="#14171f" font-size="12" font-weight="500" text-anchor="end" dominant-baseline="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">人力</text>
+  <text x="892" y="300" fill="#14171f" font-size="12" font-weight="500" text-anchor="start" dominant-baseline="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">AI</text>
+  <!-- 图例 -->
+  <line x1="0" y1="636" x2="1000" y2="636" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="654" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="644" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+  <text x="96" y="654" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">主打赌注</text>
+  <rect x="184" y="644" width="16" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="208" y="654" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">候选情景</text>
+  <text x="1000" y="654" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">四格全命名 · 轴承区间 · accent 格即承诺</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

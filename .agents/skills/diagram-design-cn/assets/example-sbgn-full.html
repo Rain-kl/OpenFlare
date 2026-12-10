@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>己糖激酶迈出糖酵解第一步 · SBGN</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff; --color-paper-2: #f6f7f9;
+      --color-ink: #14171f; --color-muted: #525866; --color-soft: #687082;
+      --color-rule: rgba(20,23,31,0.10);
+      --color-accent: #4f46e5; --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link: #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); min-height: 100vh; padding: 3rem 2rem; color: var(--color-ink); }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2.5rem; }
+    .header-eyebrow { font-family: var(--font-sans); font-size: 0.75rem; font-weight: 500; letter-spacing: normal; color: var(--color-muted); margin-bottom: 0.75rem; }
+    h1 { font-family: var(--font-sans); font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem); font-weight: 600; letter-spacing: 0; line-height: 1.1; margin-bottom: 0.5rem; }
+    .subtitle { font-size: 1rem; line-height: 1.55; color: var(--color-muted); max-width: 58ch; }
+    .diagram-container { background: var(--color-paper-2); border-radius: 8px; border: 1px solid var(--color-rule); padding: 1.5rem; overflow-x: auto; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { font-family: var(--font-sans); font-size: 0.75rem; font-weight: 500; letter-spacing: normal; color: var(--color-muted); margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .card-dot.ink { background: var(--color-ink); } .card-dot.muted { background: var(--color-muted); } .card-dot.accent { background: var(--color-accent); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.6; list-style: none; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); font-size: 0.75rem; }
+    .footer { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid rgba(20,23,31,0.10); font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em; color: var(--color-soft); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <p class="header-eyebrow">SBGN · 过程描述图</p>
+      <h1>己糖激酶迈出糖酵解第一步</h1>
+      <p class="subtitle">细胞质中，糖酵解的准备阶段先花掉两分子 ATP。己糖激酶把葡萄糖磷酸化为 G6P，异构为 F6P 后，PFK-1 再加上一个磷酸，得到果糖-1,6-二磷酸。</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1200 576" xmlns="http://www.w3.org/2000/svg" role="img"
+           aria-labelledby="example-sbgn-full-title example-sbgn-full-desc" data-diagram="sbgn">
+        <title id="example-sbgn-full-title">己糖激酶迈出糖酵解第一步</title>
+        <desc id="example-sbgn-full-desc">SBGN 过程描述图：细胞质中糖酵解准备阶段的三个反应。v1 由己糖激酶催化，消耗葡萄糖与 ATP，生成葡萄糖-6-磷酸（G6P）与 ADP；v2 将 G6P 可逆异构为果糖-6-磷酸（F6P）；v3 再消耗一分子 ATP，生成果糖-1,6-二磷酸与 ADP。焦点是己糖激酶及其催化的 v1。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="mod" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+            <circle cx="5" cy="5" r="3.5" fill="#ffffff" stroke="#525866" stroke-width="1"/>
+          </marker>
+        </defs>
+      
+        <rect width="1200" height="576" fill="#ffffff"/>
+      
+        <!-- compartment first: cytosol -->
+        <rect data-kind="compartment" data-compartment-id="cyt" data-role="bounds"
+              x="40" y="24" width="1120" height="432" rx="8"
+              fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <rect x="60" y="17" width="64" height="14" rx="2" fill="#ffffff"/>
+        <text x="92" y="28" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+              text-anchor="middle">细胞质</text>
+      
+        <!-- arcs behind glyphs -->
+        <path data-kind="consumption" data-from="glc" data-to="v1"
+              d="M 224,240 H 280" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="consumption" data-from="atp" data-to="v1"
+              d="M 528,88 H 304 Q 296,88 296,96 V 224" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="production" data-from="v1" data-to="g6p"
+              d="M 312,240 H 368" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="production" data-from="v1" data-to="adp"
+              d="M 304,256 V 384 Q 304,392 312,392 H 528" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="modulation" data-from="hk" data-to="v1"
+              d="M 224,344 H 280 Q 288,344 288,336 V 256" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#mod)"/>
+        <path data-kind="reversible" data-from="g6p" data-to="v2"
+              d="M 528,240 H 584" fill="none" stroke="#525866" stroke-width="1.2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+        <path data-kind="reversible" data-from="v2" data-to="f6p"
+              d="M 616,240 H 672" fill="none" stroke="#525866" stroke-width="1.2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+        <path data-kind="consumption" data-from="f6p" data-to="v3"
+              d="M 832,240 H 888" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="consumption" data-from="atp" data-to="v3"
+              d="M 672,88 H 896 Q 904,88 904,96 V 224" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="production" data-from="v3" data-to="f16bp"
+              d="M 920,240 H 976" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path data-kind="production" data-from="v3" data-to="adp"
+              d="M 904,256 V 384 Q 904,392 896,392 H 672" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      
+        <!-- species (macromolecule glyphs) -->
+        <g data-kind="macromolecule" data-entity-id="glc" data-compartment="cyt">
+          <rect data-role="bounds" x="80" y="208" width="144" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="152" y="238" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">葡萄糖</text>
+          <text x="152" y="255" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Glc</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="g6p" data-compartment="cyt">
+          <rect data-role="bounds" x="368" y="208" width="160" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="448" y="238" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">葡萄糖-6-磷酸</text>
+          <text x="448" y="255" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">G6P</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="f6p" data-compartment="cyt">
+          <rect data-role="bounds" x="672" y="208" width="160" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="752" y="238" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">果糖-6-磷酸</text>
+          <text x="752" y="255" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">F6P</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="f16bp" data-compartment="cyt">
+          <rect data-role="bounds" x="976" y="208" width="160" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="1056" y="238" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">果糖-1,6-二磷酸</text>
+          <text x="1056" y="255" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">F1,6BP</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="atp" data-compartment="cyt">
+          <rect data-role="bounds" x="528" y="56" width="144" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="600" y="86" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">ATP</text>
+          <text x="600" y="103" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">腺苷三磷酸</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="adp" data-compartment="cyt">
+          <rect data-role="bounds" x="528" y="360" width="144" height="64" rx="16" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="600" y="390" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">ADP</text>
+          <text x="600" y="407" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">腺苷二磷酸</text>
+        </g>
+        <g data-kind="macromolecule" data-entity-id="hk" data-compartment="cyt">
+          <rect data-role="bounds" x="80" y="312" width="144" height="64" rx="16" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+          <text x="152" y="342" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">己糖激酶</text>
+          <text x="152" y="359" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">HK</text>
+        </g>
+      
+        <!-- processes: 32x32 squares -->
+        <g data-kind="process" data-process-id="v1" data-compartment="cyt">
+          <rect data-role="bounds" x="280" y="224" width="32" height="32" rx="2" fill="#ffffff" stroke="#4f46e5" stroke-width="1"/>
+          <text x="296" y="243" fill="#4f46e5" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">v1</text>
+        </g>
+        <g data-kind="process" data-process-id="v2" data-compartment="cyt">
+          <rect data-role="bounds" x="584" y="224" width="32" height="32" rx="2" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+          <text x="600" y="243" fill="#14171f" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">v2</text>
+        </g>
+        <g data-kind="process" data-process-id="v3" data-compartment="cyt">
+          <rect data-role="bounds" x="888" y="224" width="32" height="32" rx="2" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+          <text x="904" y="243" fill="#14171f" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">v3</text>
+        </g>
+      
+        <g data-role="legend">
+          <line x1="40" y1="480" x2="1160" y2="480" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+          <text x="40" y="502" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" letter-spacing="0.3em">图例</text>
+          <rect x="40" y="517" width="28" height="14" rx="6" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+          <text x="76" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">物质（实体池）</text>
+          <rect x="176" y="518" width="12" height="12" rx="2" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+          <text x="196" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">过程</text>
+          <line x1="248" y1="524" x2="276" y2="524" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+          <text x="284" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">消耗 / 生成</text>
+          <line x1="368" y1="524" x2="396" y2="524" stroke="#525866" stroke-width="1.2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+          <text x="404" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可逆</text>
+          <line x1="456" y1="524" x2="484" y2="524" stroke="#525866" stroke-width="1.2" marker-end="url(#mod)"/>
+          <text x="492" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">调节（催化）</text>
+          <rect x="584" y="517" width="28" height="14" rx="4" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+          <text x="620" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">区室</text>
+          <text x="40" y="556" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">v1 己糖激酶催化的磷酸化　·　v2 磷酸葡萄糖异构化　·　v3 磷酸果糖激酶-1（PFK-1）催化的磷酸化</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">结论</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>己糖激酶迈出第一步</h3></div>
+        <p>v1 同时消耗葡萄糖和 ATP，生成 G6P 和 ADP；己糖激酶以空心圆头的调节弧作用于 v1，表示它催化这个反应、自身并不被消耗。磷酸化后的 G6P 无法穿出细胞膜，葡萄糖就此被留在胞内。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>弧的角色看端头</h3></div>
+        <ul>
+          <li>实心箭头：消耗（物质 → 过程）与生成（过程 → 物质）</li>
+          <li>双向箭头：v2 的 G6P 与 F6P 可逆互变</li>
+          <li>空心圆头：调节，只从物质指向过程</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>方块才是反应</h3></div>
+        <p>物质之间从不直接相连，每一步反应都是一个过程方块，消耗和生成因此分得清。ATP 与 ADP 各只画一次，两条弧分别接到 v1 和 v3。</p>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>糖酵解准备阶段 · 过程描述</span>
+      <span>示例 · diagram-design-cn</span>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>结算服务 · 生产部署 · 部署图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">部署图</p>
+    <h1>结算服务 · 生产部署</h1>
+
+    <div class="diagram-container">
+
+<svg viewBox="0 0 1000 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-deployment-dark-title example-deployment-dark-desc">
+<title id="example-deployment-dark-title">结算服务生产部署：边缘 CDN、杭州 K8s 生产区与数据区三区分布</title>
+<desc id="example-deployment-dark-desc">部署图：边缘 CDN 区、杭州生产 Kubernetes 区（ingress 与结算 API 三副本、含 sidecar）、数据区（PostgreSQL 主库流复制到备机）；跨区链路标协议与端口，主库与复制流为焦点</desc>
+  <defs>
+    <marker id="example-deployment-dark-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#9ca3b5"/></marker>
+    <marker id="example-deployment-dark-arrow-a" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#818cf8"/></marker>
+    <marker id="example-deployment-dark-arrow-l" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2dd4bf"/></marker>
+  </defs>
+  <!-- 区：环境 / 网络边界（先画；标签遮罩盖边线） -->
+  <rect x="0" y="16" width="192" height="304" rx="8" fill="none" stroke="rgba(236,238,244,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <text x="16" y="32" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">边缘接入区</text>
+  <rect x="216" y="16" width="360" height="304" rx="8" fill="none" stroke="rgba(236,238,244,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <text x="232" y="32" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">生产集群 · 华东</text>
+  <rect x="600" y="16" width="256" height="304" rx="8" fill="none" stroke="rgba(236,238,244,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <text x="616" y="32" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据持久化区</text>
+  <!-- 网络路径（节点下层） -->
+  <line x1="176" y1="106" x2="248" y2="106" stroke="#2dd4bf" stroke-width="1.2" marker-end="url(#example-deployment-dark-arrow-l)"/>
+  <line x1="396" y1="148" x2="396" y2="172" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#example-deployment-dark-arrow)"/>
+  <path d="M 544,230 H 576 Q 584,230 584,222 V 114 Q 584,106 592,106 H 632" fill="none" stroke="#2dd4bf" stroke-width="1.2" marker-end="url(#example-deployment-dark-arrow-l)"/>
+  <line x1="728" y1="148" x2="728" y2="172" stroke="#818cf8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#example-deployment-dark-arrow-a)"/>
+  <!-- 路径标签（paper 遮罩） -->
+  <rect x="180" y="84" width="64" height="12" rx="2" fill="#0c0e14"/>
+  <text x="212" y="93" fill="#2dd4bf" font-size="8" letter-spacing="0.06em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">HTTPS:443</text>
+  <rect x="404" y="151" width="64" height="12" rx="2" fill="#0c0e14"/>
+  <text x="436" y="160" fill="#9ca3b5" font-size="8" letter-spacing="0.06em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">HTTP:8080</text>
+  <rect x="588" y="154" width="64" height="12" rx="2" fill="#0c0e14"/>
+  <text x="620" y="163" fill="#2dd4bf" font-size="8" letter-spacing="0.06em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">TLS:5432</text>
+  <rect x="736" y="151" width="72" height="12" rx="2" fill="#0c0e14"/>
+  <text x="772" y="160" fill="#818cf8" font-size="8" letter-spacing="0.06em" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">WAL STREAM</text>
+  <!-- 阿里云 CDN -->
+  <rect x="16" y="64" width="160" height="84" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+  <text x="96" y="104" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">阿里云 CDN</text>
+  <rect x="24" y="116" width="144" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="32" y="132" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">edge-cache</text>
+  <text x="160" y="132" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">v1.2</text>
+  <!-- ingress -->
+  <rect x="248" y="64" width="296" height="84" rx="8" fill="rgba(156,163,181,0.08)" stroke="#7c8499" stroke-width="1"/>
+  <text x="396" y="104" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">ingress</text>
+  <rect x="256" y="116" width="280" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="264" y="132" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">nginx-ingress</text>
+  <text x="528" y="132" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">v1.11</text>
+  <!-- app -->
+  <rect x="248" y="172" width="296" height="116" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+  <rect x="508" y="180" width="28" height="12" rx="2" fill="none" stroke="rgba(236,238,244,0.30)" stroke-width="0.8"/>
+  <text x="522" y="189" fill="#9ca3b5" font-size="8" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">x3</text>
+  <text x="396" y="212" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">app</text>
+  <rect x="256" y="224" width="280" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="264" y="240" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">checkout-api</text>
+  <text x="528" y="240" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">v2.4.1</text>
+  <rect x="256" y="256" width="280" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="264" y="272" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">sidecar-otel</text>
+  <text x="528" y="272" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">v0.9</text>
+  <!-- rds-primary -->
+  <rect x="632" y="64" width="192" height="84" rx="8" fill="rgba(129,140,248,0.08)" stroke="#818cf8" stroke-width="1"/>
+  <text x="728" y="104" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">rds-primary</text>
+  <rect x="640" y="116" width="176" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="648" y="132" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">postgres</text>
+  <text x="808" y="132" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">16.2</text>
+  <!-- rds-standby -->
+  <rect x="632" y="172" width="192" height="84" rx="8" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="1"/>
+  <text x="728" y="212" fill="#eceef4" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">rds-standby</text>
+  <rect x="640" y="224" width="176" height="24" rx="4" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="0.8"/>
+  <text x="648" y="240" fill="#eceef4" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">postgres</text>
+  <text x="808" y="240" fill="#9ca3b5" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">16.2</text>
+  <!-- 图例 -->
+  <line x1="0" y1="376" x2="1000" y2="376" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+  <text x="0" y="394" font-size="10" fill="#9ca3b5" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="384" width="16" height="12" rx="2" fill="rgba(129,140,248,0.08)" stroke="#818cf8" stroke-width="1"/>
+  <text x="96" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">焦点 / 主库</text>
+  <rect x="196" y="384" width="16" height="12" rx="2" fill="rgba(156,163,181,0.08)" stroke="#7c8499" stroke-width="1"/>
+  <text x="220" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">入口 / ingress</text>
+  <rect x="348" y="384" width="16" height="12" rx="2" fill="rgba(236,238,244,0.05)" stroke="rgba(156,163,181,0.60)" stroke-width="1"/>
+  <text x="372" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">存储 / 备机</text>
+  <rect x="482" y="384" width="16" height="12" rx="2" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+  <text x="506" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">托管 / CDN</text>
+  <line x1="616" y1="390" x2="644" y2="390" stroke="#2dd4bf" stroke-width="1.2" marker-end="url(#example-deployment-dark-arrow-l)"/>
+  <text x="652" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">跨区链路</text>
+  <line x1="744" y1="390" x2="772" y2="390" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#example-deployment-dark-arrow)"/>
+  <text x="780" y="394" font-size="10" fill="#9ca3b5" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">区内链路</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

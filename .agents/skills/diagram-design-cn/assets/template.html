@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>图表</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    /* 浅色档 token——色值见 styles/default.json；换皮肤时只改这里和 SVG 内的字面色值。 */
+    :root {
+      --color-paper:   #ffffff;   /* paper 纸面 */
+      --color-ink:     #14171f;   /* ink 正文 */
+      --color-muted:   #525866;   /* muted 次级 */
+      --color-accent:  #4f46e5;   /* accent 焦点色 */
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* SVG 保持可读宽度（min-width 等于 viewBox 宽度，字号阶梯不会被悄悄缩小）。
+       窄屏时由这个容器横向滚动图表，而不是整页滚动。 */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    /* 中文眉题：sans · 12px · 0.3em 字距，不大写 */
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* 纸张没有滚动条，局部滚动容器在打印时只会裁切。打印时让图缩到纸宽：
+       小一点但完整，好过清晰却被裁掉。必须写在上面的 svg 规则之后——
+       媒体查询不增加优先级，后写的普通规则会覆盖它。 */
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <!-- 有独立的时间、范围或环境时，可加 <p class="eyebrow">…</p>。 -->
+    <h1>［图表标题］</h1>
+
+    <!-- 导出前把 id 里的 template 换成本图文件名（不含 .html），即 {文件名}-title / {文件名}-desc。 -->
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="template-title template-desc">
+        <title id="template-title">［图表标题］</title>
+        <desc id="template-desc">［用一句话说明这张图展示了什么］</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0f766e"/></marker>
+
+          <!-- 可选：点阵背景。想要点阵纸效果，取消注释下面的 pattern 定义和纸面之后那个点阵 rect。 -->
+          <!--
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(20,23,31,0.10)"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <!-- <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/> -->
+
+        <!-- 先画连线，再画节点。在这里替换为你的内容。 -->
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

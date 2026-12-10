@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>存储方案选型评估 · 雷达图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">存储选型 · 雷达图</p>
+    <h1>存储方案选型评估</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-radar-title example-radar-desc">
+      <title id="example-radar-title">存储方案选型评估</title>
+      <desc id="example-radar-desc">雷达图：四个存储方案在吞吐量、响应、生态、运维、成本五项维度上按十分制对比，OpenSearch 综合面最均衡（推荐焦点），ClickHouse 吞吐突出但运维与成本弱。</desc>
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 网格环（内四环淡、外环略重） -->
+      <polygon points="500,144 530,166 519,202 481,202 470,166" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <polygon points="500,112 561,156 538,228 462,228 439,156" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <polygon points="500,80 591,147 556,253 444,253 409,147" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <polygon points="500,48 622,137 575,279 425,279 378,137" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <polygon points="500,16 652,127 594,305 406,305 348,127" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+      <!-- 轴辐条（无箭头） -->
+      <line x1="500" y1="176" x2="500" y2="16"  stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="500" y1="176" x2="652" y2="127" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="500" y1="176" x2="594" y2="305" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="500" y1="176" x2="406" y2="305" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <line x1="500" y1="176" x2="348" y2="127" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+
+      <!-- 轴标签（一个词） -->
+      <text x="500" y="0"  fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">吞吐量</text>
+      <text x="668" y="123" fill="#14171f" font-size="12" font-weight="600" text-anchor="start" dominant-baseline="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">响应</text>
+      <text x="606" y="328" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">生态</text>
+      <text x="394" y="328" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">运维</text>
+      <text x="332" y="123" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" dominant-baseline="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">成本</text>
+
+      <!-- 刻度只标顶部轴 -->
+      <text x="492" y="148" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">2</text>
+      <text x="492" y="116" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">4</text>
+      <text x="492" y="84" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">6</text>
+      <text x="492" y="52" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace">8</text>
+
+      <!-- 非焦点系列（先画面积小的） -->
+      <polygon points="500,80 622,137 585,292 415,292 363,132"
+               fill="rgba(217,96,91,0.18)" stroke="#d9605b" stroke-width="1.5"/>
+      <polygon points="500,48 591,147 566,266 434,266 394,142"
+               fill="rgba(237,125,49,0.18)" stroke="#ed7d31" stroke-width="1.5"/>
+      <polygon points="500,80 622,137 566,266 415,292 409,147"
+               fill="rgba(59,162,114,0.18)" stroke="#3ba272" stroke-width="1.5"/>
+
+      <!-- 焦点系列（1.8px + 顶点圆点） -->
+      <polygon points="500,32 622,137 585,292 425,279 363,132"
+               fill="rgba(79,70,229,0.18)" stroke="#4f46e5" stroke-width="1.8"/>
+      <circle cx="500" cy="32"  r="4" fill="#4f46e5"/>
+      <circle cx="622" cy="137" r="4" fill="#4f46e5"/>
+      <circle cx="585" cy="292" r="4" fill="#4f46e5"/>
+      <circle cx="425" cy="279" r="4" fill="#4f46e5"/>
+      <circle cx="363" cy="132" r="4" fill="#4f46e5"/>
+
+      <!-- 图例横条 -->
+      <line x1="0" y1="388" x2="1000" y2="388" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="406" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="396" width="16" height="12" rx="2" fill="#4f46e5"/>
+      <text x="96" y="406" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">OpenSearch</text>
+
+      <rect x="200" y="396" width="16" height="12" rx="2" fill="#3ba272"/>
+      <text x="224" y="406" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">PostgreSQL</text>
+
+      <rect x="330" y="396" width="16" height="12" rx="2" fill="#ed7d31"/>
+      <text x="354" y="406" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">MongoDB</text>
+
+      <rect x="444" y="396" width="16" height="12" rx="2" fill="#d9605b"/>
+      <text x="468" y="406" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">ClickHouse</text>
+
+      <text x="1000" y="406" text-anchor="end" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">十分制，越高越好</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>报表工具 · 首个发布 · 用户故事地图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">用户故事地图</p>
+    <h1>报表工具 · 首个发布</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-story-map-title example-story-map-desc">
+<title id="example-story-map-title">报表工具 · 首个发布 · 用户故事地图</title>
+<desc id="example-story-map-desc">报表工具首个发布的用户故事地图：找到数据、搭建报表、分享报表、信任结果四段叙事自左向右，行走骨架挂在各活动下，MVP、第二批、后续三个发布切片由发布切线切开，行级权限标记为最高风险故事</desc>
+  <!-- 发布切片行带（道底交替） -->
+  <rect x="0" y="184" width="1000" height="80" fill="rgba(20,23,31,0.02)"/>
+  <rect x="0" y="392" width="1000" height="80" fill="rgba(20,23,31,0.02)"/>
+  <text x="16" y="228" fill="#525866" font-size="8" letter-spacing="0.18em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">MVP</text>
+  <text x="16" y="340" fill="#525866" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">第二批</text>
+  <text x="16" y="436" fill="#525866" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">后续</text>
+  <!-- 列分隔（虚线）：稀疏网格仍钉回各自活动列 -->
+  <line x1="68" y1="84" x2="68" y2="472" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="296" y1="84" x2="296" y2="472" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="524" y1="84" x2="524" y2="472" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="752" y1="84" x2="752" y2="472" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="980" y1="84" x2="980" y2="472" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <!-- 骨干：活动卡（store 档）+ 活动角标 -->
+  <rect x="80" y="16" width="204" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="182" y="44" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">找到数据</text>
+  <text x="182" y="64" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">活动 1</text>
+  <rect x="308" y="16" width="204" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="410" y="44" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">搭建报表</text>
+  <text x="410" y="64" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">活动 2</text>
+  <rect x="536" y="16" width="204" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="638" y="44" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">分享报表</text>
+  <text x="638" y="64" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">活动 3</text>
+  <rect x="764" y="16" width="204" height="64" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+  <text x="866" y="44" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">信任结果</text>
+  <text x="866" y="64" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">活动 4</text>
+  <!-- 行走骨架：步骤卡（backend 档），每活动预留两行 -->
+  <rect x="96" y="96" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="108" y="116" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">搜索数据集</text>
+  <rect x="96" y="136" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="108" y="156" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">预览行</text>
+  <rect x="324" y="96" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="336" y="116" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">挑选列</text>
+  <rect x="324" y="136" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="336" y="156" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">加一张图</text>
+  <rect x="552" y="96" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="564" y="116" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">发送链接</text>
+  <rect x="780" y="96" width="172" height="32" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+  <text x="792" y="116" fill="#14171f" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">查看更新时间</text>
+  <!-- MVP 切片 -->
+  <rect x="96" y="200" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="108" y="218" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">关键词搜索</text>
+  <text x="108" y="234" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-101 · 3pt</text>
+  <rect x="324" y="200" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="336" y="218" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">表格 + 单张图</text>
+  <text x="336" y="234" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-102 · 5pt</text>
+  <rect x="552" y="200" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="564" y="218" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">公开链接</text>
+  <text x="564" y="234" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-103 · 2pt</text>
+  <rect x="780" y="200" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="792" y="218" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">更新时间戳</text>
+  <text x="792" y="234" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-104 · 1pt</text>
+  <!-- 发布切线（焦点 1） -->
+  <line x1="0" y1="280" x2="1000" y2="280" stroke="#4f46e5" stroke-width="1.5"/>
+  <rect x="884" y="272" width="72" height="16" rx="2" fill="#ffffff"/>
+  <text x="920" y="284" fill="#4f46e5" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">发布切线</text>
+  <!-- 第二批切片（含最高风险卡 = 焦点 2） -->
+  <rect x="96" y="312" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="108" y="330" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">保存筛选</text>
+  <text x="108" y="346" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-110 · 3pt</text>
+  <rect x="552" y="312" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="564" y="330" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">定时邮件</text>
+  <text x="564" y="346" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-112 · 5pt</text>
+  <rect x="780" y="312" width="172" height="48" rx="4" fill="rgba(79,70,229,0.05)" stroke="#4f46e5" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="792" y="330" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">行级权限</text>
+  <text x="792" y="346" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-114 · 3pt</text>
+  <rect x="904" y="340" width="36" height="12" rx="2" fill="transparent" stroke="#4f46e5" stroke-width="0.8"/>
+  <text x="922" y="349" fill="#4f46e5" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">风险</text>
+  <!-- 后续切片 -->
+  <rect x="96" y="408" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="108" y="426" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">自然语言查询</text>
+  <text x="108" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-120 · 8pt</text>
+  <rect x="780" y="408" width="172" height="48" rx="4" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="792" y="426" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">异常告警</text>
+  <text x="792" y="442" fill="#525866" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RPT-121 · 5pt</text>
+  <!-- 图例 -->
+  <line x1="0" y1="528" x2="1000" y2="528" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="546" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="536" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="96" y="546" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">故事卡</text>
+  <rect x="168" y="536" width="16" height="12" rx="2" fill="rgba(79,70,229,0.05)" stroke="#4f46e5" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="192" y="546" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">风险最高</text>
+  <line x1="288" y1="542" x2="316" y2="542" stroke="#4f46e5" stroke-width="1.5"/>
+  <text x="324" y="546" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">发布切线</text>
+  <text x="1000" y="546" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">列 = 叙事顺序 · 行 = 发布切片</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

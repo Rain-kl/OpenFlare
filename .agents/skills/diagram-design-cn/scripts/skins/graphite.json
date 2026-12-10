@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "石墨",
+  "slug": "graphite",
+  "notes": "骨白或暖炭背景搭配铜色焦点，适合演示与深色文档。",
+  "colors": {
+    "paper": "#f3f1ec",
+    "dark-bg": "#1c1b19",
+    "paper-2": "#e8e4db",
+    "ink": "#22201d",
+    "paper-dark": "#eeebe4",
+    "muted": "#4f4b44",
+    "muted-dark": "#c8c3b8",
+    "soft": "#6b665c",
+    "soft-dark": "#a39e92",
+    "accent": "#a04b26",
+    "accent-dark": "#e89a5c",
+    "link": "#8a4a24",
+    "link-dark": "#e8a070",
+    "series-1": "#6b6458",
+    "series-1-dark": "#a39a8c",
+    "series-2": "#5c564c",
+    "series-2-dark": "#b8b0a2",
+    "series-3": "#7a7266",
+    "series-3-dark": "#8e867a",
+    "series-4": "#4f4a42",
+    "series-4-dark": "#c4bcb0",
+    "series-5": "#777067",
+    "series-5-dark": "#90867a"
+  }
+}

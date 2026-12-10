@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>开发者工具的增长飞轮 · 飞轮图</title>
+<style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">产品增长 · 飞轮图</p>
+    <h1>开发者工具的增长飞轮</h1>
+    <p class="subtitle">六个环节顺时针运转，每一圈的沉淀经虚线辐条写回中央的社区知识库；付费转化为焦点环节，飞轮由此完成从免费产品到收入再投入的闭环。</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-loop-full-title example-loop-full-desc">
+            <title id="example-loop-full-title">开发者工具的增长飞轮</title>
+            <desc id="example-loop-full-desc">飞轮图：免费产品、内容触达、注册激活、付费转化、收入再投入、产品变好六个环节顺时针循环，每一圈都把沉淀写回中间的社区知识库。</desc>
+              <defs>
+                <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+                <marker id="arrow-soft" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#687082"/></marker>
+              </defs>
+
+              <rect width="100%" height="100%" fill="#ffffff"/>
+
+              <!-- 环形主流：站点圆上的同半径圆弧，顺时针（M exit → A R R 0 0 1 → 下一站点） -->
+              <path d="M 560 45.726 A 240 240 0 0 1 664.969 119.073" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <path d="M 703.285 184 A 240 240 0 0 1 703.722 358.882" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <path d="M 665.731 424 A 240 240 0 0 1 561.13 497.871" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <path d="M 400 498.274 A 240 240 0 0 1 295.031 424.927" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <path d="M 256.715 360 A 240 240 0 0 1 256.278 185.118" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <path d="M 294.269 120 A 240 240 0 0 1 398.87 46.129" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+              <!-- 虚线写回辐条：站点内缘 → hub 描边外 6px；径向斜线是飞轮允许的画法，标 class="spoke" 让几何检查豁免 -->
+              <line class="spoke" x1="480" y1="64" x2="480" y2="214" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <line class="spoke" x1="632.574" y1="184" x2="575.263" y2="217" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <line class="spoke" x1="632.574" y1="360" x2="575.263" y2="327" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <line class="spoke" x1="480" y1="480" x2="480" y2="330" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <line class="spoke" x1="327.426" y1="360" x2="384.737" y2="327" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <line class="spoke" x1="327.426" y1="184" x2="384.737" y2="217" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+
+              <!-- 辐条标签（少而精）：遮罩 + 净空 -->
+              <rect x="462" y="126" width="36" height="12" rx="2" fill="#ffffff"/>
+              <text x="480" y="136" fill="#687082" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">写入</text>
+
+              <!-- 站点 0（顶部）：免费产品 -->
+              <rect x="400" y="0" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="400" y="0" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <text x="480" y="28" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">免费产品</text>
+              <text x="480" y="48" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">cli · 模板库</text>
+
+              <!-- 站点 1：内容触达 -->
+              <rect x="608" y="120" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="608" y="120" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <text x="688" y="148" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">内容触达</text>
+              <text x="688" y="168" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">教程 · 案例展示</text>
+
+              <!-- 站点 2：注册激活 -->
+              <rect x="608" y="360" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="608" y="360" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <text x="688" y="388" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">注册激活</text>
+              <text x="688" y="408" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">首跑 5 分钟出结果</text>
+
+              <!-- 站点 3（底部，焦点）：付费转化 -->
+              <rect x="400" y="480" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="400" y="480" width="160" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+              <text x="480" y="508" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">付费转化</text>
+              <text x="480" y="528" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">pro · 团队版订阅</text>
+
+              <!-- 站点 4：收入再投入 -->
+              <rect x="192" y="360" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="192" y="360" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <text x="272" y="388" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">收入再投入</text>
+              <text x="272" y="408" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">招人 · 做深功能</text>
+
+              <!-- 站点 5：产品变好 -->
+              <rect x="192" y="120" width="160" height="64" rx="8" fill="#ffffff"/>
+              <rect x="192" y="120" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <text x="272" y="148" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">产品变好</text>
+              <text x="272" y="168" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">口碑 · 自然推荐</text>
+
+              <!-- hub：全图唯一深色元素 —— 沉淀的共享状态 -->
+              <rect x="380" y="220" width="200" height="104" rx="8" fill="#14171f"/>
+              <text x="480" y="268" fill="#eceef4" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">社区知识库</text>
+              <text x="480" y="288" fill="rgba(236,238,244,0.72)" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">每一圈都在变厚</text>
+
+              <!-- 图例横条 -->
+              <line x1="0" y1="600" x2="1000" y2="600" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+              <text x="0" y="618" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', ui-monospace, monospace">图例</text>
+
+              <line x1="72" y1="614" x2="100" y2="614" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+              <text x="108" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">运营循环（顺时针）</text>
+
+              <line x1="246" y1="614" x2="274" y2="614" stroke="#687082" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-soft)"/>
+              <text x="282" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写回知识库</text>
+
+              <rect x="380" y="608" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+              <text x="404" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点环节</text>
+
+              <rect x="492" y="608" width="16" height="12" rx="2" fill="#14171f"/>
+              <text x="516" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">共享积累</text>
+            </svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>付费转化 · 唯一 focal 站</h3></div>
+        <p>最多一个站点 focal（没有也合法）——此图取变现一环付费转化；收入再投入紧随其后，把收益推回产品侧。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>双运动 · 环流写回</h3></div>
+        <ul>
+          <li>读者须同时看到两种运动：工作沿环顺时针推进、每圈写回同一 hub</li>
+          <li>环连接线是同一圆上的弧段——站点盒打断圆，箭头尖落在目标描边</li>
+          <li>预算硬规则：5–8 站 + 恰好 1 个 hub（社区知识库）</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>实线环流 · 虚线写回</h3></div>
+        <p>实线顺时针圆弧 = 运营推进；虚线径向辐条 = 沉淀写回 hub。「写入」为辐条示例标签，六根辐条同义。</p>
+      </div>
+    </div>
+    <footer class="footer">
+      <span>开发者工具的增长飞轮 · 飞轮图</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 应用技术栈 · 差异化发生在哪一层？</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+
+    .subtitle {
+      font-size: 0.9375rem;
+      line-height: 1.5;
+      color: var(--color-muted);
+      margin-bottom: 2rem;
+    }
+
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">AI 应用技术栈 · 五层能力模型</p>
+    <h1>产品的差异化主要落在智能体框架层</h1>
+    <p class="subtitle">底层模型快速趋同，工具编排、记忆管理与任务循环成为体验分水岭</p>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-layers-dark-title example-layers-dark-desc">
+      <title id="example-layers-dark-title">AI 应用技术栈五层能力模型</title>
+      <desc id="example-layers-dark-desc">模块化分层图：从上到下分为 L5 界面交互层、L4 智能体框架层（焦点差异化层）、L3 提示词工程层、L2 SDK 与网关层、L1 基础模型层；每层列出核心能力模块，左侧标尺指示越向上抽象程度越高。</desc>
+
+      <rect width="100%" height="100%" fill="#0c0e14"/>
+
+      <!-- 左侧抽象方向标尺（两端精确对齐堆叠 y=24..412） -->
+      <text x="28" y="14" fill="#9ca3b5" font-size="11" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">高抽象</text>
+      <line x1="28" y1="24" x2="28" y2="412" stroke="rgba(236,238,244,0.30)" stroke-width="1"/>
+      <polygon points="24,24 32,24 28,16" fill="#9ca3b5"/>
+      <text x="28" y="428" fill="#9ca3b5" font-size="11" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">近底层</text>
+
+      <!-- L5 — 界面交互层 -->
+      <rect x="88" y="24" width="912" height="68" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="112" y="52" fill="#7c8499" font-size="10" font-weight="600" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">L5</text>
+      <text x="148" y="52" fill="#eceef4" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">界面交互层</text>
+      <text x="148" y="72" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">面向用户的任务入口</text>
+      <rect x="380" y="40" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="474" y="62" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">对话流与多模态输入</text>
+      <rect x="584" y="40" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="678" y="62" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">可视化画布与协同编辑</text>
+      <rect x="788" y="40" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="882" y="62" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">IDE 与工作流插件</text>
+
+      <!-- L4 — 智能体框架层（焦点差异化层） -->
+      <rect x="88" y="104" width="912" height="76" rx="8" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.5"/>
+      <text x="112" y="136" fill="#818cf8" font-size="10" font-weight="600" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">L4</text>
+      <text x="148" y="136" fill="#818cf8" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">智能体框架层</text>
+      <text x="148" y="156" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心差异化 · 把调用缝成闭环</text>
+      <rect x="380" y="124" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(129,140,248,0.30)" stroke-width="1"/>
+      <text x="474" y="146" fill="#818cf8" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具编排与沙箱执行</text>
+      <rect x="584" y="124" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(129,140,248,0.30)" stroke-width="1"/>
+      <text x="678" y="146" fill="#818cf8" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">长短期记忆与状态管理</text>
+      <rect x="788" y="124" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(129,140,248,0.30)" stroke-width="1"/>
+      <text x="882" y="146" fill="#818cf8" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">任务规划与自检循环</text>
+
+      <!-- L3 — 提示词工程层 -->
+      <rect x="88" y="192" width="912" height="68" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="112" y="220" fill="#7c8499" font-size="10" font-weight="600" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">L3</text>
+      <text x="148" y="220" fill="#eceef4" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">提示词工程层</text>
+      <text x="148" y="240" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">上下文组织与约束表达</text>
+      <rect x="380" y="208" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="474" y="230" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">System 指令与角色契约</text>
+      <rect x="584" y="208" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="678" y="230" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">RAG 检索与 Few-shot</text>
+      <rect x="788" y="208" width="188" height="36" rx="8" fill="rgba(236,238,244,0.03)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="882" y="230" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Prompt 缓存与压缩</text>
+
+      <!-- L2 — SDK 与网关层 -->
+      <rect x="88" y="272" width="912" height="68" rx="8" fill="rgba(236,238,244,0.02)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="112" y="300" fill="#7c8499" font-size="10" font-weight="600" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">L2</text>
+      <text x="148" y="300" fill="#eceef4" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SDK 与网关层</text>
+      <text x="148" y="320" fill="#9ca3b5" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">稳定调用与多模型接入</text>
+      <rect x="380" y="288" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="474" y="310" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">统一鉴权与模型路由</text>
+      <rect x="584" y="288" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="678" y="310" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">限流重试与超时降级</text>
+      <rect x="788" y="288" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="882" y="310" fill="#eceef4" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">流式输出与用量审计</text>
+
+      <!-- L1 — 基础模型层 -->
+      <rect x="88" y="352" width="912" height="60" rx="8" fill="rgba(236,238,244,0.02)" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="112" y="386" fill="#7c8499" font-size="10" font-weight="600" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">L1</text>
+      <text x="148" y="386" fill="#eceef4" font-size="14" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">基础模型层</text>
+      <rect x="380" y="364" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="474" y="386" fill="#9ca3b5" font-size="11" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">推理模型 · Flagship</text>
+      <rect x="584" y="364" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="678" y="386" fill="#9ca3b5" font-size="11" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">均衡模型 · Fast</text>
+      <rect x="788" y="364" width="188" height="36" rx="8" fill="#0c0e14" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+      <text x="882" y="386" fill="#9ca3b5" font-size="11" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">Embedding / 多模态</text>
+
+      <!-- 底部图例横条（距最下内容底 y=428 留 56 → y=484） -->
+      <line x1="0" y1="484" x2="1000" y2="484" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+      <text x="0" y="502" fill="#9ca3b5" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="492" width="16" height="12" rx="2" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1"/>
+      <text x="96" y="502" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点差异化层</text>
+
+      <text x="1000" y="502" text-anchor="end" fill="#7c8499" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">自下而上逐层封装，每层内为典型能力模块</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>
