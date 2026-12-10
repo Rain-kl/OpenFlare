@@ -161,16 +161,16 @@ func TestResolveReportedNodeIP(t *testing.T) {
 	}
 }
 
-func TestApplyNodeRuntimeUpdatesOpenrestyConnections(t *testing.T) {
-	node := &cpnode.OpenFlareNode{OpenrestyConnections: 15}
+func TestApplyNodeRuntimeUpdatesEdgeConnections(t *testing.T) {
+	node := &cpnode.OpenFlareNode{EdgeConnections: 15}
 
-	// EdgeHealth nil preserves existing OpenrestyConnections.
+	// EdgeHealth nil preserves existing EdgeConnections.
 	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
 		IP:      "203.0.113.10",
 		Version: "1.0.0",
 	}, true)
-	if node.OpenrestyConnections != 15 {
-		t.Fatalf("expected existing OpenrestyConnections 15 to be preserved, got %d", node.OpenrestyConnections)
+	if node.EdgeConnections != 15 {
+		t.Fatalf("expected existing EdgeConnections 15 to be preserved, got %d", node.EdgeConnections)
 	}
 
 	// EdgeHealth with valid connections updates the field.
@@ -179,8 +179,8 @@ func TestApplyNodeRuntimeUpdatesOpenrestyConnections(t *testing.T) {
 		Version:    "1.0.0",
 		EdgeHealth: &protocol.NodeEdgeHealth{Connections: 42},
 	}, true)
-	if node.OpenrestyConnections != 42 {
-		t.Fatalf("expected OpenrestyConnections 42, got %d", node.OpenrestyConnections)
+	if node.EdgeConnections != 42 {
+		t.Fatalf("expected EdgeConnections 42, got %d", node.EdgeConnections)
 	}
 
 	// Negative connections clamp to 0.
@@ -189,7 +189,7 @@ func TestApplyNodeRuntimeUpdatesOpenrestyConnections(t *testing.T) {
 		Version:    "1.0.0",
 		EdgeHealth: &protocol.NodeEdgeHealth{Connections: -5},
 	}, true)
-	if node.OpenrestyConnections != 0 {
-		t.Fatalf("expected negative connections to clamp to 0, got %d", node.OpenrestyConnections)
+	if node.EdgeConnections != 0 {
+		t.Fatalf("expected negative connections to clamp to 0, got %d", node.EdgeConnections)
 	}
 }

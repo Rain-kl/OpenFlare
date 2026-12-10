@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
 	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
+	"github.com/Rain-kl/OpenFlare/internal/platform/upgrade"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/spf13/cobra"
@@ -26,6 +27,7 @@ const traceShutdownTimeout = 10 * time.Second
 type migrationState struct {
 	relationalDB migrator.Report
 	clickHouseDB migrator.Report
+	appUpgrade   upgrade.ReconcileReport
 }
 
 var rootCmd = &cobra.Command{
@@ -68,7 +70,20 @@ func prepareServiceRuntime(register func(), opts bootstrap.Options) migrationSta
 	migrations := runAllMigrations()
 	register()
 	runBootstrap(opts)
+	migrations.appUpgrade = runUpgradeReconciliation(migrations.relationalDB)
 	return migrations
+}
+
+func runUpgradeReconciliation(relationalDB migrator.Report) upgrade.ReconcileReport {
+	ctx, span := trace.Start(context.Background(), "upgrade.Reconcile")
+	report, err := upgrade.Reconcile(ctx, upgrade.Options{
+		FreshInstall: relationalDB.FreshInstall,
+	})
+	span.End()
+	if err != nil {
+		log.Fatalf("[Upgrade] reconciliation failed: %v", err)
+	}
+	return report
 }
 
 // Do not install signal handlers before migration/bootstrap: those operations
@@ -86,6 +101,7 @@ func runSingleService(mode string, register func(), opts bootstrap.Options, star
 		mode:         mode,
 		relationalDB: migrations.relationalDB,
 		clickHouseDB: migrations.clickHouseDB,
+		appUpgrade:   migrations.appUpgrade,
 	})
 	err := start(ctx)
 	shutdownBootstrap()

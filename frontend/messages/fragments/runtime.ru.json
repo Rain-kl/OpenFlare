@@ -411,7 +411,7 @@
     "openapi_swagger_documentation_ccbcbc84": "OpenAPI / Swagger документация",
     "developer_friendly_typescript_type_definitions_910a7909": "Удобные для разработчиков определения типа TypeScript",
     "code_samples_and_integration_guides_9e998a5a": "Примеры кода и руководства по интеграции",
-    "an_open_source_platform_for_managing_edge_317d8f34": "Платформа с открытым исходным кодом для управления пограничными узлами и обратными прокси. Создан на Go и React для управления узлами OpenResty, правилами веб-сайта и конфигурацией WAF.",
+    "an_open_source_platform_for_managing_edge_317d8f34": "Платформа с открытым исходным кодом для управления пограничными узлами и обратными прокси. Создана на Go и React для управления пограничными узлами, правилами веб-сайта и конфигурацией WAF.",
     "product_aea82737": "Продукт",
     "dashboard_0853bf3c": "Обзор",
     "personal_c2952a5f": "Персональный",

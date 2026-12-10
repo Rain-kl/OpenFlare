@@ -156,11 +156,7 @@ func loadActiveAllowedCertDigests(ctx context.Context) (*publication.SiteRelease
 	if version.PayloadChecksum == "" {
 		return nil, nil, errTLSKeyNoActiveConfig
 	}
-	source, err := publication.SiteReleaseSource(ctx, version)
-	if err != nil {
-		return nil, nil, err
-	}
-	allowed, err := edgeconfig.ActiveCertificateDigests(source.SnapshotJSON, source.SupportFilesJSON)
+	allowed, err := edgeconfig.ActiveCertificateDigests(version.SnapshotJSON, version.SupportFilesJSON)
 	if err != nil {
 		return nil, nil, err
 	}

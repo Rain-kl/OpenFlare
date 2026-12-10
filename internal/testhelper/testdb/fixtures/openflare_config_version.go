@@ -14,10 +14,7 @@ import (
 type ConfigVersion struct {
 	ID               string    `json:"id" gorm:"-"`
 	Version          string    `json:"version" gorm:"primaryKey;size:32;not null"`
-	SourceVersion    string    `json:"source_version,omitempty" gorm:"size:32;not null;default:'';index"`
 	SnapshotJSON     string    `json:"snapshot_json" gorm:"type:text;not null"`
-	MainConfig       string    `json:"main_config" gorm:"type:text;not null;default:''"`
-	RenderedConfig   string    `json:"rendered_config" gorm:"type:text;not null"`
 	SupportFilesJSON string    `json:"support_files_json" gorm:"type:text;not null;default:'[]'"`
 	Checksum         string    `json:"checksum" gorm:"size:64;not null"`
 	IsActive         bool      `json:"is_active" gorm:"not null;default:false;index"`

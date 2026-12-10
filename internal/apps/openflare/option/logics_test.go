@@ -85,27 +85,27 @@ func TestUpdateOptionPersistsToSystemConfig(t *testing.T) {
 	assert.Equal(t, "mmdb", config.Value)
 }
 
-func TestUpdateRejectsRetiredOpenRestyTuning(t *testing.T) {
+func TestUpdateRejectsUnknownOptionKey(t *testing.T) {
 	cleanup := setupOptionTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
 
 	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
-		Key:        "openresty_events_use",
-		Value:      "epoll",
+		Key:        "unknown_edge_option",
+		Value:      "initial",
 		Type:       "business",
 		Visibility: 0,
 	}).Error)
 
 	err := updateOption(ctx, OpenFlareOption{
-		Key:   "openresty_events_use",
-		Value: "kqueue",
+		Key:   "unknown_edge_option",
+		Value: "updated",
 	})
-	require.ErrorContains(t, err, "OpenResty tuning is retired")
+	require.ErrorContains(t, err, "unknown option key")
 
-	config, err := settings.GetSystemConfigByKey(ctx, "openresty_events_use")
+	config, err := settings.GetSystemConfigByKey(ctx, "unknown_edge_option")
 	require.NoError(t, err)
-	assert.Equal(t, "epoll", config.Value)
+	assert.Equal(t, "initial", config.Value)
 }
 
 func TestLookupGeoIPDisabledProvider(t *testing.T) {

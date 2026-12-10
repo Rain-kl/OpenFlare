@@ -5721,6 +5721,10 @@ definitions:
         type: string
       current_version:
         type: string
+      edge_message:
+        type: string
+      edge_status:
+        type: string
       edge_update_supported:
         type: boolean
       ext_version:
@@ -5772,10 +5776,6 @@ definitions:
         type: string
       ofc_peer_listen_port:
         type: integer
-      openresty_message:
-        type: string
-      openresty_status:
-        type: string
       owner_user_id:
         example: "0"
         type: string
@@ -5783,7 +5783,7 @@ definitions:
         type: string
       quarantined_at:
         type: string
-      restart_openresty_requested:
+      restart_edge_requested:
         type: boolean
       status:
         type: string
@@ -9742,6 +9742,8 @@ definitions:
         type: integer
       disk_write_bytes:
         type: integer
+      edge_connections:
+        type: integer
       gpu_usage_percent:
         type: number
       id:
@@ -9766,8 +9768,6 @@ definitions:
         type: integer
       node_id:
         type: string
-      openresty_connections:
-        type: integer
       process_count:
         type: integer
       storage_total_bytes:
@@ -11601,6 +11601,10 @@ definitions:
         type: string
       edge_health:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth'
+      edge_message:
+        type: string
+      edge_status:
+        type: string
       edge_update_ready:
         type: boolean
       edge_update_supported:
@@ -11629,10 +11633,6 @@ definitions:
         type: string
       ofc_peer:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement'
-      openresty_message:
-        type: string
-      openresty_status:
-        type: string
       profile:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeSystemProfile'
       schema_version:
@@ -11864,6 +11864,10 @@ definitions:
         type: string
       edge_health:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth'
+      edge_message:
+        type: string
+      edge_status:
+        type: string
       edge_update_ready:
         type: boolean
       edge_update_supported:
@@ -11892,10 +11896,6 @@ definitions:
         type: string
       ofc_peer:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement'
-      openresty_message:
-        type: string
-      openresty_status:
-        type: string
       profile:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeSystemProfile'
       registration_key:
@@ -12366,6 +12366,73 @@ definitions:
       message:
         type: string
     type: object
+  github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest:
+    properties:
+      versions:
+        items:
+          type: string
+        type: array
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_platform_upgrade.NoticeItem:
+    properties:
+      applied_at:
+        type: string
+      summary:
+        type: string
+      title:
+        type: string
+      version:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse:
+    properties:
+      current_version:
+        type: string
+      from_version:
+        type: string
+      notices:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.NoticeItem'
+        type: array
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionHistoryItem:
+    properties:
+      applied_at:
+        type: string
+      apply_error:
+        type: string
+      confirmed_at:
+        type: string
+      confirmed_by:
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      is_applied:
+        type: boolean
+      is_confirmed:
+        type: boolean
+      summary:
+        type: string
+      title:
+        type: string
+      version:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionUpgradesResponse:
+    properties:
+      build_time:
+        type: string
+      build_version:
+        type: string
+      current_version:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionHistoryItem'
+        type: array
+    type: object
   github_com_Rain-kl_OpenFlare_internal_shared_response.Any:
     properties:
       data: {}
@@ -12616,6 +12683,12 @@ definitions:
         type: string
       current_version:
         type: string
+      edge_connections:
+        type: integer
+      edge_message:
+        type: string
+      edge_status:
+        type: string
       engine:
         type: string
       ext_version:
@@ -12650,12 +12723,6 @@ definitions:
         type: string
       ofc_peer_listen_port:
         type: integer
-      openresty_connections:
-        type: integer
-      openresty_message:
-        type: string
-      openresty_status:
-        type: string
       owner_user_id:
         example: "0"
         type: string
@@ -12663,7 +12730,7 @@ definitions:
         type: string
       quarantined_at:
         type: string
-      restart_openresty_requested:
+      restart_edge_requested:
         type: boolean
       status:
         type: string
@@ -15657,6 +15724,114 @@ paths:
       summary: 下载并应用应用更新
       tags:
       - admin
+  /api/v1/admin/update/confirm-notice:
+    post:
+      consumes:
+      - application/json
+      description: 将指定已应用版本标记为管理员已确认，不再重复弹出升级提示
+      parameters:
+      - description: 确认版本列表
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.ConfirmNoticesRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 确认成功
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: 不允许使用 API Token
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无管理员权限或版本不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 确认失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 确认版本升级弹窗
+      tags:
+      - admin
+  /api/v1/admin/update/history:
+    get:
+      description: 返回平台版本表中记录的版本升级应用状态、错误信息与弹窗确认记录，需要管理员权限
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 版本升级历史
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.VersionUpgradesResponse'
+              type: object
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无管理员权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 查询失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取平台版本升级历史
+      tags:
+      - admin
+  /api/v1/admin/update/pending-notice:
+    get:
+      description: 返回已完成应用但尚未被管理员确认的版本升级记录列表，需要管理员权限
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 待确认升级提示
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_platform_upgrade.PendingNoticesResponse'
+              type: object
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无管理员权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 查询失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取待确认版本升级提示
+      tags:
+      - admin
   /api/v1/admin/uploads:
     get:
       description: 分页获取系统上传的文件列表，支持文件名关键词、业务类型、扩展名、上传用户ID过滤
@@ -16771,8 +16946,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。支持当前配置契约的
-        OpenFlare Edge 使用原节点 Token 注册时，可接替已登记的 OpenResty 节点。
+      description: 使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。
       parameters:
       - description: 节点上报数据；registration_key 为首次注册重试凭证
         in: body
@@ -27195,7 +27369,7 @@ paths:
       - openflare-node
   /api/v1/d/nodes/{id}/edge-restart:
     post:
-      description: 向指定节点下发 OpenResty 重启指令，需要管理员权限
+      description: 向指定节点下发 OpenFlare Edge 重启指令，需要管理员权限
       parameters:
       - description: 节点 ID
         in: path

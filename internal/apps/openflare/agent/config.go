@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func pingoraPagesProjectAllowed(ctx context.Context, ownerID uint64, projectID uint) (bool, error) {
+func edgePagesProjectAllowed(ctx context.Context, ownerID uint64, projectID uint) (bool, error) {
 	if ownerID == 0 {
 		return false, nil
 	}

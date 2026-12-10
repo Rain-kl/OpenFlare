@@ -19,7 +19,7 @@ pub(crate) struct SharedSnapshotEnvelope {
 struct SharedSnapshot {
     routes: Vec<SharedRoute>,
     waf: WafDocument,
-    #[serde(rename = "edge_config", alias = "openresty_config", default)]
+    #[serde(rename = "edge_config", default)]
     settings: Settings,
 }
 

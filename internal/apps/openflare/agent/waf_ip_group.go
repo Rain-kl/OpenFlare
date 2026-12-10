@@ -171,11 +171,7 @@ func activeConfigWAFIPGroupIDs(ctx context.Context, engine string) ([]uint, erro
 		}
 		return nil, err
 	}
-	source, err := publication.SiteReleaseSource(ctx, version)
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := parseActiveConfigSnapshot(source.SnapshotJSON)
+	snapshot, err := parseActiveConfigSnapshot(version.SnapshotJSON)
 	if err != nil {
 		return nil, err
 	}

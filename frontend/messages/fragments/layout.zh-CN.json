@@ -170,6 +170,19 @@
       "noContent": "当前没有任何记录"
     },
     "toggleSidebar": "切换侧边栏",
-    "mainNavigation": "主导航"
+    "mainNavigation": "主导航",
+    "versionNotice": {
+      "upgradeTitle": "平台已升级至 v{current}",
+      "upgradeFromToDesc": "系统已按序完成从 v{from} 到 v{current} 的版本升级与状态同步。",
+      "upgradeSingleDesc": "系统已完成 v{current} 的版本升级与状态同步。",
+      "versionsAppliedBadge": "共应用 {count} 个版本",
+      "appliedAt": "应用时间：{date}",
+      "defaultSummary": "已完成当前版本的数据库迁移与应用升级检查。",
+      "remindLater": "稍后提醒",
+      "viewHistory": "查看升级记录",
+      "confirmUpgrade": "确认升级结果",
+      "confirmSuccess": "已确认版本升级通知",
+      "confirmFailed": "确认升级通知失败：{error}"
+    }
   }
 }

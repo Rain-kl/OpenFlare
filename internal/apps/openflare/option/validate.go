@@ -32,6 +32,18 @@ var protectedConfigKeys = map[string]bool{
 
 func isProtectedConfigKey(key string) bool { return protectedConfigKeys[key] }
 
+var extraAllowedOptionKeys = map[string]bool{
+	model.ConfigKeyServerAddress:              true,
+	model.ConfigKeyUptimeKumaPassword:         true,
+	model.ConfigKeyLogRetentionDaysPostgres:   true,
+	model.ConfigKeyLogRetentionDaysSQLite:     true,
+	model.ConfigKeyLogRetentionDaysClickHouse: true,
+}
+
+func isAllowedOptionKey(key string) bool {
+	return safeBusinessOptionKeys[key] || extraAllowedOptionKeys[key]
+}
+
 func buildOptionValidationState(ctx context.Context, options []OpenFlareOption) (map[string]string, error) {
 	configs, err := settings.ListAdminSystemConfigs(ctx, "business")
 	if err != nil {
@@ -221,6 +233,9 @@ func validateOptions(ctx context.Context, options []OpenFlareOption) error {
 		}
 		if isProtectedConfigKey(option.Key) {
 			return badRequestError(protectedConfigKeyMessage)
+		}
+		if !isAllowedOptionKey(option.Key) {
+			return badRequestError(fmt.Sprintf("unknown option key: %s", option.Key))
 		}
 		if err := validateOptionWithState(ctx, option, state); err != nil {
 			return err

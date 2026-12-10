@@ -73,7 +73,7 @@ const (
 	ConfigKeyUptimeKumaRetryInterval = "uptime_kuma_retry_interval" // UptimeKuma 重试间隔（秒）
 	ConfigKeyUptimeKumaTimeout       = "uptime_kuma_timeout"        // UptimeKuma 超时（秒）
 
-	// OpenResty 配置
+	// 边缘代理全局默认配置
 	ConfigKeyEdgeTrustedProxyCIDRs         = "edge_trusted_proxy_cidrs"           // 可信代理 CIDR JSON 数组
 	ConfigKeyEdgeDefaultLimitConnPerServer = "edge_default_limit_conn_per_server" // 默认站点并发连接
 	ConfigKeyEdgeDefaultLimitConnPerIP     = "edge_default_limit_conn_per_ip"     // 默认单 IP 并发连接

@@ -91,7 +91,7 @@ func resolveFailoverTargetNode(ctx context.Context, group *pointing.CFPointingGr
 }
 
 func isNodeHealthyForFailover(node *cpnode.OpenFlareNode, now time.Time) bool {
-	if node == nil || node.IsQuarantined() || node.Status == "offline" || node.OpenrestyStatus == "unhealthy" || strings.TrimSpace(node.LastError) != "" {
+	if node == nil || node.IsQuarantined() || node.Status == "offline" || node.EdgeStatus == "unhealthy" || strings.TrimSpace(node.LastError) != "" {
 		return false
 	}
 	return node.LastSeenAt != nil && now.Sub(*node.LastSeenAt) <= 60*time.Second

@@ -34,13 +34,13 @@ type demoResponseTransform func(body []byte) ([]byte, error)
 // A nil transform passes the response straight through without buffering (required for SSE/WS/streams).
 var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	// Public, session viewer & health
-	{http.MethodGet, "/robots.txt"}:           nil,
-	{http.MethodGet, "/api/health"}:           nil,
-	{http.MethodGet, "/api/geoip"}:            nil,
-	{http.MethodGet, "/api/v1/config/public"}: transformDemoPublicConfig,
-	{http.MethodGet, "/api/v1/user-info"}:     nil,
+	{http.MethodGet, "/robots.txt"}:             nil,
+	{http.MethodGet, "/api/health"}:             nil,
+	{http.MethodGet, "/api/geoip"}:              nil,
+	{http.MethodGet, "/api/v1/config/public"}:   transformDemoPublicConfig,
+	{http.MethodGet, "/api/v1/user-info"}:       nil,
 	{http.MethodGet, "/api/v1/oauth/user-info"}: nil,
-	{http.MethodGet, "/api/v1/user/self"}:     nil,
+	{http.MethodGet, "/api/v1/user/self"}:       nil,
 
 	// OpenFlare console: dashboard & logs
 	{http.MethodGet, "/api/v1/d/dashboard/overview"}:              nil,
@@ -58,24 +58,24 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	{http.MethodGet, "/api/v1/d/option"}: transformDemoOptions,
 
 	// OpenFlare console: nodes, performance & ping tasks
-	{http.MethodGet, "/api/v1/d/performance-policies"}:               nil,
-	{http.MethodGet, "/api/v1/d/nodes"}:                              transformScrubFields("access_token"),
-	{http.MethodGet, "/api/v1/d/nodes/page"}:                         transformScrubFields("access_token"),
-	{http.MethodGet, "/api/v1/d/nodes/:id"}:                          transformScrubFields("access_token"),
-	{http.MethodGet, "/api/v1/d/nodes/:id/certificate-deliveries"}:   nil,
-	{http.MethodGet, "/api/v1/d/nodes/:id/observability"}:            nil,
-	{http.MethodGet, "/api/v1/d/nodes/:id/ping-records"}:             nil,
-	{http.MethodGet, "/api/v1/d/node-tags"}:                          nil,
-	{http.MethodGet, "/api/v1/d/ping-tasks"}:                         nil,
+	{http.MethodGet, "/api/v1/d/performance-policies"}:             nil,
+	{http.MethodGet, "/api/v1/d/nodes"}:                            transformScrubFields("access_token"),
+	{http.MethodGet, "/api/v1/d/nodes/page"}:                       transformScrubFields("access_token"),
+	{http.MethodGet, "/api/v1/d/nodes/:id"}:                        transformScrubFields("access_token"),
+	{http.MethodGet, "/api/v1/d/nodes/:id/certificate-deliveries"}: nil,
+	{http.MethodGet, "/api/v1/d/nodes/:id/observability"}:          nil,
+	{http.MethodGet, "/api/v1/d/nodes/:id/ping-records"}:           nil,
+	{http.MethodGet, "/api/v1/d/node-tags"}:                        nil,
+	{http.MethodGet, "/api/v1/d/ping-tasks"}:                       nil,
 
 	// OpenFlare console: traffic
-	{http.MethodGet, "/api/v1/d/origins"}:           nil,
-	{http.MethodGet, "/api/v1/d/origins/:id"}:       nil,
-	{http.MethodGet, "/api/v1/d/proxy-routes"}:      transformDemoProxyRoutes,
-	{http.MethodGet, "/api/v1/d/proxy-routes/:id"}:  transformDemoProxyRoutes,
-	{http.MethodGet, "/api/v1/d/zones"}:             nil,
+	{http.MethodGet, "/api/v1/d/origins"}:            nil,
+	{http.MethodGet, "/api/v1/d/origins/:id"}:        nil,
+	{http.MethodGet, "/api/v1/d/proxy-routes"}:       transformDemoProxyRoutes,
+	{http.MethodGet, "/api/v1/d/proxy-routes/:id"}:   transformDemoProxyRoutes,
+	{http.MethodGet, "/api/v1/d/zones"}:              nil,
 	{http.MethodGet, "/api/v1/d/zones/:id/overview"}: nil,
-	{http.MethodGet, "/api/v1/d/zones/:id/stats"}:   nil,
+	{http.MethodGet, "/api/v1/d/zones/:id/stats"}:    nil,
 
 	// OpenFlare console: security
 	{http.MethodGet, "/api/v1/d/waf/ip-groups"}:                   transformScrubFields("subscription_url"),
@@ -96,11 +96,11 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	{http.MethodGet, "/api/v1/d/dns-accounts"}:         nil,
 
 	// OpenFlare console: Cloudflare pointing
-	{http.MethodGet, "/api/v1/d/cloudflare/connection"}:        nil,
-	{http.MethodGet, "/api/v1/d/cloudflare/overview"}:          nil,
-	{http.MethodGet, "/api/v1/d/cloudflare/domains/available"}: nil,
-	{http.MethodGet, "/api/v1/d/cloudflare/groups"}:            nil,
-	{http.MethodGet, "/api/v1/d/cloudflare/groups/:id"}:        nil,
+	{http.MethodGet, "/api/v1/d/cloudflare/connection"}:         nil,
+	{http.MethodGet, "/api/v1/d/cloudflare/overview"}:           nil,
+	{http.MethodGet, "/api/v1/d/cloudflare/domains/available"}:  nil,
+	{http.MethodGet, "/api/v1/d/cloudflare/groups"}:             nil,
+	{http.MethodGet, "/api/v1/d/cloudflare/groups/:id"}:         nil,
 	{http.MethodGet, "/api/v1/d/cloudflare/groups/:id/members"}: nil,
 
 	// OpenFlare console: SmartDNS (no settings/discovery-token)
@@ -110,18 +110,18 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	{http.MethodGet, "/api/v1/d/smartdns/policies/:id"}: nil,
 
 	// OpenFlare console: Pages, Compute & Tunnels
-	{http.MethodGet, "/api/v1/d/pages"}:                                   nil,
-	{http.MethodGet, "/api/v1/d/pages/:id"}:                               nil,
-	{http.MethodGet, "/api/v1/d/pages/:id/deployments"}:                   nil,
-	{http.MethodGet, "/api/v1/d/pages/deployments/:deployment_id/files"}:  nil,
-	{http.MethodGet, "/api/v1/d/compute"}:                                 nil,
-	{http.MethodGet, "/api/v1/d/compute/:id"}:                             nil,
-	{http.MethodGet, "/api/v1/d/compute/:id/metrics"}:                     nil,
-	{http.MethodGet, "/api/v1/d/compute/:id/deployments"}:                 nil,
-	{http.MethodGet, "/api/v1/d/compute/:id/deployments/:deployment_id"}:  nil,
-	{http.MethodGet, "/api/v1/d/tunnels"}:                                 transformScrubFields("client_proxy_url"),
-	{http.MethodGet, "/api/v1/d/tunnels/topology"}:                        transformScrubFields("client_proxy_url"),
-	{http.MethodGet, "/api/v1/d/tunnels/:id"}:                             transformScrubFields("client_proxy_url"),
+	{http.MethodGet, "/api/v1/d/pages"}:                                  nil,
+	{http.MethodGet, "/api/v1/d/pages/:id"}:                              nil,
+	{http.MethodGet, "/api/v1/d/pages/:id/deployments"}:                  nil,
+	{http.MethodGet, "/api/v1/d/pages/deployments/:deployment_id/files"}: nil,
+	{http.MethodGet, "/api/v1/d/compute"}:                                nil,
+	{http.MethodGet, "/api/v1/d/compute/:id"}:                            nil,
+	{http.MethodGet, "/api/v1/d/compute/:id/metrics"}:                    nil,
+	{http.MethodGet, "/api/v1/d/compute/:id/deployments"}:                nil,
+	{http.MethodGet, "/api/v1/d/compute/:id/deployments/:deployment_id"}: nil,
+	{http.MethodGet, "/api/v1/d/tunnels"}:                                transformScrubFields("client_proxy_url"),
+	{http.MethodGet, "/api/v1/d/tunnels/topology"}:                       transformScrubFields("client_proxy_url"),
+	{http.MethodGet, "/api/v1/d/tunnels/:id"}:                            transformScrubFields("client_proxy_url"),
 
 	// OpenFlare console: passive network tools (no active probes or outbound lookups)
 	{http.MethodGet, "/api/v1/d/network-tools/topology"}:           nil,
@@ -132,30 +132,30 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 
 	// Pre-registered agent / compute / tunnel / dns-agent protocol routes (per-node token authenticated;
 	// self-registration and exec/result remain blocked).
-	{http.MethodGet, "/api/v1/agent/ws"}:                                                                  nil,
-	{http.MethodGet, "/api/v1/agent/config/pull"}:                                                         nil,
-	{http.MethodPost, "/api/v1/agent/tls/keys"}:                                                           nil,
-	{http.MethodPost, "/api/v1/agent/nodes/heartbeat"}:                                                    nil,
-	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/hash"}:                              nil,
-	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/package"}:                           nil,
+	{http.MethodGet, "/api/v1/agent/ws"}:                                                                 nil,
+	{http.MethodGet, "/api/v1/agent/config/pull"}:                                                        nil,
+	{http.MethodPost, "/api/v1/agent/tls/keys"}:                                                          nil,
+	{http.MethodPost, "/api/v1/agent/nodes/heartbeat"}:                                                   nil,
+	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/hash"}:                             nil,
+	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/package"}:                          nil,
 	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/deployments/:deployment_id/ofpd"}:         nil,
 	{http.MethodPost, "/api/v1/agent/apply-logs"}:                                                        nil,
-	{http.MethodPost, "/api/v1/agent/ping/result"}:                                                        nil,
-	{http.MethodPost, "/api/v1/agent/net-probe/result"}:                                                   nil,
-	{http.MethodPost, "/api/v1/agent/compute/heartbeat"}:                                                  nil,
-	{http.MethodGet, "/api/v1/agent/compute/assignments"}:                                                 nil,
-	{http.MethodPost, "/api/v1/agent/compute/runtime-logs"}:                                               nil,
-	{http.MethodPost, "/api/v1/agent/compute/relays/negotiate"}:                                           nil,
-	{http.MethodGet, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/package"}:     nil,
-	{http.MethodPost, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/claim"}:      nil,
-	{http.MethodPost, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/readiness"}:  nil,
-	{http.MethodPost, "/api/v1/tunnel/heartbeat"}:                                                         nil,
-	{http.MethodGet, "/api/v1/tunnel/config"}:                                                             nil,
-	{http.MethodPost, "/api/v1/tunnel/attachments"}:                                                       nil,
-	{http.MethodGet, "/api/v1/tunnel/ws"}:                                                                 nil,
-	{http.MethodPost, "/api/v1/dns-agent/heartbeat"}:                                                      nil,
-	{http.MethodGet, "/api/v1/dns-agent/snapshot"}:                                                        nil,
-	{http.MethodGet, "/api/v1/dns-agent/ws"}:                                                              nil,
+	{http.MethodPost, "/api/v1/agent/ping/result"}:                                                       nil,
+	{http.MethodPost, "/api/v1/agent/net-probe/result"}:                                                  nil,
+	{http.MethodPost, "/api/v1/agent/compute/heartbeat"}:                                                 nil,
+	{http.MethodGet, "/api/v1/agent/compute/assignments"}:                                                nil,
+	{http.MethodPost, "/api/v1/agent/compute/runtime-logs"}:                                              nil,
+	{http.MethodPost, "/api/v1/agent/compute/relays/negotiate"}:                                          nil,
+	{http.MethodGet, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/package"}:    nil,
+	{http.MethodPost, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/claim"}:     nil,
+	{http.MethodPost, "/api/v1/agent/compute/projects/:project_id/deployments/:deployment_id/readiness"}: nil,
+	{http.MethodPost, "/api/v1/tunnel/heartbeat"}:                                                        nil,
+	{http.MethodGet, "/api/v1/tunnel/config"}:                                                            nil,
+	{http.MethodPost, "/api/v1/tunnel/attachments"}:                                                      nil,
+	{http.MethodGet, "/api/v1/tunnel/ws"}:                                                                nil,
+	{http.MethodPost, "/api/v1/dns-agent/heartbeat"}:                                                     nil,
+	{http.MethodGet, "/api/v1/dns-agent/snapshot"}:                                                       nil,
+	{http.MethodGet, "/api/v1/dns-agent/ws"}:                                                             nil,
 }
 
 func demoModeMiddleware() gin.HandlerFunc {
@@ -396,9 +396,7 @@ func isSensitiveDemoOptionKey(key string) bool {
 	case "server_address",
 		"automation_public_url",
 		"netintel_data_dir",
-		"openresty_resolvers",
 		"edge_trusted_proxy_cidrs",
-		"openresty_trusted_proxy_cidrs",
 		"storage_config":
 		return true
 	}

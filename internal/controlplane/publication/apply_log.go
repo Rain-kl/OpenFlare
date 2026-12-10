@@ -5,7 +5,6 @@ package publication
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -42,20 +41,15 @@ func RecordApplyLog(ctx context.Context, payload protocol.ApplyLogPayload, now t
 	}
 	var notify func()
 	err := db.WithinTx(ctx, func(txCtx context.Context) error {
-		repeat, err := repeatLegacyApplyLog(txCtx, &log)
-		if err != nil {
+		if err := store.CreateOpenFlareApplyLog(txCtx, &log); err != nil {
 			return err
 		}
-		if !repeat {
-			if err := store.CreateOpenFlareApplyLog(txCtx, &log); err != nil {
-				return err
-			}
+		if log.Engine != node.EnginePingora {
+			return nil
 		}
-		if log.Engine == node.EnginePingora {
-			active, err := store.MatchesActiveRelease(txCtx, log)
-			if err != nil || !active {
-				return err
-			}
+		active, err := store.MatchesActiveRelease(txCtx, log)
+		if err != nil || !active {
+			return err
 		}
 		notify, err = node.RecordApplySummary(txCtx, payload.NodeID, payload.Result, payload.Version, payload.Message, now)
 		return err
@@ -68,22 +62,6 @@ func RecordApplyLog(ctx context.Context, payload protocol.ApplyLogPayload, now t
 	}
 	result := ApplyLog(log)
 	return &result, nil
-}
-
-func repeatLegacyApplyLog(ctx context.Context, log *store.ApplyLogRow) (bool, error) {
-	if log.Engine == node.EnginePingora || log.Result != "success" {
-		return false, nil
-	}
-	latest, err := store.GetLatestOpenFlareApplyLogByNodeID(ctx, log.NodeID)
-	if err != nil {
-		return false, err
-	}
-	if latest == nil || latest.Result != "success" || !strings.EqualFold(strings.TrimSpace(latest.Engine), log.Engine) ||
-		strings.TrimSpace(latest.Version) != log.Version || strings.TrimSpace(latest.Checksum) != log.Checksum {
-		return false, nil
-	}
-	*log = *latest
-	return true, nil
 }
 
 // ListApplyLogs loads a page and the number of matching application records.

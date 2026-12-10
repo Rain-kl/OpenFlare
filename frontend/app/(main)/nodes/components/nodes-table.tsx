@@ -29,11 +29,11 @@ import {
 import { NodeStatusBadge } from './node-status-badge';
 import {
   formatUsageRatio,
+  getEdgeStatusLabel,
+  getEdgeStatusTone,
   getNodeDetailHref,
   getNodeStatusLabel,
   getNodeStatusTone,
-  getOpenrestyStatusLabel,
-  getOpenrestyStatusTone,
 } from './node-utils';
 
 export type NodeListView = 'list' | 'grid';
@@ -153,12 +153,12 @@ function NodeHealth({ node }: { node: NodeItem }) {
       className='max-w-full justify-start border-0 bg-transparent p-0 text-xs whitespace-normal'
       label={
         showProxyHealth
-          ? getOpenrestyStatusLabel(node.openresty_status, t)
+          ? getEdgeStatusLabel(node.edge_status, t)
           : getNodeStatusLabel(node.status, t)
       }
       tone={
         showProxyHealth
-          ? getOpenrestyStatusTone(node.openresty_status)
+          ? getEdgeStatusTone(node.edge_status)
           : getNodeStatusTone(node.status)
       }
     />

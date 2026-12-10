@@ -66,11 +66,11 @@ func TestBuildMetricSnapshotViewsAttachesLatestConnections(t *testing.T) {
 	if len(views) != 2 {
 		t.Fatalf("BuildMetricSnapshotViews() len = %d, want 2", len(views))
 	}
-	if views[0].OpenrestyConnections != 0 {
-		t.Fatalf("older snapshot OpenrestyConnections = %d, want 0", views[0].OpenrestyConnections)
+	if views[0].EdgeConnections != 0 {
+		t.Fatalf("older snapshot EdgeConnections = %d, want 0", views[0].EdgeConnections)
 	}
-	if views[1].OpenrestyConnections != 7 {
-		t.Fatalf("latest snapshot OpenrestyConnections = %d, want 7", views[1].OpenrestyConnections)
+	if views[1].EdgeConnections != 7 {
+		t.Fatalf("latest snapshot EdgeConnections = %d, want 7", views[1].EdgeConnections)
 	}
 }
 
