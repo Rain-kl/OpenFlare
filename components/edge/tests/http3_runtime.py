@@ -124,6 +124,18 @@ class InspectOrigin(Controller):
         self.answer(b"deleted")
 
 
+def stop_edge(process, timeout=8):
+    if process is None:
+        return
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
 def main(edge_binary: str, h3_binary: str):
     controller = start_controller(binary_version(edge_binary))
     origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), InspectOrigin)
@@ -689,7 +701,14 @@ def main(edge_binary: str, h3_binary: str):
                             h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(rotated_cert),
                             "--sni", "edge.test", "--host", "edge.test", "--path", "/h3-disabled",
                         ], env=env, text=True, capture_output=True, timeout=15)
-                        return result.returncode != 0
+                        if result.returncode == 0:
+                            # A successful TLS/H3 exchange means admission is still live.
+                            return False
+                        if ("HTTP/3 TLS connection" in result.stderr
+                                and "no server certificate chain resolved" in result.stderr):
+                            return True
+                        raise AssertionError(("unexpected H3 probe failure", result.returncode,
+                                              result.stdout, result.stderr))
                     wait_for(http3_admission_disabled, seconds=20)
                     alive = probe("basic.edge.test", "/still-enabled", ca=rotated_cert)
                     assert alive["status"] == 401, alive
@@ -727,7 +746,10 @@ def main(edge_binary: str, h3_binary: str):
                                              ca=rotated_cert, headers=[f"authorization: Basic {auth}"])
                         try:
                             wait_for(origin.slow_h3_entered.is_set, seconds=7)
+                            drain_offset = logfile.stat().st_size
                             edge.terminate()
+                            wait_for(lambda: b"HTTP/3 draining active connections" in
+                                     logfile.read_bytes()[drain_offset:], seconds=8)
                             origin.slow_h3_release.set()
                             result = active.result(timeout=12)
                             assert result["status"] == 200 and result["body"] == "slow-origin-ok", result
@@ -801,11 +823,24 @@ def main(edge_binary: str, h3_binary: str):
                         with ThreadPoolExecutor(max_workers=1) as clients:
                             active = clients.submit(probe, "basic.edge.test", "/slow-h3",
                                 ca=rotated_cert, headers=[f"authorization: Basic {auth}"],
-                                timeout_seconds=18, before_response_read_marker=read_marker,
+                                timeout_seconds=35, before_response_read_marker=read_marker,
                                 before_response_read_release_marker=read_release)
                             try:
                                 wait_for(origin.slow_h3_entered.is_set, seconds=8)
                                 wait_for(lambda: read_marker.is_file(), seconds=8)
+                                # Establish that this authenticated TCP route advertises
+                                # H3 before shutdown, then probe it again during drain.
+                                def tcp_alt_svc():
+                                    return subprocess.run([
+                                        "curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                                        "--http1.1", "--cacert", str(rotated_cert),
+                                        "--resolve", f"basic.edge.test:{tls_port}:127.0.0.1",
+                                        "-H", f"authorization: Basic {auth}",
+                                        "-D", "-", f"https://basic.edge.test:{tls_port}/draining-alt-svc",
+                                    ], env=env, text=True, capture_output=True, timeout=8, check=True).stdout
+                                before_drain = tcp_alt_svc()
+                                assert " 200 " in before_drain and "basic.edge.test /draining-alt-svc" in before_drain, before_drain
+                                assert "alt-svc:" in before_drain.lower(), before_drain
                                 quit_log = logfile.stat().st_size
                                 edge.send_signal(signal.SIGQUIT)
                                 def quic_before_tcp_handoff():
@@ -820,14 +855,9 @@ def main(edge_binary: str, h3_binary: str):
                                 # Old HTTPS/TCP still serves while FD transfer
                                 # is pending, but must stop announcing its
                                 # admission-disabled QUIC listener.
-                                tcp = subprocess.run([
-                                    "curl", "--noproxy", "*", "-sS", "--max-time", "4",
-                                    "--cacert", str(rotated_cert),
-                                    "--resolve", f"basic.edge.test:{tls_port}:127.0.0.1",
-                                    "-D", "-", "-o", "/dev/null",
-                                    f"https://basic.edge.test:{tls_port}/draining-alt-svc",
-                                ], env=env, text=True, capture_output=True, timeout=8, check=True)
-                                assert "alt-svc:" not in tcp.stdout.lower(), tcp.stdout
+                                during_drain = tcp_alt_svc()
+                                assert " 200 " in during_drain and "basic.edge.test /draining-alt-svc" in during_drain, during_drain
+                                assert "alt-svc:" not in during_drain.lower(), during_drain
                                 origin.slow_h3_release.set()
                                 # The response was already emitted by Edge, but
                                 # the client has not consumed it. Premature H3
@@ -913,7 +943,7 @@ def main(edge_binary: str, h3_binary: str):
                                 "--ca", str(rotated_cert), "--sni", "cache.edge.test",
                                 "--host", "cache.edge.test", "--method", "POST",
                                 "--path", "/waf-body-fixture", "--body", "fast-h3",
-                                "--header", "content-length: 7", "--timeout-seconds", "15",
+                                "--header", "content-length: 7", "--timeout-seconds", "30",
                                 "--before-finish-marker", str(fast_marker),
                                 "--before-finish-release-marker", str(fast_release),
                             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -922,9 +952,10 @@ def main(edge_binary: str, h3_binary: str):
                                 assert fast_marker.exists(), "H3 fast-shutdown probe never entered FIN barrier"
                                 wait_for(lambda: b"HTTP/3 request admitted" in
                                          logfile.read_bytes()[fast_log_offset:], seconds=8)
+                                assert fast_client.poll() is None, "H3 probe left FIN barrier before SIGINT"
                                 started = time.monotonic()
                                 replacement.send_signal(signal.SIGINT)
-                                replacement.wait(timeout=5)
+                                assert replacement.wait(timeout=5) == 0, "SIGINT Edge exit was not clean"
                                 assert time.monotonic() - started < 4, "SIGINT waited for graceful H3 drain"
                                 print("PASS SIGINT exits without waiting for in-flight H3 drain", flush=True)
                             finally:
@@ -933,24 +964,15 @@ def main(edge_binary: str, h3_binary: str):
                                     fast_client.kill()
                                 fast_client.wait(timeout=5)
                         finally:
-                            if replacement is not None:
-                                if replacement.poll() is None:
-                                    replacement.terminate()
-                                replacement.wait(timeout=14)
-                            if edge.poll() is None:
-                                edge.terminate()
-                                edge.wait(timeout=14)
+                            try:
+                                stop_edge(replacement, timeout=14)
+                            finally:
+                                stop_edge(edge, timeout=14)
                 except Exception:
                     sys.stderr.write(logfile.read_text()[-16000:])
                     raise
                 finally:
-                    if edge.poll() is None:
-                        edge.terminate()
-                        try:
-                            edge.wait(timeout=8)
-                        except subprocess.TimeoutExpired:
-                            edge.kill()
-                            edge.wait(timeout=5)
+                    stop_edge(edge)
     finally:
         controller.shutdown()
         controller.server_close()

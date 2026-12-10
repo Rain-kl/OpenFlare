@@ -129,8 +129,8 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn wait_for_test_marker(path: &std::path::Path) -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(8), async {
+async fn wait_for_test_marker(path: &std::path::Path, timeout: Duration) -> Result<()> {
+    tokio::time::timeout(timeout, async {
         while !path.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -205,7 +205,8 @@ async fn run(opt: Options) -> Result<Reply> {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
                 if index == 0 {
                     if let Some(marker) = &opt.resume_body_after_marker {
-                        wait_for_test_marker(marker).await?;
+                        wait_for_test_marker(marker, Duration::from_secs(opt.timeout_seconds))
+                            .await?;
                     }
                 }
             }
@@ -216,7 +217,7 @@ async fn run(opt: Options) -> Result<Reply> {
             std::fs::write(marker, b"DATA sent; request FIN pending")?;
             // Explicit release occurs only after the Edge accepted this
             // stream and emitted the QUIC drain notification on SIGTERM.
-            wait_for_test_marker(release).await?;
+            wait_for_test_marker(release, Duration::from_secs(opt.timeout_seconds)).await?;
         }
         if opt.response_before_finish {
             anyhow::ensure!(
@@ -237,7 +238,7 @@ async fn run(opt: Options) -> Result<Reply> {
                 );
             }
             if let Some(marker) = &opt.trailers_after_marker {
-                wait_for_test_marker(marker).await?;
+                wait_for_test_marker(marker, Duration::from_secs(opt.timeout_seconds)).await?;
             }
             stream.send_trailers(trailer_fields).await?;
             stream.finish().await?;
@@ -247,7 +248,7 @@ async fn run(opt: Options) -> Result<Reply> {
             &opt.before_response_read_release_marker,
         ) {
             std::fs::write(marker, b"request finished; client response read pending")?;
-            wait_for_test_marker(release).await?;
+            wait_for_test_marker(release, Duration::from_secs(opt.timeout_seconds)).await?;
         }
         let response = loop {
             let response = if opt.response_before_finish {
