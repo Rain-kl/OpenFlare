@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 - Improved documentation site layout for tables and long code blocks: Markdown tables now use a dashed container with responsive wrapping, and the operation support matrix is organized as a four-column ledger so long routes and parameter lists no longer overflow the reading column.
 - WAF publication now loads IP groups referenced by the policy in batches, and edge nodes match CIDR ranges from precompiled intervals, reducing database reads and per-request scanning.
 - The control plane reuses the neighbor topology from a single Mesh snapshot, and edge nodes reuse the link graph and neighbor index, reducing duplicate work during bulk config refresh and cache route selection.
+- Removed the retired public direct-connection compatibility flags from `openflare-compute` (`--direct-listen`, `--direct-url`, `--tls-cert`, `--tls-key`). After upgrading, a legacy systemd unit or start command that still passes these flags fails to start and must be updated first; Compute now only supports the local Unix socket and the Edge ingress Noise tunnel.
 
 ## [v4.3.5] - 2026-12-09
 

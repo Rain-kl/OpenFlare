@@ -28,8 +28,7 @@ flowchart LR
     Version --> Cache[站点启用时查询版本化 HTTP 缓存]
     Cache -->|未命中或旁路| Access[统一服务访问]
     Access -->|优先级1 Unix socket| Local[同机 Compute]
-    Access -->|优先级2 直连 HTTP/HTTPS| Direct[公网/私网 Compute]
-    Access -->|优先级3 接入 Edge 的 Noise 隧道| Ingress[接入 Edge]
+    Access -->|优先级2 接入 Edge 的 Noise 隧道| Ingress[接入 Edge]
     Ingress -->|Noise 会话| Private[内网 Compute]
 ```
 
@@ -37,7 +36,7 @@ flowchart LR
 
 统一服务访问层复用 Pingora 上游机制。每条路径都定位到确定的部署和实例。接入本机 Edge 的 Compute 可以由远端入口经 Edge 互联转发。Edge 互联负责 QUIC 会话、节点认证、链路图与路径校验。Compute 在这层之上定义调用协议，校验部署权限和执行器的就绪状态。Tunnel 沿用接入 Edge 的 Noise 链路，转发授权针对服务和版本。 [计算放置与内网链路](./edge-compute-placement-design.md)
 
-同机 socket、认证 HTTPS 直连和内网 Tunnel 共用现役版本和副本目录。Edge 认证直连节点的 TLS 证书，Compute 校验绑定目标节点、部署和有效期的授权。直连证书可以由 Edge 信任的公共或私有 CA 签发。主控为同时接入直连与 Tunnel 的副本发布两类路径，Edge 在远端路径间复用探测、选择与发送前切备。 [配置直连](../guide/automation.md#接入可直连的计算节点)
+同机 socket 与内网 Tunnel 共用现役版本和副本目录。Compute 不提供公网直连监听，异机实例必须主动向所属用户的接入 Edge 建立 Noise 会话。主控为就绪副本发布对应路径，Edge 在远端路径间复用探测、选择与发送前切备。 [接入与部署](../deployment/openflare-compute.md)
 
 现役部署与就绪实例分开同步。站点显式开启缓存后，Edge 使用完整 URI、站点、现役部署、发布序号和 `Vary` 查询缓存。只保存应用明确标为公开且有效期为正的响应。当前版本存在新鲜命中时，执行器下线期间仍可响应。 [HTTP 缓存设计](./edge-cache-design.md)
 

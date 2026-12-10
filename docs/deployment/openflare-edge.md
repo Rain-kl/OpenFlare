@@ -179,4 +179,4 @@ curl --unix-socket "$run_dir/function.sock" \
 
 入口与自管 `openflare-compute` 部署在同一台主机时，只要双方主机指纹一致且 Compute 已启用调用 socket，Edge 会自动通过主控下发的签名路径经本机 Unix socket 调用，无需绑定隧道。若使用 Edge Agent 托管本机执行器，则另加 `--compute-invoke-socket /绝对路径/function.sock`，再将站点绑定到计算项目。两条路径分别对应执行器的 `--control-socket` 与 `--socket`。站点请求经 Pingora 校验后，使用本机调用 socket 访问处于现役且租约有效的部署。 [站点绑定与请求限制](../guide/automation.md#将站点绑定到计算项目)
 
-如需其他 Edge 调用此节点上的版本，在节点设置中填写 Compute 直连地址，再为 `openflare-compute` 配置 `--token-file`、`--direct-listen`、`--direct-url`（使用 HTTPS 时加 `--tls-cert` 与 `--tls-key`）。令牌使用本机 Edge 的节点专属令牌，保存在仅运行账户可读的文件中。部署继续由 Edge Agent 管理。关闭直连监听后，下一次心跳上报会自动撤下直连能力。 [直连参数](../guide/automation.md#接入可直连或同机调用的计算节点)
+如需其他 Edge 调用此节点上的版本，须让该 Edge 与 Compute 处于同一用户并启用内网穿透：Compute 主动向接入 Edge 建立 Noise 会话，其他入口经 Edge Mesh 转发。Compute 不提供公网直连监听，旧的 `--direct-listen`、`--direct-url`、`--tls-cert`、`--tls-key` 参数已移除。 [接入与部署](./openflare-compute.md)

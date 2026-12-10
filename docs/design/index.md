@@ -27,7 +27,7 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 | **WAF 与 PoW 防护** | 可视化 DAG 规则、OWASP CRS 攻击检测、多种 IP 组、GeoIP 匹配与客户端 PoW 验证 | [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) |
 | **内网穿透** | 连接器（`openflared`）向 Edge 建立 Noise 会话（默认 `19944/TCP`），经同用户 Edge Mesh 完成 L4/L7 转发 | [内网穿透隧道设计](./tunnel-design.md) |
 | **Pages 静态托管** | 导入预构建归档并生成 OFPD，Edge 按块读取和缓存 | [OFPD 与区域取件](./ofpd-ofc-design.md) |
-| **边缘计算** | 导入 WASI HTTP 应用，选择执行节点并发布版本。通过本机、认证 HTTPS 或 Tunnel 接入 | [边缘计算设计](./edge-compute-design.md) |
+| **边缘计算** | 导入 WASI HTTP 应用，选择执行节点并发布版本。通过本机 Unix Socket 或接入 Edge 的 Noise 隧道调用 | [边缘计算设计](./edge-compute-design.md) |
 | **观测与日志存储** | 访问日志为业务流量唯一真相，可观测数据经 `logstore` 落盘（PostgreSQL / SQLite / ClickHouse） | [边缘可观测性与流量统计架构](./observability-design.md) / [日志存储解耦](./logstore.md) |
 | **运行语言与国际化** | 前端支持 `zh-CN` / `en` / `ru`（`NEXT_LOCALE` 优先），后端运维日志固定英文 | [运行时语言与国际化](./log-language.md) |
 
