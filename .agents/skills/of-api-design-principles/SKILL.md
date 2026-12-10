@@ -109,13 +109,13 @@ description: "OpenFlare 项目专用：当设计新 HTTP/WebSocket API、评审�
 
 在 `internal/apps/openflare/automation/` 设计或扩展对外契约（`@x-automation` + `tools/codegen/generate-automation-catalog`）时，必须遵守以下准则（详细清单参见 `docs/reference/mcp-cli-support.md`）：
 
-1. **三层暴露准入判定表**：
+1. **三层暴露准入判定表（严格约束 `MCP <= CLI`）**：
 
 | 准入级别 | `transports` 配置 | 适用场景与典型特征 | 典型样例 |
 | :--- | :--- | :--- | :--- |
 | **Web 控制台独占（不接入）** | 不注册 Handler | 违反闭环凭证原则（建改/解封不回显令牌或需输入外部明文密钥）、破坏性清理（删日志/清缓存/删执行审计）、底层系统维护（DB/用户/全局系统选项/Asynq 队列/Cron 排程）、高阶可视化编辑器 | `node create/unquarantine`、`tunnel create`、`waf DAG` 画布 |
-| **仅 MCP** | `"transports":["mcp"]`（不填 `cli`） | AI/Agent 排障、复杂策略调整、低频/结构体较重的资源控制或辅助读取；精简终端 CLI 体积且仅在 `/mcp` 暴露 | `origins`、`tunnels`、`smartdns`、`performance`、`attack_group`、`site set-pow`、`topology`、`admin_audit` |
-| **MCP + CLI（双向暴露）** | 默认省略（等价 `["cli","mcp"]`），需填 `"cli":"<grp> <cmd>"` | 运维终端、自动化脚本与 CI/CD 高频调用；参数直观且命令行友好 | `zone/domain/site`、证书、`node list/control/metrics`、`exec`、`compute`、`pages`、`nettools lookup/probe` |
+| **MCP + CLI（默认标准）** | 默认省略（等价 `["cli","mcp"]`），必填 `"cli":"<grp> <cmd>"` | 运维终端、CI/CD 脚本与 AI/Agent 共享的高内聚核心能力；所有面向 MCP 暴露的操作**必须同时注册 CLI** | `zone/domain/site/origin`、证书、`waf/attack-group/ip-group`、`node/exec/compute/pages`、`tunnels/smartdns/cf`、`performance/ping/nettools`、`admin audit` |
+| **仅 CLI（按需收紧 MCP 上下文）** | `"transports":["cli"]`，仍需填 `"cli":"<grp> <cmd>"` | 仅限运维脚本或大载荷长尾操作、无需占用 Agent 上下文窗口时使用；**严禁声明 `["mcp"]`（禁止 `MCP > CLI`）** | 若未来需要把某些 CLI 操作排除出 `/mcp` 时使用（代码生成器自动拦截缺 `"cli"` 配置） |
 
 2. **高内聚设计（拒绝 1:1 Web 接口镜像膨胀）**：
    - **读操作聚合**：用「集合路径 `GET /resources` + 可选 `query` 参数（如 `resource_id`、`view`、`include_health`）」代替同时拆出 `*_list`、`*_get`、`*_health`（注意：`path` 参数在生成器中被强制要求必填，因此 `list + get` 合并必须使用可选 `query` 参数）。

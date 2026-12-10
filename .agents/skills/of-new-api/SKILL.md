@@ -141,19 +141,19 @@ internal/
 ### 步骤 5：判定并按需接入 MCP / CLI 自动化契约
 每当在控制面（`/api/v1/d/*` 或系统运维接口）新增接口时，**禁止**默认不做评估或盲目 1:1 镜像暴露，须按以下决策流程处理（详见 `of-api-design-principles` 技能）：
 
-1. **判断是否应当接入 MCP / CLI**：
+1. **判断是否应当接入 MCP / CLI（硬性要求：`MCP <= CLI`）**：
    - **必须保留在 Web 控制台（禁止接入）**：
      - 违反**闭环凭证原则**：创建/解封后需要向管理员回显一次性接入令牌、安装命令或录入外部明文 API 密钥的接口（如 Node/Tunnel/SmartDNS 实例创建与解封、DNS/Cloudflare 凭据配置）；
      - 破坏性系统维护与底层控制：数据库管理、用户/角色与授权管理、全局 `system_configs`/选项开关、缓存/日志清理、底层任务队列与 Cron 排程编排；
      - 强可视化交互编辑：WAF DAG 规则画布、SmartDNS 树形编辑器、大批量表格勾选编辑。
-   - **仅 MCP（`transports: ["mcp"]`）**：面向 AI/Agent 排障或运维，但终端手工敲命令收益低、参数结构复杂或低频的业务接口（如 Origin 源站池、Performance 调优、Ping 任务、Tunnel/SmartDNS 运维受控动作、Attack Group / IP Group 规则、拓扑与质量矩阵预测、自动化审计查询）。
-   - **MCP + CLI（默认 `transports` 省略）**：运维终端与 CI/CD 脚本高频使用、流程简明的核心接口（如 Zone/Domain/Site 编排、证书管理、节点列表与控制/日志/指标、远程 Exec、Compute/Pages 发布流程、NetTools 探针与查询）。
+   - **MCP + CLI（默认标准：`transports` 省略）**：运维终端、CI/CD 脚本与 AI/Agent 共享的高内聚接口；**凡开放给 MCP 的能力必须同步提供 CLI 命令**（必填 `"cli": "<grp> <cmd>"`）。
+   - **仅 CLI（`transports: ["cli"]`）**：仅用于确需收紧 Agent 上下文窗口的场景（不暴露给 `/mcp`，仍须填写 `"cli"`）。**禁止声明 `transports: ["mcp"]`**（生成器强制保障 `MCP` 工具数量永远小于等于 `CLI`）。
 2. **优先聚合扩展，避免工具爆炸**：
    - 新增「单资源详情 / 健康 / 扩展视图」→ 优先扩展现有 `*_list` 的可选 `query` 参数（如 `node_record_id`、`include_health`、`view`），不要再单独拆 `*_get`；
    - 新增「同资源更新 / 多动作运维」→ 优先合并进 `*_save`（body 中带可选 ID）或强枚举 `action` 的 `*_control` / `*_release` 接口，保持扁平强类型静态 Schema（禁止无类型的 `action + payload: object`）；
-   - 新增扩展字段、注解与 Handler 统一落在 `internal/apps/openflare/automation/`，遵循 `@x-automation` 注释契约并显式声明 `transports`（仅 MCP 时写 `"transports":["mcp"]`，勿填 `"cli"`）。
+   - 新增扩展字段、注解与 Handler 统一落在 `internal/apps/openflare/automation/`，遵循 `@x-automation` 注释契约并填写 `"cli"`；仅收紧 MCP 时显式写 `"transports":["cli"]`。
 3. **同步台账文档**：
-   - 在 `docs/reference/mcp-cli-support.md` 中新增该控制面接口的支持情况说明（记录已接入 `MCP + CLI` / `仅 MCP`，或说明经评审「保留在 Web 控制台」的原因），便于后续全量覆盖率核查。
+   - 在 `docs/reference/mcp-cli-support.md` 中新增该控制面接口的支持情况说明（记录已接入 `MCP + CLI` / `仅 CLI`，或说明经评审「保留在 Web 控制台」的原因），便于后续全量覆盖率核查。
 
 ---
 
