@@ -22,32 +22,24 @@ func TestReconcileSequential41To43AndPendingNotices(t *testing.T) {
 	require.NoError(t, dbConn.Create(&model.AppVersion{
 		Version:     "4.1.0",
 		Title:       "OpenFlare 4.1.0",
-		NoticeKind:  model.AppVersionNoticeUpgrade,
-		NoticeScope: model.AppVersionScopeAdmin,
 		IsApplied:   true,
 		IsConfirmed: true,
 	}).Error)
 	// Insert out of order (4.10.0 before 4.2.0) to verify SemVer ordering beats lexical order.
 	require.NoError(t, dbConn.Create(&model.AppVersion{
-		Version:     "4.10.0",
-		Title:       "OpenFlare 4.10.0",
-		Summary:     "Tenth minor release",
-		NoticeKind:  model.AppVersionNoticeUpgrade,
-		NoticeScope: model.AppVersionScopeAdmin,
+		Version: "4.10.0",
+		Title:   "OpenFlare 4.10.0",
+		Summary: "Tenth minor release",
 	}).Error)
 	require.NoError(t, dbConn.Create(&model.AppVersion{
-		Version:     "4.3.0",
-		Title:       "OpenFlare 4.3.0",
-		Summary:     "Edge compute and mesh",
-		NoticeKind:  model.AppVersionNoticeUpgrade,
-		NoticeScope: model.AppVersionScopeAdmin,
+		Version: "4.3.0",
+		Title:   "OpenFlare 4.3.0",
+		Summary: "Edge compute and mesh",
 	}).Error)
 	require.NoError(t, dbConn.Create(&model.AppVersion{
-		Version:     "4.2.0",
-		Title:       "OpenFlare 4.2.0",
-		Summary:     "SmartDNS release",
-		NoticeKind:  model.AppVersionNoticeUpgrade,
-		NoticeScope: model.AppVersionScopeAdmin,
+		Version: "4.2.0",
+		Title:   "OpenFlare 4.2.0",
+		Summary: "SmartDNS release",
 	}).Error)
 
 	reg := NewRegistry()
@@ -83,20 +75,27 @@ func TestReconcileSequential41To43AndPendingNotices(t *testing.T) {
 	assert.Empty(t, executed)
 	assert.Empty(t, secondReport.AppliedVersions)
 
-	// Admin sees consolidated upgrade path from 4.1.0 -> 4.10.0 with 4.2.0, 4.3.0, 4.10.0.
-	adminPending, err := ListPendingNotices(ctx, 1, true)
+	// Consolidated upgrade path from 4.1.0 -> 4.10.0 lists 4.2.0, 4.3.0, 4.10.0.
+	pending, err := ListPendingUpgradeNotices(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, "4.1.0", adminPending.FromVersion)
-	assert.Equal(t, "4.10.0", adminPending.CurrentVersion)
-	require.Len(t, adminPending.Notices, 3)
-	assert.Equal(t, "4.2.0", adminPending.Notices[0].Version)
-	assert.Equal(t, "4.3.0", adminPending.Notices[1].Version)
-	assert.Equal(t, "4.10.0", adminPending.Notices[2].Version)
+	assert.Equal(t, "4.1.0", pending.FromVersion)
+	assert.Equal(t, "4.10.0", pending.CurrentVersion)
+	require.Len(t, pending.Notices, 3)
+	assert.Equal(t, "4.2.0", pending.Notices[0].Version)
+	assert.Equal(t, "4.3.0", pending.Notices[1].Version)
+	assert.Equal(t, "4.10.0", pending.Notices[2].Version)
 
-	// Non-admin user does not see admin-scoped upgrade notices.
-	userPending, err := ListPendingNotices(ctx, 2, false)
+	require.NoError(t, ConfirmUpgradeNotices(ctx, 1, []string{"4.2.0", "4.3.0", "4.10.0"}))
+	afterConfirm, err := ListPendingUpgradeNotices(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, userPending.Notices)
+	assert.Empty(t, afterConfirm.Notices)
+
+	history, err := ListVersionUpgrades(ctx)
+	require.NoError(t, err)
+	require.Len(t, history.Items, 4)
+	assert.Equal(t, "4.10.0", history.Items[0].Version)
+	assert.True(t, history.Items[0].IsConfirmed)
+	assert.Equal(t, uint64(1), history.Items[0].ConfirmedBy)
 }
 
 func TestReconcileFailsFastAndResumesFromBreakpoint(t *testing.T) {
@@ -179,66 +178,4 @@ func TestReconcileBuildCeilingAndCanaryBehavior(t *testing.T) {
 	canaryReport, err := Reconcile(ctx, Options{BuildVersion: "v4.2.1-canary.12", Registry: NewRegistry()})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"4.3.0"}, canaryReport.AppliedVersions)
-}
-
-func TestConsentNoticeAdminAndAllUsersIsolation(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	require.NoError(t, dbConn.Create(&model.AppVersion{
-		Version:     "4.2.0",
-		Title:       "Admin Release",
-		NoticeKind:  model.AppVersionNoticeUpgrade,
-		NoticeScope: model.AppVersionScopeAdmin,
-		IsApplied:   true,
-	}).Error)
-	require.NoError(t, dbConn.Create(&model.AppVersion{
-		Version:        "4.3.0",
-		Title:          "Privacy License Update",
-		Summary:        "Please accept the updated terms.",
-		NoticeKind:     model.AppVersionNoticeConsent,
-		NoticeScope:    model.AppVersionScopeAllUsers,
-		RequireConsent: true,
-		IsApplied:      true,
-	}).Error)
-
-	// Non-admin user sees only the all_users consent notice.
-	user10Pending, err := ListPendingNotices(ctx, 10, false)
-	require.NoError(t, err)
-	require.Len(t, user10Pending.Notices, 1)
-	assert.Equal(t, "4.3.0", user10Pending.Notices[0].Version)
-
-	// Non-admin cannot confirm admin-scoped notices.
-	err = ConfirmNotices(ctx, 10, false, ConfirmNoticesRequest{Versions: []string{"4.2.0"}, Accepted: true})
-	require.ErrorIs(t, err, ErrNoticeForbidden)
-
-	// Consent notice requires accepted=true.
-	err = ConfirmNotices(ctx, 10, false, ConfirmNoticesRequest{Versions: []string{"4.3.0"}, Accepted: false})
-	require.ErrorIs(t, err, ErrConsentRequired)
-
-	// User 10 accepts 4.3.0 -> cleared for user 10, still pending for user 11.
-	require.NoError(t, ConfirmNotices(ctx, 10, false, ConfirmNoticesRequest{Versions: []string{"4.3.0"}, Accepted: true}))
-	user10After, err := ListPendingNotices(ctx, 10, false)
-	require.NoError(t, err)
-	assert.Empty(t, user10After.Notices)
-
-	user11Pending, err := ListPendingNotices(ctx, 11, false)
-	require.NoError(t, err)
-	require.Len(t, user11Pending.Notices, 1)
-
-	// Admin confirms 4.2.0 -> clears globally for all admins, leaving 4.3.0 per-user.
-	require.NoError(t, ConfirmNotices(ctx, 1, true, ConfirmNoticesRequest{Versions: []string{"4.2.0"}, Accepted: true}))
-	admin2Pending, err := ListPendingNotices(ctx, 2, true)
-	require.NoError(t, err)
-	require.Len(t, admin2Pending.Notices, 1)
-	assert.Equal(t, "4.3.0", admin2Pending.Notices[0].Version)
-
-	history, err := ListVersionUpgrades(ctx)
-	require.NoError(t, err)
-	require.Len(t, history.Items, 2)
-	assert.Equal(t, "4.3.0", history.Items[0].Version)
-	assert.Equal(t, int64(1), history.Items[0].AckCount)
-	assert.True(t, history.Items[1].IsConfirmed)
-	assert.Equal(t, uint64(1), history.Items[1].ConfirmedBy)
 }

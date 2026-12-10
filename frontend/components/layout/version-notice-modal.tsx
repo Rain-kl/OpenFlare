@@ -3,13 +3,12 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, FileText, History } from 'lucide-react';
+import { CheckCircle2, History } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import { ErrorInline, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -23,7 +22,7 @@ import { useUser } from '@/contexts/user-context';
 import { usePublicConfig } from '@/hooks/use-public-config';
 import type { AppLocale } from '@/i18n/config';
 import services from '@/lib/services';
-import { cn, formatDateTime, getErrorMessage } from '@/lib/utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 function formatDisplayVersion(version: string): string {
   const trimmed = version.trim();
@@ -40,22 +39,18 @@ export function VersionNoticeModal() {
     usePublicConfig();
   const isDemoMode = publicConfig?.demo_mode === 'true';
   const queryEnabled =
-    !userLoading && !publicConfigLoading && Boolean(user) && !isDemoMode;
+    !userLoading &&
+    !publicConfigLoading &&
+    Boolean(user?.is_admin) &&
+    !isDemoMode;
 
   const [dismissedSignature, setDismissedSignature] = useState<string | null>(
     null,
   );
-  const [consentState, setConsentState] = useState<{
-    signature: string;
-    checked: boolean;
-  }>({
-    signature: '',
-    checked: false,
-  });
 
   const pendingQuery = useQuery({
-    queryKey: ['user', 'version-notices', 'pending', user?.id ?? ''],
-    queryFn: () => services.user.getPendingVersionNotices(),
+    queryKey: ['admin', 'update', 'pending-notice', user?.id ?? ''],
+    queryFn: () => services.adminStatus.getPendingUpgradeNotices(),
     enabled: queryEnabled,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
@@ -63,22 +58,18 @@ export function VersionNoticeModal() {
 
   const notices = pendingQuery.data?.notices ?? [];
   const versionsSignature = notices.map((item) => item.version).join(',');
-  const requiresConsent = notices.some((item) => item.require_consent);
-  const isConsentChecked =
-    consentState.signature === versionsSignature && consentState.checked;
 
   const confirmMutation = useMutation({
     mutationFn: () =>
-      services.user.confirmVersionNotices({
+      services.adminStatus.confirmUpgradeNotices({
         versions: notices.map((item) => item.version),
-        accepted: requiresConsent ? isConsentChecked : true,
       }),
     onSuccess: async () => {
       toast.success(t('confirmSuccess'));
       setDismissedSignature(versionsSignature);
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ['user', 'version-notices', 'pending'],
+          queryKey: ['admin', 'update', 'pending-notice'],
         }),
         queryClient.invalidateQueries({
           queryKey: ['admin', 'update', 'history'],
@@ -97,7 +88,7 @@ export function VersionNoticeModal() {
   const open =
     queryEnabled &&
     notices.length > 0 &&
-    (requiresConsent || dismissedSignature !== versionsSignature);
+    dismissedSignature !== versionsSignature;
 
   if (!open) {
     return null;
@@ -112,57 +103,42 @@ export function VersionNoticeModal() {
     ? formatDisplayVersion(pendingQuery.data.from_version)
     : '';
 
-  const title = requiresConsent
-    ? t('consentTitle')
-    : t('upgradeTitle', { current: currentVersion });
-  const description = requiresConsent
-    ? t('consentDesc')
-    : fromVersion
-      ? t('upgradeFromToDesc', { from: fromVersion, current: currentVersion })
-      : t('upgradeSingleDesc', { current: currentVersion });
+  const description = fromVersion
+    ? t('upgradeFromToDesc', { from: fromVersion, current: currentVersion })
+    : t('upgradeSingleDesc', { current: currentVersion });
 
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !requiresConsent && !confirmMutation.isPending) {
+        if (!nextOpen && !confirmMutation.isPending) {
           setDismissedSignature(versionsSignature);
         }
       }}
     >
       <DialogContent
-        showCloseButton={!requiresConsent}
         className='sm:max-w-xl'
         onEscapeKeyDown={(event) => {
-          if (requiresConsent || confirmMutation.isPending) {
+          if (confirmMutation.isPending) {
             event.preventDefault();
           }
         }}
         onPointerDownOutside={(event) => {
-          if (requiresConsent || confirmMutation.isPending) {
+          if (confirmMutation.isPending) {
             event.preventDefault();
           }
         }}
       >
         <DialogHeader className='gap-2.5'>
           <div className='flex flex-wrap items-center gap-2 pr-6'>
-            {requiresConsent ? (
-              <FileText
-                className='size-5 shrink-0 text-info'
-                aria-hidden='true'
-              />
-            ) : (
-              <CheckCircle2
-                className='size-5 shrink-0 text-success'
-                aria-hidden='true'
-              />
-            )}
+            <CheckCircle2
+              className='size-5 shrink-0 text-success'
+              aria-hidden='true'
+            />
             <DialogTitle className='text-base font-semibold'>
-              {title}
+              {t('upgradeTitle', { current: currentVersion })}
             </DialogTitle>
-            {requiresConsent ? (
-              <StatusBadge tone='info'>{t('consentRequiredBadge')}</StatusBadge>
-            ) : notices.length > 1 ? (
+            {notices.length > 1 ? (
               <StatusBadge tone='success'>
                 {t('versionsAppliedBadge', { count: notices.length })}
               </StatusBadge>
@@ -176,33 +152,20 @@ export function VersionNoticeModal() {
         <div className='max-h-[50vh] space-y-3 overflow-y-auto pr-1'>
           {notices.map((notice) => {
             const displayVer = formatDisplayVersion(notice.version);
-            const isConsent = notice.notice_kind === 'consent';
             return (
               <div
                 key={notice.version}
                 className='rounded-lg border border-dashed bg-muted/20 p-3.5'
               >
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <div className='flex min-w-0 flex-wrap items-center gap-2'>
-                    <span className='font-mono text-xs font-semibold tabular-nums text-foreground'>
-                      v{displayVer}
+                <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                  <span className='font-mono text-xs font-semibold tabular-nums text-foreground'>
+                    v{displayVer}
+                  </span>
+                  {notice.title ? (
+                    <span className='truncate text-xs font-medium text-foreground'>
+                      {notice.title}
                     </span>
-                    {notice.title ? (
-                      <span className='truncate text-xs font-medium text-foreground'>
-                        {notice.title}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className='flex flex-wrap items-center gap-1.5'>
-                    <StatusBadge tone={isConsent ? 'info' : 'success'}>
-                      {isConsent ? t('kindConsent') : t('kindUpgrade')}
-                    </StatusBadge>
-                    <StatusBadge tone='neutral'>
-                      {notice.notice_scope === 'all_users'
-                        ? t('scopeAllUsers')
-                        : t('scopeAdmin')}
-                    </StatusBadge>
-                  </div>
+                  ) : null}
                 </div>
 
                 <p className='mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground'>
@@ -221,27 +184,6 @@ export function VersionNoticeModal() {
           })}
         </div>
 
-        {requiresConsent ? (
-          <label
-            htmlFor='version-notice-consent-checkbox'
-            className='flex cursor-pointer items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 p-3 text-xs leading-relaxed text-foreground'
-          >
-            <Checkbox
-              id='version-notice-consent-checkbox'
-              checked={isConsentChecked}
-              disabled={confirmMutation.isPending}
-              onCheckedChange={(checked) =>
-                setConsentState({
-                  signature: versionsSignature,
-                  checked: checked === true,
-                })
-              }
-              className='mt-0.5'
-            />
-            <span>{t('consentCheckbox')}</span>
-          </label>
-        ) : null}
-
         {confirmMutation.isError ? (
           <ErrorInline
             message={t('confirmFailed', {
@@ -250,50 +192,36 @@ export function VersionNoticeModal() {
           />
         ) : null}
 
-        <DialogFooter
-          className={cn(
-            'pt-2',
-            user?.is_admin && !requiresConsent
-              ? 'flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between'
-              : 'flex-col-reverse gap-2 sm:flex-row sm:justify-end',
-          )}
-        >
-          {user?.is_admin && !requiresConsent ? (
-            <Button asChild variant='ghost' size='sm' className='px-2'>
-              <Link
-                href='/admin/settings?tab=info'
-                onClick={() => setDismissedSignature(versionsSignature)}
-              >
-                <History className='size-3.5' aria-hidden='true' />
-                {t('viewHistory')}
-              </Link>
-            </Button>
-          ) : null}
+        <DialogFooter className='flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-between'>
+          <Button asChild variant='ghost' size='sm' className='px-2'>
+            <Link
+              href='/admin/settings?tab=info'
+              onClick={() => setDismissedSignature(versionsSignature)}
+            >
+              <History className='size-3.5' aria-hidden='true' />
+              {t('viewHistory')}
+            </Link>
+          </Button>
           <div className='flex flex-wrap items-center justify-end gap-2'>
-            {!requiresConsent ? (
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                disabled={confirmMutation.isPending}
-                onClick={() => setDismissedSignature(versionsSignature)}
-              >
-                {t('remindLater')}
-              </Button>
-            ) : null}
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              disabled={confirmMutation.isPending}
+              onClick={() => setDismissedSignature(versionsSignature)}
+            >
+              {t('remindLater')}
+            </Button>
             <Button
               type='button'
               size='sm'
-              disabled={
-                confirmMutation.isPending ||
-                (requiresConsent && !isConsentChecked)
-              }
+              disabled={confirmMutation.isPending}
               onClick={() => confirmMutation.mutate()}
             >
               {confirmMutation.isPending ? (
                 <Spinner aria-hidden='true' data-icon='inline-start' />
               ) : null}
-              {requiresConsent ? t('acceptConsent') : t('confirmUpgrade')}
+              {t('confirmUpgrade')}
             </Button>
           </div>
         </DialogFooter>

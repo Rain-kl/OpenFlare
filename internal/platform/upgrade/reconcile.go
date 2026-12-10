@@ -102,24 +102,16 @@ func markFreshInstallRows(ctx context.Context, gormDB *gorm.DB) error {
 	now := time.Now().UTC()
 	if err := gormDB.WithContext(ctx).
 		Model(&model.AppVersion{}).
-		Where("is_applied = ?", false).
+		Where("is_applied = ? OR is_confirmed = ?", false, false).
 		Updates(map[string]any{
-			"is_applied":  true,
-			"applied_at":  now,
-			colApplyError: "",
-			colUpdatedAt:  now,
-		}).Error; err != nil {
-		return fmt.Errorf("mark fresh install app versions applied: %w", err)
-	}
-	if err := gormDB.WithContext(ctx).
-		Model(&model.AppVersion{}).
-		Where("notice_kind <> ? AND is_confirmed = ?", model.AppVersionNoticeConsent, false).
-		Updates(map[string]any{
+			"is_applied":   true,
+			"applied_at":   now,
+			colApplyError:  "",
 			"is_confirmed": true,
 			colConfirmedAt: now,
 			colUpdatedAt:   now,
 		}).Error; err != nil {
-		return fmt.Errorf("mark fresh install app versions confirmed: %w", err)
+		return fmt.Errorf("reconcile fresh install app versions: %w", err)
 	}
 	return nil
 }
