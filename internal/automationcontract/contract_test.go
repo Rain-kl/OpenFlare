@@ -102,6 +102,14 @@ func TestOperationJSONInputStrictness(t *testing.T) {
 		_, err := op.JSONInput(json.RawMessage(bad))
 		require.Error(t, err, "expected failure for %s", bad)
 	}
+
+	parsedNull, err := op.JSONInput(json.RawMessage(`null`))
+	require.NoError(t, err)
+	require.Empty(t, parsedNull)
+
+	reqOp := Operation{ID: "req_input", Parameters: []Parameter{{Name: "id", In: "query", Required: true, Schema: map[string]any{"type": SchemaString}}}}
+	_, err = reqOp.JSONInput(json.RawMessage(`null`))
+	require.Error(t, err)
 }
 
 func TestStructuredArgumentLimitsAndHTTPOrigin(t *testing.T) {
@@ -143,4 +151,29 @@ func TestStructuredArgumentLimitsAndHTTPOrigin(t *testing.T) {
 	require.True(t, ShouldRedactRequestQuery(OAuthPath+"/token", ""))
 	require.True(t, ShouldRedactRequestQuery("/login", OAuthPath+"/authorize?code=1"))
 	require.False(t, ShouldRedactRequestQuery("/api/v1/automation/sites", ""))
+}
+
+func TestOperationTransportsSupport(t *testing.T) {
+	defaultOp := Operation{ID: "default_op"}
+	require.True(t, defaultOp.SupportsCLI())
+	require.True(t, defaultOp.SupportsMCP())
+
+	mcpOnly := Operation{ID: "mcp_only", Transports: []string{TransportMCP}}
+	require.False(t, mcpOnly.SupportsCLI())
+	require.True(t, mcpOnly.SupportsMCP())
+
+	cliOnly := Operation{ID: "cli_only", Transports: []string{TransportCLI}}
+	require.True(t, cliOnly.SupportsCLI())
+	require.False(t, cliOnly.SupportsMCP())
+
+	mcpCount, cliCount := 0, 0
+	for _, op := range Operations() {
+		require.True(t, op.SupportsCLI(), "operation %s must support CLI (MCP count must stay <= CLI)", op.ID)
+		require.NotEmpty(t, op.CLI, "CLI-enabled operation %s must declare a CLI command", op.ID)
+		cliCount++
+		if op.SupportsMCP() {
+			mcpCount++
+		}
+	}
+	require.LessOrEqual(t, mcpCount, cliCount)
 }

@@ -46,38 +46,33 @@ MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`
 
 ## 3. 常用任务速查
 
-> 全部 242 个 MCP/CLI 契约操作、CLI 扩展命令及控制面功能域的完整支持状态，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
+> 全部 **94** 个同步对齐的 MCP 工具与 CLI 契约命令、6 个 CLI 扩展命令以及 242 原接口精简对照台账，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
 
-| 任务 | CLI 命令（MCP 工具统一前缀 `openflare_`） |
+| 任务 | CLI 命令（MCP 工具与 CLI 同步对应，前缀 `openflare_`） |
 | :--- | :--- |
-| 创建站点 | 先查 `zone list`/`zone create` 与 `domain create`，再执行 `site create`（HTTPS 需先在 `certificate list` 确认匹配证书） |
-| 绑定附加域名 | 查询 `site list` 与 `domain list`/`domain create` 后执行 `site bind-domain` |
-| 更新直连回源 | 用 `site set-upstreams` 传入完整上游列表（省略 `origin_host` 保留原值） |
-| 局部更新路由配置 | 先执行 `site get-settings`，再用 `site patch-settings` 增量修改开关、TLS、跳转、缓存、请求头或限流 |
-| 绑定 WAF 规则流 | 执行 `waf list --site-id SITE_ID` 后使用 `site set-waf` 绑定或解绑 |
-| 配置 PoW 与站点认证 | 用 `site get-pow`/`site set-pow` 管理 PoW；用 `site set-auth` 切换 `off` / `basic` / `site`（`site` 需 HTTPS） |
-| 管理攻击规则组 | 执行 `attack-group list` / `create` / `update` / `delete`（已被 WAF 流引用的规则组不可删除） |
-| 查看 IP 组 | `ip-group list` 检查数量与同步状态，`ip-group get` 读取成员明细 |
-| 站点流量总览 | `site overview` 查看头部站点、请求量与状态码分布（如 `--hours 168` 查近 7 天） |
-| 查日志与节点监控 | 执行 `logs list`、`metrics traffic`（`--with-trends=false` 仅返回汇总）、`node health`、`node metrics` 与 `node ping` |
-| 管理延迟探测任务 | 执行 `ping list` / `create` / `update` / `delete` / `reorder`（需 `ping:read` / `ping:write`） |
-| 边缘节点远程执行 | 按 [服务端部署](../deployment/server.md) 开启配置开关后使用 `exec run` / `exec get` / `exec list`（需 `exec:write` / `exec:read`） |
-| 调优性能策略 | 执行 `performance list` 查看策略并由 `performance set` 更新参数 |
+| 创建站点 | 先查 `zone list`/`zone create` 与 `domain create`，再执行 `site create`（直连或通过 `upstream_type` 指定 Compute/Pages/Tunnel；HTTPS 需先在 `certificate list` 确认匹配证书） |
+| 局部更新与扩缩域名 | 在 `site get` 检查配置后，用 `site update` 单事务原子化执行：`--add-domain-record-ids` 增量绑定域名、`--upstreams` 更新源站，以及 HTTPS/HTTP2/缓存/请求头/限流开关 |
+| 绑定 WAF 规则流 | 执行 `waf list --site-id SITE_ID` 后使用 `site set-waf`（传 `--add-flow-id`、`--remove-flow-id` 或有序列表 `--flow-ids`） |
+| 配置 PoW 与认证 | 用 `site get` 查看 PoW/认证现状；用 `site set-auth` 切换 `off`/`basic`/`site`；用 `site set-pow` 开关与设置站点 PoW 参数 |
+| 攻击日志与规则配置 | 用 `whitelist list`/`save`/`delete` 与 `waf attack-logs`（`--view=events|logs|request`）排查；`attack-group list`/`save` 与 `ip-group list`/`save`/`sync`/`delete` 均已同步至 CLI |
+| 站点流量总览 | `site overview` 查看头部站点、请求量与状态码分布（如 `--hours 168` 查近 7 天）；全局与 Zone 流量汇总执行 `metrics traffic`，IP 维度分析执行 `logs ip-stats` |
+| 节点健康、日志与监控 | 执行 `node list --include-health`（或 `--node-record-id`）、`node control`、`node metrics --include-ping`、`node-tag list`、`logs list` 与 `apply-logs list` |
+| 边缘节点远程执行 | 按 [服务端部署](../deployment/server.md) 开启配置开关后使用 `exec run` 与 `exec list`（传 `--task-id` 轮询结果，需 `exec:write` / `exec:read`） |
+| 性能、探测与调度延伸 | 已同步支持 `origin list`/`save`/`delete`、`performance list`/`update`/`assign`、`ping list`/`save`/`delete`、`tunnel *`、`smartdns *`、`cf *` 及 `topology get`/`nettools matrix`/`nettools predict` |
 
 ## 4. 关键参数与权限提示
 
 ```sh
 openflare site list --search www.example.com
 openflare waf list --site-id "$SITE_ID"
-openflare site set-waf --site-id "$SITE_ID" --flow-id "$FLOW_ID" --bound=true
-openflare site set-pow --site-id "$SITE_ID" --enabled=true
-openflare site patch-settings --site-id "$SITE_ID" --limits '{"limit_req_per_ip":"20r/s","limit_conn_per_ip":10}'
-openflare node health --node-type edge_node --status online
+openflare site set-waf --site-id "$SITE_ID" --add-flow-id "$FLOW_ID"
+openflare site update --site-id "$SITE_ID" --limits '{"limit_req_per_ip":"20r/s","limit_conn_per_ip":10}'
+openflare node list --node-type edge_node --status online --include-health
 ```
 
-- 站点写入不会修改公网 DNS 或自动签发证书；可在 `node get` 对比 `current_version` 与 `desired_site_version`（或 `node health` 的 `config_sync: synced`）确认快照已应用。
-- `site set-waf` 保留现有流顺序且不改动启用状态；`attack-group update` 省略 `rule_overrides` 时保留原覆盖配置，传 `{}` 则清空。
-- `site patch-settings` 的 `limits` 中传 `0` 或 `""` 表示继承默认阈值，传 `-1` / `"-1"` 表示关闭该限流；`site set-auth` 支持 `--password-stdin`，切回 `off` 会清除口令。
+- 站点写入不会修改公网 DNS 或自动签发证书；可在 `node list --node-record-id "$ID"` 检查 `detail.node.current_version` 与 `desired_site_version`（或 `config_sync: synced`）确认快照已应用。
+- `site set-waf` 一次仅传 `flow_ids`、`add_flow_id` 或 `remove_flow_id` 之一；`attack-group save`（MCP `openflare_attack_group_save`）省略 `rule_overrides` 时保留原覆盖配置，传 `{}` 则清空。
+- `site update` 的 `limits` 中传 `0` 或 `""` 表示继承默认阈值，传 `-1` / `"-1"` 表示关闭该限流；`site set-auth` 支持 `--password-stdin`，切回 `off` 会清除口令。
 - WAF、攻击组、IP 组与 PoW 分别依赖 `security:read` / `security:write` 作用域；升级后已连接 OAuth 须重新授权生效。
 - `site overview` 默认返回近 24 小时前 50 个站点（大结果按 `until` + `next_offset` 翻页），并可通过 `unmatched_requests` 排查未绑定域名的访问。
 

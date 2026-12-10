@@ -20,7 +20,6 @@ type SiteSaved struct {
 
 // SiteSettings describes current proxy settings without authentication or header secrets.
 type SiteSettings struct {
-	Site              SiteSummary                 `json:"site"`
 	HTTP2Enabled      bool                        `json:"http2_enabled"`
 	RedirectHTTP      bool                        `json:"redirect_http"`
 	CacheEnabled      bool                        `json:"cache_enabled"`
@@ -59,31 +58,17 @@ type SitePoW struct {
 	Config  edgeconfig.PoWConfig `json:"config"`
 }
 
-// @ID openflare_site_get_settings
-// @Summary Read website reverse proxy and authentication settings
-// @Description Read the selected site's proxy settings, configured limits, and authentication mode. Header values, credentials, and signing keys are omitted. Use openflare_site_list to resolve a site ID.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param site_id path string true "Site record ID from openflare_site_list"
-// @Success 200 {object} OperationResponse{data=SiteSettings}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"site get-settings","scope":"sites:read","effect":"read","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/sites/{site_id}/settings [get]
-func getSiteSettings(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "site_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	view, err := proxy_route.GetProxyRoute(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get site settings", err)
-	}
+func summarizeSiteSettings(view *proxy_route.View) SiteSettings {
 	result := SiteSettings{
-		Site: summarizeSite(view), HTTP2Enabled: view.EnableHTTP2, RedirectHTTP: view.RedirectHTTP,
+		HTTP2Enabled: view.EnableHTTP2, RedirectHTTP: view.RedirectHTTP,
 		CacheEnabled: view.CacheEnabled, CachePolicy: view.CachePolicy, CacheRules: view.CacheRuleList,
 		CustomHeaderNames: make([]string, 0, len(view.CustomHeaderList)), AuthMode: "off",
-		Limits: proxy_route.SiteLimitsPatch{Connections: &view.LimitConnPerServer, ConnectionsPerIP: &view.LimitConnPerIP, Rate: &view.LimitRate, RequestsPerIP: &view.LimitReqPerIP},
+		Limits: proxy_route.SiteLimitsPatch{
+			Connections:      &view.LimitConnPerServer,
+			ConnectionsPerIP: &view.LimitConnPerIP,
+			Rate:             &view.LimitRate,
+			RequestsPerIP:    &view.LimitReqPerIP,
+		},
 	}
 	for _, header := range view.CustomHeaderList {
 		result.CustomHeaderNames = append(result.CustomHeaderNames, header.Key)
@@ -93,32 +78,7 @@ func getSiteSettings(ctx context.Context, _ identity, input map[string]string) (
 	} else if view.BasicAuthEnabled {
 		result.AuthMode = "basic"
 	}
-	return result, nil
-}
-
-// @ID openflare_site_patch_settings
-// @Summary Update reverse proxy settings and limits for one website
-// @Description Change only the supplied fields, including HTTPS, HTTP/2, redirection, caching, response headers and rate limits. Use openflare_site_set_upstreams for upstream changes. The result confirms controller storage.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param site_id path string true "Site record ID from openflare_site_list"
-// @Param body body proxy_route.SettingsPatch true "Partial reverse proxy settings"
-// @Success 200 {object} OperationResponse{data=SiteSaved}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"site patch-settings","scope":"sites:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"},"cache_rules":{"minItems":0,"maxItems":256},"custom_headers":{"minItems":0,"maxItems":64}}}
-// @Router /api/v1/automation/sites/{site_id}/settings [patch]
-func patchSiteSettings(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "site_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var patch proxy_route.SettingsPatch
-	if err := decodeBodyFields("openflare_site_patch_settings", input, &patch); err != nil {
-		return nil, invalidArguments(err)
-	}
-	return siteSaved(ctx, id, "patch site settings", proxy_route.PatchSettings(ctx, id, patch))
+	return result
 }
 
 // @ID openflare_site_set_auth
@@ -147,32 +107,9 @@ func setSiteAuth(ctx context.Context, _ identity, input map[string]string) (any,
 	return siteSaved(ctx, id, "set site authentication", proxy_route.SetSiteAuth(ctx, id, update))
 }
 
-// @ID openflare_site_get_pow
-// @Summary Read a website's independent PoW policy
-// @Description Read challenge settings for the selected website. An unconfigured website returns disabled defaults. WAF flow PoW nodes are configured separately.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param site_id path string true "Site record ID from openflare_site_list"
-// @Success 200 {object} OperationResponse{data=SitePoW}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"site get-pow","scope":"security:read","effect":"read","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/sites/{site_id}/pow [get]
-func getSitePoW(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "site_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	policy, err := pow.GetPolicy(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get site PoW", err)
-	}
-	return SitePoW{SiteID: decimalID(id), Enabled: policy.Enabled, Config: policy.Config}, nil
-}
-
 // @ID openflare_site_set_pow
 // @Summary Configure independent PoW for one website
-// @Description Enable or disable the website's challenge. Omit config to keep the existing settings or use defaults on first setup. To edit parameters, read the current config and submit a full replacement. WAF flow bindings are preserved.
+// @Description Enable or disable the website's challenge. Omit config to keep the existing settings or use defaults on first setup. To edit parameters, inspect openflare_site_get and submit a full replacement. WAF flow bindings are preserved.
 // @Tags automation
 // @Accept json
 // @Produce json

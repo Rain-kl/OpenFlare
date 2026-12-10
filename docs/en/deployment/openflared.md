@@ -4,8 +4,8 @@
 
 ## Prerequisites
 
-- **Bootstrap token**: Create a tunnel under **Tunnels** > **Tunnels** and copy its `oftok1_` token or install command.
-- **Outbound connectivity**: No inbound ports are required; the host needs outbound access to OpenFlare Server and pool relays on `7443/tcp` (or `7444/tcp`) and `8443/tcp`.
+- **Bootstrap token**: Create a tunnel under **Tunnels** and copy its `oftok1_` token or install command.
+- **Outbound connectivity**: No inbound ports are required; the host needs outbound access to OpenFlare Server and to the TCP Noise ingress port of Edge nodes in the tunnel's region.
 
 ## Linux host deployment
 

@@ -7,7 +7,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 | Project | License | Role in OpenFlare |
 | :--- | :--- | :--- |
 | **[Pingora](https://github.com/cloudflare/pingora) & [Pingap](https://github.com/vicanso/pingap)** | Apache-2.0 | Edge data-plane proxy framework and multi-tier cache implementation for `openflare-edge` |
-| **[Rathole](https://github.com/rathole-org/rathole)** | Apache-2.0 | Embedded Rust NAT-traversal tunnel engine powering `openflare-relay` and `openflared` |
+| **[Rathole](https://github.com/rathole-org/rathole)** | Apache-2.0 | Embedded Rust tunnel engine behind Edge tunnel ingress (the `openflare-relay` library) and `openflared` |
 | **[Hickory DNS](https://github.com/hickory-dns/hickory-dns)** | MIT / Apache-2.0 | Authoritative DNS server and protocol engine (`hickory-server` / `hickory-proto`) powering `openflare-dns` |
 | **[ZEN Engine (GoRules Zen)](https://github.com/gorules/zen)** | MIT | Embedded Rust business rules engine evaluating SmartDNS JDM scheduling policies in `openflare-dns` |
 | **[Trippy](https://github.com/fujiapple852/trippy)** | Apache-2.0 | Multi-protocol (ICMP/UDP/TCP) traceroute probing and raw-socket privilege isolation (`trippy-core` / `trippy-privilege`) for `openflare-probe` |
@@ -20,7 +20,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 
 | Dataset | License / Terms | Role in OpenFlare |
 | :--- | :--- | :--- |
-| **[MaxMind GeoLite2](https://www.maxmind.com)** (mirrors: [FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)) | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | `Country`, `City`, and `ASN` MMDB databases for WAF geo-matching, SmartDNS geolocation, access logs, and ASN lookup |
+| **[MaxMind GeoLite2](https://www.maxmind.com)** (mirrors: [OpenFlare-Data](https://github.com/Rain-kl/OpenFlare-Data) · [FyraLabs/geolite2](https://github.com/FyraLabs/geolite2) · [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip)) | CC BY-SA 4.0 / MaxMind GeoLite2 EULA | `Country`, `City`, and `ASN` MMDB databases for WAF geo-matching, SmartDNS geolocation, access logs, and ASN lookup |
 | **[sapics/ip-location-db](https://github.com/sapics/ip-location-db)** | PDDL-1.0 | Alternative open GeoIP Country and ASN MMDB source (`geo-whois-asn-country-mmdb`, `asn-mmdb`) |
 | **[bgp.tools](https://bgp.tools/)** | Attribution Required | Global BGP routing table (`table.jsonl`), ASN directory (`asns.csv`), and ASN tags (`tags/*.txt`) |
 | **[CAIDA AS Relationships](https://publicdata.caida.org/datasets/as-relationships/serial-2/)** | CAIDA Public AUA (Citation Required) | Optional runtime-loaded `serial-2` AS relationship dataset for upstream topology analysis (never redistributed in releases or images) |

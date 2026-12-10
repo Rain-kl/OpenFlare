@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>2.4 版本发版分支 · Git 分支图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">发版分支策略 · Git 分支图</p>
+    <h1>2.4 版本发版分支：功能合入、切发布、热修复回流</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-git-graph-dark-title example-git-graph-dark-desc">
+        <title id="example-git-graph-dark-title">2.4 版本发版分支：功能合入、切发布、热修复回流</title>
+        <desc id="example-git-graph-dark-desc">main 在最上方。优惠券功能分支合入 main，main 再前进一个提交后切出 release/2.4，发布 v2.4.0；线上支付超时由 hotfix/2.4.1 修复并合回 release/2.4，打标签 v2.4.1，最后 release/2.4 合回 main。</desc>
+        <defs>
+          <pattern id="example-git-graph-dark-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(236,238,244,0.10)"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="#0c0e14"/>
+        <rect width="100%" height="100%" fill="url(#example-git-graph-dark-dots)"/>
+
+        <text x="280" y="160" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">时间 →</text>
+
+        <g aria-hidden="true" stroke="#9ca3b5" stroke-width="1.5" fill="none" stroke-linecap="round">
+          <line data-lane="main" data-y="216" x1="280" y1="216" x2="1216" y2="216"/>
+          <line data-lane="release/2.4" data-y="312" x1="800" y1="312" x2="1112" y2="312"/>
+          <line data-lane="hotfix/2.4.1" data-y="408" x1="1008" y1="408" x2="1008" y2="408"/>
+          <line data-lane="feature/coupon" data-y="504" x1="384" y1="504" x2="488" y2="504"/>
+        </g>
+
+        <g fill="none" stroke="#9ca3b5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path data-from="c0" data-to="m1" d="M 280,216 H 592"/>
+          <path data-from="m1" data-to="c3" d="M 592,216 H 696"/>
+          <path data-from="c3" data-to="m2" d="M 696,216 H 1216"/>
+          <path data-from="f1" data-to="f2" d="M 384,504 H 488"/>
+          <path data-from="r0" data-to="r1" d="M 800,312 H 904"/>
+          <path data-from="r1" data-to="r2" d="M 904,312 H 1112"/>
+          <path data-from="c0" data-to="f1" d="M 280,216 V 504 H 384"/>
+          <path data-from="f2" data-to="m1" d="M 488,504 H 592 V 216"/>
+          <path data-from="c3" data-to="r0" d="M 696,216 V 312 H 800"/>
+          <path data-from="r1" data-to="h1" d="M 904,312 V 408 H 1008"/>
+          <path data-from="h1" data-to="r2" d="M 1008,408 H 1112 V 312"/>
+          <path data-from="r2" data-to="m2" d="M 1112,312 H 1216 V 216"/>
+        </g>
+
+        <g aria-hidden="true" fill="none" stroke="#eceef4" stroke-width="1.5">
+          <circle cx="592" cy="216" r="12"/>
+          <circle cx="1112" cy="312" r="12"/>
+          <circle cx="1216" cy="216" r="12"/>
+        </g>
+        <g>
+          <circle data-commit="c0" data-lane="main" data-column="0" cx="280" cy="216" r="8" fill="#eceef4"/>
+          <circle data-commit="f1" data-lane="feature/coupon" data-column="1" cx="384" cy="504" r="8" fill="#eceef4"/>
+          <circle data-commit="f2" data-lane="feature/coupon" data-column="2" cx="488" cy="504" r="8" fill="#eceef4"/>
+          <circle data-commit="m1" data-lane="main" data-column="3" data-kind="merge" cx="592" cy="216" r="8" fill="#eceef4"/>
+          <circle data-commit="c3" data-lane="main" data-column="4" cx="696" cy="216" r="8" fill="#eceef4"/>
+          <circle data-commit="r0" data-lane="release/2.4" data-column="5" cx="800" cy="312" r="8" fill="#eceef4"/>
+          <circle data-commit="r1" data-lane="release/2.4" data-column="6" cx="904" cy="312" r="8" fill="#eceef4"/>
+          <circle data-commit="h1" data-lane="hotfix/2.4.1" data-column="7" cx="1008" cy="408" r="8" fill="#818cf8"/>
+          <circle data-commit="r2" data-lane="release/2.4" data-column="8" data-kind="merge" cx="1112" cy="312" r="8" fill="#818cf8"/>
+          <circle data-commit="m2" data-lane="main" data-column="9" data-kind="merge" cx="1216" cy="216" r="8" fill="#eceef4"/>
+        </g>
+
+        <g font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" font-size="11" font-weight="600" fill="#eceef4">
+          <text data-lane="main" x="88" y="220">main</text>
+          <text data-lane="release/2.4" x="88" y="316">release/2.4</text>
+          <text data-lane="hotfix/2.4.1" x="88" y="412">hotfix/2.4.1</text>
+          <text data-lane="feature/coupon" x="88" y="508">feature/coupon</text>
+        </g>
+        <g font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" fill="#9ca3b5">
+          <text x="88" y="236">主干</text>
+          <text x="88" y="332">发布分支</text>
+          <text x="88" y="428">热修复分支</text>
+          <text x="88" y="524">功能分支</text>
+        </g>
+
+        <g text-anchor="middle">
+          <text x="592" y="176" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">e41b7d2</text>
+          <text x="592" y="192" fill="#eceef4" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">合并优惠券功能</text>
+          <text x="800" y="344" fill="#eceef4" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">切出发布分支</text>
+          <text x="800" y="360" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5b02c8f</text>
+          <text x="1008" y="440" fill="#818cf8" font-size="11" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">修复支付超时</text>
+          <text x="1008" y="456" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3fa7b02</text>
+          <text x="1216" y="176" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">9c0e5a1</text>
+          <text x="1216" y="192" fill="#eceef4" font-size="11" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">发布分支合回主干</text>
+        </g>
+
+        <g>
+          <rect x="868" y="264" width="72" height="22" rx="3" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/>
+          <text data-tag="v2.4.0" data-commit="r1" x="904" y="279" fill="#eceef4" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" font-weight="600" text-anchor="middle">v2.4.0</text>
+          <rect x="1076" y="264" width="72" height="22" rx="3" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/>
+          <text data-tag="v2.4.1" data-commit="r2" x="1112" y="279" fill="#eceef4" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" font-weight="600" text-anchor="middle">v2.4.1</text>
+        </g>
+
+        <line x1="40" y1="648" x2="1240" y2="648" stroke="rgba(236,238,244,0.10)" stroke-width="0.8"/>
+        <text x="40" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" letter-spacing="0.3em">图例</text>
+        <circle cx="108" cy="672" r="6" fill="#eceef4"/>
+        <text x="120" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">提交</text>
+        <circle cx="176" cy="672" r="6" fill="#eceef4"/>
+        <circle cx="176" cy="672" r="10" fill="none" stroke="#eceef4" stroke-width="1.5"/>
+        <text x="192" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">合并提交（两个父提交）</text>
+        <circle cx="332" cy="672" r="6" fill="#818cf8"/>
+        <text x="344" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">热修复 / 修复版发布</text>
+        <rect x="472" y="664" width="40" height="16" rx="2" fill="#0c0e14" stroke="#eceef4"/>
+        <text x="520" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">版本标签</text>
+        <text x="1240" y="676" fill="#9ca3b5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="end">列即时间；合并提交是有两个父提交的点。</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

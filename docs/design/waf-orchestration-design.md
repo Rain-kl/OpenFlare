@@ -2,6 +2,8 @@
 
 OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校验并编译规则拓扑，由 `openflare-edge` 在请求阶段执行流程匹配与 PoW 挑战，并将攻击防护检测、请求归一化、特征原语、脱敏预览与 **SCEF v2.1 证据评分决策引擎**委派给独立公共安全库 `openflare-security`（位于 `components/shared/security`，通过可插拔的策略模式 `DetectionEngine` 抽象底层引擎，默认策略为 `ZentinelEngine` 封装的 `zentinel-modsec` OWASP CRS 4.30），同时通过独立的清单通道同步 IP 组与全局请求白名单。
 
+SCEF 的证据权重、分层融合与拦截边界见 [WAF 风险评分系统技术设计](./waf-scoring-design.md)。
+
 ---
 
 ## 1. 安全判定边界与求值顺序

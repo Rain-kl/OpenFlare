@@ -5,9 +5,16 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
+)
+
+const (
+	tunnelActionQuarantine      = "quarantine"
+	tunnelActionUpdateBinary    = "update_binary"
+	tunnelActionRevokeConnector = "revoke_connector"
 )
 
 // TunnelView aliases tunnel.TunnelView for Swagger documentation resolution.
@@ -19,15 +26,14 @@ type TunnelDetailView = tunnel.TunnelDetailView
 // TunnelTopologyView aliases tunnel.TunnelTopologyView for Swagger documentation resolution.
 type TunnelTopologyView = tunnel.TunnelTopologyView
 
-// TunnelReleaseInfo aliases tunnel.TunnelReleaseInfo for Swagger documentation resolution.
-type TunnelReleaseInfo = tunnel.TunnelReleaseInfo
-
 // TunnelServiceView aliases tunnel.TunnelServiceView for Swagger documentation resolution.
 type TunnelServiceView = tunnel.TunnelServiceView
 
-// TunnelList wraps all logical tunnels.
+// TunnelList wraps logical tunnels with optional single-tunnel detail or global topology.
 type TunnelList struct {
-	Results []TunnelView `json:"results"`
+	Results  []TunnelView        `json:"results"`
+	Detail   *TunnelDetailView   `json:"detail,omitempty"`
+	Topology *TunnelTopologyView `json:"topology,omitempty"`
 }
 
 // TunnelWriteResult returns the saved tunnel state without deployment tokens.
@@ -49,7 +55,7 @@ type TunnelServiceWriteResult struct {
 	State   string            `json:"state"`
 }
 
-// TunnelBody defines create or update fields for a logical private-network tunnel.
+// TunnelBody defines update fields for a logical private-network tunnel.
 type TunnelBody struct {
 	// Execution region record ID (defaults to main region 0).
 	RegionID string `json:"region_id,omitempty" pattern:"^(0|[1-9][0-9]{0,18})$"`
@@ -77,22 +83,32 @@ type TunnelBody struct {
 	UpdateTag string `json:"update_tag,omitempty" maxLength:"64"`
 }
 
-// TunnelQuarantineBody carries an optional operator note for tunnel quarantine.
-type TunnelQuarantineBody struct {
-	// Operator-visible isolation reason recorded in tunnel status.
+// TunnelControlBody performs quarantine, binary update, or connector revocation on a tunnel.
+type TunnelControlBody struct {
+	// Control action: quarantine, update_binary, or revoke_connector.
+	Action string `json:"action" binding:"required" enums:"quarantine,update_binary,revoke_connector"`
+	// Operator-visible isolation reason when action is quarantine.
 	Reason string `json:"reason,omitempty" maxLength:"255"`
-}
-
-// TunnelBinaryUpdateBody requests a connector binary update rollout.
-type TunnelBinaryUpdateBody struct {
-	// Target release channel: stable or preview.
+	// Target release channel when action is update_binary: stable or preview.
 	Channel string `json:"channel,omitempty" enums:"stable,preview"`
-	// Specific tunnel release tag (for example tunnel-v1.0.0); omit for channel latest.
+	// Specific tunnel release tag when action is update_binary.
 	Tag string `json:"tag,omitempty" maxLength:"64"`
+	// Connector instance public identifier when action is revoke_connector.
+	ConnectorID string `json:"connector_id,omitempty" maxLength:"128"`
 }
 
-// TunnelServiceBody configures an L4 TCP/UDP exposed service under a tunnel.
-type TunnelServiceBody struct {
+// TunnelControlResult reports the outcome of a tunnel control operation.
+type TunnelControlResult struct {
+	Tunnel   *TunnelView `json:"tunnel,omitempty"`
+	TunnelID string      `json:"tunnel_id"`
+	TargetID string      `json:"target_id,omitempty"`
+	State    string      `json:"state"`
+}
+
+// TunnelServiceSaveBody creates or updates an L4 TCP/UDP exposed service under a tunnel.
+type TunnelServiceSaveBody struct {
+	// Optional decimal L4 service ID; omit to create or supply to update an existing service.
+	ServiceID string `json:"service_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
 	// Service display name.
 	Name string `json:"name" binding:"required" minLength:"1" maxLength:"128"`
 	// Transport protocol: tcp or udp.
@@ -109,34 +125,25 @@ type TunnelServiceBody struct {
 
 func registerTunnelBindings(handlers map[string]operationFunc) {
 	handlers["openflare_tunnel_list"] = listTunnels
-	handlers["openflare_tunnel_get"] = getTunnel
-	handlers["openflare_tunnel_topology"] = getTunnelTopology
-	handlers["openflare_tunnel_release"] = getTunnelRelease
-	handlers["openflare_tunnel_create"] = createTunnel
 	handlers["openflare_tunnel_update"] = updateTunnel
 	handlers["openflare_tunnel_delete"] = deleteTunnel
-	handlers["openflare_tunnel_quarantine"] = quarantineTunnel
-	handlers["openflare_tunnel_unquarantine"] = unquarantineTunnel
-	handlers["openflare_tunnel_update_binary"] = requestTunnelBinaryUpdate
-	handlers["openflare_tunnel_revoke_connector"] = revokeTunnelConnector
-	handlers["openflare_tunnel_service_create"] = createTunnelService
-	handlers["openflare_tunnel_service_update"] = updateTunnelService
+	handlers["openflare_tunnel_control"] = controlTunnel
+	handlers["openflare_tunnel_service_save"] = saveTunnelService
 	handlers["openflare_tunnel_service_delete"] = deleteTunnelService
 }
 
 func mapTunnelInput(actor identity, body TunnelBody) (tunnel.TunnelInput, error) {
 	var regionPtr *uint
-	if strings.TrimSpace(body.RegionID) != "" {
-		if strings.TrimSpace(body.RegionID) == "0" {
-			zero := uint(0)
-			regionPtr = &zero
-		} else {
-			parsed, err := recordID(map[string]string{"region_id": strings.TrimSpace(body.RegionID)}, "region_id")
-			if err != nil {
-				return tunnel.TunnelInput{}, err
-			}
-			regionPtr = &parsed
+	trimmedRegion := strings.TrimSpace(body.RegionID)
+	if trimmedRegion == "0" {
+		zero := uint(0)
+		regionPtr = &zero
+	} else if trimmedRegion != "" {
+		parsed, err := parseBodyID(trimmedRegion, "region_id")
+		if err != nil {
+			return tunnel.TunnelInput{}, err
 		}
+		regionPtr = &parsed
 	}
 	in := tunnel.TunnelInput{
 		RegionID:           regionPtr,
@@ -157,109 +164,42 @@ func mapTunnelInput(actor identity, body TunnelBody) (tunnel.TunnelInput, error)
 }
 
 // @ID openflare_tunnel_list
-// @Summary List private-network tunnels
-// @Description List logical tunnels with connector counts, lease status, and bound route counts (credentials omitted).
+// @Summary List private-network tunnels, inspect one tunnel, or fetch mesh topology
+// @Description List logical tunnels (credentials omitted), optionally pass tunnel_id for connectors/leases/L4 services/routes, or set include_topology=true for global relay attachments.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
+// @Param tunnel_id query string false "Optional decimal tunnel record ID for detailed connectors and services"
+// @Param include_topology query boolean false "Include global tunnel mesh topology when listing" default(false)
 // @Success 200 {object} OperationResponse{data=TunnelList}
-// @Failure 401,403,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel list","scope":"tunnels:read","effect":"read"}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"tunnel list","scope":"tunnels:read","effect":"read","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels [get]
-func listTunnels(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
+func listTunnels(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	tunnelPtr, err := optionalRecordID(input, "tunnel_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if tunnelPtr != nil {
+		detail, err := tunnel.GetTunnelDetail(ctx, *tunnelPtr)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get tunnel", err)
+		}
+		return TunnelList{Results: []TunnelView{detail.Tunnel}, Detail: detail}, nil
+	}
 	items, err := tunnel.ListTunnels(ctx)
 	if err != nil {
 		return nil, resourceFailure(ctx, "list tunnels", err)
 	}
-	return TunnelList{Results: items}, nil
-}
-
-// @ID openflare_tunnel_get
-// @Summary Get tunnel detail
-// @Description Return metadata, active connectors, attachment leases, L4 services, and bound HTTP routes for a tunnel.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Success 200 {object} OperationResponse{data=TunnelDetailView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel get","scope":"tunnels:read","effect":"read","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id} [get]
-func getTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "tunnel_id")
-	if err != nil {
-		return nil, invalidArguments(err)
+	out := TunnelList{Results: items}
+	if input["include_topology"] == boolTrueString {
+		topology, err := tunnel.GetTopology(ctx)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get tunnel topology", err)
+		}
+		out.Topology = topology
 	}
-	detail, err := tunnel.GetTunnelDetail(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get tunnel", err)
-	}
-	return detail, nil
-}
-
-// @ID openflare_tunnel_topology
-// @Summary Get global tunnel mesh topology
-// @Description Return all logical tunnels, registered connectors, and active relay attachments.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Success 200 {object} OperationResponse{data=TunnelTopologyView}
-// @Failure 401,403,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel topology","scope":"tunnels:read","effect":"read"}
-// @Router /api/v1/automation/tunnels/topology [get]
-func getTunnelTopology(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
-	topology, err := tunnel.GetTopology(ctx)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get tunnel topology", err)
-	}
-	return topology, nil
-}
-
-// @ID openflare_tunnel_release
-// @Summary Check latest tunnel binary release
-// @Description Fetch metadata for the latest published tunnel connector binary in the selected channel.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param channel query string false "Release channel: stable or preview" Enums(stable,preview) default(stable)
-// @Success 200 {object} OperationResponse{data=TunnelReleaseInfo}
-// @Failure 400,401,403,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel release","scope":"tunnels:read","effect":"read"}
-// @Router /api/v1/automation/tunnels/release [get]
-func getTunnelRelease(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	info, err := tunnel.GetLatestTunnelRelease(ctx, strings.TrimSpace(input["channel"]))
-	if err != nil {
-		return nil, resourceFailure(ctx, "get tunnel release", err)
-	}
-	return info, nil
-}
-
-// @ID openflare_tunnel_create
-// @Summary Create a logical private-network tunnel
-// @Description Create a logical tunnel without returning deployment secrets (retrieve deployment tokens only from the web console).
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param body body TunnelBody true "Tunnel parameters"
-// @Success 200 {object} OperationResponse{data=TunnelWriteResult}
-// @Failure 400,401,403,409,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel create","scope":"tunnels:write","effect":"write"}
-// @Router /api/v1/automation/tunnels [post]
-func createTunnel(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	var body TunnelBody
-	if err := decodeBodyFields("openflare_tunnel_create", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	in, err := mapTunnelInput(actor, body)
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deployView, err := tunnel.CreateTunnel(ctx, in)
-	if err != nil {
-		return nil, resourceFailure(ctx, "create tunnel", err)
-	}
-	return TunnelWriteResult{Tunnel: deployView.Tunnel, State: stateCreated}, nil
+	return out, nil
 }
 
 // @ID openflare_tunnel_update
@@ -317,197 +257,108 @@ func deleteTunnel(ctx context.Context, _ identity, input map[string]string) (any
 	return TunnelDeleted{TunnelID: decimalID(id), State: stateDeleted}, nil
 }
 
-// @ID openflare_tunnel_quarantine
-// @Summary Quarantine a logical tunnel
-// @Description Immediately isolate a tunnel, revoke its active token, and disconnect live connectors.
+// @ID openflare_tunnel_control
+// @Summary Control a tunnel: quarantine, update connector binary, or revoke connector
+// @Description Execute an immediate lifecycle action on a logical tunnel: quarantine (isolate & disconnect), update_binary (push connector upgrade), or revoke_connector (permanently revoke connector_id).
 // @Tags automation
 // @Accept json
 // @Produce json
 // @Security AutomationBearer
 // @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Param body body TunnelQuarantineBody true "Optional quarantine reason"
-// @Success 200 {object} OperationResponse{data=TunnelWriteResult}
+// @Param body body TunnelControlBody true "Tunnel control action"
+// @Success 200 {object} OperationResponse{data=TunnelControlResult}
 // @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel quarantine","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id}/quarantine [post]
-func quarantineTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+// @x-automation {"cli":"tunnel control","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/tunnels/{tunnel_id}/control [post]
+func controlTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "tunnel_id")
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	var body TunnelQuarantineBody
-	if err := decodeBodyFields("openflare_tunnel_quarantine", input, &body); err != nil {
+	var body TunnelControlBody
+	if err := decodeBodyFields("openflare_tunnel_control", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	view, err := tunnel.QuarantineTunnel(ctx, id, body.Reason)
-	if err != nil {
-		return nil, resourceFailure(ctx, "quarantine tunnel", err)
+	switch body.Action {
+	case tunnelActionQuarantine:
+		view, err := tunnel.QuarantineTunnel(ctx, id, body.Reason)
+		if err != nil {
+			return nil, resourceFailure(ctx, "quarantine tunnel", err)
+		}
+		return TunnelControlResult{Tunnel: view, TunnelID: decimalID(id), State: "quarantined"}, nil
+	case tunnelActionUpdateBinary:
+		view, err := tunnel.RequestTunnelBinaryUpdate(ctx, id, tunnel.BinaryUpdateInput{
+			Channel: strings.TrimSpace(body.Channel),
+			Tag:     strings.TrimSpace(body.Tag),
+		})
+		if err != nil {
+			return nil, resourceFailure(ctx, "request tunnel binary update", err)
+		}
+		return TunnelControlResult{Tunnel: view, TunnelID: decimalID(id), State: "update_requested"}, nil
+	case tunnelActionRevokeConnector:
+		connectorID := strings.TrimSpace(body.ConnectorID)
+		if connectorID == "" {
+			return nil, invalidArguments(errors.New("connector_id is required for revoke_connector"))
+		}
+		if err := tunnel.RevokeConnector(ctx, id, connectorID); err != nil {
+			return nil, resourceFailure(ctx, "revoke tunnel connector", err)
+		}
+		return TunnelControlResult{TunnelID: decimalID(id), TargetID: connectorID, State: "revoked"}, nil
+	default:
+		return nil, invalidArguments(errors.New("action must be quarantine, update_binary, or revoke_connector"))
 	}
-	return TunnelWriteResult{Tunnel: *view, State: "quarantined"}, nil
 }
 
-// @ID openflare_tunnel_unquarantine
-// @Summary Unquarantine a logical tunnel
-// @Description Clear quarantine status on a tunnel without returning newly rotated connector secrets.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Success 200 {object} OperationResponse{data=TunnelWriteResult}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel unquarantine","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id}/unquarantine [post]
-func unquarantineTunnel(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "tunnel_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deployView, err := tunnel.UnquarantineTunnel(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "unquarantine tunnel", err)
-	}
-	return TunnelWriteResult{Tunnel: deployView.Tunnel, State: "unquarantined"}, nil
-}
-
-// @ID openflare_tunnel_update_binary
-// @Summary Trigger tunnel connector binary update
-// @Description Instruct connectors attached to a tunnel to download and apply a target binary release.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Param body body TunnelBinaryUpdateBody true "Binary release target"
-// @Success 200 {object} OperationResponse{data=TunnelWriteResult}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel update-binary","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id}/update-binary [post]
-func requestTunnelBinaryUpdate(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "tunnel_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body TunnelBinaryUpdateBody
-	if err := decodeBodyFields("openflare_tunnel_update_binary", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	view, err := tunnel.RequestTunnelBinaryUpdate(ctx, id, tunnel.BinaryUpdateInput{
-		Channel: strings.TrimSpace(body.Channel),
-		Tag:     strings.TrimSpace(body.Tag),
-	})
-	if err != nil {
-		return nil, resourceFailure(ctx, "request tunnel binary update", err)
-	}
-	return TunnelWriteResult{Tunnel: *view, State: "update_requested"}, nil
-}
-
-// @ID openflare_tunnel_revoke_connector
-// @Summary Revoke a tunnel connector replica
-// @Description Permanently revoke one connector replica by connector_id and clear its relay attachments.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Param connector_id path string true "Connector instance public identifier"
-// @Success 200 {object} OperationResponse{data=TunnelDeleted}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel revoke-connector","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id}/connectors/{connector_id}/revoke [post]
-func revokeTunnelConnector(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "tunnel_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	connectorID := strings.TrimSpace(input["connector_id"])
-	if err := tunnel.RevokeConnector(ctx, id, connectorID); err != nil {
-		return nil, resourceFailure(ctx, "revoke tunnel connector", err)
-	}
-	return TunnelDeleted{TunnelID: decimalID(id), TargetID: connectorID, State: "revoked"}, nil
-}
-
-// @ID openflare_tunnel_service_create
-// @Summary Create an L4 tunnel forwarding service
-// @Description Expose a private TCP/UDP target port on an edge node through a tunnel.
+// @ID openflare_tunnel_service_save
+// @Summary Create or update an L4 tunnel forwarding service
+// @Description Expose a private TCP/UDP target port on an edge node through a tunnel, or pass service_id to update an existing L4 service.
 // @Tags automation
 // @Accept json
 // @Produce json
 // @Security AutomationBearer
 // @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Param body body TunnelServiceBody true "L4 service definition"
+// @Param body body TunnelServiceSaveBody true "L4 service definition"
 // @Success 200 {object} OperationResponse{data=TunnelServiceWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel service-create","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @x-automation {"cli":"tunnel service-save","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/tunnels/{tunnel_id}/services [post]
-func createTunnelService(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+func saveTunnelService(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	tunnelID, err := recordID(input, "tunnel_id")
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	var body TunnelServiceBody
-	if err := decodeBodyFields("openflare_tunnel_service_create", input, &body); err != nil {
+	var body TunnelServiceSaveBody
+	if err := decodeBodyFields("openflare_tunnel_service_save", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	edgeNodeID, err := recordID(map[string]string{"edge_node_id": body.EdgeNodeID}, "edge_node_id")
+	edgeNodeID, err := parseBodyID(body.EdgeNodeID, "edge_node_id")
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	view, err := tunnel.CreateTunnelService(ctx, tunnelID, tunnel.TunnelServiceInput{
+	svcInput := tunnel.TunnelServiceInput{
 		Name:        body.Name,
 		ServiceType: body.ServiceType,
 		EdgeNodeID:  edgeNodeID,
 		ListenPort:  body.ListenPort,
 		TargetAddr:  body.TargetAddr,
 		Enabled:     body.Enabled,
-	})
+	}
+	if body.ServiceID != "" {
+		serviceID, err := parseBodyID(body.ServiceID, "service_id")
+		if err != nil {
+			return nil, invalidArguments(err)
+		}
+		view, err := tunnel.UpdateTunnelService(ctx, tunnelID, serviceID, svcInput)
+		if err != nil {
+			return nil, resourceFailure(ctx, "update tunnel service", err)
+		}
+		return TunnelServiceWriteResult{Service: *view, State: stateUpdated}, nil
+	}
+	view, err := tunnel.CreateTunnelService(ctx, tunnelID, svcInput)
 	if err != nil {
 		return nil, resourceFailure(ctx, "create tunnel service", err)
 	}
 	return TunnelServiceWriteResult{Service: *view, State: stateCreated}, nil
-}
-
-// @ID openflare_tunnel_service_update
-// @Summary Update an L4 tunnel forwarding service
-// @Description Update ports, edge node, target address, or enabled state of an L4 tunnel service.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param tunnel_id path string true "Decimal tunnel record ID"
-// @Param service_id path string true "Decimal L4 tunnel service ID"
-// @Param body body TunnelServiceBody true "Updated L4 service definition"
-// @Success 200 {object} OperationResponse{data=TunnelServiceWriteResult}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"tunnel service-update","scope":"tunnels:write","effect":"write","parameters":{"tunnel_id":{"pattern":"^[1-9][0-9]{0,18}$"},"service_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/tunnels/{tunnel_id}/services/{service_id} [patch]
-func updateTunnelService(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	tunnelID, err := recordID(input, "tunnel_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	serviceID, err := recordID(input, "service_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	var body TunnelServiceBody
-	if err := decodeBodyFields("openflare_tunnel_service_update", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	edgeNodeID, err := recordID(map[string]string{"edge_node_id": body.EdgeNodeID}, "edge_node_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	view, err := tunnel.UpdateTunnelService(ctx, tunnelID, serviceID, tunnel.TunnelServiceInput{
-		Name:        body.Name,
-		ServiceType: body.ServiceType,
-		EdgeNodeID:  edgeNodeID,
-		ListenPort:  body.ListenPort,
-		TargetAddr:  body.TargetAddr,
-		Enabled:     body.Enabled,
-	})
-	if err != nil {
-		return nil, resourceFailure(ctx, "update tunnel service", err)
-	}
-	return TunnelServiceWriteResult{Service: *view, State: stateUpdated}, nil
 }
 
 // @ID openflare_tunnel_service_delete

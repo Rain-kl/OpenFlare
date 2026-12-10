@@ -12,30 +12,32 @@ sidebar: false
 
 > [!IMPORTANT]
 >
->[4.0.0] 边缘代理切换至 OpenFlare Edge，OpenResty 运行时及其全局性能设置已移除。现有节点可使用原节点专属令牌迁移，保留节点 ID 和业务绑定。参见[升级指南](../deployment/upgrade.md)。
+>[4.0.0] 边缘代理切换至 OpenFlare Edge，OpenResty 运行时及其全局性能设置移除，现有节点需使用原节点专属令牌迁移。详见 [v4.0.0](#v400---2026-11-20)。
 >
->[4.1.0] 节点性能监测改为记录更完整的主机指标（CPU、GPU、内存、Swap、负载、温度、磁盘、网络速率、进程数、连接数与运行时长）。升级后原有的节点性能历史数据不再保留。
+>[4.1.0] 节点性能监测改用更完整的主机指标，旧历史数据不再保留；旧版内网穿透移除，需重新创建隧道并部署新版客户端。详见 [v4.1.0](#v410---2026-11-25)。
 >
->[4.1.0] 旧版内网穿透已移除，升级时会自动清理旧版穿透节点及相关历史数据。升级后请在新的「内网穿透」页面重新创建中继与隧道，并部署新版客户端。
+>[4.3.0] 内网穿透改由边缘节点直接接入，独立中继与中继池退役；旧版节点线路分组移除，未分配所属管理员的节点将退出共享互联与分发网络。详见 [v4.3.0](#v430---2026-12-03)。
 >
->[4.3.0] 内网穿透统一由边缘节点直接接入，独立中继与中继池已退役；升级时会自动清理独立中继及仅由旧中继监听的 TCP/UDP 服务，保留隧道令牌与站点绑定，现有连接器需更新至新版 `openflared` 后接入边缘节点。同时移除了旧版节点线路分组，改为基于所属管理员与区域标签隔离，未分配所属管理员的节点将不再加入共享互联与分发网络。
->
->[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
+>[4.3.2] 生产环境禁止使用空值或默认占位符作为会话密钥，更换密钥前须先重加密库内凭证。详见 [v4.3.2](#v432---2026-12-05) 与[轮换 Session Secret](../guide/session-secret-rotation.md)。
 ## [Unreleased]
 
 ### 🚀 新功能
+
 - **可选 HTTP/3（QUIC）边缘接入（实验）**：在同时配置 HTTPS 监听器 `--tls-listen` 时，通过 `openflare-edge run --http3-listen ADDR` 启用 UDP/TLS 1.3 的 `h3` 入站，按当前授权站点快照选择证书和内存私钥，禁用 0-RTT 与 QUIC 地址迁移；QUIC 请求通过 Pingora 原生 Custom Session 直接进入现有的路由、SCEF/WAF、认证、限流、Pages、缓存与源站连接池，不再二次建立本机 HTTPS/HTTP/2 连接，也不再需要本机中继能力令牌。继续按经过 QUIC 握手确认的真实客户端 IP 与 HTTP/3 协议版本审计请求，拒绝跨 SNI 域名、伪造的来源地址、HTTP/3 禁用头部、隐藏的 GET/HEAD 正文以及不支持的请求 trailers。声明长度的请求体最高 256 MiB 并按流转发；未声明长度的正文最多 8 MiB，受 32 MiB 全局暂存配额约束。仅 HTTPS/HTTP/2 允许的站点向客户端通告 `Alt-Svc`，支持 NAT/Docker 对外 UDP 端口映射且不影响原有 TCP HTTPS；关闭 QUIC 接入时撤销 `Alt-Svc`，SIGTERM/SIGQUIT 优雅排空请求并限制最长 8 秒，SIGINT 不等待排空。重叠进程的 `SO_REUSEPORT` UDP 监听不保证旧 QUIC 会话无损迁移。未实现 WebTransport/Extended CONNECT、H3 Datagram 或客户端请求 trailers；正式启用前仍须在 staging 验证公网 UDP、传输层互通、大请求与热升级。
 
 ### 🛠 修复
 
 - **HTTP/3 原生会话错误响应与写入超时**：当源站提前返回成功响应、随后流式上传超出 `Content-Length` 时，客户端现可收到明确的 HTTP 400，而不是请求流被意外重置。输入数据及 trailers 校验失败时正确丢弃暂存的成功响应；暂存文件不可用时在响应头发出前返回服务不可用，已发送响应遇到读取失败时重置流，避免客户端将不完整响应视为成功。同时对 HTTP/3 响应写入应用配置的超时，并拒绝在 HEADERS 之前写入 DATA；修复并发双向转发取消请求体读取时可能丢失已暂存响应头的竞态，使用独立且可等待的响应发送任务保持 HTTP/3 帧顺序，并在有界完成等待期间保留活动请求配额，避免过早结束热更新排空。对于本地 PoW 等直接处理的 HTTP/3 请求，先校验剩余上传并完成响应，再记录实际返回的 HTTP 状态码，避免访问日志出现 0 状态。
 
+- 将 NetIntel、控制面 MMDB 与边缘节点 GeoIP 的在线静态数据集下载统一迁移至 `Rain-kl/OpenFlare-Data` GitHub Release 中转分发（CAIDA 仍保持默认关闭并按需直连），退役不再使用的 `netintel_bgptools_user_agent` 配置项，并将 HTTP 403 设为不可自动重试错误，避免触发上游访问限制。
 - 调整边缘 WAF 执行调度，为生产检查预留工作线程，避免排队、超时与取消改变已确定的检查结果。
 - 修复 Compute 和 Tunnel 中继在跳数或往返延迟受限时漏掉可用路径的问题。
 - Pages 的跨节点缓存读统一使用一次超时预算，避免备用节点延长回源等待。
 
 ### ⚡️ 优化与改进
 
+- 精简收敛自动化契约与 CLI 命令体系：将原 242 个全量操作合并收敛为 **94** 个高内聚强类型操作并同步开放给 `openflare` CLI 与 MCP（保证 MCP 工具数永远 `<=` CLI 契约数，移除 `tools/list` 冗余 `outputSchema`，并严格将返回一次性安装命令/密钥的接口归还 Web 控制台），兼顾命令行完备性与 Agent 上下文效率。
+- 优化文档站点表格与长代码片段排版：为文档站 Markdown 表格增加虚线容器与响应式换行规则，并整理操作支持矩阵为 4 列对照台账，避免长路由与参数列表撑破阅读栏宽度。
 - WAF 发布时批量加载策略引用的 IP 组，边缘按预编译区间匹配 CIDR，减少数据库读和逐请求扫描。
 - 主控复用同一 Mesh 快照的邻居拓扑，边缘复用链路图和邻居索引，减少批量配置刷新和缓存选路的重复计算。
 
@@ -69,47 +71,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
-- **生产环境禁用弱 `APP_SESSION_SECRET` 与已改密钥后的迁移指引**：生产模式（`APP_ENV=production`）启动时会校验 `app.session_secret` / `APP_SESSION_SECRET`，拒绝空值与常见占位符。若升级前使用了 `change-me-to-a-random-string-in-production` 等弱密钥且已将配置改为新密钥（至少 32 字节），请先停服并备份主数据库，然后通过命令行临时传入**旧密钥**与 `APP_ENV=development` 执行 `rotate-credentials` 完成单事务重加密（不改动已更新的 `.env` 或 `config.yaml`）：
-  - **Docker Compose 部署**：
-    1. 停止服务并备份数据库：`docker compose stop openflare`。
-    2. 将新密钥写入 `0600` 权限的临时文件：
-       ```sh
-       rotation_secret_file="$HOME/.openflare-new-session-secret"
-       (umask 077; set -C; printf '%s\n' '<你的新APP_SESSION_SECRET>' > "$rotation_secret_file")
-       ```
-    3. 先预检，确认无误后执行 `--apply`（`-e` 仅在本次一次性容器中覆盖旧密钥与 `APP_ENV=development`）：
-       ```sh
-       docker compose run --rm --no-deps \
-         -e APP_ENV=development \
-         -e APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
-         -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
-         openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret
-
-       docker compose run --rm --no-deps \
-         -e APP_ENV=development \
-         -e APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
-         -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
-         openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret --apply
-       ```
-    4. 删除临时文件并用新密钥启动服务：`rm -f "$rotation_secret_file" && docker compose up -d openflare`。
-  - **二进制部署**：
-    1. 停止所有 OpenFlare Server 进程（`api`、`worker`、`scheduler`），保持数据库与 Redis 运行并备份主数据库。
-    2. 将新密钥写入 `0600` 权限的临时文件：
-       ```sh
-       rotation_secret_file="$HOME/.openflare-new-session-secret"
-       (umask 077; set -C; printf '%s\n' '<你的新APP_SESSION_SECRET>' > "$rotation_secret_file")
-       ```
-    3. 先预检，确认无误后执行 `--apply`（通过命令行环境变量临时覆盖 `APP_ENV=development` 与旧密钥）：
-       ```sh
-       APP_ENV=development APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
-         openflare-server rotate-credentials --new-secret-file "$rotation_secret_file"
-
-       APP_ENV=development APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
-         openflare-server rotate-credentials --new-secret-file "$rotation_secret_file" --apply
-       ```
-    4. 删除临时文件 `rm -f "$rotation_secret_file"`，确认配置为新密钥且 `APP_ENV=production` 后重启服务。
-  - 迁移完成后，现有浏览器会话以及 OAuth CLI / MCP 授权需重新登录或重新授权；详见[轮换 Session Secret](../guide/session-secret-rotation.md)。
-
+- **生产环境禁用弱 `APP_SESSION_SECRET` 与已改密钥后的迁移指引**：生产模式（`APP_ENV=production`）启动时校验 `app.session_secret` / `APP_SESSION_SECRET`，拒绝空值与常见占位符。若升级前使用弱密钥且已先把配置改为新密钥（至少 32 字节），数据库内旧密文无法用新密钥解密；此时无须改回配置，停服并备份主数据库后，临时传入**旧密钥**与 `APP_ENV=development` 执行 `rotate-credentials --apply` 完成单事务重加密即可。完整命令、Docker Compose 与二进制部署步骤见[轮换 Session Secret](../guide/session-secret-rotation.md#4-特殊情况旧密钥为占位符或配置已先改为新密钥)；迁移后现有浏览器会话与 OAuth CLI / MCP 授权需重新登录或重新授权。
 - **安全与权限加固**：管理员编辑账号资料时会保留原密码，重设密码或移除管理员权限后现有个人访问令牌立即失效；管理员个人访问令牌通过 MCP 仅能执行只读操作；邮箱登录二次验证仅接受发送到账号邮箱的一次性验证码并限制连续失败次数；OAuth 登录启用一次性状态与 PKCE，停用账号无法通过外部认证建立会话；删除用户时同步回收自动化授权会话；收紧管理端接口入参上限与错误响应脱敏，上传处理改为临时文件流式校验，批量下载生成安全单层压缩包，WAF IP 组订阅及重定向仅允许连接公网地址。
 - **边缘运行时与穿透稳定性提升**：边缘 WAF 预编译节点配置、统一域名大小写白名单并对分块传输和无长度头请求体执行检查（上限 64 KiB），优化 PoW 匹配与内存缓存清理性能；SmartDNS 按实际对端限流；OpenFlared 补充四层服务来源地址策略校验、密钥文件原子权限创建并以流式转发请求体与限制接入连接。
 - **数据一致性与容器运行加固**：SQLite 串行使用主库连接；日志库切换会等待各实例在途批次完成后再切至新库；ClickHouse 原始日志与指标按系统配置天数自动清理；边缘计算发布路由与 Pages 激活/删除在同一数据库视图或项目锁下核对绑定，已排空的历史部署可分别释放产物空间；站点快照从同一数据库视图读取，过期节点回报保留在日志中；删除隧道或 DNS 账号时在事务内校验引用并安全断开连接；Server 容器改以非特权用户（UID/GID `10001`）运行并提供健康检查，Compose 默认将数据库与追踪接收端口留在容器网络内，发布归档附带 SHA-256 校验文件。

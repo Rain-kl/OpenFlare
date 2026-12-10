@@ -107,17 +107,7 @@ openflare-edge attack-rule-catalog
 openflare-edge probe-worker --idle-timeout-secs 300
 ```
 
-`openflare-edge run` 主要参数：
-
-| 参数名称 | 类型 | 是否必填 | 默认值 | 作用说明 |
-| --- | --- | --- | --- | --- |
-| `--server-url` | `string` | 是 | 无 | OpenFlare 控制面访问地址 |
-| `--token-type` | `string` | 否 | `discovery` | 认证令牌类型：`discovery`（首次注册）或 `node`（节点专属凭据） |
-| `--token-file` | `path` | 是 | 无 | 认证令牌本地文件路径 |
-| `--state-dir` | `path` | 是 | 无 | 持久化状态与快照目录（如 `/var/lib/openflare-edge`） |
-| `--http-listen` | `string` | 否 | `127.0.0.1:8080` | HTTP 监听地址（systemd 安装默认为 `0.0.0.0:80`） |
-| `--tls-listen` | `string` | 否 | 空 | HTTPS/TLS 监听地址（systemd 安装默认为 `0.0.0.0:443`） |
-| `--upgrade` | `bool` | 否 | `false` | 升级模式，存在快照时强制校验并恢复配置 |
+`openflare-edge run` 的全部参数、默认值及容器环境变量映射见[配置项清单](./configuration.md#openflare-edge-启动参数与环境变量)。
 
 ### 2. 构建、检查与测试指令
 
@@ -198,7 +188,7 @@ make build-flared
 ### 1. 全组件一键编译
 
 ```bash
-# 编译全套二进制（Server, Edge, Relay, OpenFlared, SmartDNS）
+# 编译全套二进制（Server、Edge、Compute、OpenFlared、SmartDNS）
 make build-all
 ```
 
@@ -226,14 +216,7 @@ make code-check
 
 ## Swagger 文档生成
 
-后端 API 注释变更后重新生成 OpenAPI 2.0 / Swagger 文件：
-
-```bash
-make swagger
-# 生成产物：api/swagger/swagger.json, api/swagger/swagger.yaml
-```
-
-非生产环境下可访问在线交互界面：`http://localhost:3000/api/swagger/index.html`。
+生成命令与在线 Swagger UI 的访问条件、路径见 [API 与协议参考](./api.md#规范源文件与交互控制台)。
 
 ---
 

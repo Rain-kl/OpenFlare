@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mermaid 导入 · 请求校验与订单写入</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">流程图 · Mermaid 导入</p>
+    <h1>请求校验与订单写入</h1>
+    <p class="subtitle">Mermaid 源码导入：subgraph 变分区、自环与回退走虚线、7 个可画节点中 1 个未连接备注进保真台账。</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-import-mermaid-full-title example-import-mermaid-full-desc">
+      <title id="example-import-mermaid-full-title">请求校验流程</title>
+      <desc id="example-import-mermaid-full-desc">Web 与移动端请求经 API 网关统一入口进入，通过令牌校验后由订单服务写入 Postgres；校验失败回到网关重试。</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 分区：源里的两个 subgraph（先画分区，再画线，最后画盒） -->
+      <rect x="0" y="0" width="200" height="272" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+      <text x="16" y="24" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">接入层</text>
+      <rect x="320" y="0" width="640" height="440" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+      <text x="336" y="24" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">核心服务</text>
+
+      <!-- 连接线（画在盒子下层）；自环与回退 = 虚线 4,3 -->
+      <path d="M 180,96 H 360" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path d="M 180,224 H 336 Q 344,224 344,216 V 136 Q 344,128 352,128 H 360" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path d="M 520,112 H 592" fill="none" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+      <path d="M 736,112 H 832 Q 840,112 840,128 V 240" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path d="M 664,180 V 216 Q 664,224 656,224 H 448 Q 440,224 440,216 V 144" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path d="M 840,304 V 320 Q 840,328 832,328 H 728 Q 720,328 720,336 V 368" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <path d="M 408,80 V 40 Q 408,32 416,32 H 472 Q 480,32 480,40 V 80" fill="none" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+      <!-- 连接线标签：统一中文 sans 10px · 500 · 0.12em，白底遮罩骑线 -->
+      <rect x="534" y="104" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text x="556" y="116" fill="#4f46e5" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">验证</text>
+
+      <rect x="240" y="88" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text x="262" y="100" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">请求</text>
+      <rect x="240" y="216" width="44" height="16" rx="2" fill="#ffffff"/>
+      <text x="262" y="228" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">请求</text>
+      <rect x="420" y="24" width="48" height="16" rx="2" fill="#ffffff"/>
+      <text x="444" y="36" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">重试</text>
+      <rect x="824" y="176" width="32" height="16" rx="2" fill="#ffffff"/>
+      <text x="840" y="188" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">是</text>
+      <rect x="580" y="216" width="32" height="16" rx="2" fill="#ffffff"/>
+      <text x="596" y="228" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">否</text>
+      <rect x="764" y="320" width="32" height="16" rx="2" fill="#ffffff"/>
+      <text x="780" y="332" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">写入</text>
+
+      <!-- 节点（6 个 = 7 可画 − 1 个未连接备注，丢弃已进保真台账） -->
+      <rect x="20" y="68" width="160" height="56" rx="8" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1"/>
+      <text x="100" y="101" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Web 控制台</text>
+
+      <rect x="20" y="196" width="160" height="56" rx="8" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1"/>
+      <text x="100" y="229" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">移动 App</text>
+
+      <rect x="360" y="80" width="160" height="64" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+      <text x="440" y="108" fill="#4f46e5" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">API 网关</text>
+      <text x="440" y="126" fill="#525866" font-size="10" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">统一入口</text>
+
+      <polygon points="664,44 736,112 664,180 592,112" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="664" y="116" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">令牌有效？</text>
+
+      <rect x="760" y="240" width="160" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="840" y="276" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">订单服务</text>
+
+      <rect x="640" y="368" width="160" height="56" rx="8" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+      <text x="720" y="400" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Postgres</text>
+
+      <!-- 图例横条 -->
+      <line x1="0" y1="496" x2="1000" y2="496" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+      <text x="0" y="514" fill="#525866" font-size="10" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace">图例</text>
+
+      <rect x="72" y="504" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+      <text x="96" y="514" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">焦点</text>
+
+      <polygon points="160,504 168,510 160,516 152,510" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="176" y="514" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">判断</text>
+
+      <rect x="232" y="504" width="16" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+      <text x="256" y="514" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">存储</text>
+
+      <rect x="312" y="504" width="16" height="12" rx="2" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1"/>
+      <text x="336" y="514" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">输入</text>
+
+      <rect x="392" y="504" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <text x="416" y="514" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">服务</text>
+    </svg>
+    </div>
+    <div class="cards">
+<div class="card"><p class="eyebrow">焦点</p><div class="card-header"><span class="card-dot accent"></span><h3>API 网关 · 全图唯一焦点</h3></div><p>accent 淡染加描边只落在网关；其余节点按接入层 / 核心服务两档中性样式，焦点信号唯一。</p></div>
+<div class="card"><p class="eyebrow">读法</p><div class="card-header"><span class="card-dot ink"></span><h3>分区 · 虚线词汇</h3></div><ul><li>subgraph 变分区：先分区、再连线、最后画盒</li><li>自环与回退 = 虚线 4,3（闭集）</li><li>标签统一中文 sans 10px · 骑线遮罩</li></ul></div>
+<div class="card"><p class="eyebrow">口径</p><div class="card-header"><span class="card-dot muted"></span><h3>6 节点 · 保真台账</h3></div><p>7 可画 − 1 个未连接备注 = 6 个节点；丢弃动作记录在保真台账，不静默吞节点。</p></div>
+    </div>
+    <footer class="footer">
+      <span>请求校验与订单写入（Mermaid 导入）</span>
+    </footer>
+  </div>
+</body>
+</html>

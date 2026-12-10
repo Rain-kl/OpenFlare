@@ -105,6 +105,29 @@ description: "OpenFlare 项目专用：当设计新 HTTP/WebSocket API、评审�
 - **限流保护**：登录、公开查询、高成本探测/批处理端点必须配置合理限流，超限统一返回 `429 Too Many Requests`（`response.AbortTooManyRequests`）。
 - **面向多协议复用**：所有核心编排留在无 `*gin.Context` 依赖的 `logics.go` / `service.go`（入参 `context.Context`），确保未来新增 WebSocket 推送、SSE 流式输出、gRPC 或 CLI 子命令时可直接复用核心业务。
 
+### 6. MCP 与 CLI 自动化契约最佳实践
+
+在 `internal/apps/openflare/automation/` 设计或扩展对外契约（`@x-automation` + `tools/codegen/generate-automation-catalog`）时，必须遵守以下准则（详细清单参见 `docs/reference/mcp-cli-support.md`）：
+
+1. **三层暴露准入判定表（严格约束 `MCP <= CLI`）**：
+
+| 准入级别 | `transports` 配置 | 适用场景与典型特征 | 典型样例 |
+| :--- | :--- | :--- | :--- |
+| **Web 控制台独占（不接入）** | 不注册 Handler | 违反闭环凭证原则（建改/解封不回显令牌或需输入外部明文密钥）、破坏性清理（删日志/清缓存/删执行审计）、底层系统维护（DB/用户/全局系统选项/Asynq 队列/Cron 排程）、高阶可视化编辑器 | `node create/unquarantine`、`tunnel create`、`waf DAG` 画布 |
+| **MCP + CLI（默认标准）** | 默认省略（等价 `["cli","mcp"]`），必填 `"cli":"<grp> <cmd>"` | 运维终端、CI/CD 脚本与 AI/Agent 共享的高内聚核心能力；所有面向 MCP 暴露的操作**必须同时注册 CLI** | `zone/domain/site/origin`、证书、`waf/attack-group/ip-group`、`node/exec/compute/pages`、`tunnels/smartdns/cf`、`performance/ping/nettools`、`admin audit` |
+| **仅 CLI（按需收紧 MCP 上下文）** | `"transports":["cli"]`，仍需填 `"cli":"<grp> <cmd>"` | 仅限运维脚本或大载荷长尾操作、无需占用 Agent 上下文窗口时使用；**严禁声明 `["mcp"]`（禁止 `MCP > CLI`）** | 若未来需要把某些 CLI 操作排除出 `/mcp` 时使用（代码生成器自动拦截缺 `"cli"` 配置） |
+
+2. **高内聚设计（拒绝 1:1 Web 接口镜像膨胀）**：
+   - **读操作聚合**：用「集合路径 `GET /resources` + 可选 `query` 参数（如 `resource_id`、`view`、`include_health`）」代替同时拆出 `*_list`、`*_get`、`*_health`（注意：`path` 参数在生成器中被强制要求必填，因此 `list + get` 合并必须使用可选 `query` 参数）。
+   - **建改聚合与多动作控制**：通过 `POST /resources` 搭配可选 ID 实现 `*_save`（无 ID 创建、有 ID 更新），或使用带强枚举 `action`（如 `deploy|revoke|start|stop|restart`）的 `POST /resources/{id}/control`；局部配置更新与增量绑定合并为原子 `PATCH` 事务（如 `openflare_site_update` 通过 `db.WithinTx` 同时更新路由与代理设置）。
+   - **禁止无类型万能袋**：严禁把合并接口做成 `action + payload: object`（无静态类型的自由 JSON 对象），必须声明扁平可读的强类型字段与 `enums`/`pattern`/`minimum` 约束，保证 LLM 工具调用与 CLI 校验都能依赖静态 Schema。
+3. **Token 效率与传输容错**：
+   - MCP `tools/list` 故意省略 `outputSchema`（`transports.go`）且默认保持简洁描述，避免 Schema 膨胀占满 Agent 上下文。
+   - 对参数全部可选的查询接口，保障 MCP 客户端传入 `null` 或省略 `arguments` 时能自动按 `{}` 处理；流式或大文本查询必须提供有界窗口与字节截断保护（如 `runtime-logs` 有界捕获、`exec list` `64 KiB` 上限）。
+4. **Scope 与基线台账**：
+   - 优先复用既有的 `<domain>:read` / `<domain>:write` Scope，避免随意新增破坏已有 OAuth 同意页/i18n 翻译键的 Scope 名称。
+   - 任何控制面新增接口无论是否暴露到 MCP/CLI，都必须在 `docs/reference/mcp-cli-support.md` 留下明确行标注（支持方式或保留控制台原因），保证覆盖率排查可追溯。
+
 ---
 
 ## 四、设计自检清单

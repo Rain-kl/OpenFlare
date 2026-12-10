@@ -5,8 +5,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${GEOIP_OUT_DIR:-${ROOT}/dist/geoip}"
-COUNTRY_URL="${GEOIP_MMDB_URL:-https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-Country.mmdb}"
-CITY_URL="${GEOIP_CITY_MMDB_URL:-https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-City.mmdb}"
+OPENFLARE_DATA_BASE_URL="${OPENFLARE_DATA_BASE_URL:-https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download}"
+COUNTRY_URL="${GEOIP_MMDB_URL:-${OPENFLARE_DATA_BASE_URL}/GeoLite2-Country.mmdb}"
+CITY_URL="${GEOIP_CITY_MMDB_URL:-${OPENFLARE_DATA_BASE_URL}/GeoLite2-City.mmdb}"
 
 mkdir -p "${OUT_DIR}"
 

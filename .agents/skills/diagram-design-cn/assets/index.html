@@ -1,0 +1,1437 @@
+<!doctype html>
+<html lang="zh-CN" data-gallery-index data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>类型画廊 · diagram-design-cn</title>
+<style>
+  :root {
+    --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+    --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+
+    /* Light gallery wall tokens (exact default.json closed set & alpha ladder) */
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --canvas: #ffffff;
+    --ink: #14171f;
+    --muted: #525866;
+    --soft: #687082;
+    --rule: rgba(20, 23, 31, 0.10);
+    --rule-strong: rgba(20, 23, 31, 0.18);
+    --accent: #4f46e5;
+    --accent-2: #0f766e;
+    --accent-tint: rgba(79, 70, 229, 0.08);
+    --accent-ring: rgba(79, 70, 229, 0.20);
+    --dot: rgba(20, 23, 31, 0.08);
+    --spot: rgba(79, 70, 229, 0.12);
+    --shadow-card: 0 2px 8px rgba(20, 23, 31, 0.04), 0 1px 2px rgba(20, 23, 31, 0.05);
+    --shadow-hover: 0 20px 44px rgba(20, 23, 31, 0.10), 0 4px 12px rgba(79, 70, 229, 0.08);
+    --shadow-modal: 0 32px 80px rgba(20, 23, 31, 0.20), 0 4px 16px rgba(20, 23, 31, 0.10);
+    --backdrop: rgba(20, 23, 31, 0.60);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html[data-theme="dark"] {
+    --bg: #0c0e14;
+    --surface: rgba(236, 238, 244, 0.04);
+    --canvas: #0c0e14;
+    --ink: #eceef4;
+    --muted: #9ca3b5;
+    --soft: #7c8499;
+    --rule: rgba(236, 238, 244, 0.10);
+    --rule-strong: rgba(236, 238, 244, 0.18);
+    --accent: #818cf8;
+    --accent-2: #2dd4bf;
+    --accent-tint: rgba(129, 140, 248, 0.12);
+    --accent-ring: rgba(129, 140, 248, 0.30);
+    --dot: rgba(236, 238, 244, 0.08);
+    --spot: rgba(129, 140, 248, 0.18);
+    --shadow-card: 0 2px 10px rgba(12, 14, 20, 0.40);
+    --shadow-hover: 0 24px 52px rgba(12, 14, 20, 0.60), 0 0 0 1px rgba(129, 140, 248, 0.30);
+    --shadow-modal: 0 36px 96px rgba(12, 14, 20, 0.60);
+    --backdrop: rgba(12, 14, 20, 0.60);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    font: 400 14px/1.55 var(--font-sans);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(1080px 520px at 14% -8%, rgba(79, 70, 229, 0.10), transparent 58%),
+      radial-gradient(880px 460px at 88% 2%, rgba(15, 118, 110, 0.06), transparent 55%);
+    background-attachment: fixed;
+    transition: background-color 320ms var(--ease), color 260ms var(--ease);
+    -webkit-font-smoothing: antialiased;
+  }
+  html[data-theme="dark"] body {
+    background-image:
+      radial-gradient(1100px 560px at 16% -10%, rgba(129, 140, 248, 0.12), transparent 58%),
+      radial-gradient(900px 480px at 86% 4%, rgba(45, 212, 191, 0.08), transparent 54%);
+  }
+  body.modal-open { overflow: hidden; }
+  a { color: inherit; }
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes shimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(260%); }
+  }
+
+  /* Sticky glass header */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    border-bottom: 1px solid var(--rule);
+    background: var(--canvas);
+    transition: background-color 280ms var(--ease), border-color 280ms var(--ease);
+  }
+  .topbar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0.72rem 1.75rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    text-decoration: none;
+    min-width: 0;
+  }
+  .brand-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-shadow: 0 4px 14px var(--accent-ring);
+  }
+  .brand-badge svg { width: 16px; height: 16px; }
+  .brand-name {
+    font: 700 1.05rem/1.1 var(--font-sans);
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .brand-count {
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    font: 500 11px/1.3 var(--font-mono);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex: none;
+  }
+  .theme-switch {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--bg);
+    gap: 2px;
+  }
+  .theme-switch button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    border-radius: 999px;
+    padding: 0.28rem 0.72rem;
+    cursor: pointer;
+    font: 600 12px/1.3 var(--font-sans);
+    color: var(--muted);
+    transition: color 180ms var(--ease), background-color 180ms var(--ease);
+  }
+  .theme-switch button[aria-pressed="true"] {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .cmd {
+    display: inline-flex;
+    align-items: stretch;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .cmd code {
+    font: 400 11px/1.6 var(--font-mono);
+    color: var(--muted);
+    padding: 0.32rem 0.7rem;
+    max-width: 19rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cmd .copy {
+    appearance: none;
+    background: none;
+    border: 0;
+    border-left: 1px solid var(--rule);
+    padding: 0.32rem 0.7rem;
+    cursor: pointer;
+    font: 600 11.5px/1.6 var(--font-sans);
+    color: var(--muted);
+    transition: color 160ms var(--ease), background-color 160ms var(--ease);
+  }
+  .cmd .copy:hover { color: var(--accent); background: var(--accent-tint); }
+  .cmd .copy.ok { color: var(--accent-2); }
+
+  .repo {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.34rem 0.76rem;
+    border-radius: 9px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    font: 500 12px/1.5 var(--font-sans);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: border-color 180ms var(--ease), color 180ms var(--ease), transform 180ms var(--ease);
+  }
+  .repo:hover { border-color: var(--accent-ring); color: var(--accent); transform: translateY(-1px); }
+
+  /* Editorial gallery hero */
+  .hero {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 2.2rem 1.75rem 1.35rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+    animation: fadeUp 460ms var(--ease) both;
+  }
+  .hero-copy { max-width: 44rem; }
+  .hero-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font: 600 11.5px/1 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 0.65rem;
+  }
+  .hero-eyebrow i {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .hero h1 {
+    margin: 0;
+    font: 700 clamp(1.75rem, 3vw, 2.35rem)/1.16 var(--font-sans);
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+  .hero p {
+    margin: 0.55rem 0 0;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .hero p b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Filter & search toolbar */
+  .filterbar {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 1.75rem 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    animation: fadeUp 520ms var(--ease) 50ms both;
+  }
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .tabs button {
+    appearance: none;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 0.4rem 0.9rem;
+    cursor: pointer;
+    font: 500 12.5px/1.35 var(--font-sans);
+    color: var(--muted);
+    transition: color 180ms var(--ease), background-color 180ms var(--ease), border-color 180ms var(--ease), transform 140ms var(--ease);
+  }
+  .tabs button span {
+    margin-left: 0.35rem;
+    font: 500 11px/1 var(--font-mono);
+    color: var(--soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .tabs button:hover { color: var(--ink); border-color: var(--rule-strong); transform: translateY(-1px); }
+  .tabs button[aria-selected="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .tabs button[aria-selected="true"] span { color: #ffffff; opacity: 0.85; }
+  .tabs button:active { transform: scale(0.97); }
+
+  .search-wrap {
+    margin-left: auto;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .search {
+    appearance: none;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 0.42rem 2.2rem 0.42rem 0.95rem;
+    width: 15rem;
+    outline: none;
+    font: 400 13px/1.4 var(--font-sans);
+    color: var(--ink);
+    transition: width 220ms var(--ease), border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+  }
+  .search:focus {
+    width: 18rem;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-tint);
+  }
+  .search::placeholder { color: var(--soft); }
+  .search-kbd {
+    position: absolute;
+    right: 0.65rem;
+    pointer-events: none;
+    padding: 0.08rem 0.36rem;
+    border-radius: 5px;
+    border: 1px solid var(--rule);
+    font: 500 10.5px/1.3 var(--font-mono);
+    color: var(--soft);
+  }
+  .search:focus + .search-kbd { opacity: 0; }
+
+  /* Visual Exhibition Wall */
+  .wall {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 1.75rem 4rem;
+    animation: fadeUp 580ms var(--ease) 90ms both;
+  }
+  .wall section { margin-bottom: 2.4rem; }
+  .wall section[hidden] { display: none; }
+  .wall h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0 0 1rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--rule);
+    font: 600 13px/1.4 var(--font-sans);
+    letter-spacing: 0.02em;
+    color: var(--muted);
+  }
+  .wall h2 span {
+    font: 500 11.5px/1.2 var(--font-mono);
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    color: var(--soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wall ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 1.15rem;
+  }
+  .wall li { min-width: 0; }
+
+  /* Artwork Exhibition Card */
+  .wall a {
+    --mx: 50%;
+    --my: 50%;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border-radius: 18px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    text-decoration: none;
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+    transition: transform 260ms var(--ease), border-color 220ms var(--ease), box-shadow 260ms var(--ease), background-color 280ms var(--ease);
+  }
+  .wall a::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(360px circle at var(--mx) var(--my), var(--spot), transparent 65%);
+    transition: opacity 220ms var(--ease);
+    z-index: 2;
+  }
+  .wall a:hover {
+    transform: translateY(-4px);
+    border-color: var(--accent-ring);
+    box-shadow: var(--shadow-hover);
+  }
+  .wall a:hover::before { opacity: 1; }
+  .wall a:active { transform: translateY(-1px) scale(0.99); }
+
+  /* Seamless SVG preview canvas inside every card */
+  .card-stage {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    width: 100%;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem 1.1rem;
+    background-color: var(--canvas);
+    background-image: radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 0);
+    background-size: 20px 20px;
+    border-bottom: 1px solid var(--rule);
+    transition: background-color 280ms var(--ease);
+  }
+  .card-svg-host {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(0.97);
+    transition: opacity 320ms var(--ease), transform 360ms var(--ease);
+  }
+  .card-stage.loaded .card-svg-host {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .wall a:hover .card-stage.loaded .card-svg-host {
+    transform: scale(1.035);
+  }
+  .card-skeleton {
+    position: absolute;
+    inset: 1.4rem;
+    border-radius: 10px;
+    background: var(--bg);
+    overflow: hidden;
+    transition: opacity 220ms var(--ease);
+  }
+  .card-skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, var(--accent-tint), transparent);
+    animation: shimmer 1.2s ease-in-out infinite;
+  }
+  .card-stage.loaded .card-skeleton { opacity: 0; pointer-events: none; }
+
+  .card-pill {
+    position: absolute;
+    top: 0.7rem;
+    right: 0.75rem;
+    z-index: 3;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #ffffff;
+    font: 600 11px/1.3 var(--font-sans);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 200ms var(--ease), transform 200ms var(--ease);
+  }
+  .wall a:hover .card-pill { opacity: 1; transform: translateY(0); }
+
+  .card-foot {
+    padding: 0.82rem 1rem 0.92rem;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    position: relative;
+    z-index: 3;
+  }
+  .card-text { min-width: 0; flex: 1 1 auto; }
+  .wall a b {
+    display: block;
+    font: 600 14px/1.35 var(--font-sans);
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wall a:hover b { color: var(--accent); }
+  .wall a small {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: none;
+    margin-top: 0.12rem;
+  }
+  .card-tags i {
+    font-style: normal;
+    padding: 0.12rem 0.36rem;
+    border-radius: 5px;
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    font: 500 10px/1.2 var(--font-mono);
+    color: var(--soft);
+  }
+
+  /* Empty state */
+  .empty-state {
+    display: none;
+    text-align: center;
+    padding: 4rem 1.5rem;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .empty-state.show { display: block; }
+
+  /* Fullscreen Exhibition Lightbox */
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+    background: var(--backdrop);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 240ms var(--ease);
+  }
+  .lightbox.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .viewer {
+    width: min(1360px, 100%);
+    height: min(880px, calc(100vh - 2.5rem));
+    display: flex;
+    flex-direction: column;
+    border-radius: 20px;
+    border: 1px solid var(--rule-strong);
+    background: var(--canvas);
+    box-shadow: var(--shadow-modal);
+    overflow: hidden;
+    position: relative;
+    transform: translateY(14px) scale(0.98);
+    transition: transform 280ms var(--ease), background-color 280ms var(--ease);
+  }
+  .lightbox.open .viewer { transform: translateY(0) scale(1); }
+
+  .bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.72rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--canvas);
+    z-index: 3;
+  }
+  .piece-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+  .piece-group {
+    font: 600 11px/1 var(--font-mono);
+    color: var(--accent);
+    padding: 0.22rem 0.52rem;
+    border-radius: 6px;
+    background: var(--accent-tint);
+    white-space: nowrap;
+  }
+  .piece-title {
+    font: 600 14px/1.35 var(--font-sans);
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .piece-sub {
+    font-size: 12px;
+    color: var(--soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--bg);
+    gap: 2px;
+  }
+  .seg button {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+    padding: 0.3rem 0.78rem;
+    cursor: pointer;
+    font: 600 12px/1.35 var(--font-sans);
+    color: var(--muted);
+    transition: color 180ms var(--ease), background-color 180ms var(--ease);
+  }
+  .seg button:hover:not(:disabled) { color: var(--ink); }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent);
+    color: #ffffff;
+  }
+  .seg button:disabled { opacity: 0.32; cursor: default; }
+
+  .icon-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.34rem 0.72rem;
+    border-radius: 9px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    color: var(--muted);
+    font: 500 12px/1.4 var(--font-sans);
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 160ms var(--ease), border-color 160ms var(--ease), background-color 160ms var(--ease);
+  }
+  .icon-btn:hover { color: var(--accent); border-color: var(--accent-ring); background: var(--accent-tint); }
+
+  .stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--canvas);
+    background-image: radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 0);
+    background-size: 24px 24px;
+    transition: background-color 280ms var(--ease);
+  }
+  .stage-loader {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .stage.loading .stage-loader { opacity: 1; }
+  .stage-loader::before {
+    content: "";
+    display: block;
+    width: 40%;
+    height: 100%;
+    background: var(--accent);
+    animation: shimmer 900ms var(--ease) infinite;
+  }
+  .stage.scroll { display: block; overflow-y: auto; }
+  .ph { display: none; width: 100%; }
+  .stage iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+    background: transparent;
+    opacity: 1;
+    transition: opacity 220ms var(--ease), transform 260ms var(--ease);
+  }
+  .stage.loading iframe { opacity: 0; }
+  .js .stage iframe {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 1440px;
+    transform-origin: center center;
+  }
+  .js .stage.scroll iframe {
+    left: 0;
+    top: 0;
+    transform-origin: top left;
+  }
+
+  .hud {
+    position: absolute;
+    left: 50%;
+    bottom: 1rem;
+    transform: translateX(-50%);
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+    padding: 0.3rem 0.42rem;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: var(--canvas);
+    box-shadow: var(--shadow-hover);
+  }
+  .hud button {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+    padding: 0.3rem 0.62rem;
+    cursor: pointer;
+    font: 500 12px/1.3 var(--font-sans);
+    color: var(--muted);
+    transition: color 160ms var(--ease), background-color 160ms var(--ease);
+  }
+  .hud button:hover:not(:disabled) { color: var(--ink); background: var(--accent-tint); }
+  .hud button:disabled { opacity: 0.32; cursor: default; }
+  .hud-sep { width: 1px; height: 14px; background: var(--rule); margin: 0 0.15rem; }
+  .hud-index {
+    font: 500 11.5px/1 var(--font-mono);
+    color: var(--soft);
+    padding: 0 0.45rem;
+    font-variant-numeric: tabular-nums;
+    min-width: 4.5rem;
+    text-align: center;
+  }
+  .hud-zoom {
+    font: 500 11.5px/1 var(--font-mono);
+    color: var(--muted);
+    min-width: 3.1rem;
+    text-align: center;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .topbar-inner { padding: 0.65rem 1rem; flex-wrap: wrap; }
+    .cmd { display: none; }
+    .hero { padding: 1.5rem 1rem 1rem; }
+    .filterbar { padding: 0 1rem 1rem; }
+    .search-wrap { margin-left: 0; width: 100%; }
+    .search, .search:focus { width: 100%; }
+    .wall { padding: 0 1rem 3rem; }
+    .wall ul { grid-template-columns: 1fr; }
+    .lightbox { padding: 0.5rem; }
+    .viewer { height: calc(100vh - 1rem); border-radius: 14px; }
+    .piece-sub { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top" id="brand-home">
+      <span class="brand-badge" aria-hidden="true">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          <path d="M10 6.5h4M17.5 10v4"/>
+        </svg>
+      </span>
+      <span class="brand-name">diagram-design-cn</span>
+      <span class="brand-count">100 示例 · 56 类型</span>
+    </a>
+    <div class="top-actions">
+      <div class="theme-switch" role="group" aria-label="画廊主题">
+        <button type="button" id="theme-light" aria-pressed="true">浅色</button>
+        <button type="button" id="theme-dark" aria-pressed="false">深色</button>
+      </div>
+      <span class="cmd"><code>npx skills add https://github.com/Inupedia/diagram-design-cn --skill diagram-design-cn</code><button type="button" class="copy">复制</button></span>
+      <a class="repo" href="https://github.com/Inupedia/diagram-design-cn" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
+</header>
+
+<section class="hero" id="top">
+  <div class="hero-copy">
+    <div class="hero-eyebrow"><i aria-hidden="true"></i>INTERACTIVE DIAGRAM GALLERY</div>
+    <h1>中文图表成品画廊</h1>
+    <p>收录 <b>100</b> 张离线可打开的单文件矢量图表，覆盖 <b>56</b> 种常见工程与数据表达形式。点击任意卡片进入精览，可自由缩放与切换浅色、深色、讲解档。</p>
+  </div>
+</section>
+
+<div class="filterbar">
+  <nav class="tabs" role="tablist" aria-label="分组">
+    <button id="tab-all" role="tab" aria-selected="true" data-g="all">全部<span>100</span></button>
+<button id="tab-0" role="tab" aria-selected="true" aria-controls="panel-0" data-g="0">系统与流程<span>28</span></button>
+<button id="tab-1" role="tab" aria-selected="false" aria-controls="panel-1" data-g="1">计划与叙事<span>10</span></button>
+<button id="tab-2" role="tab" aria-selected="false" aria-controls="panel-2" data-g="2">数据图表<span>13</span></button>
+<button id="tab-3" role="tab" aria-selected="false" aria-controls="panel-3" data-g="3">数据平台<span>5</span></button>
+<button id="tab-4" role="tab" aria-selected="false" aria-controls="panel-4" data-g="4">变体<span>34</span></button>
+<button id="tab-5" role="tab" aria-selected="false" aria-controls="panel-5" data-g="5">动效<span>10</span></button>
+  </nav>
+  <span class="search-wrap">
+    <input class="search" type="search" placeholder="搜索图表类型或标题" aria-label="搜索图表" autocomplete="off">
+    <kbd class="search-kbd" aria-hidden="true">/</kbd>
+  </span>
+</div>
+
+<main class="wall" id="wall">
+<section id="panel-0" role="tabpanel" aria-labelledby="tab-0" data-g="0">
+<h2>系统与流程<span data-n="28">28</span></h2>
+<ul>
+<li><a href="example-architecture.html" target="_blank" rel="noopener" title="架构图：用户网站请求经 API 网关进入对话编排 Agent（焦点核心），Agent 调用外部大语言模型 API 生成回复，同时写入 Postgres 主库并读写 Redis 会话缓存。" data-base="architecture" data-h="648" data-full-h="1464" data-dark="example-architecture-dark.html" data-full="example-architecture-full.html"><b>生产环境</b><small>AI 客服请求如何完成检索与生成？</small></a></li>
+<li><a href="example-architecture-delta.html" target="_blank" rel="noopener" title="架构变更对比：持久化订单队列取代老派单器，订单服务从 v1 升到 v2，履约 worker 换位置不改实现，用户端小程序与订单库保持不变——两张快照之间共七处组件与关系变更。" data-base="architecture-delta" data-h="1016" data-full-h="1840" data-dark="example-architecture-delta-dark.html" data-full="example-architecture-delta-full.html"><b>变更对比</b><small>订单履约：改造前与改造后</small></a></li>
+<li><a href="example-data-flow.html" target="_blank" rel="noopener" title="数据流图：管理员、工程师、分析师、使用者四条角色道，采集、存储、加工、分析、发布五个步骤；焦点为分析步骤的探索建模节点与工程师向分析师的匿名数据交接；权限管控节点锈红标注治理关注点。" data-base="data-flow" data-h="968" data-full-h="1792" data-dark="example-data-flow-dark.html" data-full="example-data-flow-full.html"><b>数据流图</b><small>数据平台 · 谁在哪个阶段碰数据</small></a></li>
+<li><a href="example-db-schema.html" target="_blank" rel="noopener" title="物理 schema：public 四表加 billing.invoices，列级外键、SQL 类型、约束芯片与索引区；订单删除时订单项级联删除，其余外键 RESTRICT" data-base="db-schema" data-h="832" data-full-h="1656" data-dark="example-db-schema-dark.html" data-full="example-db-schema-full.html"><b>数据库 schema</b><small>电商数据库 · 订单子系统</small></a></li>
+<li><a href="example-dependency.html" target="_blank" rel="noopener" title="rank 分层依赖图：web 与 admin 两个入口，shared-types 以四个依赖方成为结构故事；utils 回指 shared-types 构成唯一环（回边虚线标注 CYCLE），zod 为外部依赖" data-base="dependency" data-h="880" data-full-h="1696" data-dark="example-dependency-dark.html" data-full="example-dependency-full.html"><b>依赖图</b><small>TypeScript 单仓 · 依赖结构</small></a></li>
+<li><a href="example-deployment.html" target="_blank" rel="noopener" title="部署图：边缘 CDN 区、杭州生产 Kubernetes 区（ingress 与结算 API 三副本、含 sidecar）、数据区（PostgreSQL 主库流复制到备机）；跨区链路标协议与端口，主库与复制流为焦点" data-base="deployment" data-h="696" data-full-h="1512" data-dark="example-deployment-dark.html" data-full="example-deployment-full.html"><b>部署图</b><small>结算服务 · 生产部署</small></a></li>
+<li><a href="example-er.html" target="_blank" rel="noopener" title="实体关系图：作者撰写多篇文章，文章为聚合根（焦点强调），通过文章标签联表与标签多对多关联。" data-base="er" data-h="648" data-full-h="1464" data-dark="example-er-dark.html" data-full="example-er-full.html"><b>实体关系图</b><small>内容平台 · 数据模型</small></a></li>
+<li><a href="example-event-modeling.html" target="_blank" rel="noopener" title="三个按场景顺序排列的阶段：锁座、支付（焦点）、出票。每个阶段由一条命令产生一个过去时的事件，事件再投影为一个读模型：选定座位并锁座产生座位已锁定，投影为场次座位图；支付订单产生订单已支付，投影为我的订单列表；出具电子票产生电子票已出具，投影为取票码页面。" data-base="event-modeling" data-h="1064" data-full-h="1880" data-dark="example-event-modeling-dark.html" data-full="example-event-modeling-full.html"><b>示意场景</b><small>电影票选座下单：从命令到读模型</small></a></li>
+<li><a href="example-fishbone.html" target="_blank" rel="noopener" title="一次查询 p99 延迟 4 倍事故的根因分析：发布、数据、运行时、可观测、值班五类候选原因，订单表缺索引在数据类下实锤为根因" data-base="fishbone" data-h="784" data-full-h="1608" data-dark="example-fishbone-dark.html" data-full="example-fishbone-full.html"><b>鱼骨图</b><small>查询 p99 延迟事故 · 根因分析</small></a></li>
+<li><a href="example-flowchart.html" target="_blank" rel="noopener" title="流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。" data-base="flowchart" data-h="568" data-full-h="1392" data-dark="example-flowchart-dark.html" data-full="example-flowchart-full.html"><b>线上告警分流</b><small>线上告警先热修还是立即回滚？</small></a></li>
+<li><a href="example-git-graph.html" target="_blank" rel="noopener" title="main 在最上方。优惠券功能分支合入 main，main 再前进一个提交后切出 release/2.4，发布 v2.4.0；线上支付超时由 hotfix/2.4.1 修复并合回 release/2.4，打标签 v2.4.1，最后 release/2.4 合回 main。" data-base="git-graph" data-h="1064" data-full-h="1880" data-dark="example-git-graph-dark.html" data-full="example-git-graph-full.html"><b>Git 分支图</b><small>2.4 版本发版分支：功能合入、切发布、热修复回流</small></a></li>
+<li><a href="example-kanban.html" target="_blank" rel="noopener" title="按状态盘点在制工作：待办 3、进行中 4/3 超限、评审 2/3、已完成 2，其中商户标签回刷受阻" data-base="kanban" data-h="784" data-full-h="1608" data-dark="example-kanban-dark.html" data-full="example-kanban-full.html"><b>看板</b><small>数据平台迭代看板 · 2026 W36</small></a></li>
+<li><a href="example-layers.html" target="_blank" rel="noopener" title="模块化分层图：从上到下分为 L5 界面交互层、L4 智能体框架层（焦点差异化层）、L3 提示词工程层、L2 SDK 与网关层、L1 基础模型层；每层列出核心能力模块，左侧标尺指示越向上抽象程度越高。" data-base="layers" data-h="832" data-full-h="1656" data-dark="example-layers-dark.html" data-full="example-layers-full.html"><b>五层能力模型</b><small>产品的差异化主要落在智能体框架层</small></a></li>
+<li><a href="example-mindmap.html" target="_blank" rel="noopener" title="思维导图：账号运营展开为内容策划、流量获取、粉丝互动、商业变现、数据复盘五支，每支两组、每组两词，三级曲线放射。" data-base="mindmap" data-h="1016" data-full-h="1840" data-dark="example-mindmap-dark.html" data-full="example-mindmap-full.html"><b>思维导图</b><small>短视频账号运营</small></a></li>
+<li><a href="example-nested.html" target="_blank" rel="noopener" title="嵌套图：数据访问边界从外向内逐层收窄——全公司之内是业务域，业务域之内是项目，项目内是生产环境，最内层的机密数据（焦点）只对项目维护者开放写入。" data-base="nested" data-h="784" data-full-h="1608" data-dark="example-nested-dark.html" data-full="example-nested-full.html"><b>嵌套图</b><small>数据访问边界</small></a></li>
+<li><a href="example-org-chart.html" target="_blank" rel="noopener" title="组织架构图：研发负责人是统一入口（焦点），下设前端、产品、后端、测试四个小组和六个专席角色；虚线条列出当前的人员与接入缺口。" data-base="org-chart" data-h="928" data-full-h="1744" data-dark="example-org-chart-dark.html" data-full="example-org-chart-full.html"><b>组织架构图</b><small>研发部责任图 · 谁拥有什么</small></a></li>
+<li><a href="example-packet-structure.html" target="_blank" rel="noopener" title="五个字段填满两行。首行含版本、标志、长度和类型，序号独占第二行。" data-base="packet-structure" data-h="928" data-full-h="1744" data-dark="example-packet-structure-dark.html" data-full="example-packet-structure-full.html"><b>数据包结构图</b><small>每个字段都有固定的位范围</small></a></li>
+<li><a href="example-procedure-chart.html" target="_blank" rel="noopener" title="虚构的费用报销流程。左列记录人员动作，其余三列跟踪报销单与付款凭证。报销单在审核员处等待一天。" data-base="procedure-chart" data-h="1096" data-full-h="1920" data-dark="example-procedure-chart-dark.html" data-full="example-procedure-chart-full.html"><b>办事流程图</b><small>一张报销单等了一天才审核</small></a></li>
+<li><a href="example-process.html" target="_blank" rel="noopener" title="流程图：研究设计、数据工程、现场执行、质控审核、内容发布五条角色道，设计、分配、采集、审核、清洗、制表、发布七个步骤接力；焦点为采集步骤的数据采集节点；现场异常以虚线触发上报回数据工程。" data-base="process" data-h="1016" data-full-h="1840" data-dark="example-process-dark.html" data-full="example-process-full.html"><b>流程</b><small>季度入户调查 · 从问卷设计到公开发布</small></a></li>
+<li><a href="example-requirement-traceability.html" target="_blank" rel="noopener" title="需求追溯矩阵（示意）：三条支付系统合规需求分别从来源条款派生，各自对应一个满足它的设计元素；前两条各有一个验证它的测试用例，第三条「退款须双人复核」没有关联验证，标为开放缺口。" data-base="requirement-traceability" data-h="1064" data-full-h="1880" data-dark="example-requirement-traceability-dark.html" data-full="example-requirement-traceability-full.html"><b>支付系统合规</b><small>支付合规需求：从条款到证据</small></a></li>
+<li><a href="example-sbgn.html" target="_blank" rel="noopener" title="SBGN 过程描述图：细胞质中糖酵解准备阶段的三个反应。v1 由己糖激酶催化，消耗葡萄糖与 ATP，生成葡萄糖-6-磷酸（G6P）与 ADP；v2 将 G6P 可逆异构为果糖-6-磷酸（F6P）；v3 再消耗一分子 ATP，生成果糖-1,6-二磷酸与 ADP。焦点是己糖激酶及其催化的 v1。" data-base="sbgn" data-h="896" data-full-h="1720" data-dark="example-sbgn-dark.html" data-full="example-sbgn-full.html"><b>过程描述图</b><small>己糖激酶迈出糖酵解第一步</small></a></li>
+<li><a href="example-sequence.html" target="_blank" rel="noopener" title="时序图：用户、小程序（焦点参与者）、订单服务、支付服务按时间顺序交互。用户提起点单，小程序创建订单并由订单服务发起支付，支付服务风控校验后异步回调，最终小程序向用户返回取餐码。" data-base="sequence" data-h="832" data-full-h="1656" data-dark="example-sequence-dark.html" data-full="example-sequence-full.html"><b>时序图</b><small>扫码点单如何从提单走到展示取餐码？</small></a></li>
+<li><a href="example-service-blueprint.html" target="_blank" rel="noopener" title="服务蓝图：医院线上挂号就诊的五个阶段，有形证据、患者行为与前台接触位于可见线之上，后台行为与支撑流程位于可见线之下；焦点是「诊间缴费」阶段后台的医保结算超时，而患者那一行只显示「重新点击支付」。" data-base="service-blueprint" data-h="824" data-full-h="1640" data-dark="example-service-blueprint-dark.html" data-full="example-service-blueprint-full.html"><b>医院线上挂号</b><small>线上挂号就诊——患者看不见的那一半</small></a></li>
+<li><a href="example-state.html" target="_blank" rel="noopener" title="状态机：文章从草稿起步，提交后进入审核中，通过后发布上线（焦点强调），过期后归档并最终清理；驳回时带修改意见退回草稿。" data-base="state" data-h="648" data-full-h="1464" data-dark="example-state-dark.html" data-full="example-state-full.html"><b>状态机</b><small>文章生命周期 · 从草稿到归档</small></a></li>
+<li><a href="example-swimlane.html" target="_blank" rel="noopener" title="四条水平泳道依次为申请人、直属主管、财务与采购部：申请人填写并提交审批后交接给直属主管，主管审批后经财务预算核对与核价批准，通过焦点交接触发采购下单，最终到货签收。" data-base="swimlane" data-h="736" data-full-h="1560" data-dark="example-swimlane-dark.html" data-full="example-swimlane-full.html"><b>泳道图</b><small>一笔采购申请如何跨四个部门流转签收？</small></a></li>
+<li><a href="example-tree.html" target="_blank" rel="noopener" title="树状图：订单系统为根（焦点），下分商品、支付、风控三个一级分支，共五个二级叶子模块；连接线全部正交。" data-base="tree" data-h="696" data-full-h="1512" data-dark="example-tree-dark.html" data-full="example-tree-full.html"><b>树状图</b><small>订单系统模块分解</small></a></li>
+<li><a href="example-uml-class.html" target="_blank" rel="noopener" title="支付域的类图：Card 与 BankTransfer 实现 PaymentMethod 接口，PaymentService 依赖该接口，Order 组合 OrderLine 并关联 Customer，六种 UML 关系词在图例全列" data-base="uml-class" data-h="968" data-full-h="1792" data-dark="example-uml-class-dark.html" data-full="example-uml-class-full.html"><b>UML 类图</b><small>支付域 · 类图</small></a></li>
+<li><a href="example-wardley.html" target="_blank" rel="noopener" title="AI 助手产品的价值链 Wardley 地图：从用户可见的工作流内问答到不可见的 GPU 算力与对象存储，按创世到商品四档排布，Agent 编排正从创世带向产品带演进" data-base="wardley" data-h="736" data-full-h="1560" data-dark="example-wardley-dark.html" data-full="example-wardley-full.html"><b>Wardley 地图</b><small>AI 助手产品 · Wardley 地图</small></a></li>
+</ul>
+</section>
+<section id="panel-1" role="tabpanel" aria-labelledby="tab-1" data-g="1">
+<h2>计划与叙事<span data-n="10">10</span></h2>
+<ul>
+<li><a href="example-gantt.html" target="_blank" rel="noopener" title="甘特图：十二周排期（9–11 月）分三个阶段——设计（设计稿、设计评审）、开发（前端重构为焦点任务、接口联调）、发布（灰度放量、全量发布）。任务名列与时间轴以轴线分隔，按月分刻度。" data-base="gantt" data-h="736" data-full-h="1560" data-dark="example-gantt-dark.html" data-full="example-gantt-full.html"><b>甘特图</b><small>App 2.0 重构 · 十二周排期</small></a></li>
+<li><a href="example-journey.html" target="_blank" rel="noopener" title="新用户试用协作工具的第一周旅程：注册开通、首次上手、邀请团队、撞到限额、升级付费五个阶段的用户行为与触点，情绪曲线在撞到限额阶段跌至谷底，升级付费后回升" data-base="journey" data-h="784" data-full-h="1608" data-dark="example-journey-dark.html" data-full="example-journey-full.html"><b>用户旅程</b><small>协作工具试用转付费 · 第一周</small></a></li>
+<li><a href="example-loop.html" target="_blank" rel="noopener" title="飞轮图：免费产品、内容触达、注册激活、付费转化、收入再投入、产品变好六个环节顺时针循环，每一圈都把沉淀写回中间的社区知识库。" data-base="loop" data-h="968" data-full-h="1792" data-dark="example-loop-dark.html" data-full="example-loop-full.html"><b>飞轮图</b><small>开发者工具的增长飞轮</small></a></li>
+<li><a href="example-pyramid.html" target="_blank" rel="noopener" title="金字塔图：社区用户按参与深度分层——潜水用户约九成只浏览，互动用户点赞评论，贡献用户产出内容；塔尖的核心创作者（约千分之一）定义社区调性，是全图焦点；越往上越稀有、影响越大。" data-base="pyramid" data-h="784" data-full-h="1608" data-dark="example-pyramid-dark.html" data-full="example-pyramid-full.html"><b>金字塔</b><small>用户参与金字塔 · 少数人创造多数价值</small></a></li>
+<li><a href="example-quadrant.html" target="_blank" rel="noopener" title="象限图：横轴为工作量（左低右高），纵轴为影响力（下低上高），八个 AI 自动化候选项目按两个维度定位，代码评审助手是优先启动项。" data-base="quadrant" data-h="832" data-full-h="1656" data-dark="example-quadrant-dark.html" data-full="example-quadrant-full.html"><b>象限图</b><small>团队 AI 自动化机会 · 2026 H2</small></a></li>
+<li><a href="example-schedule-network.html" target="_blank" rel="noopener" title="需求评审之后分为客户端开发与服务端接口两条并行支线，二者汇合到联调测试，再进入灰度发布。项目总工期 11 天；关键路径为需求评审、客户端开发、联调测试、灰度发布；服务端接口有 2 天总时差。" data-base="schedule-network" data-h="1064" data-full-h="1880" data-dark="example-schedule-network-dark.html" data-full="example-schedule-network-full.html"><b>进度网络图</b><small>服务端接口有 2 天时差，其余四道工序决定 11 天工期</small></a></li>
+<li><a href="example-steps.html" target="_blank" rel="noopener" title="五步信息图：01 登录核验、02 核对收入、03 填报扣除（焦点步骤：补填子女教育、房贷、赡养老人专项附加扣除）、04 确认税额、05 提交申报。" data-base="steps" data-h="600" data-full-h="1424" data-dark="example-steps-dark.html" data-full="example-steps-full.html"><b>五步办理指引</b><small>补填专项附加扣除是年度汇算退税的关键一步</small></a></li>
+<li><a href="example-story-map.html" target="_blank" rel="noopener" title="报表工具首个发布的用户故事地图：找到数据、搭建报表、分享报表、信任结果四段叙事自左向右，行走骨架挂在各活动下，MVP、第二批、后续三个发布切片由发布切线切开，行级权限标记为最高风险故事" data-base="story-map" data-h="880" data-full-h="1696" data-dark="example-story-map-dark.html" data-full="example-story-map-full.html"><b>用户故事地图</b><small>报表工具 · 首个发布</small></a></li>
+<li><a href="example-timeline.html" target="_blank" rel="noopener" title="时间线：2025-02 立项、2025-05 设计定稿、2025-11 灰度 10%、2026-03 全量发布（重大里程碑）、2026-07 增长复盘；节点间距按真实经过时间等比分布。" data-base="timeline" data-h="600" data-full-h="1424" data-dark="example-timeline-dark.html" data-full="example-timeline-full.html"><b>2025–2026</b><small>App 2.0 历时 18 个月完成从立项到增长复盘</small></a></li>
+<li><a href="example-venn.html" target="_blank" rel="noopener" title="维恩图：工程、分析、业务三个能力集合交叠，三环共同交出的甜点位是数据产品负责人（焦点）。" data-base="venn" data-h="736" data-full-h="1560" data-dark="example-venn-dark.html" data-full="example-venn-full.html"><b>维恩图</b><small>数据团队成员画像</small></a></li>
+</ul>
+</section>
+<section id="panel-2" role="tabpanel" aria-labelledby="tab-2" data-g="2">
+<h2>数据图表<span data-n="13">13</span></h2>
+<ul>
+<li><a href="example-axonometric-plan.html" target="_blank" rel="noopener" title="轴测平面图：三层办公区含开放办公区、会议室、茶水间、前台与电话亭，会议室为焦点房间。" data-base="axonometric-plan" data-h="752" data-full-h="1568" data-dark="example-axonometric-plan-dark.html" data-full="example-axonometric-plan-full.html"><b>轴测平面图</b><small>三层办公区：团队真正落座的地方</small></a></li>
+<li><a href="example-bar.html" target="_blank" rel="noopener" title="柱状图（按降序排列）：2026 年上半年总新增 15.6 万人，内容营销以 5.2 万人（占比 33.3%）居首，其次是搜索引擎 3.6 万、应用商店 2.4 万、线下活动 2.0 万、合作渠道 1.6 万、邮件召回 0.8 万。" data-base="bar" data-h="784" data-full-h="1608" data-dark="example-bar-dark.html" data-full="example-bar-full.html"><b>获客渠道分析</b><small>内容营销贡献了三分之一的新增用户</small></a></li>
+<li><a href="example-dumbbell.html" target="_blank" rel="noopener" title="哑铃图比较六类自助流程改版前后的首次完成率：权限调整 47% 到 82%、账号找回 42% 到 68%、退款申请 34% 到 57%、工单升级 55% 到 73%、新成员接入 31% 到 44%、账单查询 64% 到 61%。示意数据，按变化绝对值降序。" data-base="dumbbell" data-h="880" data-full-h="1696" data-dark="example-dumbbell-dark.html" data-full="example-dumbbell-full.html"><b>哑铃图</b><small>改版后，哪些自助流程更容易一次完成？</small></a></li>
+<li><a href="example-exploded.html" target="_blank" rel="noopener" title="爆炸轴测视图：数据层在底、逻辑层居中、界面层在顶，逻辑层为焦点层。" data-base="exploded" data-h="872" data-full-h="1696" data-dark="example-exploded-dark.html" data-full="example-exploded-full.html"><b>爆炸轴测图</b><small>应用三层结构：一个产品的拆解</small></a></li>
+<li><a href="example-heatmap.html" target="_blank" rel="noopener" title="五个服务在六个双周迭代里的 CI 流水线失败率热力图：支付在迭代 4 因发版回归飙到 47%（焦点格），迭代 6 恢复到 4%；结算基线最高，迭代 3 时 9%" data-base="heatmap" data-h="736" data-full-h="1560" data-dark="example-heatmap-dark.html" data-full="example-heatmap-full.html"><b>热力图</b><small>支付在迭代 4 出的事故</small></a></li>
+<li><a href="example-line.html" target="_blank" rel="noopener" title="折线图：十二周内三条用户曲线——付费版（焦点）从 1.2 万稳步涨到 4.4 万，总活跃从 7.2 万涨到 10.6 万，试用版在 4 万到 5 万间徘徊；付费版是增长主线。" data-base="line" data-h="832" data-full-h="1656" data-dark="example-line-dark.html" data-full="example-line-full.html"><b>折线图</b><small>近 12 周活跃用户趋势</small></a></li>
+<li><a href="example-polar.html" target="_blank" rel="noopener" title="0–100% 标尺下的在线课堂分时段并发负载：18–21 点为 100% 峰值，其余时段自 00–03 起顺时针排列" data-base="polar" data-h="832" data-full-h="1656" data-dark="example-polar-dark.html" data-full="example-polar-full.html"><b>极坐标图</b><small>在线课堂并发负载 · 分时段</small></a></li>
+<li><a href="example-radar.html" target="_blank" rel="noopener" title="雷达图：四个存储方案在吞吐量、响应、生态、运维、成本五项维度上按十分制对比，OpenSearch 综合面最均衡（推荐焦点），ClickHouse 吞吐突出但运维与成本弱。" data-base="radar" data-h="736" data-full-h="1560" data-dark="example-radar-dark.html" data-full="example-radar-full.html"><b>雷达图</b><small>存储方案选型评估</small></a></li>
+<li><a href="example-sankey.html" target="_blank" rel="noopener" title="12,000 月度流水线分钟拆进单元测试、端到端、构建、静态检查四个阶段，再汇入通过、失败、抖动重跑三种结果，抖动重跑路径是唯一焦点流" data-base="sankey" data-h="832" data-full-h="1656" data-dark="example-sankey-dark.html" data-full="example-sankey-full.html"><b>桑基图</b><small>流水线算力 · 一个月的构建分钟</small></a></li>
+<li><a href="example-scatter.html" target="_blank" rel="noopener" title="散点图：三十个广告计划按展示量与转化率分布，整体呈温和正相关；投放 A-17 以中低展示量拿到约 4% 转化率，是显著超绩效的离群焦点。" data-base="scatter" data-h="832" data-full-h="1656" data-dark="example-scatter-dark.html" data-full="example-scatter-full.html"><b>散点图</b><small>广告计划：展示量 × 转化率</small></a></li>
+<li><a href="example-treemap.html" target="_blank" rel="noopener" title="矩形树图：4.78 TB 对象存储按业务拆分——备份归档占 31% 最大，视频素材 24% 是增长最快的业务线（焦点），日志 16%、用户上传 12%、数仓分层 8.8%、临时区 4%、元数据 2.4%、其他 1.6%；面积即存储量。" data-base="treemap" data-h="784" data-full-h="1608" data-dark="example-treemap-dark.html" data-full="example-treemap-full.html"><b>矩形树图</b><small>对象存储占用分布</small></a></li>
+<li><a href="example-unit-grid.html" target="_blank" rel="noopener" title="十乘十单元格图：100 格中 38 格为经好友邀请注册的新用户，62 格为来自其他渠道的新用户，每格代表 1 名用户。第 38 格以焦点色标出，仅作强调。" data-base="unit-grid" data-h="680" data-full-h="1504" data-dark="example-unit-grid-dark.html" data-full="example-unit-grid-full.html"><b>新用户渠道</b><small>每 100 名新用户，38 名来自好友邀请</small></a></li>
+<li><a href="example-waterfall.html" target="_blank" rel="noopener" title="瀑布图：2025 年月度云成本基线 240 千元，经扩容增配 +64、预留实例 -40、AI 训练负载 +24、存储分层 -52 四步桥接，汇至 2026 计划 236 千元；存储分层为最大降幅焦点。" data-base="waterfall" data-h="832" data-full-h="1656" data-dark="example-waterfall-dark.html" data-full="example-waterfall-full.html"><b>瀑布图</b><small>云成本预算桥 · 2025 → 2026</small></a></li>
+</ul>
+</section>
+<section id="panel-3" role="tabpanel" aria-labelledby="tab-3" data-g="3">
+<h2>数据平台<span data-n="5">5</span></h2>
+<ul>
+<li><a href="example-dp-integration.html" target="_blank" rel="noopener" title="集成图：三个源（业务数据库、POS 导出、事件流）接入数据平台——对象存储（焦点）承载版本化数据对象，查询引擎（焦点）对外提供联邦 SQL；调度器触发组件，BI 工具、笔记本、合作方 API 分别经 JDBC、内核、HTTPS 消费；统一身份与集中日志作为层内服务接入整个平台层。" data-base="dp-integration" data-h="848" data-full-h="1672" data-dark="example-dp-integration-dark.html" data-full="example-dp-integration-full.html"><b>集成图</b><small>数据平台集成拓扑</small></a></li>
+<li><a href="example-dp-security-matrix.html" target="_blank" rel="noopener" title="权限矩阵：四个 AD 组（数据管理员、数据工程师、数据科学家、数据消费者）对八个平台组件的访问权限；焦点格是数据消费者对 Trino 指标目录仅有 SELECT——唯一消费出口。" data-base="dp-security-matrix" data-h="784" data-full-h="1608" data-dark="example-dp-security-matrix-dark.html" data-full="example-dp-security-matrix-full.html"><b>安全矩阵</b><small>平台访问矩阵</small></a></li>
+<li><a href="example-high-level.html" target="_blank" rel="noopener" title="端到端数据栈全景：按数据源、采集、存储、加工、可视化五个阶段展开。四类外部源经 NiFi 汇聚到焦点枢纽 MinIO 对象存储，再经 Trino 联邦查询与 Notebook 分析进入 Superset 看板；顶部由 DolphinScheduler 统一调度，底部由 Keycloak 统一身份认证。" data-base="high-level" data-h="832" data-full-h="1656" data-dark="example-high-level-dark.html" data-full="example-high-level-full.html"><b>端到端数据栈全景</b><small>MinIO 对象存储是串联采集、加工与分析的核心枢纽</small></a></li>
+<li><a href="example-it-state.html" target="_blank" rel="noopener" title="现状图：制造集团平台化之前的数据管道——采集区三个源（门店 POS、经销商门户、供应商报表）以 CSV、邮件、Excel 汇入共享盘（无版本控制，痛点），分析师工作站手工拷贝搬运，SQL Server 本地部署（将保留），分发依赖老报表门户（手工瓶颈）再进官网与集团兄弟单位。" data-base="it-state" data-h="784" data-full-h="1608" data-dark="example-it-state-dark.html" data-full="example-it-state-full.html"><b>现状图</b><small>现行 IT 版图 · 数据平台建成之前</small></a></li>
+<li><a href="example-medallion.html" target="_blank" rel="noopener" title="奖章架构：季度调研数据从左到右经过五层——原始数据含 PII，去标识化后进脱敏层，清洗加权进暂存工作区，汇聚成业务指标，最终归档冷存。" data-base="medallion" data-h="880" data-full-h="1696" data-dark="example-medallion-dark.html" data-full="example-medallion-full.html"><b>奖章架构</b><small>五层奖章架构 · 季度调研数据</small></a></li>
+</ul>
+</section>
+<section id="panel-4" role="tabpanel" aria-labelledby="tab-4" data-g="4">
+<h2>变体<span data-n="34">34</span></h2>
+<ul>
+<li><a href="example-arc-diagram.html" target="_blank" rel="noopener" title="弧线图：七个前端包排在同一条基线上，弧高表示一次依赖跨越的席位数。收银台位于最右端，却仍直接依赖鉴权——全图最高的一条弧，跨越 5 个席位。" data-base="arc-diagram" data-h="824" data-full-h="1640" data-dark="example-arc-diagram-dark.html" data-full="example-arc-diagram-full.html"><b>依赖关系</b><small>收银台仍在依赖鉴权</small></a></li>
+<li><a href="example-architecture-containment.html" target="_blank" rel="noopener" title="架构图（嵌套作用域）：云账号与华东 1（杭州）地域两层管理边界内有两个经对等连接打通的 VPC；订单服务位于业务 VPC 的交换机内，私网终端节点位于共享服务 VPC 的交换机内，而它们指向的 RDS MySQL 与密钥管理 KMS 属于地域级托管服务，不在任何网络边界之内。" data-base="architecture-containment" data-h="1056" data-full-h="1872" data-dark="example-architecture-containment-dark.html" data-full="example-architecture-containment-full.html"><b>嵌套作用域</b><small>数据库不在交换机里</small></a></li>
+<li><a href="example-architecture-modular.html" target="_blank" rel="noopener" title="非均匀模块权重架构图：左侧接入需求、代码仓与文档三类上下文源；中央大面积焦点区为 AI 编排引擎（含任务规划、代码生成、沙箱执行、长短期记忆四子模块）；右侧承接评测门禁与灰度发布；底部横贯模型网关、权限审计与多租户隔离底座。" data-base="architecture-modular" data-h="736" data-full-h="1560" data-dark="example-architecture-modular-dark.html" data-full="example-architecture-modular-full.html"><b>能力权重全景（Standard 15 模块）</b><small>核心 AI 编排引擎串联需求接入、自动评测与底座治理</small></a></li>
+<li><a href="example-architecture-spatial.html" target="_blank" rel="noopener" title="自上而下四层空间隔离架构：公网边缘接入平面（WAF 防护、边缘限流）进入业务网关平面（mTLS 鉴权与租户路由），进入焦点核心风控决策隔离域（规则引擎、实时特征计算、模型评分三模块协同），落入多租户数据隔离底座（租户分片主库与只读合规审计归档）。" data-base="architecture-spatial" data-h="832" data-full-h="1656" data-dark="example-architecture-spatial-dark.html" data-full="example-architecture-spatial-full.html"><b>四层空间隔离与信任边界</b><small>核心决策域在毫秒级完成规则、特征与模型协同判定</small></a></li>
+<li><a href="example-axonometric-plan-campus.html" target="_blank" rel="noopener" title="轴测校园总平面：一期建图书馆与实验楼，二期两栋宿舍，三期体育馆与停车场；图书馆为焦点建筑。" data-base="axonometric-plan-campus" data-h="808" data-full-h="1624" data-dark="example-axonometric-plan-campus-dark.html" data-full="example-axonometric-plan-campus-full.html"><b>轴测平面图</b><small>北校区：三期建设，六栋建筑</small></a></li>
+<li><a href="example-axonometric-plan-coffee-shop.html" target="_blank" rel="noopener" title="轴测平面图：一家社区咖啡馆的入口排队、吧台、堂食区、后厨和外卖取餐口，吧台为焦点房间；外卖骑手经右侧侧门取餐，不进入排队线。" data-base="axonometric-plan-coffee-shop" data-h="760" data-full-h="1584" data-dark="example-axonometric-plan-coffee-shop-dark.html" data-full="example-axonometric-plan-coffee-shop-full.html"><b>轴测平面图</b><small>社区咖啡馆：从进门到落座</small></a></li>
+<li><a href="example-axonometric-plan-warehouse.html" target="_blank" rel="noopener" title="轴测平面图：一座电商前置仓，货物从左侧收货区进入，经上架存储、拣选、打包，从右侧发运区交给骑手，打包区为焦点区域。" data-base="axonometric-plan-warehouse" data-h="840" data-full-h="1664" data-dark="example-axonometric-plan-warehouse-dark.html" data-full="example-axonometric-plan-warehouse-full.html"><b>轴测平面图</b><small>电商前置仓：从卸货到发运</small></a></li>
+<li><a href="example-beeswarm.html" target="_blank" rel="noopener" title="蜂群图：下单接口 138 个请求的单请求延迟，共享线性值轴自 0 起、铺满整幅；纵向散开只是避让排布、不承载数值，440 ms 以外的 3 个请求构成 p99 尾部（焦点）——中位数藏住了尾部。" data-base="beeswarm" data-h="832" data-full-h="1656" data-dark="example-beeswarm-dark.html" data-full="example-beeswarm-full.html"><b>蜂群图</b><small>下单接口单请求延迟分布</small></a></li>
+<li><a href="example-box-plot.html" target="_blank" rel="noopener" title="横向箱线图：五个城市的每单即时配送时长，共用一条从零开始的线性轴。重庆的中位数为 36 分钟，四分位距从 30 到 46 分钟，须线延伸到 68 分钟，另有 74 和 77 分钟两个离群值。" data-base="box-plot" data-h="808" data-full-h="1632" data-dark="example-box-plot-dark.html" data-full="example-box-plot-full.html"><b>即时配送时长</b><small>重庆慢在箱体，不在中位数</small></a></li>
+<li><a href="example-bubble.html" target="_blank" rel="noopener" title="九个服务按 P95 时延与错误率分布的气泡图，气泡面积正比于每秒请求数，双轴自零起；支付服务以接近峰值的流量顶着最高错误率，是全图焦点" data-base="bubble" data-h="832" data-full-h="1656" data-dark="example-bubble-dark.html" data-full="example-bubble-full.html"><b>气泡图</b><small>最大的风险不是最慢的服务</small></a></li>
+<li><a href="example-bump.html" target="_blank" rel="noopener" title="五个内部包按周下载量的季度排名凹凸图：旧版 HTTP 库从一季度第一一路跌到四季度垫底，新请求库二季度登顶并保持到年底" data-base="bump" data-h="880" data-full-h="1696" data-dark="example-bump-dark.html" data-full="example-bump-full.html"><b>凹凸图</b><small>被悄悄换掉的默认包</small></a></li>
+<li><a href="example-datalake.html" target="_blank" rel="noopener" title="数据湖平台的无编排边界变体：业务库、SFTP、网页表单三个外部源汇入 NiFi 流式采集，写入 MinIO 单一数据湖（焦点），Trino 对湖联邦查询后交 Superset 出看板、Notebook 探索分析；五个阶段直连成流，不画容器边界" data-base="datalake" data-h="696" data-full-h="1512" data-dark="example-datalake-dark.html" data-full="example-datalake-full.html"><b>数据栈全景图</b><small>数据湖平台 · 五段直连</small></a></li>
+<li><a href="example-exploded-ai-stack.html" target="_blank" rel="noopener" title="大模型应用技术栈的爆炸视图：底层是 GPU 算力，往上依次是模型权重、推理服务、检索增强、智能体编排，顶层是面向用户的应用；检索增强为焦点层。" data-base="exploded-ai-stack" data-h="1336" data-full-h="2152" data-dark="example-exploded-ai-stack-dark.html" data-full="example-exploded-ai-stack-full.html"><b>爆炸轴测图</b><small>大模型应用技术栈：对话框下面的六层</small></a></li>
+<li><a href="example-exploded-keyboard.html" target="_blank" rel="noopener" title="机械键盘的爆炸视图：外壳托盘在底，往上依次是热插拔 PCB、夹心棉、钢制定位板、每键一颗的轴体和顶层键帽；轴体为焦点部件。" data-base="exploded-keyboard" data-h="1216" data-full-h="2040" data-dark="example-exploded-keyboard-dark.html" data-full="example-exploded-keyboard-full.html"><b>爆炸轴测图</b><small>机械键盘拆解：指尖下面的六层</small></a></li>
+<li><a href="example-exploded-phone.html" target="_blank" rel="noopener" title="手机爆炸视图：屏幕从中框上方取出，露出内部的主板与电池；主板为焦点部件。" data-base="exploded-phone" data-h="952" data-full-h="1768" data-dark="example-exploded-phone-dark.html" data-full="example-exploded-phone-full.html"><b>爆炸轴测图</b><small>手机拆解：玻璃下面是什么</small></a></li>
+<li><a href="example-exploded-unboxing.html" target="_blank" rel="noopener" title="产品包装的爆炸视图：印刷盒盖、音箱与线材、纸浆内衬、硬质盒体，自上而下即开箱顺序；音箱为焦点部件。" data-base="exploded-unboxing" data-h="1344" data-full-h="2160" data-dark="example-exploded-unboxing-dark.html" data-full="example-exploded-unboxing-full.html"><b>爆炸轴测图</b><small>开箱：你看到的顺序，就是拆开的顺序</small></a></li>
+<li><a href="example-high-level-vertical.html" target="_blank" rel="noopener" title="数据栈全景图的竖排编排变体：五段阶段横幅下，调度与安全以竖排 chevron 挂右侧条、可观测横贯底部；外部源汇入 NiFi 与 DataX 采集，写入 MinIO 对象存储（焦点枢纽），Notebook 加工后交 Superset，Trino 对湖做联邦查询；竖条与节点的配对看标签不看纵向对齐" data-base="high-level-vertical" data-h="832" data-full-h="1656" data-dark="example-high-level-vertical-dark.html" data-full="example-high-level-vertical-full.html"><b>数据栈全景图</b><small>K8s 数据栈全景 · 竖排编排</small></a></li>
+<li><a href="example-import-drawio.html" target="_blank" rel="noopener" title="从 draw.io 重绘的架构图：Web 应用与移动 App 两路客户端经 API 网关（焦点强调）进入，分别到达认证服务与订单服务，订单写入 Postgres 与对象存储，认证走 Redis 缓存会话。" data-base="import-drawio" data-h="784" data-full-h="1608" data-dark="example-import-drawio-dark.html" data-full="example-import-drawio-full.html"><b>draw.io 导入</b><small>订单平台 · 请求链路</small></a></li>
+<li><a href="example-import-excalidraw.html" target="_blank" rel="noopener" title="网页表单与 CSV 导入的线索进入接收 API，经「记录有效？」判断：有效则交给 CRM 同步服务去重后写入 CRM 库，无效则退回接收 API 修正。" data-base="import-excalidraw" data-h="768"><b>Excalidraw 导入</b><small>无效线索怎么退回修正？</small></a></li>
+<li><a href="example-import-mermaid.html" target="_blank" rel="noopener" title="Web 与移动端请求经 API 网关统一入口进入，通过令牌校验后由订单服务写入 Postgres；校验失败回到网关重试。" data-base="import-mermaid" data-h="832" data-full-h="1656" data-dark="example-import-mermaid-dark.html" data-full="example-import-mermaid-full.html"><b>Mermaid 导入</b><small>请求校验与订单写入</small></a></li>
+<li><a href="example-import-plantuml.html" target="_blank" rel="noopener" title="客户端调用资源 API 取订单；alt 片段分两支：令牌过期时 API 返回 401，客户端向认证服务换取新令牌后重试并成功；令牌有效时直接返回订单数据。API 旁的备注提示保持缓存冷启动。" data-base="import-plantuml" data-h="880"><b>PlantUML 导入</b><small>令牌过期后的刷新与重试</small></a></li>
+<li><a href="example-infographic-retro.html" target="_blank" rel="noopener" title="视觉叙事信息图：顶部突出三大季度核心指标（发布频率提升 2.4 倍、故障恢复缩至 14 分钟、交付总耗时 4.8 天）；下方按实际耗时占比展示四阶段条带——需求评审 18%、自动化测试 22%、灰度发布 46%（最大瓶颈焦点）、复盘闭环 14%，并附阶段诊断与下季优化重点。" data-base="infographic-retro" data-h="696" data-full-h="1512" data-dark="example-infographic-retro-dark.html" data-full="example-infographic-retro-full.html"><b>季度复盘信息图</b><small>发布提速 2.4 倍，但灰度发布仍占据近半交付耗时</small></a></li>
+<li><a href="example-loop-terminal.html" target="_blank" rel="noopener" title="飞轮图：免费产品、内容触达、注册激活、付费转化、收入再投入、产品变好六个环节顺时针循环，每一圈都把沉淀写回中间的社区知识库。" data-base="loop-terminal" data-h="968"><b>飞轮（终端）</b><small>增长飞轮 · 开发者工具</small></a></li>
+<li><a href="example-marimekko.html" target="_blank" rel="noopener" title="马赛克图：2026 年第三季度 9,840 万元云开销按五条产品线 × 三类资源分解——列宽 = 产品线占总额份额，段高 = 资源在列内份额，面积 = 联合份额；移动端的存储段（测试快照未清理）独占 1,947 万元，约为全公司云账单的 19.8%；风控线未采购存储故无存储段；内部工具列太窄以圆点标记。" data-base="marimekko" data-h="832" data-full-h="1656" data-dark="example-marimekko-dark.html" data-full="example-marimekko-full.html"><b>马赛克图</b><small>移动端没清的快照，吃掉全公司近两成云开销</small></a></li>
+<li><a href="example-preset-blueprint.html" target="_blank" rel="noopener" title="流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。" data-base="preset-blueprint" data-h="568" data-full-h="1392" data-dark="example-preset-blueprint-dark.html" data-full="example-preset-blueprint-full.html"><b>蓝图</b><small>线上告警何时回滚？</small></a></li>
+<li><a href="example-preset-graphite.html" target="_blank" rel="noopener" title="流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。" data-base="preset-graphite" data-h="568" data-full-h="1392" data-dark="example-preset-graphite-dark.html" data-full="example-preset-graphite-full.html"><b>石墨</b><small>线上告警何时回滚？</small></a></li>
+<li><a href="example-preset-mono-print.html" target="_blank" rel="noopener" title="流程图：线上告警触发后先由值班定级确认影响面；若核心链路受损且能在 30 分钟内修复，沿主轨进入热修并验证；若核心链路未受损则观察跟进，超时无法修复则立即回滚。" data-base="preset-mono-print" data-h="568" data-full-h="1392" data-dark="example-preset-mono-print-dark.html" data-full="example-preset-mono-print-full.html"><b>灰阶印刷</b><small>线上告警何时回滚？</small></a></li>
+<li><a href="example-quadrant-consultant.html" target="_blank" rel="noopener" title="顾问式 2×2 情景矩阵：以远程到坐班、人力到 AI 两根双端轴框定四种组织未来——分布式团队、Agent 团队、经典办公室、智能园区，Agent 团队是主打赌注" data-base="quadrant-consultant" data-h="1016" data-full-h="1840" data-dark="example-quadrant-consultant-dark.html" data-full="example-quadrant-consultant-full.html"><b>象限图（顾问式）</b><small>2027 组织形态 · 远程 × AI</small></a></li>
+<li><a href="example-ridgeline.html" target="_blank" rel="noopener" title="五个服务一周请求时延分布的山脊图：每脊是落在 40ms 桶里的请求占比，共用同一振幅刻度；结账接口在 300ms 外拖着其他四个都没有的第二峰" data-base="ridgeline" data-h="832" data-full-h="1656" data-dark="example-ridgeline-dark.html" data-full="example-ridgeline-full.html"><b>山脊图</b><small>结账慢有两种慢法</small></a></li>
+<li><a href="example-sequence-oauth.html" target="_blank" rel="noopener" title="客户端带 Bearer token 调用 API 的时序图：alt 组合片段给出两条路径——token 有效直接返回 200，token 过期则收到 401 后向认证服务刷新令牌、再带新 Bearer 重试成功" data-base="sequence-oauth" data-h="928" data-full-h="1744" data-dark="example-sequence-oauth-dark.html" data-full="example-sequence-oauth-full.html"><b>时序图</b><small>OAuth Bearer 调用 · 带刷新分支</small></a></li>
+<li><a href="example-slopegraph.html" target="_blank" rel="noopener" title="加缓存层前后各服务 P95 响应时间的斜率图，两轴同一 100–550ms 刻度：四个服务变快，推荐服务反而变慢并越过了其中三条线" data-base="slopegraph" data-h="880" data-full-h="1696" data-dark="example-slopegraph-dark.html" data-full="example-slopegraph-full.html"><b>斜率图</b><small>只有一个服务反着走</small></a></li>
+<li><a href="example-state-lifecycle.html" target="_blank" rel="noopener" title="生命周期相位图：主相位轨上是草稿、编辑、排期、发送中、已发送；等待/恢复带里是审批与投递重试；终态带是已取消与已失败（重试耗尽）。" data-base="state-lifecycle" data-h="832" data-full-h="1656" data-dark="example-state-lifecycle-dark.html" data-full="example-state-lifecycle-full.html"><b>生命周期相位图</b><small>公众号推文从草稿到发出的完整生命周期</small></a></li>
+<li><a href="example-streamgraph.html" target="_blank" rel="noopener" title="五条流水线十二周的构建分钟流图，对称基线上包络高度即每周总量：端到端从 12 涨到 118 分钟并在第八周超过单元流水线（焦点层），文档流水线在第五、六周归零后恢复（1.25px = 1 分钟）" data-base="streamgraph" data-h="832" data-full-h="1656" data-dark="example-streamgraph-dark.html" data-full="example-streamgraph-full.html"><b>流图</b><small>多出来的构建时间都去哪了</small></a></li>
+<li><a href="example-tree-block-decomposition.html" target="_blank" rel="noopener" title="支付网关分解为卡授权、风控筛查与结算台账三块；每块带稳定 ID、输入、输出、约束与实现路径，分解全程可追溯。" data-base="tree-block-decomposition" data-h="600" data-full-h="1424" data-dark="example-tree-block-decomposition-dark.html" data-full="example-tree-block-decomposition-full.html"><b>块分解树</b><small>支付网关块分解</small></a></li>
+</ul>
+</section>
+<section id="panel-5" role="tabpanel" aria-labelledby="tab-5" data-g="5">
+<h2>动效<span data-n="10">10</span></h2>
+<ul>
+<li><a href="example-axonometric-plan-campus-animated.html" target="_blank" rel="noopener" title="轴测校园总平面：一期建图书馆与实验楼，二期两栋宿舍，三期体育馆与停车场；图书馆为焦点建筑。" data-base="axonometric-plan-campus-animated" data-h="808"><b>可选动效</b><small>北校区：三期建设，六栋建筑</small></a></li>
+<li><a href="example-axonometric-plan-coffee-shop-animated.html" target="_blank" rel="noopener" title="轴测平面图：一家社区咖啡馆的入口排队、吧台、堂食区、后厨和外卖取餐口，吧台为焦点房间；外卖骑手经右侧侧门取餐，不进入排队线。" data-base="axonometric-plan-coffee-shop-animated" data-h="760"><b>可选动效</b><small>社区咖啡馆：从进门到落座</small></a></li>
+<li><a href="example-axonometric-plan-warehouse-animated.html" target="_blank" rel="noopener" title="轴测平面图：一座电商前置仓，货物从左侧收货区进入，经上架存储、拣选、打包，从右侧发运区交给骑手，打包区为焦点区域。" data-base="axonometric-plan-warehouse-animated" data-h="840"><b>可选动效</b><small>电商前置仓：从卸货到发运</small></a></li>
+<li><a href="example-exploded-ai-stack-animated.html" target="_blank" rel="noopener" title="大模型应用技术栈的爆炸视图：底层是 GPU 算力，往上依次是模型权重、推理服务、检索增强、智能体编排，顶层是面向用户的应用；检索增强为焦点层。" data-base="exploded-ai-stack-animated" data-h="1336"><b>可选动效</b><small>大模型应用技术栈：对话框下面的六层</small></a></li>
+<li><a href="example-exploded-keyboard-animated.html" target="_blank" rel="noopener" title="机械键盘的爆炸视图：外壳托盘在底，往上依次是热插拔 PCB、夹心棉、钢制定位板、每键一颗的轴体和顶层键帽；轴体为焦点部件。" data-base="exploded-keyboard-animated" data-h="1216"><b>可选动效</b><small>机械键盘拆解：指尖下面的六层</small></a></li>
+<li><a href="example-exploded-phone-animated.html" target="_blank" rel="noopener" title="手机爆炸视图：屏幕从中框上方取出，露出内部的主板与电池；主板为焦点部件。" data-base="exploded-phone-animated" data-h="952"><b>可选动效</b><small>手机拆解：玻璃下面是什么</small></a></li>
+<li><a href="example-exploded-unboxing-animated.html" target="_blank" rel="noopener" title="产品包装的爆炸视图：印刷盒盖、音箱与线材、纸浆内衬、硬质盒体，自上而下即开箱顺序；音箱为焦点部件。" data-base="exploded-unboxing-animated" data-h="1344"><b>可选动效</b><small>开箱：你看到的顺序，就是拆开的顺序</small></a></li>
+<li><a href="example-paved-road-animated.html" target="_blank" rel="noopener" title="分步演示授权代码沿铺路流水线完成签名构建、关卡审批并部署进隔离生产运行时的全过程，以及未授权旁路尝试在边界防火墙被拦截、事件写入不可变审计轨迹的过程。" data-base="paved-road-animated" data-h="928"><b>安全铺路</b><small>安全铺路架构：授权部署与旁路拦截</small></a></li>
+<li><a href="example-policy-trace-animated.html" target="_blank" rel="noopener" title="两条请求先后通过身份绑定与内部受众检查；到数据分级规则处，只读请求通过而敏感写入请求失败；后续规则一条被跳过、一条未到达，最终分别得到允许与拒绝两种结果。" data-base="policy-trace-animated" data-h="968"><b>成对策略评估追踪</b><small>成对策略评估：分歧出现在哪一步</small></a></li>
+<li><a href="example-queue-animated.html" target="_blank" rel="noopener" title="分步演示请求汇聚入口、队列缓冲、限流背压与工作服务处理的全过程。" data-base="queue-animated" data-h="928"><b>汇聚排队 / 瓶颈</b><small>汇聚排队与入口瓶颈分析</small></a></li>
+</ul>
+</section>
+  <div class="empty-state" id="empty-state">没有找到匹配的图表，请尝试其他关键词。</div>
+</main>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="图表精览">
+  <div class="viewer">
+    <div class="bar">
+      <div class="piece-meta">
+        <span class="piece-group" id="piece-group">系统与流程</span>
+        <span class="piece-title" id="piece-title">图表预览</span>
+        <span class="piece-sub" id="piece-sub"></span>
+      </div>
+      <div class="bar-controls">
+        <div class="seg" role="group" aria-label="样式档">
+          <button type="button" data-v="std" aria-pressed="true">浅色</button>
+          <button type="button" data-v="dark" aria-pressed="false">深色</button>
+          <button type="button" data-v="full" aria-pressed="false">全档</button>
+        </div>
+        <a class="icon-btn src" href="example-architecture.html" target="_blank" rel="noopener">源文件 ↗</a>
+        <button type="button" class="icon-btn" id="close-btn" title="关闭 (Esc)">关闭 ✕</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="stage-loader" aria-hidden="true"></div>
+      <div class="ph" id="ph" aria-hidden="true"></div>
+      <iframe title="图表预览" src="example-architecture.html" loading="lazy" allowtransparency="true"></iframe>
+      <div class="hud" role="toolbar" aria-label="画廊控制">
+        <button type="button" id="prev-btn" title="上一张 (←)">← 上一张</button>
+        <span class="hud-index" id="hud-index">1 / 1</span>
+        <button type="button" id="next-btn" title="下一张 (→)">下一张 →</button>
+        <span class="hud-sep" aria-hidden="true"></span>
+        <button type="button" id="zoom-out" title="缩小 (-)">−</button>
+        <button type="button" id="zoom-fit" class="hud-zoom" title="重置适应 (0)">100%</button>
+        <button type="button" id="zoom-in" title="放大 (+)">+</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  document.documentElement.classList.add('js');
+  var root = document.documentElement;
+  var tabs = [].slice.call(document.querySelectorAll('[role=tab]'));
+  var links = [].slice.call(document.querySelectorAll('.wall a'));
+  var sections = [].slice.call(document.querySelectorAll('.wall section'));
+  var segBtns = [].slice.call(document.querySelectorAll('.seg button'));
+  var lightbox = document.getElementById('lightbox');
+  var iframe = document.querySelector('.stage iframe');
+  var stage = document.getElementById('stage');
+  var ph = document.getElementById('ph');
+  var srcLink = document.querySelector('.src');
+  var search = document.querySelector('.search');
+  var copyBtn = document.querySelector('.copy');
+  var emptyState = document.getElementById('empty-state');
+  var pieceGroup = document.getElementById('piece-group');
+  var pieceTitle = document.getElementById('piece-title');
+  var pieceSub = document.getElementById('piece-sub');
+  var closeBtn = document.getElementById('close-btn');
+  var prevBtn = document.getElementById('prev-btn');
+  var nextBtn = document.getElementById('next-btn');
+  var hudIndex = document.getElementById('hud-index');
+  var zoomOutBtn = document.getElementById('zoom-out');
+  var zoomFitBtn = document.getElementById('zoom-fit');
+  var zoomInBtn = document.getElementById('zoom-in');
+  var themeLightBtn = document.getElementById('theme-light');
+  var themeDarkBtn = document.getElementById('theme-dark');
+  var current = null, variant = 'std', zoom = 1, activeGroup = 'all', wallTheme = 'light';
+  var svgCache = {};
+
+  // Ensure "all" tab is initially selected over generated tab-0
+  tabs.forEach(function (t) {
+    t.setAttribute('aria-selected', t.dataset.g === 'all' ? 'true' : 'false');
+  });
+
+  // Upgrade every static gallery link into a visual exhibition card with Shadow-DOM SVG canvas
+  links.forEach(function (a) {
+    var b = a.querySelector('b');
+    var small = a.querySelector('small');
+    var titleText = b ? b.textContent : '';
+    var subText = small ? small.textContent : '';
+    a.textContent = '';
+
+    var cardStage = document.createElement('div');
+    cardStage.className = 'card-stage';
+    var skel = document.createElement('div');
+    skel.className = 'card-skeleton';
+    var host = document.createElement('div');
+    host.className = 'card-svg-host';
+    var pill = document.createElement('span');
+    pill.className = 'card-pill';
+    pill.textContent = '精览 ↗';
+    cardStage.appendChild(skel);
+    cardStage.appendChild(host);
+    cardStage.appendChild(pill);
+
+    var foot = document.createElement('div');
+    foot.className = 'card-foot';
+    var textBox = document.createElement('div');
+    textBox.className = 'card-text';
+    var nb = document.createElement('b');
+    nb.textContent = titleText;
+    var ns = document.createElement('small');
+    ns.textContent = subText;
+    textBox.appendChild(nb);
+    textBox.appendChild(ns);
+
+    var tags = document.createElement('span');
+    tags.className = 'card-tags';
+    var tStd = document.createElement('i');
+    tStd.textContent = '浅';
+    tags.appendChild(tStd);
+    if (a.dataset.dark) {
+      var tDark = document.createElement('i');
+      tDark.textContent = '深';
+      tags.appendChild(tDark);
+    }
+    if (a.dataset.full) {
+      var tFull = document.createElement('i');
+      tFull.textContent = '全';
+      tags.appendChild(tFull);
+    }
+
+    foot.appendChild(textBox);
+    foot.appendChild(tags);
+    a.appendChild(cardStage);
+    a.appendChild(foot);
+
+    a.addEventListener('pointermove', function (e) {
+      var rect = a.getBoundingClientRect();
+      a.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+      a.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+    });
+  });
+
+  function targetFileForCard(a) {
+    if (wallTheme === 'dark' && a.dataset.dark) return a.dataset.dark;
+    return a.getAttribute('href');
+  }
+
+  function mountSvgCard(a) {
+    var file = targetFileForCard(a);
+    var cardStage = a.querySelector('.card-stage');
+    var host = a.querySelector('.card-svg-host');
+    if (!host || cardStage.dataset.loadedFile === file) return;
+    cardStage.dataset.loadedFile = file;
+    cardStage.classList.remove('loaded');
+
+    function renderHtml(htmlText) {
+      if (cardStage.dataset.loadedFile !== file) return;
+      try {
+        var doc = new DOMParser().parseFromString(htmlText, 'text/html');
+        var svg = doc.querySelector('svg');
+        if (!svg) return;
+        var styles = [].slice.call(doc.querySelectorAll('style')).map(function (s) {
+          return s.textContent;
+        }).join('\n');
+        var shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
+        shadow.innerHTML = '';
+        var baseStyle = document.createElement('style');
+        baseStyle.textContent =
+          ':host { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }' +
+          styles +
+          '\nhtml, body { background: transparent !important; margin: 0; padding: 0; }' +
+          '\nsvg { width: 100% !important; height: 100% !important; max-width: 100%; max-height: 100%; display: block; background: transparent !important; }';
+        shadow.appendChild(baseStyle);
+        var imported = document.importNode(svg, true);
+        imported.removeAttribute('width');
+        imported.removeAttribute('height');
+        imported.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+        shadow.appendChild(imported);
+        cardStage.classList.add('loaded');
+      } catch (err) { /* 回退占位 */ }
+    }
+
+    if (svgCache[file]) {
+      renderHtml(svgCache[file]);
+      return;
+    }
+    fetch(file)
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (txt) {
+        if (!txt) return;
+        svgCache[file] = txt;
+        renderHtml(txt);
+      })
+      .catch(function () {});
+  }
+
+  var observer = 'IntersectionObserver' in window
+    ? new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            mountSvgCard(entry.target);
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { rootMargin: '260px 0px' })
+    : null;
+
+  function observeVisibleCards() {
+    links.forEach(function (a) {
+      if (a.closest('section').hidden || a.parentElement.style.display === 'none') return;
+      if (observer) observer.observe(a);
+      else mountSvgCard(a);
+    });
+  }
+
+  function setWallTheme(theme) {
+    wallTheme = theme;
+    root.setAttribute('data-theme', theme);
+    themeLightBtn.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+    themeDarkBtn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+    links.forEach(function (a) {
+      var cs = a.querySelector('.card-stage');
+      if (cs && cs.dataset.loadedFile && cs.dataset.loadedFile !== targetFileForCard(a)) {
+        cs.dataset.loadedFile = '';
+      }
+    });
+    observeVisibleCards();
+  }
+
+  function cardOf(base) {
+    for (var i = 0; i < links.length; i++) if (links[i].dataset.base === base) return links[i];
+    return null;
+  }
+  function fromHash() {
+    var h = location.hash.slice(1);
+    if (!h || h === 'top') return null;
+    var m = h.match(/^(.+?)(?:-(dark|full))$/);
+    var c = cardOf(m ? m[1] : h);
+    return c ? [c, m ? m[2] : 'std'] : null;
+  }
+  function visibleLinks() {
+    return links.filter(function (l) {
+      return !l.closest('section').hidden && l.parentElement.style.display !== 'none';
+    });
+  }
+  function updateHud() {
+    var vis = visibleLinks();
+    var idx = vis.indexOf(current);
+    hudIndex.textContent = (idx >= 0 ? idx + 1 : 1) + ' / ' + Math.max(vis.length, 1);
+    prevBtn.disabled = idx <= 0;
+    nextBtn.disabled = idx < 0 || idx >= vis.length - 1;
+    zoomFitBtn.textContent = Math.round(zoom * 100) + '%';
+  }
+  function showGroup(gi) {
+    activeGroup = gi;
+    tabs.forEach(function (t) {
+      t.setAttribute('aria-selected', t.dataset.g === gi ? 'true' : 'false');
+    });
+    sections.forEach(function (s) {
+      s.hidden = gi !== 'all' && s.dataset.g !== gi;
+    });
+    emptyState.classList.remove('show');
+    observeVisibleCards();
+    updateHud();
+  }
+  function blendIframe() {
+    try {
+      var doc = iframe.contentDocument;
+      if (!doc || !doc.head) return;
+      var style = doc.getElementById('ddcn-gallery-blend');
+      if (!style) {
+        style = doc.createElement('style');
+        style.id = 'ddcn-gallery-blend';
+        style.textContent =
+          'html, body { background: transparent !important; background-image: none !important; }' +
+          '.diagram-container { background: transparent !important; box-shadow: none !important; border-color: transparent !important; }';
+        doc.head.appendChild(style);
+      }
+      if (doc.body && doc.body.scrollHeight > 120) {
+        var measured = doc.body.scrollHeight;
+        if (variant !== 'full' && measured > 200 && measured < 1800) {
+          iframe.style.height = measured + 'px';
+          fit(measured);
+        }
+      }
+    } catch (err) { /* 跨源回退 */ }
+    stage.classList.remove('loading');
+  }
+  function fit(overrideH) {
+    if (!current) return;
+    var h = overrideH || (variant === 'full' && current.dataset.fullH
+      ? +current.dataset.fullH : +current.dataset.h);
+    iframe.style.height = h + 'px';
+    var padX = 48, padY = 64;
+    if (variant === 'full') {
+      var sw = (stage.clientWidth / 1440) * zoom;
+      stage.classList.add('scroll');
+      ph.style.display = 'block';
+      ph.style.height = Math.round(h * sw) + 'px';
+      iframe.style.transform = 'scale(' + sw + ')';
+    } else {
+      stage.classList.remove('scroll');
+      ph.style.display = 'none';
+      var availW = Math.max(stage.clientWidth - padX, 240);
+      var availH = Math.max(stage.clientHeight - padY, 200);
+      var s = Math.min(availW / 1440, availH / h) * zoom;
+      iframe.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+    }
+    updateHud();
+  }
+  function openLightbox(a, v) {
+    variant = v || (wallTheme === 'dark' && a.dataset.dark ? 'dark' : 'std');
+    current = a;
+    zoom = 1;
+    var sec = a.closest('section');
+    var file = variant === 'std' ? a.getAttribute('href') : a.dataset[variant];
+    stage.classList.add('loading');
+    iframe.src = file;
+    var titleText = a.querySelector('b').textContent;
+    var subText = a.querySelector('small').textContent;
+    iframe.title = titleText + ' 预览';
+    pieceGroup.textContent = sec.querySelector('h2').firstChild.textContent.trim();
+    pieceTitle.textContent = titleText;
+    pieceSub.textContent = subText;
+    srcLink.href = file;
+    segBtns.forEach(function (b) {
+      var key = b.dataset.v;
+      b.disabled = key !== 'std' && !a.dataset[key];
+      b.setAttribute('aria-pressed', key === variant ? 'true' : 'false');
+    });
+    var isDark = variant === 'dark' || /-terminal$/.test(a.dataset.base);
+    root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    lightbox.classList.add('open');
+    document.body.classList.add('modal-open');
+    history.replaceState(null, '', '#' + a.dataset.base + (variant === 'std' ? '' : '-' + variant));
+    stage.scrollTop = 0;
+    fit();
+  }
+  function closeLightbox() {
+    lightbox.classList.remove('open');
+    document.body.classList.remove('modal-open');
+    root.setAttribute('data-theme', wallTheme);
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  }
+  function step(dir) {
+    var vis = visibleLinks();
+    var i = vis.indexOf(current);
+    if (i < 0) return;
+    var n = vis[i + dir];
+    if (n) openLightbox(n, variant === 'dark' && n.dataset.dark ? 'dark' : 'std');
+  }
+  function setZoom(next) {
+    zoom = Math.max(0.6, Math.min(1.8, Math.round(next * 10) / 10));
+    fit();
+  }
+  function applyFilter(q) {
+    q = q.trim().toLowerCase();
+    if (!q) {
+      links.forEach(function (l) { l.parentElement.style.display = ''; });
+      sections.forEach(function (s) {
+        var c = s.querySelector('h2 span');
+        c.textContent = c.dataset.n;
+      });
+      showGroup(activeGroup);
+      return;
+    }
+    var counts = {}, totalHits = 0;
+    links.forEach(function (l) {
+      var hay = (l.querySelector('b').textContent + ' ' +
+        l.querySelector('small').textContent + ' ' + l.title).toLowerCase();
+      var hit = hay.indexOf(q) > -1;
+      l.parentElement.style.display = hit ? '' : 'none';
+      if (hit) {
+        var g = l.closest('section').dataset.g;
+        counts[g] = (counts[g] || 0) + 1;
+        totalHits++;
+      }
+    });
+    tabs.forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
+    sections.forEach(function (s) {
+      s.querySelector('h2 span').textContent = counts[s.dataset.g] || 0;
+      s.hidden = !counts[s.dataset.g];
+    });
+    emptyState.classList.toggle('show', totalHits === 0);
+    observeVisibleCards();
+    updateHud();
+  }
+
+  iframe.addEventListener('load', blendIframe);
+  links.forEach(function (l) {
+    l.addEventListener('click', function (e) { e.preventDefault(); openLightbox(l); });
+  });
+  segBtns.forEach(function (b) {
+    b.addEventListener('click', function () { if (!b.disabled && current) openLightbox(current, b.dataset.v); });
+  });
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      search.value = '';
+      links.forEach(function (l) { l.parentElement.style.display = ''; });
+      sections.forEach(function (s) {
+        var c = s.querySelector('h2 span');
+        c.textContent = c.dataset.n;
+      });
+      showGroup(t.dataset.g);
+    });
+  });
+  themeLightBtn.addEventListener('click', function () { setWallTheme('light'); });
+  themeDarkBtn.addEventListener('click', function () { setWallTheme('dark'); });
+  closeBtn.addEventListener('click', closeLightbox);
+  lightbox.addEventListener('click', function (e) { if (e.target === lightbox) closeLightbox(); });
+  prevBtn.addEventListener('click', function () { step(-1); });
+  nextBtn.addEventListener('click', function () { step(1); });
+  zoomOutBtn.addEventListener('click', function () { setZoom(zoom - 0.15); });
+  zoomFitBtn.addEventListener('click', function () { setZoom(1); });
+  zoomInBtn.addEventListener('click', function () { setZoom(zoom + 0.15); });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest('input')) return;
+    if (e.key === '/') { e.preventDefault(); search.focus(); return; }
+    if (!lightbox.classList.contains('open')) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    if (e.key === 'd' || e.key === 'D') {
+      if (current && current.dataset.dark) {
+        e.preventDefault();
+        openLightbox(current, variant === 'dark' ? 'std' : 'dark');
+      }
+    }
+    if (e.key === '=' || e.key === '+') { e.preventDefault(); setZoom(zoom + 0.15); }
+    if (e.key === '-') { e.preventDefault(); setZoom(zoom - 0.15); }
+    if (e.key === '0') { e.preventDefault(); setZoom(1); }
+  });
+  search.addEventListener('input', function () { applyFilter(search.value); });
+  search.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      search.value = '';
+      applyFilter('');
+      search.blur();
+    }
+  });
+  copyBtn.addEventListener('click', function () {
+    var text = copyBtn.parentElement.querySelector('code').textContent;
+    function done() {
+      copyBtn.textContent = '已复制';
+      copyBtn.classList.add('ok');
+      setTimeout(function () {
+        copyBtn.textContent = '复制';
+        copyBtn.classList.remove('ok');
+      }, 1500);
+    }
+    function legacy() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (err) { /* 放弃 */ }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, legacy);
+    } else legacy();
+  });
+  window.addEventListener('hashchange', function () {
+    var r = fromHash();
+    if (r) openLightbox(r[0], r[1]);
+    else if (lightbox.classList.contains('open')) closeLightbox();
+  });
+  window.addEventListener('resize', function () { if (lightbox.classList.contains('open')) fit(); });
+  if ('ResizeObserver' in window) new ResizeObserver(function () { if (lightbox.classList.contains('open')) fit(); }).observe(stage);
+
+  showGroup('all');
+  var initial = fromHash();
+  if (initial) openLightbox(initial[0], initial[1]);
+})();
+</script>
+</body>
+</html>

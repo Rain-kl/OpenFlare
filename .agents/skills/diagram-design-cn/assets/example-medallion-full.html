@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<!--
+参数化输入（type-medallion.md §1）：
+title: 五层奖章架构
+subtitle: 季度调研数据：原始 → 脱敏 → 暂存 → 指标 → 归档
+tiers: [原始 raw-bucket outer, 脱敏 anon-bucket default, 暂存 staging-bucket default+color#c9a23a,
+        指标 aggregated-bucket focal, 归档 archive-bucket cold]
+promotions: [去 PII normal, 清洗加权 normal(继承目标层色), 汇聚 focal, 归档 lifecycle]
+paths: [SQL 路径 Trino INSERT INTO … SELECT, 笔记本路径 DuckDB + Python/R · JupyterHub]
+dark: false
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>五层奖章架构 · 季度调研数据</title>
+<style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 58ch;
+      margin-bottom: 4rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+  
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据平台 · 奖章架构</p>
+    <h1>五层奖章架构 · 季度调研数据</h1>
+    <p class="subtitle">季度调研数据从左到右经过五层——原始层含 PII，去标识化后进脱敏层，清洗加权进暂存工作区，汇聚为作为焦点的指标层，最终归档冷存；层间晋升弧从卡顶跨过，全程单向无回流。</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-medallion-full-title example-medallion-full-desc">
+            <title id="example-medallion-full-title">五层奖章架构</title>
+            <desc id="example-medallion-full-desc">奖章架构：季度调研数据从左到右经过五层——原始数据含 PII，去标识化后进脱敏层，清洗加权进暂存工作区，汇聚成业务指标，最终归档冷存。</desc>
+            <defs>
+              <marker id="arrow"        markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+              <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+              <marker id="arrow-yellow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#c9a23a"/></marker>
+            </defs>
+
+            <rect width="100%" height="100%" fill="#ffffff"/>
+
+            <!-- 晋升弧（先画；锚在层卡顶部中心，控制点 y=0） -->
+      <path d="M 650,72 C 650,0 838,0 838,80" fill="none" stroke="#525866" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+      <path d="M 462,72 C 462,0 650,0 650,80" fill="none" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <path d="M 274,72 C 274,0 462,0 462,80" fill="none" stroke="#c9a23a" stroke-width="1.2" marker-end="url(#arrow-yellow)"/>
+      <path d="M 86,80 C 86,0 274,0 274,80"   fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+            <!-- 弧内标签 -->
+            <text x="180" y="50" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">去 PII</text>
+            <text x="368" y="50" fill="#c9a23a" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">清洗加权</text>
+            <text x="556" y="50" fill="#4f46e5" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">汇聚</text>
+            <text x="744" y="50" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">归档</text>
+
+            <!-- 层卡 1：原始（outer） -->
+            <g>
+              <rect x="0" y="80" width="172" height="368" rx="8" fill="#ffffff" stroke="rgba(82,88,102,0.60)" stroke-width="1"/>
+              <rect x="0" y="80" width="172" height="40" rx="8" fill="rgba(82,88,102,0.10)"/>
+              <rect x="0" y="112" width="172" height="8" fill="rgba(82,88,102,0.10)"/>
+              <text x="86" y="106" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">原始</text>
+              <text x="86" y="144" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">raw-bucket</text>
+              <text x="16" y="180" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具</text>
+              <text x="16" y="198" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">NiFi · 原始写入</text>
+              <text x="16" y="220" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">格式</text>
+              <text x="16" y="238" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CSV · Parquet · JSON</text>
+              <text x="16" y="260" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写入者</text>
+              <text x="16" y="278" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据工程师</text>
+              <text x="16" y="360" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">季度调研示例</text>
+              <text x="16" y="378" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Q1 全量 · 含 PII</text>
+              <text x="16" y="396" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">CAPI 原始记录</text>
+            </g>
+
+            <!-- 层卡 2：脱敏（default） -->
+            <g>
+              <rect x="188" y="80" width="172" height="368" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+              <rect x="188" y="80" width="172" height="40" rx="8" fill="rgba(20,23,31,0.05)"/>
+              <rect x="188" y="112" width="172" height="8" fill="rgba(20,23,31,0.05)"/>
+              <text x="274" y="106" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">脱敏</text>
+              <text x="274" y="144" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">anon-bucket</text>
+              <text x="204" y="180" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具</text>
+              <text x="204" y="198" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino INSERT</text>
+              <text x="204" y="220" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">格式</text>
+              <text x="204" y="238" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Iceberg · 分区</text>
+              <text x="204" y="260" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写入者</text>
+              <text x="204" y="278" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据工程师</text>
+              <text x="204" y="360" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">季度调研示例</text>
+              <text x="204" y="378" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">去姓名 · 去地址</text>
+              <text x="204" y="396" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">稳定家庭 ID</text>
+            </g>
+
+            <!-- 层卡 3：暂存（自定义暖黄——分析工作区） -->
+            <g>
+              <rect x="376" y="80" width="172" height="368" rx="8" fill="rgba(201,162,58,0.08)" stroke="#c9a23a" stroke-width="1.2"/>
+              <rect x="376" y="80" width="172" height="40" rx="8" fill="rgba(201,162,58,0.15)"/>
+              <rect x="376" y="112" width="172" height="8" fill="rgba(201,162,58,0.15)"/>
+              <text x="462" y="106" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">暂存</text>
+              <text x="462" y="144" fill="#c9a23a" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">staging-bucket</text>
+              <text x="392" y="180" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具</text>
+              <text x="392" y="198" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino · JupyterHub</text>
+              <text x="392" y="220" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">格式</text>
+              <text x="392" y="238" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Iceberg · 清洗</text>
+              <text x="392" y="260" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写入者</text>
+              <text x="392" y="278" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据科学家</text>
+              <text x="392" y="360" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">季度调研示例</text>
+              <text x="392" y="378" fill="#c9a23a" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">加权记录</text>
+              <text x="392" y="396" fill="#c9a23a" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">口径对齐</text>
+            </g>
+
+            <!-- 层卡 4：指标（焦点） -->
+            <g>
+              <rect x="564" y="80" width="172" height="368" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.4"/>
+              <rect x="564" y="80" width="172" height="40" rx="8" fill="rgba(79,70,229,0.15)"/>
+              <rect x="564" y="112" width="172" height="8" fill="rgba(79,70,229,0.15)"/>
+              <text x="650" y="106" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">指标</text>
+              <text x="650" y="144" fill="#4f46e5" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">aggregated-bucket</text>
+              <text x="580" y="180" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具</text>
+              <text x="580" y="198" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino · JDBC 写入</text>
+              <text x="580" y="220" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">格式</text>
+              <text x="580" y="238" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Iceberg · 指标</text>
+              <text x="580" y="260" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写入者</text>
+              <text x="580" y="278" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据科学家</text>
+              <text x="580" y="360" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">季度调研示例</text>
+              <text x="580" y="378" fill="#4f46e5" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">失业率</text>
+              <text x="580" y="396" fill="#4f46e5" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">劳动参与率</text>
+            </g>
+
+            <!-- 层卡 5：归档（cold，虚线 + ink@0.02 垫底） -->
+            <g>
+              <rect x="752" y="80" width="172" height="368" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(82,88,102,0.60)" stroke-width="1" stroke-dasharray="4,3"/>
+              <rect x="752" y="80" width="172" height="40" rx="8" fill="rgba(82,88,102,0.18)"/>
+              <rect x="752" y="112" width="172" height="8" fill="rgba(82,88,102,0.18)"/>
+              <text x="838" y="106" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">归档</text>
+              <text x="838" y="144" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">archive-bucket</text>
+              <text x="768" y="180" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">工具</text>
+              <text x="768" y="198" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">MinIO lifecycle</text>
+              <text x="768" y="220" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">格式</text>
+              <text x="768" y="238" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">冷层 · 不可变</text>
+              <text x="768" y="260" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">写入者</text>
+              <text x="768" y="278" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据管理员</text>
+              <text x="768" y="360" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">季度调研示例</text>
+              <text x="768" y="378" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">历史 Q1–Q4</text>
+              <text x="768" y="396" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">保留 5 年以上</text>
+            </g>
+
+            <!-- 底部路径卡：两种写入方式（层卡底 448 + 56 = 504 起） -->
+            <g>
+              <rect x="0" y="504" width="460" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+              <rect x="8" y="510" width="76" height="18" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+              <text x="46" y="523" fill="#14171f" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">SQL 路径</text>
+              <text x="96" y="526" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">Trino INSERT INTO … SELECT</text>
+              <text x="96" y="544" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">过滤 · 整形 · 关联 · 聚合——集合式变换</text>
+            </g>
+            <g>
+              <rect x="476" y="504" width="460" height="56" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+              <rect x="484" y="510" width="100" height="18" rx="2" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="0.8"/>
+              <text x="534" y="523" fill="#14171f" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">笔记本路径</text>
+              <text x="596" y="526" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">DuckDB + Python/R · JupyterHub</text>
+              <text x="596" y="544" fill="#525866" font-size="12" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">统计 · ML · 交互分析——逐行迭代</text>
+            </g>
+          </svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>指标层 · 唯一焦点层</h3></div>
+        <p>目标为焦点层的晋升弧自动升 accent 加粗（此图：汇聚 → 指标层）；核心指标在此汇入，焦点信号仍归 accent 一处。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>从左到右 · 逐层晋升</h3></div>
+        <ul>
+          <li>3–6 层从左到右 = 质量 / 访问等级递进；晋升弧只在相邻层间，单向无回流</li>
+          <li>层卡描边、晋升弧、示例值随层语义染色（金 = 工作区 / 沙盒，跨图恒定）</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>题材判据 · 存储分层</h3></div>
+        <p>每层 = 同一数据集的不同质量 / 访问等级才用奖章；带角色泳道的工作流用流程、集群架构用数据栈全景。Trino INSERT 与笔记本迭代并行写入。</p>
+      </div>
+    </div>
+    <footer class="footer">
+      <span>五层奖章架构 · 季度调研数据</span>
+    </footer>
+  </div>
+</body>
+</html>

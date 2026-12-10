@@ -45,6 +45,7 @@ type swaggerResponse struct {
 
 type automationOptions struct {
 	CLI        string                    `json:"cli"`
+	Transports []string                  `json:"transports"`
 	Scope      string                    `json:"scope"`
 	Requires   []string                  `json:"requires"`
 	Effect     string                    `json:"effect"`
@@ -102,10 +103,13 @@ func collect(spec document) ([]automationcontract.Operation, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s %s: %w", method, path, err)
 			}
-			if ids[operation.ID] || commands[operation.CLI] {
+			if ids[operation.ID] || (operation.SupportsCLI() && commands[operation.CLI]) {
 				return nil, fmt.Errorf("duplicate operation ID or command: %s %s", operation.ID, operation.CLI)
 			}
-			ids[operation.ID], commands[operation.CLI] = true, true
+			ids[operation.ID] = true
+			if operation.SupportsCLI() {
+				commands[operation.CLI] = true
+			}
 			operations = append(operations, operation)
 		}
 	}
@@ -125,19 +129,13 @@ var (
 
 func convert(spec document, path, method string, source swaggerOperation) (automationcontract.Operation, error) {
 	opts := source.Automation
-	read := method == "get" && opts.Effect == automationcontract.EffectRead
-	write := (method == "post" || method == "patch" || method == "delete") && opts.Effect == automationcontract.EffectWrite
-	if (!read && !write) || !strings.HasPrefix(path, "/api"+automationcontract.APISuffix+"/") {
-		return automationcontract.Operation{}, errors.New("expected a read GET or write POST/PATCH/DELETE automation operation")
+	transports, err := normalizeTransports(opts.Transports)
+	if err != nil {
+		return automationcontract.Operation{}, err
 	}
-	if !operationID.MatchString(source.ID) || !commandPath.MatchString(opts.CLI) ||
-		!scopeName.MatchString(opts.Scope) || !strings.HasSuffix(opts.Scope, ":"+opts.Effect) || strings.TrimSpace(source.Description) == "" {
-		return automationcontract.Operation{}, errors.New("invalid operation ID, CLI command, scope or description")
-	}
-	for i, scope := range opts.Requires {
-		if !scopeName.MatchString(scope) || scope == opts.Scope || slices.Contains(opts.Requires[:i], scope) {
-			return automationcontract.Operation{}, fmt.Errorf("invalid additional scope %q", scope)
-		}
+	supportsCLI := slices.Contains(transports, automationcontract.TransportCLI)
+	if err := validateAutomationMeta(path, method, source, supportsCLI); err != nil {
+		return automationcontract.Operation{}, err
 	}
 	params, err := convertParameters(spec, path, source)
 	if err != nil {
@@ -147,10 +145,57 @@ func convert(spec document, path, method string, source swaggerOperation) (autom
 	if err != nil {
 		return automationcontract.Operation{}, err
 	}
+	cli := opts.CLI
+	if !supportsCLI {
+		cli = ""
+	}
 	return automationcontract.Operation{
-		ID: source.ID, CLI: opts.CLI, Method: strings.ToUpper(method), Path: strings.TrimPrefix(path, "/api"+automationcontract.APISuffix),
+		ID: source.ID, CLI: cli, Transports: transports, Method: strings.ToUpper(method), Path: strings.TrimPrefix(path, "/api"+automationcontract.APISuffix),
 		Scope: opts.Scope, Requires: opts.Requires, Effect: opts.Effect, Description: source.Description, Parameters: params, Output: output,
 	}, nil
+}
+
+func validateAutomationMeta(path, method string, source swaggerOperation, supportsCLI bool) error {
+	opts := source.Automation
+	read := method == "get" && opts.Effect == automationcontract.EffectRead
+	write := (method == "post" || method == "patch" || method == "delete") && opts.Effect == automationcontract.EffectWrite
+	if (!read && !write) || !strings.HasPrefix(path, "/api"+automationcontract.APISuffix+"/") {
+		return errors.New("expected a read GET or write POST/PATCH/DELETE automation operation")
+	}
+	cliValid := commandPath.MatchString(opts.CLI)
+	if !supportsCLI && opts.CLI == "" {
+		cliValid = true
+	}
+	if !operationID.MatchString(source.ID) || !cliValid ||
+		!scopeName.MatchString(opts.Scope) || !strings.HasSuffix(opts.Scope, ":"+opts.Effect) || strings.TrimSpace(source.Description) == "" {
+		return errors.New("invalid operation ID, CLI command, scope or description")
+	}
+	for i, scope := range opts.Requires {
+		if !scopeName.MatchString(scope) || scope == opts.Scope || slices.Contains(opts.Requires[:i], scope) {
+			return fmt.Errorf("invalid additional scope %q", scope)
+		}
+	}
+	return nil
+}
+
+func normalizeTransports(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{automationcontract.TransportCLI, automationcontract.TransportMCP}, nil
+	}
+	var out []string
+	for _, t := range raw {
+		if t != automationcontract.TransportCLI && t != automationcontract.TransportMCP {
+			return nil, fmt.Errorf("unsupported transport %q", t)
+		}
+		if slices.Contains(out, t) {
+			return nil, fmt.Errorf("duplicate transport %q", t)
+		}
+		out = append(out, t)
+	}
+	if !slices.Contains(out, automationcontract.TransportCLI) {
+		return nil, errors.New("transports must include cli so MCP capability count never exceeds CLI")
+	}
+	return out, nil
 }
 
 func convertParameters(spec document, path string, source swaggerOperation) ([]automationcontract.Parameter, error) {

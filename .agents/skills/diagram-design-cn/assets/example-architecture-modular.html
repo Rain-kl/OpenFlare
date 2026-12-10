@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 原生研发平台总体能力全景（非均匀模块构图）</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #ffffff;
+      --color-ink: #14171f;
+      --color-muted: #525866;
+      --color-accent: #4f46e5;
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); font-weight: 600; line-height: 1.25; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    svg { width: 100%; min-width: 1000px; display: block; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin-bottom: 0.5rem; }
+    }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">AI 原生研发平台 · 能力权重全景（Standard 15 模块）</p>
+    <h1>核心 AI 编排引擎串联需求接入、自动评测与底座治理</h1>
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-architecture-modular-title example-architecture-modular-desc">
+        <title id="example-architecture-modular-title">AI 原生研发平台总体能力全景</title>
+        <desc id="example-architecture-modular-desc">非均匀模块权重架构图：左侧接入需求、代码仓与文档三类上下文源；中央大面积焦点区为 AI 编排引擎（含任务规划、代码生成、沙箱执行、长短期记忆四子模块）；右侧承接评测门禁与灰度发布；底部横贯模型网关、权限审计与多租户隔离底座。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- 极简主轴连接（靠空间分区替代蜘蛛网连线） -->
+        <line x1="216" y1="156" x2="256" y2="156" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+        <line x1="744" y1="156" x2="784" y2="156" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+        <line x1="500" y1="308" x2="500" y2="332" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 左区：上下文接入源（窄列，x=0..216） -->
+        <rect x="0" y="0" width="216" height="308" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="20" y="28" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">01 · 上下文接入</text>
+
+        <rect x="16" y="48" width="184" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="108" y="80" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">需求与工单</text>
+        <text x="108" y="100" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">PRD · Issue · 缺陷单</text>
+
+        <rect x="16" y="132" width="184" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="108" y="164" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">代码仓库与符号图</text>
+        <text x="108" y="184" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">Git 历史 · AST 索引</text>
+
+        <rect x="16" y="216" width="184" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="108" y="248" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">规范与知识库</text>
+        <text x="108" y="268" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">设计文档 · API 契约</text>
+
+        <!-- 中区：核心 AI 编排引擎（最大视觉面积 488×308，通过面积直接表达权重） -->
+        <rect x="256" y="0" width="488" height="308" rx="8" fill="#ffffff"/>
+        <rect x="256" y="0" width="488" height="308" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+        <text x="280" y="32" fill="#4f46e5" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">02 · 核心能力焦点</text>
+        <text x="280" y="60" fill="#14171f" font-size="18" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">AI 研发编排引擎</text>
+        <text x="280" y="82" fill="#525866" font-size="12" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">将需求拆解、代码修改、隔离验证与自我纠错缝合为自治闭环</text>
+
+        <!-- 焦点区内部 2×2 非均匀子能力卡片 -->
+        <rect x="280" y="104" width="212" height="84" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="296" y="132" fill="#4f46e5" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">多步任务规划</text>
+        <text x="296" y="154" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">子任务拆解 · 依赖排序</text>
+        <text x="296" y="172" fill="#687082" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">动态重规划与人工确认点</text>
+
+        <rect x="508" y="104" width="212" height="84" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="524" y="132" fill="#4f46e5" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">跨文件代码生成</text>
+        <text x="524" y="154" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">补丁合成 · 静态类型感知</text>
+        <text x="524" y="172" fill="#687082" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">遵循仓内风格与规范契约</text>
+
+        <rect x="280" y="204" width="212" height="84" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="296" y="232" fill="#4f46e5" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">隔离沙箱执行</text>
+        <text x="296" y="254" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">编译 · 单测 · 浏览器渲染</text>
+        <text x="296" y="272" fill="#687082" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">失败日志自动回灌修复</text>
+
+        <rect x="508" y="204" width="212" height="84" rx="8" fill="#ffffff" stroke="rgba(79,70,229,0.30)" stroke-width="1"/>
+        <text x="524" y="232" fill="#4f46e5" font-size="13" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">工程记忆与技能库</text>
+        <text x="524" y="254" fill="#525866" font-size="11" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">项目约定 · 历史踩坑沉淀</text>
+        <text x="524" y="272" fill="#687082" font-size="10" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">可复用团队工作流 Skill</text>
+
+        <!-- 右区：评测与交付（x=784..1000） -->
+        <rect x="784" y="0" width="216" height="308" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="804" y="28" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">03 · 评测与交付</text>
+
+        <rect x="800" y="48" width="184" height="112" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="892" y="84" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">自动化评测门禁</text>
+        <text x="892" y="108" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">安全扫描 · 回归基准</text>
+        <text x="892" y="128" fill="#687082" font-size="10" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">自动 PR 审查摘要</text>
+
+        <rect x="800" y="176" width="184" height="112" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+        <text x="892" y="212" fill="#14171f" font-size="13" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">灰度发布与观测</text>
+        <text x="892" y="236" fill="#525866" font-size="11" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">金丝雀放量 · 一键回滚</text>
+        <text x="892" y="256" fill="#687082" font-size="10" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">线上指标回流评测</text>
+
+        <!-- 底部横贯底座：基础设施三模块（x=0..1000, y=332..424） -->
+        <rect x="0" y="332" width="1000" height="92" rx="8" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="20" y="356" fill="#687082" font-size="11" font-weight="600" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">04 · 平台治理与基础设施底座</text>
+
+        <rect x="20" y="368" width="308" height="44" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="174" y="394" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">多模型路由网关 · 成本与配额治理</text>
+
+        <rect x="346" y="368" width="308" height="44" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="500" y="394" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">细粒度权限控制 · 操作全程审计</text>
+
+        <rect x="672" y="368" width="308" height="44" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.10)" stroke-width="1"/>
+        <text x="826" y="394" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="&#x27;Noto Sans SC&#x27;, &#x27;PingFang SC&#x27;, &#x27;Hiragino Sans GB&#x27;, &#x27;Microsoft YaHei&#x27;, system-ui, sans-serif">多租户隔离底座 · 私有化部署支持</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>［项目名称］ · 架构</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── 令牌 ───────────────────────────────────────────────────── */
+    /* 色值见 styles/default.json；换皮肤时只改这里和 SVG 内的字面色值。 */
+    :root {
+      --color-paper:       #ffffff;
+      --color-paper-2:     #f6f7f9;
+      --color-ink:         #14171f;
+      --color-muted:       #525866;
+      --color-soft:        #687082;
+      --color-rule:        rgba(20,23,31,0.10);
+      --color-rule-solid:  rgba(82,88,102,0.30);
+      --color-accent:      #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:        #0f766e;
+      --font-sans:   'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:  'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:   'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1200px; margin: 0 auto; }
+
+    /* ── 页眉 ───────────────────────────────────────────────────── */
+    .header { margin-bottom: 2rem; }
+
+    /* 中文眉题：sans · 12px · 0.3em 字距，不大写 */
+    .header-eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      color: var(--color-muted);
+      max-width: 40em;
+    }
+
+    /* ── 图表容器 ─────────────────────────────────────────────────── */
+    /* 默认：干净无边框，图直接放在页面纸面上。
+       想要带框的版本，取消注释下面的背景 / 边框 / 内边距。 */
+    .diagram-container {
+      background: transparent;
+      border: none;
+      padding: 0;
+      overflow-x: auto;
+      /* background: var(--color-paper-2); */
+      /* border: 1px solid var(--color-rule); */
+      /* border-radius: 8px; */
+      /* padding: 1.5rem; */
+    }
+
+    svg { width: 100%; min-width: 1000px; display: block; }  /* 等于 viewBox 宽度：字号阶梯永不缩小 */
+    /* 纸张没有滚动条，局部滚动容器在打印时只会裁切。打印时让图缩到纸宽：
+       小一点但完整，好过清晰却被裁掉。必须写在上面的 svg 规则之后——
+       媒体查询不增加优先级，后写的普通规则会覆盖它。 */
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    /* ── 说明卡片 ─────────────────────────────────────────────────── */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(20,23,31,0.08);
+    }
+
+    .card-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.ink    { background: var(--color-ink); }
+    .card-dot.muted  { background: var(--color-muted); }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.link   { background: var(--color-link); }
+    .card-dot.soft   { background: var(--color-soft); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      letter-spacing: 0;
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.6;
+    }
+
+    .card li {
+      margin-bottom: 0.3rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(20,23,31,0.20);
+      font-size: 0.75rem;
+    }
+
+    /* ── 页脚 ───────────────────────────────────────────────────── */
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- 页眉 -->
+    <div class="header">
+      <!-- 有独立的时间、范围或环境时，可加 <p class="header-eyebrow">…</p>。 -->
+      <h1>［要回答的问题或关键发现］</h1>
+      <p class="subtitle">［用一句话说明这张图展示了什么。］</p>
+    </div>
+
+    <!-- 主图 -->
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+      <!-- 导出前把 id 里的 template-full 换成本图文件名（不含 .html），即 {文件名}-title / {文件名}-desc。 -->
+      <svg viewBox="0 0 1000 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="template-full-title template-full-desc">
+        <title id="template-full-title">［图表标题］</title>
+        <desc id="template-full-desc">［用一句话说明这张图展示了什么］</desc>
+        <defs>
+
+          <!-- 可选：点阵背景。取消注释下面的 pattern 定义，并取消背景区那个点阵 rect 的注释。 -->
+          <!--
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(20,23,31,0.10)"/>
+          </pattern>
+          -->
+
+          <!-- 箭头：muted（默认——一般 / 内部连接） -->
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#525866"/>
+          </marker>
+
+          <!-- 箭头：accent（焦点色——主流程 / 需要强调的流向） -->
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/>
+          </marker>
+
+          <!-- 箭头：link（#0f766e——HTTP / API / 外部调用） -->
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#0f766e"/>
+          </marker>
+
+        </defs>
+
+        <!-- 背景：纸面 + 点阵 -->
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <!-- <rect width="100%" height="100%" fill="url(#dots)" opacity="0.6"/> -->
+
+        <!-- ── 地域边界（虚线）：先画容器，连线和节点都画在它上面 ──────── -->
+        <rect x="160" y="40" width="820" height="624" rx="8" fill="transparent" stroke="rgba(20,23,31,0.18)" stroke-width="1" stroke-dasharray="6,4"/>
+        <text x="176" y="60" fill="#525866" font-size="10" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" letter-spacing="0.1em">云地域 · 华东 1（杭州）</text>
+
+        <!-- ── 安全组边界 ──────────────────────────────────────────── -->
+        <rect x="348" y="256" width="124" height="96" rx="6" fill="transparent" stroke="rgba(79,70,229,0.45)" stroke-width="1" stroke-dasharray="4,4"/>
+        <text x="356" y="272" fill="#4f46e5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">安全组 · :443</text>
+
+        <!-- =================================================================
+             先画连线——按 SVG 文档顺序，它们会被盒子盖在下面。
+             ================================================================= -->
+
+        <!-- HTTP / API 连线（link 色）+ 标签；标签遮罩与纸面同色 -->
+        <line x1="132" y1="308" x2="200" y2="308" stroke="#0f766e" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="144" y="290" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="162" y="299" fill="#0f766e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS</text>
+
+        <!-- 一般内部连线 -->
+        <line x1="312" y1="308" x2="360" y2="308" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="464" y1="308" x2="504" y2="308" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 竖向连线 -->
+        <line x1="256" y1="336" x2="256" y2="380" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 认证 / 安全流程（焦点色虚线），正交肘线 r=8 -->
+        <path d="M 80,136 V 208 Q 80,216 88,216 H 216 Q 224,216 224,224 V 280"
+              fill="none" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="4,3"
+              marker-end="url(#arrow-accent)"/>
+        <rect x="104" y="196" width="32" height="12" rx="2" fill="#ffffff"/>
+        <text x="120" y="205" fill="#4f46e5" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">JWT</text>
+
+        <!-- 主数据流（焦点色） -->
+        <line x1="620" y1="308" x2="696" y2="308" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <rect x="644" y="290" width="28" height="12" rx="2" fill="#ffffff"/>
+        <text x="658" y="299" fill="#4f46e5" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TLS</text>
+
+
+        <!-- =================================================================
+             组件盒子
+             写法：先画一个与纸面同色的不透明 rect（遮住连线），再画带样式的 rect。
+             类型小签用 Geist Mono；中文名用中文无衬线栈，12px / 600。
+             ================================================================= -->
+
+        <!-- ── 外部 / 用户 ─────────────────────────────────────────── -->
+        <rect x="28" y="280" width="104" height="56" rx="6" fill="#ffffff"/>
+        <rect x="28" y="280" width="104" height="56" rx="6" fill="rgba(82,88,102,0.10)" stroke="#687082" stroke-width="1"/>
+        <!-- 直角类型小签（不用圆角胶囊——品牌规则） -->
+        <rect x="36" y="286" width="28" height="12" rx="2" fill="transparent" stroke="rgba(104,112,130,0.40)" stroke-width="0.8"/>
+        <text x="50" y="295" fill="#687082" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <!-- 主标签 -->
+        <text x="80" y="312" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">用户</text>
+        <text x="80" y="326" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">浏览器 / 移动端</text>
+
+        <!-- ── 安全 / 认证 ─────────────────────────────────────────── -->
+        <rect x="28" y="80" width="104" height="56" rx="6" fill="#ffffff"/>
+        <rect x="28" y="80" width="104" height="56" rx="6" fill="rgba(79,70,229,0.06)" stroke="rgba(79,70,229,0.50)" stroke-width="1"/>
+        <rect x="36" y="86" width="32" height="12" rx="2" fill="transparent" stroke="rgba(79,70,229,0.40)" stroke-width="0.8"/>
+        <text x="52" y="95" fill="#4f46e5" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AUTH</text>
+        <text x="80" y="112" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">身份认证</text>
+        <text x="80" y="126" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">OAuth 2.0</text>
+
+        <!-- ── 云服务 / CDN（带淡色水印序号——幻灯卡片写法） ──────────── -->
+        <rect x="200" y="280" width="112" height="56" rx="6" fill="#ffffff"/>
+        <rect x="200" y="280" width="112" height="56" rx="6" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <!-- 淡色 mono 水印序号（垫在底层） -->
+        <text x="296" y="326" fill="rgba(20,23,31,0.06)" font-size="40" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">01</text>
+        <rect x="208" y="286" width="24" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <text x="220" y="295" fill="#687082" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CDN</text>
+        <text x="256" y="312" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">CDN 加速</text>
+        <text x="256" y="326" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">cdn.example.com</text>
+
+        <!-- ── 云服务 / 存储 ───────────────────────────────────────── -->
+        <rect x="200" y="380" width="112" height="104" rx="6" fill="#ffffff"/>
+        <rect x="200" y="380" width="112" height="104" rx="6" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="296" y="472" fill="rgba(20,23,31,0.06)" font-size="40" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">02</text>
+        <rect x="208" y="386" width="28" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <text x="222" y="395" fill="#687082" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OSS</text>
+        <text x="256" y="414" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">OSS 对象存储</text>
+        <text x="256" y="432" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket-assets</text>
+        <text x="256" y="446" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket-uploads</text>
+        <text x="256" y="470" fill="#4f46e5" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">仅 CDN 可读</text>
+
+        <!-- ── 负载均衡（位于安全组内） ─────────────────────────────── -->
+        <rect x="360" y="280" width="104" height="56" rx="6" fill="#ffffff"/>
+        <rect x="360" y="280" width="104" height="56" rx="6" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <rect x="368" y="286" width="24" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.20)" stroke-width="0.8"/>
+        <text x="380" y="295" fill="#687082" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SLB</text>
+        <text x="412" y="312" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">负载均衡</text>
+        <text x="412" y="326" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">HTTPS :443</text>
+
+        <!-- ── 后端 / API ─────────────────────────────────────────── -->
+        <rect x="504" y="280" width="116" height="56" rx="6" fill="#ffffff"/>
+        <rect x="504" y="280" width="116" height="56" rx="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+        <rect x="512" y="286" width="28" height="12" rx="2" fill="transparent" stroke="rgba(20,23,31,0.40)" stroke-width="0.8"/>
+        <text x="526" y="295" fill="#14171f" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="562" y="312" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">API 服务</text>
+        <text x="562" y="326" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FastAPI :8000</text>
+
+        <!-- ── 数据库 ─────────────────────────────────────────────── -->
+        <rect x="696" y="280" width="120" height="56" rx="6" fill="#ffffff"/>
+        <rect x="696" y="280" width="120" height="56" rx="6" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="1"/>
+        <rect x="704" y="286" width="24" height="12" rx="2" fill="transparent" stroke="rgba(82,88,102,0.50)" stroke-width="0.8"/>
+        <text x="716" y="295" fill="#525866" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="756" y="312" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">数据库</text>
+        <text x="756" y="326" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PostgreSQL</text>
+
+        <!-- ── 前端 / 界面（焦点） ─────────────────────────────────── -->
+        <rect x="200" y="520" width="200" height="112" rx="6" fill="#ffffff"/>
+        <rect x="200" y="520" width="200" height="112" rx="6" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+        <rect x="208" y="526" width="24" height="12" rx="2" fill="transparent" stroke="rgba(79,70,229,0.50)" stroke-width="0.8"/>
+        <text x="220" y="535" fill="#4f46e5" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="300" y="554" fill="#14171f" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">Web 前端</text>
+        <text x="300" y="570" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">React + TypeScript</text>
+        <text x="300" y="584" fill="#525866" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Astro SSG</text>
+        <!-- link 色网址标签 -->
+        <text x="300" y="616" fill="#0f766e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">app.example.com</text>
+
+
+        <!-- =================================================================
+             图例——放在地域边界内的空白区，两列，不压任何节点和连线。
+             ================================================================= -->
+        <text x="512" y="536" fill="#14171f" font-size="10" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.1em">图例</text>
+
+        <rect x="512" y="548" width="14" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1"/>
+        <text x="534" y="558" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">前端 / 界面</text>
+
+        <rect x="512" y="568" width="14" height="12" rx="2" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+        <text x="534" y="578" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">后端 / API</text>
+
+        <rect x="512" y="588" width="14" height="12" rx="2" fill="rgba(20,23,31,0.03)" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <text x="534" y="598" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">云服务</text>
+
+        <rect x="512" y="608" width="14" height="12" rx="2" fill="rgba(20,23,31,0.05)" stroke="#525866" stroke-width="1"/>
+        <text x="534" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">数据库</text>
+
+        <rect x="512" y="628" width="14" height="12" rx="2" fill="rgba(82,88,102,0.10)" stroke="#687082" stroke-width="1"/>
+        <text x="534" y="638" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">外部 / 用户</text>
+
+        <!-- 连线类型 -->
+        <line x1="680" y1="554" x2="704" y2="554" stroke="#0f766e" stroke-width="1.2"/>
+        <text x="712" y="558" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">HTTP / API 调用</text>
+
+        <line x1="680" y1="574" x2="704" y2="574" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <text x="712" y="578" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">认证流程</text>
+
+        <line x1="680" y1="594" x2="704" y2="594" stroke="#525866" stroke-width="1.2"/>
+        <text x="712" y="598" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">内部连接</text>
+
+        <rect x="680" y="608" width="24" height="12" rx="2" fill="transparent" stroke="rgba(79,70,229,0.45)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="712" y="618" fill="#525866" font-size="10" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">安全组</text>
+
+      </svg>
+    </div>
+
+    <!-- 说明卡片 -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot accent"></span>
+          <h3>［卡片标题 1］</h3>
+        </div>
+        <ul>
+          <li>［要点一］</li>
+          <li>［要点二］</li>
+          <li>［要点三］</li>
+          <li>［要点四］</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3>［卡片标题 2］</h3>
+        </div>
+        <ul>
+          <li>［要点一］</li>
+          <li>［要点二］</li>
+          <li>［要点三］</li>
+          <li>［要点四］</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot muted"></span>
+          <h3>［卡片标题 3］</h3>
+        </div>
+        <ul>
+          <li>［要点一］</li>
+          <li>［要点二］</li>
+          <li>［要点三］</li>
+          <li>［要点四］</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 页脚 -->
+    <div class="footer">
+      <span>［项目名称］ · 架构总览</span>
+      <span>［日期］</span>
+    </div>
+
+  </div>
+</body>
+</html>

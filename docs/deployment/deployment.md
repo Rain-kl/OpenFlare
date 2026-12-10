@@ -20,19 +20,17 @@ OpenFlare 采用控制面与数据面分离部署，组件间网络拓扑与流�
 | Jaeger（可选） | `16686/tcp`、`4317/tcp`、`4318/tcp` | `16686` 内网面板；`4317`/`4318` 供 Server 写入 | OpenTelemetry 链路追踪收集与查询 |
 | OpenFlare Edge | `80/tcp`、`443/tcp` | 公网入站（容器内为 `8080`、`8443`） | HTTP 与 HTTPS/TLS 流量入口 |
 | OpenFlare DNS | `53/udp`、`53/tcp` | 公网入站（容器内为 `5353`） | 权威 DNS 解析监听端口 |
-| OpenFlare Relay | `7443/tcp`、`7444/tcp` | 公网入站（供 `openflared` 连接） | `rathole` Noise/TCP（`7443`）与 WebSocket（`7444`）隧道入口 |
-| OpenFlare Relay | `8443/tcp` | Edge 节点及 `openflared` 可达 | Relay HTTP/WS Gateway 与 `/_openflare/health` 探测端口 |
-| OpenFlare Relay（L4） | 按服务配置 | 公网入站 | 已分配的 L4 TCP/UDP 转发端口 |
-| OpenFlared | 无入站端口 | 仅出网 | 连接 Server 与同池在线 Relay 节点 |
+| OpenFlare Edge（隧道接入） | `19944/tcp` | 公网入站（供 `openflared` 连接） | Noise 隧道接入端口，可在节点详情调整或停用 |
+| OpenFlare Edge（L4 服务） | 按服务配置 | 公网入站 | 隧道 TCP/UDP 服务监听的业务端口 |
+| OpenFlared | 无入站端口 | 仅出网 | 连接 Server 与所属用户已启用内网穿透的 Edge |
 
 ## 硬件配置基线
 
 | 组件 | 入门推荐 | 生产环境推荐 | 说明 |
 | --- | --- | --- | --- |
 | OpenFlare Server | 1 核 CPU / 2 GB 内存 / 20 GB 磁盘 | 2 核 CPU / 4 GB 内存 / 50 GB+ 磁盘 | 磁盘按日志留存周期与数据库大小扩展 |
-| OpenFlare Edge | 1 核 CPU / 512 MB 内存 / 2 GB 磁盘 | 2 核 CPU / 2 GB 内存 / 10 GB+ 磁盘 | 按并发连接、TLS 握手量、WAF 与磁盘缓存调整 |
+| OpenFlare Edge | 1 核 CPU / 512 MB 内存 / 2 GB 磁盘 | 2 核 CPU / 2 GB 内存 / 10 GB+ 磁盘 | 按并发连接、TLS 握手量、WAF、磁盘缓存与隧道接入调整 |
 | OpenFlare DNS | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘 | 2 核 CPU / 512 MB 内存 / 5 GB 磁盘 | 内存主要用于快照、应答缓存与 GeoIP 库 |
-| OpenFlare Relay | 1 核 CPU / 1 GB 内存 / 5 GB 磁盘 | 2 核 CPU / 2 GB 内存 / 20 GB 磁盘 | 吞吐主要受网络带宽与并发流数影响 |
 | OpenFlared | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘 | 1 核 CPU / 512 MB 内存 / 5 GB 磁盘 | 运行于内网主机，资源占用较低 |
 
 ## 组件部署入口
@@ -40,5 +38,5 @@ OpenFlare 采用控制面与数据面分离部署，组件间网络拓扑与流�
 - 控制面编排与源码启动：[Server 部署](./server.md)
 - 边缘代理网关：[部署 OpenFlare Edge](./openflare-edge.md)
 - 独立权威 DNS：[部署 OpenFlare DNS](./openflare-dns.md)
-- 内网穿透：[部署 OpenFlared](./openflared.md)、[迁移旧 Relay](./relay.md)
+- 内网穿透：[部署 OpenFlared](./openflared.md)；从独立 Relay 迁移见 [迁移独立内网穿透中继](./relay.md)
 - 版本更新与回滚：[升级与维护](./upgrade.md)

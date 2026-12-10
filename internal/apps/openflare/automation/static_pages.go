@@ -5,7 +5,7 @@ package automation
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"strings"
 
 	cppages "github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
@@ -27,12 +27,11 @@ type PagesSourceActionReceipt = cppages.SourceActionReceipt
 // PagesDeploymentView aliases cppages.DeploymentView for Swagger documentation resolution.
 type PagesDeploymentView = cppages.DeploymentView
 
-// PagesDeploymentFileView aliases cppages.DeploymentFileView for Swagger documentation resolution.
-type PagesDeploymentFileView = cppages.DeploymentFileView
-
-// PagesProjectList wraps all static Pages projects.
+// PagesProjectList wraps all static Pages projects and optional single-project detail and source config.
 type PagesProjectList struct {
-	Results []PagesView `json:"results"`
+	Results []PagesView      `json:"results"`
+	Detail  *PagesView       `json:"detail,omitempty"`
+	Source  *PagesSourceView `json:"source,omitempty"`
 }
 
 // PagesProjectDeleted confirms deletion of a static Pages project.
@@ -46,71 +45,42 @@ type PagesDeploymentList struct {
 	Results []PagesDeploymentView `json:"results"`
 }
 
-// PagesDeploymentDeleted confirms deletion of a non-active static Pages deployment.
-type PagesDeploymentDeleted struct {
-	ProjectID    string `json:"project_id"`
-	DeploymentID string `json:"deployment_id"`
-	State        string `json:"state"`
+// PagesDeploymentActionResult confirms activation or deletion of a static Pages deployment.
+type PagesDeploymentActionResult struct {
+	ProjectID    string     `json:"project_id"`
+	DeploymentID string     `json:"deployment_id"`
+	Action       string     `json:"action"`
+	Project      *PagesView `json:"project,omitempty"`
+	State        string     `json:"state"`
 }
 
-// PagesDeploymentFileList wraps file entries inside a static Pages deployment.
-type PagesDeploymentFileList struct {
-	Results []PagesDeploymentFileView `json:"results"`
-}
-
-// PagesCreateBody creates a static Pages project.
-type PagesCreateBody struct {
-	// Project display name.
-	Name string `json:"name" binding:"required" minLength:"1" maxLength:"128"`
-	// Unique lowercase URL slug.
-	Slug string `json:"slug" binding:"required" minLength:"1" maxLength:"128"`
+// PagesSaveBody creates or partially updates a static Pages project.
+type PagesSaveBody struct {
+	// Optional decimal project ID; omit to create a new Pages project or supply for partial update.
+	ProjectID string `json:"project_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
+	// Project display name (required on create).
+	Name *string `json:"name,omitempty" minLength:"1" maxLength:"128"`
+	// Unique lowercase URL slug (required on create).
+	Slug *string `json:"slug,omitempty" minLength:"1" maxLength:"128"`
 	// Optional description.
-	Description string `json:"description,omitempty" maxLength:"500"`
-	// Whether the Pages project is enabled (defaults to true).
+	Description *string `json:"description,omitempty" maxLength:"500"`
+	// Enable or disable serving for this project (defaults to true on create).
 	Enabled *bool `json:"enabled,omitempty"`
 	// Enable SPA history fallback to spa_fallback_path on 404.
-	SpaFallbackEnabled bool `json:"spa_fallback_enabled,omitempty"`
-	// SPA fallback document path relative to root_dir (for example /index.html).
-	SpaFallbackPath string `json:"spa_fallback_path,omitempty" maxLength:"255"`
-	// Enable built-in API reverse proxy rewrite rule.
-	APIProxyEnabled bool `json:"api_proxy_enabled,omitempty"`
-	// URL prefix path matched by the API proxy (must start with /).
-	APIProxyPath string `json:"api_proxy_path,omitempty" maxLength:"255"`
-	// Target origin URL when api_proxy_enabled is true.
-	APIProxyPass string `json:"api_proxy_pass,omitempty" maxLength:"500"`
-	// Optional path rewrite rule for proxied API requests.
-	APIProxyRewrite string `json:"api_proxy_rewrite,omitempty" maxLength:"255"`
-	// Artifact subdirectory served as site root.
-	RootDir string `json:"root_dir,omitempty" maxLength:"255"`
-	// Default directory index file name (defaults to index.html).
-	EntryFile string `json:"entry_file,omitempty" maxLength:"255"`
-}
-
-// PagesUpdateBody partially updates a static Pages project, preserving omitted fields.
-type PagesUpdateBody struct {
-	// Updated display name.
-	Name *string `json:"name,omitempty" minLength:"1" maxLength:"128"`
-	// Updated lowercase URL slug.
-	Slug *string `json:"slug,omitempty" minLength:"1" maxLength:"128"`
-	// Updated description.
-	Description *string `json:"description,omitempty" maxLength:"500"`
-	// Enable or disable serving for this project.
-	Enabled *bool `json:"enabled,omitempty"`
-	// Toggle SPA history fallback.
 	SpaFallbackEnabled *bool `json:"spa_fallback_enabled,omitempty"`
-	// Updated SPA fallback document path.
+	// SPA fallback document path relative to root_dir (for example /index.html).
 	SpaFallbackPath *string `json:"spa_fallback_path,omitempty" maxLength:"255"`
-	// Toggle API proxy rule.
+	// Enable built-in API reverse proxy rewrite rule.
 	APIProxyEnabled *bool `json:"api_proxy_enabled,omitempty"`
-	// Updated API proxy path prefix.
+	// URL prefix path matched by the API proxy (must start with /).
 	APIProxyPath *string `json:"api_proxy_path,omitempty" maxLength:"255"`
-	// Updated API proxy upstream URL.
+	// Target origin URL when api_proxy_enabled is true.
 	APIProxyPass *string `json:"api_proxy_pass,omitempty" maxLength:"500"`
-	// Updated API proxy path rewrite rule.
+	// Path rewrite rule for proxied API requests.
 	APIProxyRewrite *string `json:"api_proxy_rewrite,omitempty" maxLength:"255"`
-	// Updated root directory inside uploaded artifacts.
+	// Artifact subdirectory served as site root.
 	RootDir *string `json:"root_dir,omitempty" maxLength:"255"`
-	// Updated entry file name.
+	// Default directory index file name (defaults to index.html).
 	EntryFile *string `json:"entry_file,omitempty" maxLength:"255"`
 }
 
@@ -150,34 +120,43 @@ type PagesDeploymentURLBody struct {
 	URL string `json:"url" binding:"required" minLength:"1" maxLength:"2048"`
 }
 
+// PagesDeploymentActionBody activates or deletes a static Pages deployment revision.
+type PagesDeploymentActionBody struct {
+	// Deployment action: activate or delete.
+	Action string `json:"action" binding:"required" enums:"activate,delete"`
+}
+
 func registerPagesBindings(handlers map[string]operationFunc) {
 	handlers["openflare_pages_list"] = listPagesProjects
-	handlers["openflare_pages_get"] = getPagesProject
-	handlers["openflare_pages_create"] = createPagesProject
-	handlers["openflare_pages_update"] = updatePagesProject
+	handlers["openflare_pages_save"] = savePagesProject
 	handlers["openflare_pages_delete"] = deletePagesProject
-	handlers["openflare_pages_source_get"] = getPagesSource
 	handlers["openflare_pages_source_update"] = updatePagesSource
-	handlers["openflare_pages_source_delete"] = deletePagesSource
 	handlers["openflare_pages_source_action"] = dispatchPagesSourceAction
 	handlers["openflare_pages_deployments_list"] = listPagesDeployments
 	handlers["openflare_pages_deployment_from_url"] = uploadPagesDeploymentFromURL
-	handlers["openflare_pages_deployment_activate"] = activatePagesDeployment
-	handlers["openflare_pages_deployment_delete"] = deletePagesDeployment
-	handlers["openflare_pages_deployment_files"] = listPagesDeploymentFiles
+	handlers["openflare_pages_deployment_action"] = performPagesDeploymentAction
 }
 
 // @ID openflare_pages_list
-// @Summary List static Pages projects
-// @Description Return all static Pages projects and their active deployment summaries.
+// @Summary List static Pages projects or inspect one project and source
+// @Description Return static Pages projects, or pass project_id for single-project detail (and set include_source=true to include auto-sync source configuration).
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
+// @Param project_id query string false "Optional decimal Pages project ID for single-project detail"
+// @Param include_source query boolean false "Include auto-sync source configuration when project_id is provided" default(false)
 // @Success 200 {object} OperationResponse{data=PagesProjectList}
-// @Failure 401,403,500 {object} OperationResponse
-// @x-automation {"cli":"pages list","scope":"pages:read","effect":"read"}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"pages list","scope":"pages:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/pages [get]
-func listPagesProjects(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
+func listPagesProjects(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	projectPtr, err := optionalRecordID(input, "project_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if projectPtr != nil {
+		return inspectPagesProject(ctx, *projectPtr, input["include_source"] == boolTrueString)
+	}
 	items, err := cppages.ListProjects(ctx)
 	if err != nil {
 		return nil, resourceFailure(ctx, "list pages projects", err)
@@ -185,153 +164,102 @@ func listPagesProjects(ctx context.Context, _ identity, _ map[string]string) (an
 	return PagesProjectList{Results: items}, nil
 }
 
-// @ID openflare_pages_get
-// @Summary Get a static Pages project
-// @Description Return settings, active deployment status, and counters for one static Pages project.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Success 200 {object} OperationResponse{data=PagesView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"pages get","scope":"pages:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id} [get]
-func getPagesProject(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	item, err := cppages.GetProject(ctx, id)
+func inspectPagesProject(ctx context.Context, projectID uint, includeSource bool) (any, *operationError) {
+	item, err := cppages.GetProject(ctx, projectID)
 	if err != nil {
 		return nil, resourceFailure(ctx, "get pages project", err)
 	}
-	return item, nil
+	out := PagesProjectList{Results: []PagesView{*item}, Detail: item}
+	if includeSource {
+		src, err := cppages.GetSource(ctx, projectID)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get pages source", err)
+		}
+		out.Source = src
+	}
+	return out, nil
 }
 
-// @ID openflare_pages_create
-// @Summary Create a static Pages project
-// @Description Create a static Pages project with SPA fallback and optional API proxy rules.
+// @ID openflare_pages_save
+// @Summary Create or partially update a static Pages project
+// @Description Create a static Pages project (requiring name and slug), or supply project_id to partially update settings while preserving omitted fields.
 // @Tags automation
 // @Accept json
 // @Produce json
 // @Security AutomationBearer
-// @Param body body PagesCreateBody true "Pages project settings"
+// @Param body body PagesSaveBody true "Pages project settings"
 // @Success 200 {object} OperationResponse{data=PagesView}
-// @Failure 400,401,403,409,500 {object} OperationResponse
-// @x-automation {"cli":"pages create","scope":"pages:write","effect":"write"}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"pages save","scope":"pages:write","effect":"write"}
 // @Router /api/v1/automation/pages [post]
-func createPagesProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	var body PagesCreateBody
-	if err := decodeBodyFields("openflare_pages_create", input, &body); err != nil {
+func savePagesProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
+	var body PagesSaveBody
+	if err := decodeBodyFields("openflare_pages_save", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	enabled := true
-	if body.Enabled != nil {
-		enabled = *body.Enabled
+	if body.ProjectID != "" {
+		id, err := parseBodyID(body.ProjectID, "project_id")
+		if err != nil {
+			return nil, invalidArguments(err)
+		}
+		existing, err := cppages.GetProject(ctx, id)
+		if err != nil {
+			return nil, resourceFailure(ctx, "get pages project", err)
+		}
+		merged := buildPagesInput(actor.userID, existing, body)
+		item, err := cppages.UpdateProject(ctx, id, merged)
+		if err != nil {
+			return nil, resourceFailure(ctx, "update pages project", err)
+		}
+		return item, nil
 	}
-	item, err := cppages.CreateProject(ctx, cppages.Input{
-		OwnerUserID:        actor.userID,
-		Name:               body.Name,
-		Slug:               body.Slug,
-		Description:        body.Description,
-		Enabled:            enabled,
-		SPAFallbackEnabled: body.SpaFallbackEnabled,
-		SPAFallbackPath:    body.SpaFallbackPath,
-		APIProxyEnabled:    body.APIProxyEnabled,
-		APIProxyPath:       body.APIProxyPath,
-		APIProxyPass:       body.APIProxyPass,
-		APIProxyRewrite:    body.APIProxyRewrite,
-		RootDir:            body.RootDir,
-		EntryFile:          body.EntryFile,
-	})
+	if body.Name == nil || strings.TrimSpace(*body.Name) == "" || body.Slug == nil || strings.TrimSpace(*body.Slug) == "" {
+		return nil, invalidArguments(errors.New("name and slug are required when creating a pages project"))
+	}
+	item, err := cppages.CreateProject(ctx, buildPagesInput(actor.userID, nil, body))
 	if err != nil {
 		return nil, resourceFailure(ctx, "create pages project", err)
 	}
 	return item, nil
 }
 
-// @ID openflare_pages_update
-// @Summary Update a static Pages project
-// @Description Partially update static Pages configuration; omitted fields preserve existing values.
-// @Tags automation
-// @Accept json
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Param body body PagesUpdateBody true "Updated Pages settings"
-// @Success 200 {object} OperationResponse{data=PagesView}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"pages update","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id} [patch]
-func updatePagesProject(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
+func buildPagesInput(userID uint64, existing *PagesView, body PagesSaveBody) cppages.Input {
+	out := cppages.Input{OwnerUserID: userID, Enabled: true}
+	if existing != nil {
+		out = cppages.Input{
+			OwnerUserID: userID, Name: existing.Name, Slug: existing.Slug,
+			Description: existing.Description, Enabled: existing.Enabled,
+			SPAFallbackEnabled: existing.SPAFallbackEnabled, SPAFallbackPath: existing.SPAFallbackPath,
+			APIProxyEnabled: existing.APIProxyEnabled, APIProxyPath: existing.APIProxyPath,
+			APIProxyPass: existing.APIProxyPass, APIProxyRewrite: existing.APIProxyRewrite,
+			RootDir: existing.RootDir, EntryFile: existing.EntryFile,
+		}
 	}
-	var body PagesUpdateBody
-	if err := decodeBodyFields("openflare_pages_update", input, &body); err != nil {
-		return nil, invalidArguments(err)
-	}
-	existing, err := cppages.GetProject(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get pages project", err)
-	}
-	merged := cppages.Input{
-		OwnerUserID:        actor.userID,
-		Name:               existing.Name,
-		Slug:               existing.Slug,
-		Description:        existing.Description,
-		Enabled:            existing.Enabled,
-		SPAFallbackEnabled: existing.SPAFallbackEnabled,
-		SPAFallbackPath:    existing.SPAFallbackPath,
-		APIProxyEnabled:    existing.APIProxyEnabled,
-		APIProxyPath:       existing.APIProxyPath,
-		APIProxyPass:       existing.APIProxyPass,
-		APIProxyRewrite:    existing.APIProxyRewrite,
-		RootDir:            existing.RootDir,
-		EntryFile:          existing.EntryFile,
-	}
-	if body.Name != nil {
-		merged.Name = *body.Name
-	}
-	if body.Slug != nil {
-		merged.Slug = *body.Slug
-	}
-	if body.Description != nil {
-		merged.Description = *body.Description
-	}
+	applyStringPtr(&out.Name, body.Name)
+	applyStringPtr(&out.Slug, body.Slug)
+	applyStringPtr(&out.Description, body.Description)
 	if body.Enabled != nil {
-		merged.Enabled = *body.Enabled
+		out.Enabled = *body.Enabled
 	}
 	if body.SpaFallbackEnabled != nil {
-		merged.SPAFallbackEnabled = *body.SpaFallbackEnabled
+		out.SPAFallbackEnabled = *body.SpaFallbackEnabled
 	}
-	if body.SpaFallbackPath != nil {
-		merged.SPAFallbackPath = *body.SpaFallbackPath
-	}
+	applyStringPtr(&out.SPAFallbackPath, body.SpaFallbackPath)
 	if body.APIProxyEnabled != nil {
-		merged.APIProxyEnabled = *body.APIProxyEnabled
+		out.APIProxyEnabled = *body.APIProxyEnabled
 	}
-	if body.APIProxyPath != nil {
-		merged.APIProxyPath = *body.APIProxyPath
+	applyStringPtr(&out.APIProxyPath, body.APIProxyPath)
+	applyStringPtr(&out.APIProxyPass, body.APIProxyPass)
+	applyStringPtr(&out.APIProxyRewrite, body.APIProxyRewrite)
+	applyStringPtr(&out.RootDir, body.RootDir)
+	applyStringPtr(&out.EntryFile, body.EntryFile)
+	return out
+}
+
+func applyStringPtr(dst, src *string) {
+	if src != nil {
+		*dst = *src
 	}
-	if body.APIProxyPass != nil {
-		merged.APIProxyPass = *body.APIProxyPass
-	}
-	if body.APIProxyRewrite != nil {
-		merged.APIProxyRewrite = *body.APIProxyRewrite
-	}
-	if body.RootDir != nil {
-		merged.RootDir = *body.RootDir
-	}
-	if body.EntryFile != nil {
-		merged.EntryFile = *body.EntryFile
-	}
-	item, err := cppages.UpdateProject(ctx, id, merged)
-	if err != nil {
-		return nil, resourceFailure(ctx, "update pages project", err)
-	}
-	return item, nil
 }
 
 // @ID openflare_pages_delete
@@ -354,29 +282,6 @@ func deletePagesProject(ctx context.Context, _ identity, input map[string]string
 		return nil, resourceFailure(ctx, "delete pages project", err)
 	}
 	return PagesProjectDeleted{ProjectID: decimalID(id), State: stateDeleted}, nil
-}
-
-// @ID openflare_pages_source_get
-// @Summary Get Pages project auto-sync source configuration
-// @Description Return the configured remote URL or GitHub Release synchronization source for a Pages project.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Success 200 {object} OperationResponse{data=PagesSourceView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"pages source-get","scope":"pages:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id}/source [get]
-func getPagesSource(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	view, err := cppages.GetSource(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "get pages source", err)
-	}
-	return view, nil
 }
 
 // @ID openflare_pages_source_update
@@ -416,29 +321,6 @@ func updatePagesSource(ctx context.Context, actor identity, input map[string]str
 		return nil, resourceFailure(ctx, "update pages source", err)
 	}
 	return res, nil
-}
-
-// @ID openflare_pages_source_delete
-// @Summary Remove Pages project auto-sync source
-// @Description Clear the configured remote synchronization source from a static Pages project.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Success 200 {object} OperationResponse{data=PagesSourceView}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"pages source-delete","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id}/source [delete]
-func deletePagesSource(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	id, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	view, err := cppages.DeleteSource(ctx, id)
-	if err != nil {
-		return nil, resourceFailure(ctx, "delete pages source", err)
-	}
-	return view, nil
 }
 
 // @ID openflare_pages_source_action
@@ -522,19 +404,21 @@ func uploadPagesDeploymentFromURL(ctx context.Context, actor identity, input map
 	return item, nil
 }
 
-// @ID openflare_pages_deployment_activate
-// @Summary Activate a static Pages deployment
-// @Description Promote a historical Pages deployment revision as active and refresh edge distribution.
+// @ID openflare_pages_deployment_action
+// @Summary Activate or delete a static Pages deployment revision
+// @Description Promote a historical Pages deployment revision as active (action=activate) or remove an inactive historical revision (action=delete).
 // @Tags automation
+// @Accept json
 // @Produce json
 // @Security AutomationBearer
 // @Param project_id path string true "Decimal Pages project ID"
 // @Param deployment_id path string true "Decimal deployment ID"
-// @Success 200 {object} OperationResponse{data=PagesView}
+// @Param body body PagesDeploymentActionBody true "Deployment lifecycle action"
+// @Success 200 {object} OperationResponse{data=PagesDeploymentActionResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"pages deployment-activate","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id}/deployments/{deployment_id}/activate [post]
-func activatePagesDeployment(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
+// @x-automation {"cli":"pages deployment-action","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/pages/{project_id}/deployments/{deployment_id}/action [post]
+func performPagesDeploymentAction(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	projectID, err := recordID(input, "project_id")
 	if err != nil {
 		return nil, invalidArguments(err)
@@ -543,75 +427,29 @@ func activatePagesDeployment(ctx context.Context, actor identity, input map[stri
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	view, err := cppages.ActivateDeploymentAs(ctx, projectID, deploymentID, actor.username)
-	if err != nil {
-		return nil, resourceFailure(ctx, "activate pages deployment", err)
-	}
-	return view, nil
-}
-
-// @ID openflare_pages_deployment_delete
-// @Summary Delete a static Pages deployment
-// @Description Delete a non-active historical deployment version from a static Pages project.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Param deployment_id path string true "Decimal deployment ID"
-// @Success 200 {object} OperationResponse{data=PagesDeploymentDeleted}
-// @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"pages deployment-delete","scope":"pages:write","effect":"write","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id}/deployments/{deployment_id} [delete]
-func deletePagesDeployment(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	projectID, err := recordID(input, "project_id")
-	if err != nil {
+	var body PagesDeploymentActionBody
+	if err := decodeBodyFields("openflare_pages_deployment_action", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	deploymentID, err := recordID(input, "deployment_id")
-	if err != nil {
-		return nil, invalidArguments(err)
+	switch strings.TrimSpace(body.Action) {
+	case "activate":
+		view, err := cppages.ActivateDeploymentAs(ctx, projectID, deploymentID, actor.username)
+		if err != nil {
+			return nil, resourceFailure(ctx, "activate pages deployment", err)
+		}
+		return PagesDeploymentActionResult{
+			ProjectID: decimalID(projectID), DeploymentID: decimalID(deploymentID),
+			Action: "activate", Project: view, State: savedState,
+		}, nil
+	case "delete":
+		if err := cppages.DeleteDeployment(ctx, projectID, deploymentID); err != nil {
+			return nil, resourceFailure(ctx, "delete pages deployment", err)
+		}
+		return PagesDeploymentActionResult{
+			ProjectID: decimalID(projectID), DeploymentID: decimalID(deploymentID),
+			Action: "delete", State: stateDeleted,
+		}, nil
+	default:
+		return nil, invalidArguments(errors.New("action must be activate or delete"))
 	}
-	if err := cppages.DeleteDeployment(ctx, projectID, deploymentID); err != nil {
-		return nil, resourceFailure(ctx, "delete pages deployment", err)
-	}
-	return PagesDeploymentDeleted{
-		ProjectID:    decimalID(projectID),
-		DeploymentID: decimalID(deploymentID),
-		State:        stateDeleted,
-	}, nil
-}
-
-// @ID openflare_pages_deployment_files
-// @Summary List files inside a static Pages deployment
-// @Description Return extracted file paths, sizes, and checksums for one Pages deployment.
-// @Tags automation
-// @Produce json
-// @Security AutomationBearer
-// @Param project_id path string true "Decimal Pages project ID"
-// @Param deployment_id path string true "Decimal deployment ID"
-// @Success 200 {object} OperationResponse{data=PagesDeploymentFileList}
-// @Failure 400,401,403,404,500 {object} OperationResponse
-// @x-automation {"cli":"pages deployment-files","scope":"pages:read","effect":"read","parameters":{"project_id":{"pattern":"^[1-9][0-9]{0,18}$"},"deployment_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
-// @Router /api/v1/automation/pages/{project_id}/deployments/{deployment_id}/files [get]
-func listPagesDeploymentFiles(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
-	projectID, err := recordID(input, "project_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deploymentID, err := recordID(input, "deployment_id")
-	if err != nil {
-		return nil, invalidArguments(err)
-	}
-	deployments, err := cppages.ListProjectDeployments(ctx, projectID)
-	if err != nil {
-		return nil, resourceFailure(ctx, "list pages deployments", err)
-	}
-	if !slices.ContainsFunc(deployments, func(d cppages.DeploymentView) bool { return d.ID == deploymentID }) {
-		return nil, &operationError{404, errCodeNotFound, "The requested deployment record does not exist in this project."}
-	}
-	files, err := cppages.ListDeploymentFiles(ctx, deploymentID)
-	if err != nil {
-		return nil, resourceFailure(ctx, "list pages deployment files", err)
-	}
-	return PagesDeploymentFileList{Results: files}, nil
 }

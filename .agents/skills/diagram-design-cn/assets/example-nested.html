@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据访问边界 · 嵌套图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-soft:    #687082;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  
+    .diagram-container { width: 100%; overflow-x: auto; padding: 2px 0; }
+    .scroll-hint { display: none; }
+    @media screen and (max-width: 600px) {
+      body { padding: 1.5rem 1rem; align-items: flex-start; }
+      .scroll-hint { display: block; color: var(--color-muted); font-size: 0.75rem; margin: 0 0 0.5rem; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据治理 · 嵌套图</p>
+    <h1>数据访问边界</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-nested-title example-nested-desc">
+      <title id="example-nested-title">数据访问边界</title>
+      <desc id="example-nested-desc">嵌套图：数据访问边界从外向内逐层收窄——全公司之内是业务域，业务域之内是项目，项目内是生产环境，最内层的机密数据（焦点）只对项目维护者开放写入。</desc>
+
+      <rect width="100%" height="100%" fill="#ffffff"/>
+
+      <!-- 嵌套层（描边由淡到重，填充透明度递增；最内层全宽扁盒 + 焦点） -->
+      <rect x="0"  y="24"  width="920" height="380" rx="8" fill="rgba(20,23,31,0.02)"  stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <rect x="32"  y="60"  width="856" height="308" rx="8" fill="rgba(20,23,31,0.03)"   stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      <rect x="64" y="96" width="792" height="236" rx="8" fill="rgba(20,23,31,0.05)"  stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      <rect x="96" y="132" width="728" height="164" rx="8" fill="rgba(20,23,31,0.03)"   stroke="#525866" stroke-width="1"/>
+      <rect x="128" y="168" width="664" height="92"  rx="8" fill="rgba(79,70,229,0.08)"  stroke="#4f46e5" stroke-width="1.4"/>
+
+      <!-- 层标签（骑上边框，纸色遮罩垫底） -->
+      <rect x="20"  y="16"  width="72" height="16" fill="#ffffff"/>
+      <text x="24"  y="28"  fill="rgba(20,23,31,0.60)" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">全公司</text>
+
+      <rect x="52"  y="52"  width="72" height="16" fill="#ffffff"/>
+      <text x="56"  y="64" fill="rgba(20,23,31,0.60)" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">业务域</text>
+
+      <rect x="84" y="88" width="56" height="16" fill="#ffffff"/>
+      <text x="88" y="100" fill="rgba(20,23,31,0.60)" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">项目</text>
+
+      <rect x="116" y="124" width="88" height="16" fill="#ffffff"/>
+      <text x="120" y="136" fill="rgba(20,23,31,0.60)" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">生产环境</text>
+
+      <rect x="148" y="160" width="72" height="16" fill="#ffffff"/>
+      <text x="152" y="172" fill="#4f46e5" font-size="12" font-weight="500" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">机密库</text>
+
+      <!-- 每层环带的文件 glyph（折角矩形，右下角错落） -->
+      <g transform="translate(868,372)">
+        <path d="M0 0 L16 0 L20 4 L20 20 L0 20 Z" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <path d="M16 0 L16 4 L20 4" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      </g>
+      <g transform="translate(836,336)">
+        <path d="M0 0 L16 0 L20 4 L20 20 L0 20 Z" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+        <path d="M16 0 L16 4 L20 4" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+      </g>
+      <g transform="translate(804,300)">
+        <path d="M0 0 L16 0 L20 4 L20 20 L0 20 Z" fill="#ffffff" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+        <path d="M16 0 L16 4 L20 4" fill="none" stroke="rgba(20,23,31,0.50)" stroke-width="1"/>
+      </g>
+      <g transform="translate(772,264)">
+        <path d="M0 0 L16 0 L20 4 L20 20 L0 20 Z" fill="#ffffff" stroke="#525866" stroke-width="1"/>
+        <path d="M16 0 L16 4 L20 4" fill="none" stroke="#525866" stroke-width="1"/>
+      </g>
+
+      <!-- 最内层内容：大号可读标签 + 副标 -->
+      <text x="460" y="212" fill="#14171f" font-size="16" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">机密数据</text>
+      <text x="460" y="236" fill="#525866" font-size="10" letter-spacing="0.08em" text-anchor="middle" font-family="'Geist Mono', ui-monospace, monospace">仅项目维护者可写</text>
+
+      <!-- 右上旁注：斜体 + 虚线弧线引到最内层，端点圆点 -->
+      <text x="864" y="4" fill="#14171f" font-size="16" text-anchor="end" font-family="'Noto Serif SC', 'Songti SC', 'SimSun', serif">权限逐层收窄，无需重复授权</text>
+      <path d="M 780 12 Q 660 64 480 180" fill="none" stroke="rgba(20,23,31,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+      <circle cx="480" cy="180" r="2" fill="#14171f"/>
+
+      <!-- 左下旁注：斜体点题 -->
+      <text x="0" y="448" fill="#525866" font-size="16" font-family="'Noto Serif SC', 'Songti SC', 'SimSun', serif">边界就写在结构里</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

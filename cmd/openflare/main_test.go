@@ -103,6 +103,7 @@ func TestSiteCommandUsesDefaultOrNamedConnection(t *testing.T) {
 func TestCLIRegistersAllOperations(t *testing.T) {
 	root := rootCommand()
 	for _, op := range automationcontract.Operations() {
+		require.Truef(t, op.SupportsCLI(), "operation %s must support CLI", op.ID)
 		fields := strings.Fields(op.CLI)
 		cmd, rest, err := root.Find(fields)
 		require.NoErrorf(t, err, "resolve CLI %q for %s", op.CLI, op.ID)

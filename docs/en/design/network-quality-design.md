@@ -10,9 +10,9 @@ The control plane maintains a lock-free in-memory lookup engine (`pkg/netintel.M
 
 | Dataset | Local Files | Default Upstream & Sync Policy | License / Purpose |
 | :--- | :--- | :--- | :--- |
-| **GeoIP / ASN** | `GeoLite2-{Country,City,ASN}.mmdb` or `sapics-{country,asn}.mmdb` | FyraLabs GeoLite2 mirror by default (switchable to `sapics`); skips files fresher than 1 hour unless `force=true`; falls back to embedded Country MMDB | Country, ISO 3166-2 region, coordinates, accuracy radius, and origin ASN |
-| **BGP Routing & Tags** | `bgptools-asns.csv`, `bgptools-tags.txt`, `bgptools-asn-tags.txt`, `bgptools-table.jsonl.gz` | Synced from `bgp.tools` with `512 MiB` file cap (`32 MiB` for text lists) | Longest-prefix lookup, ASN names/tags, and prefix inventory |
-| **AS Relationships (optional)** | `caida-as-rel2.txt.bz2` | Opt-in via `netintel_caida_enabled = true`; downloads latest CAIDA serial-2 archive with bzip2 framing check (12h freshness window) | AS neighbor topology, Tier-1 reachability, and upstream path inference |
+| **GeoIP / ASN** | `GeoLite2-{Country,City,ASN}.mmdb` or `sapics-{country,asn}.mmdb` | Downloaded via `Rain-kl/OpenFlare-Data` releases (switchable between `fyralabs` and `sapics` variants); skips files fresher than 1 hour unless `force=true`; falls back to embedded Country MMDB | Country, ISO 3166-2 region, coordinates, accuracy radius, and origin ASN |
+| **BGP Routing & Tags** | `bgptools-asns.csv`, `bgptools-tags.txt`, `bgptools-asn-tags.txt`, `bgptools-table.jsonl.gz` | Pre-aggregated from `bgp.tools` by `Rain-kl/OpenFlare-Data` and distributed via releases with a `512 MiB` file cap; HTTP 403 aborts immediately without automatic retry | Longest-prefix lookup, ASN names/tags, and prefix inventory |
+| **AS Relationships (optional)** | `caida-as-rel2.txt.bz2` | Opt-in via `netintel_caida_enabled = true`; downloads latest CAIDA serial-2 archive directly with bzip2 framing check (12h freshness window) | AS neighbor topology, Tier-1 reachability, and upstream path inference |
 
 Each sync pass also backfills missing `asn` and `asn_org` fields on edge nodes (up to 500 per batch) and updates `manifest.json`.
 

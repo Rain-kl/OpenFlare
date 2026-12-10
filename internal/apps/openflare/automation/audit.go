@@ -91,7 +91,7 @@ func (call operationCall) auditEntry() store.AuditEntry {
 
 func auditTarget(input map[string]string) string {
 	var fields []string
-	for _, field := range []string{"site_id", "zone_id", "domain_record_id", "certificate_id", "policy_id", "flow_id", "group_id", "task_id"} {
+	for _, field := range []string{"site_id", "zone_id", "domain_record_id", paramCertificateID, "policy_id", "flow_id", paramGroupID, "task_id"} {
 		if id, err := strconv.ParseUint(input[field], 10, 63); err == nil && id > 0 {
 			fields = append(fields, field+"="+strconv.FormatUint(id, 10))
 		}

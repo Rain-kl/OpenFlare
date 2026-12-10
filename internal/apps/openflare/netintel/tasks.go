@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/hibiken/asynq"
 )
 
 const (
@@ -81,6 +83,9 @@ func (h *SyncHandler) Execute(ctx context.Context, payload []byte) (*task.TaskRe
 			}
 		}
 		task.AppendLog(ctx, "NetIntel dataset sync failed: %v", err)
+		if errors.Is(err, asynq.SkipRetry) {
+			return nil, task.PermanentError(err.Error())
+		}
 		return nil, err
 	}
 

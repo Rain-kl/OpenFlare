@@ -63,7 +63,7 @@ Nodes receive manifests on periodic heartbeats (`POST /api/v1/agent/nodes/heartb
 | :--- | :--- | :--- |
 | `performance.v1` | Node-specific performance policy or built-in defaults | Inline JSON |
 | `sites.v1` | Routes, public certs, compiled WAF graphs, error/PoW pages, Pages refs | Revision + SHA-256 pull |
-| `tunnel-routing.v1` | L7 tunnel gateway relay endpoints sorted by zone/health | Digest-based pull |
+| `tunnel-routing.v1` | L7 tunnel routes and same-user Edge Mesh ingress nodes | Digest-based pull |
 | `waf.ip-group.v1/<id>` | IP groups referenced by active snapshot flows | Inline when small, pull otherwise |
 
 Providers are registered in `internal/apps/openflare/agent/config_sync.go` with inline limits of `8 KiB` per resource and `32 KiB` per manifest. Nodes pull large or changed payloads via `GET /api/v1/agent/config/pull?key=<key>&sha256=<digest>` (receiving HTTP `409` if superseded mid-flight) and ignore unknown keys.
@@ -90,7 +90,7 @@ Each node can attach to an explicit performance policy (falling back to built-in
 
 ### 5.3 Access-Log Buffering and Spooling
 
-Request logs queue into a bounded `AccessLogBuffer` (`QUEUE_CAPACITY = 2048`, `16 MiB` semaphore budget) and flush every `256` entries or `100 ms` under `access-logs.lock` (`flock`) to `$STATE_DIR/access-logs.jsonl` (`0600`). Disk spooling enforces hard caps of `2048` entries and `4 MiB` to protect disk space when disconnected. Heartbeats peek up to `1024` records (`MAX_HEARTBEAT_ACCESS_LOGS`), sample kernel `TCP_INFO` only while buffer capacity permits, and truncate acknowledged records via `spool.commit()` strictly after control-plane HTTP 200 acknowledgement.
+The buffer capacity, flush thresholds, disk spool caps, and heartbeat reporting rules are documented in [Edge Observability and Traffic Statistics](../design/observability-design.md#2-data-flow-cadence-and-buffering).
 
 ### 5.4 Public IP Detection and Three-Slot Self-Update
 
@@ -101,7 +101,7 @@ Request logs queue into a bounded `AccessLogBuffer` (`QUEUE_CAPACITY = 2048`, `1
 
 ## 6. Independent Releases and Version Injection
 
-OpenFlare Edge releases independently under `edge-v*` tags, decoupled from Server, Relay, and DNS release schedules:
+OpenFlare Edge releases independently under `edge-v*` tags, decoupled from the Server and DNS release schedules:
 
 * **Compile-time version injection**: CI workflows (`.github/workflows/build-release-openflare-edge.yml`, `publish-release-openflare-edge.yml`, `build-image-openflare-edge.yml`) inject `OPENFLARE_EDGE_VERSION` from the release tag without the `edge-v` prefix (for example, `edge-v0.1.6` reports `0.1.6`; direct local builds default to `dev`) and compile with `cargo build --locked --release`.
 * **Multi-arch archives and container images**: Releases publish `openflare-edge_${VERSION}_linux_{amd64,arm64}.tar.gz` (binary, `VERSION`, `SHA256SUMS`, licenses, and lifecycle scripts) alongside static musl Alpine images at `ghcr.io/<owner>/openflare-edge`. Pushes to `canary` or manual dispatches generate `edge-v<next-patch>-canary.<run_number>` prereleases, while stable installers and automatic updaters filter strictly for stable `edge-vX.Y.Z` tags.

@@ -20,19 +20,17 @@ OpenFlare separates its control plane from its data plane. For network traffic f
 | Jaeger (optional) | `16686/tcp`, `4317/tcp`, `4318/tcp` | `16686` internal UI; `4317`/`4318` from Server | OpenTelemetry trace ingestion and UI |
 | OpenFlare Edge | `80/tcp`, `443/tcp` | Public inbound (`8080`, `8443` in container) | HTTP and HTTPS/TLS entry listeners |
 | OpenFlare DNS | `53/udp`, `53/tcp` | Public inbound (`5353` in container) | Authoritative DNS query listener |
-| OpenFlare Relay | `7443/tcp`, `7444/tcp` | Public inbound (from `openflared`) | `rathole` Noise/TCP (`7443`) and WebSocket (`7444`) transports |
-| OpenFlare Relay | `8443/tcp` | Reachable by Edge and `openflared` | Relay HTTP/WS Gateway and `/_openflare/health` probes |
-| OpenFlare Relay (L4) | Per service | Public inbound | Assigned L4 TCP/UDP tunnel ports |
-| OpenFlared | No inbound ports | Outbound only | Connects to Server and healthy pool relays |
+| OpenFlare Edge (tunnel ingress) | `19944/tcp` | Public inbound (from `openflared`) | Noise tunnel ingress port; adjustable or disabled in the node details |
+| OpenFlare Edge (L4 services) | Per service | Public inbound | Business ports listened on by tunnel TCP/UDP services |
+| OpenFlared | No inbound ports | Outbound only | Connects to Server and to Edge nodes where the owner enabled tunnel ingress |
 
 ## Hardware baselines
 
 | Component | Entry level | Production recommended | Notes |
 | --- | --- | --- | --- |
 | OpenFlare Server | 1 vCPU / 2 GB RAM / 20 GB disk | 2 vCPU / 4 GB RAM / 50 GB+ disk | Scale disk by database growth and log retention |
-| OpenFlare Edge | 1 vCPU / 512 MB RAM / 2 GB disk | 2 vCPU / 2 GB RAM / 10 GB+ disk | Scale by concurrent connections, TLS handshakes, WAF load, and disk cache |
+| OpenFlare Edge | 1 vCPU / 512 MB RAM / 2 GB disk | 2 vCPU / 2 GB RAM / 10 GB+ disk | Scale by concurrent connections, TLS handshakes, WAF load, disk cache, and tunnel ingress |
 | OpenFlare DNS | 1 vCPU / 256 MB RAM / 1 GB disk | 2 vCPU / 512 MB RAM / 5 GB disk | Memory holds zone snapshots, answer cache, and GeoIP databases |
-| OpenFlare Relay | 1 vCPU / 1 GB RAM / 5 GB disk | 2 vCPU / 2 GB RAM / 20 GB disk | Throughput depends on network bandwidth and concurrent streams |
 | OpenFlared | 1 vCPU / 256 MB RAM / 1 GB disk | 1 vCPU / 512 MB RAM / 5 GB disk | Runs on private hosts with low overhead |
 
 ## Component deployment guides
@@ -40,5 +38,5 @@ OpenFlare separates its control plane from its data plane. For network traffic f
 - Control plane Compose stacks and source builds: [Server deployment](./server.md)
 - Edge proxy gateway: [Deploy OpenFlare Edge](./openflare-edge.md)
 - Standalone authoritative DNS: [Deploy OpenFlare DNS](./openflare-dns.md)
-- Tunnel relay and connector: [Deploy OpenFlare Relay](./relay.md), [Deploy OpenFlared](./openflared.md)
+- Tunnel ingress: [Deploy OpenFlared](./openflared.md); see [Migrate standalone tunnel relays](./relay.md) for moving off a standalone relay deployment
 - Upgrades and rollbacks: [Upgrades & maintenance](./upgrade.md)

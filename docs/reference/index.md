@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **配置与参数** | [配置项清单](./configuration.md) | `config.yaml` 与环境变量映射、`w_system_configs` 运行时配置，以及 `openflare-edge`、`openflare-dns`、`openflared` 参数与状态文件 |
 | **命令行与脚本** | [命令与脚本参考](./cli.md) | `openflare-server`、`openflare` CLI、`openflare-edge`、`openflare-dns`、`openflared` 命令以及 Makefile 构建与质量门禁 |
-| **MCP 与 CLI 支持矩阵** | [MCP 与 CLI 操作支持矩阵](./mcp-cli-support.md) | MCP (`/mcp`) 与 `openflare` CLI 全部 41 个契约操作、6 个扩展命令、权限 Scope 及控制面域覆盖情况 |
+| **MCP 与 CLI 支持矩阵** | [MCP 与 CLI 操作支持矩阵](./mcp-cli-support.md) | `openflare` CLI 与 MCP (`/mcp`) 全量对齐 **94** 个契约操作（另含 6 个 CLI 本地命令、28 个保留 Scope 与全量 242 原接口对照台账） |
 | **接口与协议** | [API 与协议参考](./api.md) | OpenAPI 2.0 / Swagger 规范 (`api/swagger/swagger.json`, `api/swagger/swagger.yaml`)、认证凭证体系、响应信封与核心路由分组 |
 | **性能基准** | [OpenFlare Edge 性能实测](./pingora-benchmark.md) | 跨地域公网点对点实测数据、不同 WAF 模式吞吐/延迟损耗对比与多线程横向扩展评估 |
 | **引用与致谢** | [引用与致谢](./credits.md) | 衍生核心组件、IP/ASN 情报数据源与主要开源依赖许可声明 |
@@ -23,6 +23,6 @@
 
 - **系统整体架构**：[系统架构](../design/architecture.md)
 - **OpenFlare Edge 边缘引擎**：[OpenFlare Edge 架构设计](../design/pingora-edge-design.md)
-- **内网穿透与中继**：[内网穿透架构设计](../design/tunnel-design.md)
+- **内网穿透**：[内网穿透架构设计](../design/tunnel-design.md)
 - **WAF 与防护引擎**：[WAF 可编排规则设计](../design/waf-orchestration-design.md)
 - **工程目录结构**：[产品边界与仓库结构](../design/index.md)

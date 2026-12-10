@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 助手产品 · Wardley 地图 · Wardley 地图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Wardley 地图</p>
+    <h1>AI 助手产品 · Wardley 地图</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-wardley-full-title example-wardley-full-desc">
+<title id="example-wardley-full-title">AI 助手产品 · Wardley 地图 · Wardley 地图</title>
+<desc id="example-wardley-full-desc">AI 助手产品的价值链 Wardley 地图：从用户可见的工作流内问答到不可见的 GPU 算力与对象存储，按创世到商品四档排布，Agent 编排正从创世带向产品带演进</desc>
+  <!-- 轴：纵 = 价值链可见性，横 = 演进；0.20 档 -->
+  <line x1="120" y1="36" x2="120" y2="316" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+  <line x1="120" y1="316" x2="920" y2="316" stroke="rgba(20,23,31,0.20)" stroke-width="1"/>
+  <!-- 演进带分隔 -->
+  <line x1="320" y1="36" x2="320" y2="316" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="520" y1="36" x2="520" y2="316" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <line x1="720" y1="36" x2="720" y2="316" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" stroke-dasharray="4,4"/>
+  <text x="220" y="332" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">创世</text>
+  <text x="420" y="332" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">定制</text>
+  <text x="620" y="332" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">产品</text>
+  <text x="820" y="332" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">商品</text>
+  <!-- 价值链端点标签：分行横排 -->
+  <text x="112" y="20" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">用户</text>
+  <text x="112" y="34" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">可见</text>
+  <text x="112" y="328" fill="#14171f" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">不可见</text>
+  <!-- 依赖线：唯一豁免正交肘的连线——组件位置就是数据，无箭头 -->
+  <line x1="420" y1="68" x2="620" y2="100" stroke="#525866" stroke-width="0.8"/>
+  <line x1="620" y1="100" x2="420" y2="132" stroke="#525866" stroke-width="0.8"/>
+  <line x1="420" y1="132" x2="220" y2="164" stroke="#525866" stroke-width="0.8"/>
+  <line x1="420" y1="132" x2="620" y2="196" stroke="#525866" stroke-width="0.8"/>
+  <line x1="420" y1="132" x2="680" y2="228" stroke="#525866" stroke-width="0.8"/>
+  <line x1="620" y1="196" x2="820" y2="292" stroke="#525866" stroke-width="0.8"/>
+  <line x1="680" y1="228" x2="820" y2="260" stroke="#525866" stroke-width="0.8"/>
+  <line x1="220" y1="164" x2="680" y2="228" stroke="#525866" stroke-width="0.8"/>
+  <!-- 演进箭头（焦点 2）：只许向右，箭头即信号不配字 -->
+  <defs><marker id="example-wardley-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker></defs>
+  <line x1="428" y1="132" x2="504" y2="132" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#example-wardley-arrow-accent)"/>
+  <!-- 组件：r=6 纸底 ink 描边；演进中 = 焦点 1（tint 底 + accent 描边 1.5） -->
+  <circle cx="420" cy="68" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="420" y="56" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">工作流内问答</text>
+  <circle cx="620" cy="100" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="620" y="88" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">对话界面</text>
+  <circle cx="420" cy="132" r="6" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+  <text x="420" y="120" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">Agent 编排</text>
+  <circle cx="220" cy="164" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="220" y="152" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">评测框架</text>
+  <circle cx="620" cy="196" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="620" y="184" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">向量库</text>
+  <circle cx="680" cy="228" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="680" y="216" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">LLM API</text>
+  <circle cx="820" cy="260" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="820" y="248" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">GPU 算力</text>
+  <circle cx="820" cy="292" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="836" y="296" fill="#14171f" font-size="12" font-weight="600" text-anchor="start" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">对象存储</text>
+  <!-- 图例 -->
+  <line x1="0" y1="388" x2="1000" y2="388" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="406" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <circle cx="78" cy="402" r="6" fill="#ffffff" stroke="#14171f" stroke-width="1"/>
+  <text x="92" y="406" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">组件</text>
+  <line x1="152" y1="402" x2="180" y2="402" stroke="#525866" stroke-width="0.8"/>
+  <text x="188" y="406" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">依赖</text>
+  <circle cx="248" cy="402" r="6" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.5"/>
+  <line x1="260" y1="402" x2="284" y2="402" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#example-wardley-arrow-accent)"/>
+  <text x="292" y="406" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">演进中</text>
+  <text x="1000" y="406" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">横轴位置即信号 · 箭头即商品化方向</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>恰好 2 个：演进组件 + 箭头</h3></div>
+        <p>正在商品化的组件（tint 底 + accent 描边）与它的演进箭头合占两个焦点位——也可两个演进组件分占，但图上不许再有第三个 accent。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>纵轴价值链 · 横轴演进</h3></div>
+        <ul>
+          <li>纵轴：用户可见（上）→ 不可见（下）</li>
+          <li>横轴四档：创世 → 定制 → 产品 → 商品</li>
+          <li>直线 = 依赖（本类型唯一斜线豁免——位置即数据）</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>横轴是定性四档，不是打分</h3></div>
+        <p>演进是创世 / 定制 / 产品 / 商品四条带，不是 0–10 滑条——组件放进带里，别标「6.5」。这张图回答「自建还是外购、什么即将移动」，不回答运行时流量怎么走。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>AI 助手产品价值链</span>
+    </footer>
+  </div>
+</body>
+</html>

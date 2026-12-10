@@ -19,6 +19,53 @@ body {
     'Segoe UI', 'Noto Sans SC', sans-serif;
 }
 
+.prose .docs-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  border: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.prose .docs-table thead th {
+  padding: 0.55rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--color-fd-foreground);
+  background: color-mix(in srgb, var(--color-fd-muted) 60%, transparent);
+  border-top: 0;
+  border-bottom: 1px dashed var(--color-fd-border);
+  border-inline: 0;
+}
+
+.prose .docs-table tbody td {
+  padding: 0.55rem 0.75rem;
+  vertical-align: top;
+  border-top: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-fd-border) 65%, transparent);
+  border-inline: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose .docs-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.prose .docs-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--color-fd-muted) 28%, transparent);
+}
+
+.prose .docs-table td code,
+.prose .docs-table th code {
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
 .landing-page {
   min-height: 100vh;
   overflow: hidden;

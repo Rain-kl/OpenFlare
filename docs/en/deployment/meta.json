@@ -7,11 +7,12 @@
     "---Components---",
     "server",
     "openflare-edge",
+    "openflare-compute",
     "openflare-dns",
-    "---Tunnel Infrastructure---",
-    "relay",
+    "---Tunnel Ingress---",
     "openflared",
     "---Upgrades & Maintenance---",
+    "relay",
     "upgrade"
   ]
 }

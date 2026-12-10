@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安全铺路架构：授权部署与旁路拦截</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --paper: #ffffff;
+      --paper-2: #f6f7f9;
+      --ink: #14171f;
+      --muted: #525866;
+      --soft: #687082;
+      --rule: rgba(20,23,31,0.12);
+      --rule-strong: rgba(20,23,31,0.30);
+      --accent: #4f46e5;
+      --accent-tint: rgba(79,70,229,0.08);
+      --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono: 'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+      --motion-fast: 160ms;
+      --motion-step: 480ms;
+      --motion-hold: 720ms;
+      --motion-total: 3600ms;
+      --motion-ease: cubic-bezier(.2,.8,.2,1);
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--font-sans);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    [data-motion-root] {
+      max-width: 1200px;
+      width: 100%;
+      padding-left: 4%;
+    }
+    .page-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4rem;
+      margin-bottom: 4rem;
+    }
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: normal;
+    }
+    h1 {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 1.75rem;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: 0;
+    }
+    .lede {
+      flex: 0 1 420px;
+      max-width: 420px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1.55;
+    }
+    .diagram-wrap {
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+    svg { display: block; width: 100%; min-width: 900px; overflow: visible; }
+
+    @media (max-width: 800px) {
+      .page-header { display: block; }
+      .lede { margin-top: 12px; }
+    }
+
+    /* 动效条目状态：幽灵预显（见 animation.md）——
+       未揭示 = opacity .12 压暗预告；transition 挂基态，显隐双向平滑。 */
+    .motion-ready [data-motion-item] {
+      opacity: .12;
+      transform: translateY(8px);
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: opacity var(--motion-step) var(--motion-ease),
+                  transform var(--motion-step) var(--motion-ease);
+    }
+    .motion-ready [data-motion-item].is-visible,
+    .motion-ready[data-frame="end"] [data-motion-item],
+    .motion-ready[data-frame="static"] [data-motion-item] {
+      opacity: 1;
+      transform: none;
+    }
+
+    html[data-motion="static"] [data-motion-controls] { display: none !important; }
+    html[data-motion="static"] [data-motion-item] {
+      opacity: 1 !important;
+      transform: none !important;
+      transition: none !important;
+    }
+    html[data-motion="step"] [data-motion-controls],
+    html[data-motion="step"] [data-motion-decorative] { display: none !important; }
+    html[data-motion="step"] [data-motion-item] {
+      animation: none !important;
+      transition: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .001ms !important;
+      }
+      [data-motion-item] { opacity: 1 !important; transform: none !important; }
+      [data-motion-decorative] { display: none !important; }
+      [data-motion-controls] { display: none !important; }
+    }
+    @media print {
+      body { padding: 0; }
+      [data-motion-controls], [data-motion-decorative] { display: none !important; }
+      [data-motion-item] { opacity: 1 !important; transform: none !important; }
+    }
+
+    [data-motion-controls] {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      margin-top: 1rem;
+      padding: 0;
+    }
+    .motion-ready [data-motion-controls] { display: flex; }
+    [data-motion-controls][hidden] { display: none !important; }
+    [data-motion-controls] button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 12px;
+      border: 1px solid var(--muted);
+      border-radius: 4px;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+    }
+    [data-motion-controls] button:hover { border-color: var(--accent); }
+    [data-motion-controls] button:focus-visible,
+    [data-motion-root]:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+    [data-motion-controls] button:disabled { cursor: not-allowed; opacity: .45; }
+    .keyboard-help {
+      margin-left: 8px;
+      color: var(--soft);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    [data-motion-status-visible] {
+      margin-left: auto;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+    [data-motion-status] {
+      display: block;
+      min-width: 272px;
+      min-height: 16px;
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+      text-align: right;
+    }
+    noscript p {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  
+  </style>
+</head>
+<body>
+  <main data-motion-root data-motion-mode="step" data-step-count="5" data-step-current="5" data-frame="static" data-static-frame="complete" tabindex="-1">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">语义模式 · 安全铺路</p>
+        <h1>安全铺路架构：授权部署与旁路拦截</h1>
+      </div>
+      <p class="lede">
+        授权部署沿铺路走：签名身份过特权关卡后进入隔离生产运行时；未授权的旁路尝试在信任边界被拦截并落审计。
+      </p>
+    </header>
+
+    <div class="diagram-wrap">
+      <svg role="img" aria-labelledby="example-paved-road-animated-title example-paved-road-animated-desc" viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" data-motion-primitive="secure-paved-road">
+        <title id="example-paved-road-animated-title">安全铺路架构：授权部署与旁路拦截</title>
+        <desc id="example-paved-road-animated-desc">分步演示授权代码沿铺路流水线完成签名构建、关卡审批并部署进隔离生产运行时的全过程，以及未授权旁路尝试在边界防火墙被拦截、事件写入不可变审计轨迹的过程。</desc>
+      <g transform="translate(40 0)">
+        <rect width="1000" height="600" fill="#ffffff"/>
+        <defs>
+          <marker id="arrow-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#14171f" />
+          </marker>
+          <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f46e5" />
+          </marker>
+        </defs>
+
+        <g transform="translate(0 -40)">
+        <!-- 信任区 1：公共接入区（不可信） -->
+        <g transform="translate(-40 0)">
+        <rect x="0" y="40" width="240" height="488" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+        <rect x="68" y="40" width="104" height="22" rx="2" fill="#ffffff"/>
+        <text x="120" y="55" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">公共接入区</text>
+
+        <!-- 节点：开发者工作站 -->
+        <rect x="20" y="96" width="200" height="72" rx="8" fill="rgba(82,88,102,0.08)" stroke="#687082" stroke-width="1" />
+        <text x="36" y="128" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">开发者工作站</text>
+        <text x="36" y="148" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">身份：dev_alice（mTLS）</text>
+
+        <!-- 节点：未授权攻击者 -->
+        <rect x="20" y="324" width="200" height="72" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+        <text x="36" y="356" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">未授权攻击者</text>
+        <text x="36" y="376" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">旁路尝试 · 无密钥</text>
+        </g>
+
+        <!-- 信任区 2：企业治理区（受信） -->
+        <g transform="translate(-40 0)">
+        <rect x="292" y="40" width="340" height="488" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+        <rect x="406" y="40" width="112" height="22" rx="2" fill="#ffffff"/>
+        <text x="462" y="55" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">企业治理区</text>
+
+        <!-- 节点：CI/CD 铺路流水线 -->
+        <rect x="312" y="96" width="304" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="332" y="128" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">CI/CD 铺路流水线</text>
+        <text x="332" y="148" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">构建：签名制品 · 策略检查</text>
+
+        <!-- 节点：特权安全关卡 -->
+        <rect x="312" y="212" width="304" height="76" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="332" y="240" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">特权安全关卡</text>
+        <text x="332" y="260" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">策略：OPA 签名校验 · 漏洞扫描</text>
+
+        <!-- 节点：边界防火墙与 WAF（拦截位） -->
+        <rect x="292" y="324" width="208" height="72" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+        <text x="308" y="354" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">边界防火墙与 WAF</text>
+        <text x="308" y="374" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">状态：× 已拦截</text>
+
+        <!-- 节点：集中审计日志服务 -->
+        <rect x="312" y="436" width="304" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="332" y="466" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">集中审计日志服务</text>
+        <text x="332" y="486" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">存储：不可变 SIEM 审计轨迹</text>
+        </g>
+
+        <!-- 信任区 3：隔离生产运行时（高隔离） -->
+        <g transform="translate(-80 0)">
+        <rect x="680" y="40" width="320" height="488" rx="8" fill="none" stroke="rgba(20,23,31,0.10)" stroke-width="0.8" />
+        <rect x="788" y="40" width="104" height="22" rx="2" fill="#ffffff"/>
+        <text x="840" y="55" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">隔离运行时</text>
+
+        <!-- 节点：生产 API 网关 -->
+        <rect x="700" y="96" width="280" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="720" y="128" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">生产 API 网关</text>
+        <text x="720" y="148" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">状态：已放行 [TLS 1.3 严格]</text>
+
+        <!-- 节点：隔离核心数据库 -->
+        <rect x="700" y="212" width="280" height="76" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="720" y="240" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">隔离核心数据库</text>
+        <text x="720" y="260" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">访问：仅铺路可达（KMS 加密）</text>
+
+        <!-- 节点：安全运营中心 -->
+        <rect x="700" y="436" width="280" height="72" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="720" y="466" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600">安全运营中心</text>
+        <text x="720" y="486" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">监控：实时告警已激活</text>
+        </g>
+
+        <!-- 第 1 步：授权开发者推送代码进入铺路 -->
+        <g data-motion-item="" data-step="1" aria-label="第 1 步：开发者工作站把签名代码提交推入 CI/CD 铺路流水线">
+          <line x1="220" y1="132" x2="272" y2="132" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <rect x="196" y="123" width="56" height="18" rx="2" fill="#ffffff"/>
+          <text x="224" y="136" text-anchor="middle" fill="#525866" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="8" font-weight="500" letter-spacing="0.5">GIT PUSH</text>
+        </g>
+
+        <!-- 第 2 步：流水线构建并生成签名溯源 -->
+        <g data-motion-item="" data-step="2" aria-label="第 2 步：铺路流水线构建制品并生成加密溯源签名">
+          <line x1="424" y1="168" x2="424" y2="212" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <rect x="352" y="179" width="144" height="22" rx="2" fill="#ffffff"/>
+          <text x="424" y="195" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">溯源已签名</text>
+        </g>
+
+        <!-- 第 3 步：关卡审批 → 生产网关 → 数据库部署 -->
+        <g data-motion-item="" data-step="3" aria-label="第 3 步：特权安全关卡校验 OPA 策略后放行制品，经生产 API 网关部署进隔离核心数据库">
+          <path d="M 616 232 H 648 Q 656 232 656 224 V 140 Q 656 132 664 132 H 700" fill="none" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <rect x="584" y="164" width="64" height="18" rx="2" fill="#ffffff"/>
+          <text x="616" y="177" text-anchor="middle" fill="#525866" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="8" font-weight="600" letter-spacing="0.5">✓ PASS</text>
+          <line x1="760" y1="168" x2="760" y2="212" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+        </g>
+
+        <!-- 第 4 步：未授权旁路尝试在边界被拦截 -->
+        <g data-motion-item="" data-step="4" aria-label="第 4 步：未授权攻击者的连接尝试在信任边界的防火墙处被拦截">
+          <line x1="220" y1="360" x2="252" y2="360" stroke="#4f46e5" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-accent)" />
+          <rect x="184" y="351" width="64" height="18" rx="2" fill="#ffffff"/>
+          <text x="216" y="364" text-anchor="middle" fill="#4f46e5" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="500">旁路尝试</text>
+        </g>
+
+        <!-- 第 5 步：审计轨迹与安全监控落档 -->
+        <g data-motion-item="" data-step="5" aria-label="第 5 步：不可变 SIEM 审计轨迹同时记录授权部署与被拦截的攻击尝试，并接入安全运营中心实时监控">
+          <line x1="540" y1="288" x2="540" y2="436" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <line x1="376" y1="396" x2="376" y2="436" stroke="#4f46e5" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-accent)" />
+          <line x1="576" y1="472" x2="620" y2="472" stroke="#525866" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+          <rect x="488" y="347" width="100" height="22" rx="2" fill="#ffffff"/>
+          <text x="538" y="363" text-anchor="middle" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500">已记入审计</text>
+        </g>
+        </g>
+
+        <!-- 图例 -->
+        <line x1="0" y1="544" x2="920" y2="544" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+        <text x="0" y="562" fill="#525866" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" font-size="10" letter-spacing="1">图例</text>
+        <line x1="32" y1="558" x2="60" y2="558" stroke="#14171f" stroke-width="1.2" marker-end="url(#arrow-ink)" />
+        <text x="68" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">授权铺路</text>
+        <line x1="160" y1="558" x2="188" y2="558" stroke="#4f46e5" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arrow-accent)" />
+        <text x="196" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">被拦截的旁路</text>
+        <rect x="326" y="552" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="350" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">铺路节点</text>
+        <rect x="446" y="552" width="16" height="12" rx="2" fill="#ffffff" stroke="#4f46e5" stroke-width="1.2" />
+        <text x="470" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">攻击者节点</text>
+        <rect x="578" y="552" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2" />
+        <text x="602" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">防火墙拦截位</text>
+        <rect x="700" y="552" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1" />
+        <text x="724" y="562" fill="#14171f" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">动作 / 状态芯片</text>
+      </g></svg>
+    </div>
+
+    <!-- 播放控件 -->
+    <div data-motion-controls role="group" aria-label="图表播放控件">
+      <button type="button" data-motion-action="prev">上一步</button>
+      <button type="button" data-motion-action="play" aria-pressed="false">播放</button>
+      <button type="button" data-motion-action="pause" aria-pressed="true">暂停</button>
+      <button type="button" data-motion-action="next">下一步</button>
+      <button type="button" data-motion-action="replay">重放</button>
+      <span class="keyboard-help">←/→ 单步 · 空格 播放/暂停 · R 重放 · Home/End 跳转</span>
+      <span data-motion-status-visible aria-hidden="true">第 <span data-motion-step-label>5</span> 步 / 共 5 步</span>
+    </div>
+    <p class="sr-only" data-motion-status role="status" aria-live="polite" aria-atomic="true"></p>
+    <noscript><p>动效播放控件需要 JavaScript。上方展示的已是完整成品图。</p></noscript>
+  </main>
+
+  <script data-diagram-controls>
+    (() => {
+      const params = new URLSearchParams(location.search);
+      const staticOverride = params.get('motion') === 'static' || document.documentElement.dataset.motion === 'static';
+      const requestedStep = params.get('step');
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+      document.fonts.ready.then(() => { document.documentElement.dataset.fontsReady = 'true'; });
+
+      document.querySelectorAll('[data-motion-root]').forEach((root) => {
+        const count = Number(root.dataset.stepCount);
+        const hold = parseFloat(getComputedStyle(root).getPropertyValue('--motion-hold')) || 720;
+        const parsedStep = requestedStep !== null && /^\d+$/.test(requestedStep) ? Number(requestedStep) : null;
+        const exactStep = params.get('motion') === 'step' && Number.isSafeInteger(parsedStep) && parsedStep >= 0 && parsedStep <= count ? parsedStep : null;
+        const items = [...root.querySelectorAll('[data-motion-item]')];
+        const labels = Array.from({ length: count + 1 }, (_, index) => index === 0
+          ? '就绪'
+          : items.filter((item) => !item.hasAttribute('data-motion-decorative') && Number(item.dataset.step) === index)
+              .map((item) => item.getAttribute('aria-label')).join('；'));
+        const controls = root.querySelector('[data-motion-controls]');
+        const status = root.querySelector('[data-motion-status]');
+        const visibleStep = root.querySelector('[data-motion-step-label]');
+        let step = count;
+        let timer = 0;
+        let playing = false;
+        let stepBeforeReduce = 0;
+        let resumeAfterReduce = root.dataset.motionMode === 'reveal';
+
+        const buttons = (action) => controls.querySelector(`[data-motion-action="${action}"]`);
+        const clearClock = () => { window.clearTimeout(timer); timer = 0; };
+        const announce = () => { status.textContent = `第 ${step} 步 / 共 ${count} 步：${labels[step] || '已完成'}`; };
+        const setControlsAvailable = (available) => {
+          controls.hidden = !available;
+          controls.setAttribute('aria-hidden', String(!available));
+          controls.dataset.playbackDisabled = String(!available);
+          controls.querySelectorAll('button').forEach((control) => { control.disabled = !available; });
+        };
+
+        function render(next, userInitiated = false) {
+          step = Math.max(0, Math.min(count, next));
+          root.dataset.stepCurrent = String(step);
+          root.dataset.frame = step === count ? 'end' : step === 0 ? 'start' : 'step';
+          items.forEach((item) => {
+            const itemStep = Number(item.dataset.step);
+            item.classList.toggle('is-visible', itemStep <= step);
+            item.classList.toggle('is-current', itemStep === step);
+          });
+          if (visibleStep) visibleStep.textContent = String(step);
+          const unavailable = controls.dataset.playbackDisabled === 'true';
+          buttons('prev').disabled = unavailable || step === 0;
+          buttons('next').disabled = unavailable || step === count;
+          if (userInitiated) announce();
+        }
+
+        function pause(userInitiated = false) {
+          clearClock();
+          playing = false;
+          root.classList.remove('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'false');
+          buttons('pause').setAttribute('aria-pressed', 'true');
+          if (userInitiated) status.textContent = `已暂停 · 第 ${step} 步 / 共 ${count} 步`;
+        }
+
+        function finish() {
+          pause(false);
+          root.dataset.frame = 'end';
+          status.textContent = `播放完成 · 第 ${count} 步 / 共 ${count} 步`;
+        }
+
+        function tick() {
+          if (!playing) return;
+          if (step >= count) { finish(); return; }
+          render(step + 1, false);
+          if (step >= count) { finish(); return; }
+          timer = window.setTimeout(tick, hold);
+        }
+
+        function play(fromStart = false, userInitiated = false) {
+          clearClock();
+          if (fromStart || step >= count) render(0, userInitiated);
+          playing = true;
+          root.classList.add('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'true');
+          buttons('pause').setAttribute('aria-pressed', 'false');
+          timer = window.setTimeout(tick, hold);
+        }
+
+        controls.addEventListener('click', (event) => {
+          const button = event.target.closest('[data-motion-action]');
+          if (!button) return;
+          const action = button.dataset.motionAction;
+          if (action === 'play') play(false, true);
+          if (action === 'pause') pause(true);
+          if (action === 'replay') play(true, true);
+          if (action === 'prev') { pause(false); render(step - 1, true); }
+          if (action === 'next') { pause(false); render(step + 1, true); }
+        });
+
+        root.addEventListener('keydown', (event) => {
+          if (event.target.matches('input, textarea, select, a[href]')) return;
+          const keys = { ArrowLeft: step - 1, ArrowRight: step + 1, Home: 0, End: count };
+          if (event.code === 'Space' && !event.target.closest('button')) {
+            event.preventDefault();
+            playing ? pause(true) : play(false, true);
+            return;
+          }
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+            event.preventDefault();
+            play(true, true);
+            return;
+          }
+          if (!(event.key in keys)) return;
+          event.preventDefault();
+          pause(false);
+          render(keys[event.key], true);
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden' && playing) pause(false);
+        });
+        reduce.addEventListener('change', (event) => {
+          if (event.matches && root.dataset.motionState !== 'reduced') {
+            stepBeforeReduce = step;
+            resumeAfterReduce = playing;
+          }
+          pause(false);
+          if (event.matches) {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'reduced';
+            status.textContent = '已减弱动效 · 完整静态画面 · 播放控件不可用';
+          } else if (staticOverride || root.dataset.motionMode === 'none') {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'static';
+            status.textContent = '静态画面 · 完整图表 · 播放控件不可用';
+          } else {
+            delete root.dataset.motionState;
+            if (exactStep !== null) {
+              setControlsAvailable(false);
+              render(exactStep, false);
+              root.dataset.frame = 'step';
+              root.dataset.motionState = 'test';
+              status.textContent = `测试画面 · 第 ${step} 步 / 共 ${count} 步 · 播放控件不可用`;
+            } else {
+              setControlsAvailable(true);
+              render(stepBeforeReduce, false);
+              status.textContent = `就绪 · 第 ${step} 步 / 共 ${count} 步`;
+              if (resumeAfterReduce && root.dataset.motionMode === 'reveal') {
+                play(false, false);
+              }
+            }
+            resumeAfterReduce = false;
+          }
+        });
+
+        if (staticOverride) {
+          document.documentElement.dataset.motion = 'static';
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = 'static';
+          status.textContent = '静态画面 · 完整图表 · 播放控件不可用';
+        } else if (reduce.matches || root.dataset.motionMode === 'none') {
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = reduce.matches ? 'reduced' : 'static';
+          status.textContent = reduce.matches
+            ? '已减弱动效 · 完整静态画面 · 播放控件不可用'
+            : '静态画面 · 完整图表 · 播放控件不可用';
+        } else if (exactStep !== null) {
+          document.documentElement.dataset.motion = 'step';
+          pause(false);
+          setControlsAvailable(false);
+          render(exactStep, false);
+          root.dataset.frame = 'step';
+          root.dataset.motionState = 'test';
+          status.textContent = `测试画面 · 第 ${step} 步 / 共 ${count} 步 · 播放控件不可用`;
+        } else if (root.dataset.motionMode === 'reveal') {
+          setControlsAvailable(true);
+          render(0, false);
+          play(false, false);
+        } else {
+          pause(false);
+          setControlsAvailable(true);
+          render(0, false);
+          status.textContent = `就绪 · 第 0 步 / 共 ${count} 步`;
+        }
+        root.classList.add('motion-ready');
+      });
+    })();
+  </script>
+</body>
+</html>

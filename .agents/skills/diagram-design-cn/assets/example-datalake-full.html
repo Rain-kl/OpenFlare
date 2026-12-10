@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据湖平台 · 五段直连 · 数据栈全景图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">数据栈全景图</p>
+    <h1>数据湖平台 · 五段直连</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-datalake-full-title example-datalake-full-desc">
+<title id="example-datalake-full-title">数据湖平台 · 五段直连 · 数据栈全景图</title>
+<desc id="example-datalake-full-desc">数据湖平台的无编排边界变体：业务库、SFTP、网页表单三个外部源汇入 NiFi 流式采集，写入 MinIO 单一数据湖（焦点），Trino 对湖联邦查询后交 Superset 出看板、Notebook 探索分析；五个阶段直连成流，不画容器边界</desc>
+  <defs>
+    <marker id="example-HL-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#525866"/></marker>
+    <marker id="example-HL-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f46e5"/></marker>
+    <marker id="example-HL-arrow-sm" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto"><polygon points="0 0, 6 2.5, 0 5" fill="#525866"/></marker>
+  </defs>
+  <!-- 五段 chevron：源 → 采集 → 入湖 → 查询 → 消费；竖排关注点不单列（无编排边界） -->
+  <polygon points="0,0 176,0 188,14 176,28 0,28" fill="#14171f"/>
+  <text x="88" y="18" fill="#ffffff" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">数据源</text>
+  <polygon points="188,0 364,0 376,14 364,28 188,28 200,14" fill="#525866"/>
+  <text x="282" y="18" fill="#ffffff" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">采集</text>
+  <polygon points="376,0 552,0 564,14 552,28 376,28 388,14" fill="#14171f"/>
+  <text x="470" y="18" fill="#ffffff" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">数据湖</text>
+  <polygon points="564,0 740,0 752,14 740,28 564,28 576,14" fill="#525866"/>
+  <text x="658" y="18" fill="#ffffff" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">查询</text>
+  <polygon points="752,0 1000,0 1000,28 752,28 764,14" fill="#14171f"/>
+  <text x="876" y="18" fill="#ffffff" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">消费</text>
+  <rect x="4" y="36" width="176" height="252" rx="8" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8" stroke-dasharray="4,3"/>
+  <rect x="16" y="48" width="152" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="92.0" y="88.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">业务库</text>
+  <text x="92.0" y="106.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">MySQL · 每日全量</text>
+  <rect x="16" y="128" width="152" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="92.0" y="168.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">SFTP 落盘</text>
+  <text x="92.0" y="186.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">定时拉取</text>
+  <rect x="16" y="208" width="152" height="64" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="92.0" y="248.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网页表单</text>
+  <text x="92.0" y="266.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">活动报名</text>
+  <rect x="196" y="96" width="160" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="276.0" y="144.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">NiFi</text>
+  <text x="276.0" y="162.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">流式采集</text>
+  <rect x="372" y="88" width="168" height="96" rx="8" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+  <rect x="380" y="94" width="32" height="12" rx="2" fill="none" stroke="rgba(79,70,229,0.40)" stroke-width="0.8"/>
+  <text x="396.0" y="103" fill="#4f46e5" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">LAKE</text>
+  <text x="456.0" y="144.0" fill="#4f46e5" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">MinIO</text>
+  <text x="456.0" y="162.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">对象存储 · 单一数据湖</text>
+  <rect x="572" y="96" width="160" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="652.0" y="144.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">Trino</text>
+  <text x="652.0" y="162.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">联邦查询</text>
+  <rect x="780" y="64" width="160" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="860.0" y="112.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">Superset</text>
+  <text x="860.0" y="130.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">BI 看板</text>
+  <rect x="780" y="176" width="160" height="80" rx="8" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="860.0" y="224.0" fill="#14171f" font-size="14" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">Notebook</text>
+  <text x="860.0" y="242.0" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">JupyterHub</text>
+  <!-- 流：源 → 采集 → 湖（焦点）→ 查询 → 消费；无容器边界，五段直连 -->
+  <path d="M 168,80 H 180 Q 188,80 188,88 V 116 Q 188,124 196,124" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-HL-arrow)"/>
+  <path d="M 168,160 H 196" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-HL-arrow)"/>
+  <path d="M 168,240 H 180 Q 188,240 188,232 V 148 Q 188,140 196,140" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-HL-arrow)"/>
+  <line x1="356" y1="136" x2="372" y2="136" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#example-HL-arrow-accent)"/>
+  <line x1="540" y1="136" x2="572" y2="136" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#example-HL-arrow-accent)"/>
+  <line x1="732" y1="112" x2="780" y2="112" stroke="#525866" stroke-width="1" marker-end="url(#example-HL-arrow)"/>
+  <path d="M 540,176 H 548 Q 556,176 556,184 V 232 Q 556,240 564,240 H 780" fill="none" stroke="#525866" stroke-width="1" marker-end="url(#example-HL-arrow)"/>
+  <!-- 图例 -->
+  <line x1="0" y1="344" x2="1000" y2="344" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="362" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="352" width="16" height="12" rx="2" fill="rgba(79,70,229,0.08)" stroke="#4f46e5" stroke-width="1.2"/>
+  <text x="96" y="362" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">单一数据湖（焦点）</text>
+  <rect x="240" y="352" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="264" y="362" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">平台组件</text>
+  <rect x="352" y="352" width="16" height="12" rx="2" fill="rgba(20,23,31,0.02)" stroke="rgba(20,23,31,0.20)" stroke-width="0.8" stroke-dasharray="4,3"/>
+  <text x="376" y="362" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">外部源（虚线区）</text>
+  <line x1="520" y1="358" x2="548" y2="358" stroke="#4f46e5" stroke-width="1.2" marker-end="url(#example-HL-arrow-accent)"/>
+  <text x="556" y="362" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">主数据流</text>
+  <text x="1000" y="362" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">无编排边界 · 五段直连</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>单一数据湖是全图枢纽</h3></div>
+        <p>所有数据进一个湖、所有查询读同一个湖——MinIO 用焦点处理并加大一号盒；湖两侧的段数不对称正是「湖仓一体」的读点。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>无容器边界，五段直连</h3></div>
+        <ul>
+          <li>阶段只由 chevron 横幅声明，段间不画容器</li>
+          <li>组件裸放，靠横幅归段；外部源仍是虚线区</li>
+          <li>主数据流 accent：源 → 采集 → 湖 → 查询 → 消费</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>何时用直连变体</h3></div>
+        <p>平台没有真实编排边界（无 K8s、无调度中枢要画）时用直连式；一旦要讲「跑在哪、谁调度」，就回母类型或竖排变体。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>数据湖平台五段直连</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -10,9 +10,9 @@ OpenFlare 通过控制面多源网络情报（`NetIntel`）、边缘被动 `TCP_
 
 | 数据源 | 本地文件 | 默认来源与同步策略 | 许可 / 用途 |
 | :--- | :--- | :--- | :--- |
-| **GeoIP / ASN** | `GeoLite2-{Country,City,ASN}.mmdb` 或 `sapics-{country,asn}.mmdb` | 默认 FyraLabs GeoLite2 镜像（支持切换 `sapics`）；1 小时内未过期跳过（`force=true` 可强制刷新）；不可用时回退内嵌 Country MMDB | 国家、ISO 3166-2 行政区、经纬度、精度半径与归属 ASN |
-| **BGP 路由与标签** | `bgptools-asns.csv`、`bgptools-tags.txt`、`bgptools-asn-tags.txt`、`bgptools-table.jsonl.gz` | 从 `bgp.tools` 下载全网路由前缀与标签索引，单文件下载上限 `512 MiB`（索引/标签文本 `32 MiB`） | IP 最长前缀匹配、ASN 名称/分类标签及前缀列表 |
-| **AS 商业关系（可选）** | `caida-as-rel2.txt.bz2` | 仅当 `netintel_caida_enabled = true` 时从 CAIDA serial-2 下载并校验 bzip2 帧完整性，默认新鲜窗口 12 小时 | AS 邻居拓扑、Tier-1 可达性与上游路径推断 |
+| **GeoIP / ASN** | `GeoLite2-{Country,City,ASN}.mmdb` 或 `sapics-{country,asn}.mmdb` | 从 `Rain-kl/OpenFlare-Data` Release 统一拉取（支持切换 `fyralabs` / `sapics` 变体）；1 小时内未过期跳过（`force=true` 可强制刷新）；不可用时回退内嵌 Country MMDB | 国家、ISO 3166-2 行政区、经纬度、精度半径与归属 ASN |
+| **BGP 路由与标签** | `bgptools-asns.csv`、`bgptools-tags.txt`、`bgptools-asn-tags.txt`、`bgptools-table.jsonl.gz` | 由 `Rain-kl/OpenFlare-Data` 定时以合规 UA 从 `bgp.tools` 同步预聚合后通过 Release 分发，单文件下载上限 `512 MiB`；遇到 HTTP 403 立即中止且不触发自动重试 | IP 最长前缀匹配、ASN 名称/分类标签及前缀列表 |
+| **AS 商业关系（可选）** | `caida-as-rel2.txt.bz2` | 仅当 `netintel_caida_enabled = true` 时从 CAIDA serial-2 直接下载并校验 bzip2 帧完整性，默认新鲜窗口 12 小时 | AS 邻居拓扑、Tier-1 可达性与上游路径推断 |
 
 同步完成后自动为缺失 `asn` / `asn_org` 的边缘节点执行回填（每批最多 500 条），并持久化 `manifest.json`。
 

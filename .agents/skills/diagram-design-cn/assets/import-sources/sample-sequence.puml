@@ -1,0 +1,29 @@
+@startuml token-refresh
+skinparam sequenceArrowThickness 2
+skinparam ParticipantPadding 12
+skinparam backgroundColor #EEEEEE
+skinparam responseMessageBelowArrow true
+title 令牌刷新
+actor "客户端" as client
+participant "资源 API" as api
+participant "认证服务" as auth
+client -> api : GET /orders
+activate api
+api --> client : 200 订单数据
+deactivate api
+== 令牌过期 ==
+alt 令牌过期
+  api --> client : 401
+  client -> auth : POST /token
+  activate auth
+  auth --> client : 200 新令牌
+  deactivate auth
+  client -> api : GET /orders 重试
+  activate api
+  api --> client : 200 订单数据
+  deactivate api
+else 令牌有效
+  api --> client : 200 订单数据
+end
+note right of api: 保持<b>缓存</b>冷启动
+@enduml

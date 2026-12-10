@@ -1,0 +1,2 @@
+# PNG/PDF 与阅读检查：playwright（见仓库根 requirements-dev.txt）
+playwright>=1.40

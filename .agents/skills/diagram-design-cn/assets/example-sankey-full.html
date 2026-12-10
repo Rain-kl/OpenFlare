@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>流水线算力 · 一个月的构建分钟 · 桑基图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* full token set */
+      --color-paper:      #ffffff;
+      --color-paper-2:    #f6f7f9;
+      --color-ink:        #14171f;
+      --color-muted:      #525866;
+      --color-soft:       #687082;
+      --color-rule:       rgba(20,23,31,0.10);
+      --color-accent:     #4f46e5;
+      --color-accent-tint: rgba(79,70,229,0.08);
+      --color-link:       #0f766e;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 2rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--color-paper); border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(20,23,31,0.10); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-dot.accent { background: var(--color-accent); }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: 0; }
+    .card p, .card ul { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { margin-bottom: 0.3rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(20,23,31,0.20); }
+
+    .footer {
+      margin-top: 1rem; padding-top: 1.5rem;
+      border-top: 1px solid rgba(20,23,31,0.10);
+      font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">桑基图</p>
+    <h1>流水线算力 · 一个月的构建分钟</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-sankey-full-title example-sankey-full-desc">
+<title id="example-sankey-full-title">流水线算力 · 一个月的构建分钟 · 桑基图</title>
+<desc id="example-sankey-full-desc">12,000 月度流水线分钟拆进单元测试、端到端、构建、静态检查四个阶段，再汇入通过、失败、抖动重跑三种结果，抖动重跑路径是唯一焦点流</desc>
+  <text x="126" y="28" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">预算</text>
+  <text x="506" y="28" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">测试阶段</text>
+  <text x="886" y="28" fill="#525866" font-size="12" font-weight="500" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">结果</text>
+  <!-- 带：列1→列2 -->
+  <path d="M132,72 C316,72 316,72 500,72 L500,176 C316,176 316,176 132,176 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M132,176 C316,176 316,208 500,208 L500,288 C316,288 316,256 132,256 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M132,256 C316,256 316,320 500,320 L500,360 C316,360 316,296 132,296 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M132,296 C316,296 316,392 500,392 L500,408 C316,408 316,312 132,312 Z" fill="rgba(82,88,102,0.18)"/>
+  <!-- 带：列2→列3（普通） -->
+  <path d="M512,88 C696,88 696,100 880,100 L880,188 C696,188 696,176 512,176 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M512,212 C696,212 696,188 880,188 L880,264 C696,264 696,288 512,288 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M512,320 C696,320 696,264 880,264 L880,280 C696,280 696,336 512,336 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M512,336 C696,336 696,296 880,296 L880,320 C696,320 696,360 512,360 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M512,392 C696,392 696,280 880,280 L880,288 C696,288 696,400 512,400 Z" fill="rgba(82,88,102,0.18)"/>
+  <path d="M512,400 C696,400 696,320 880,320 L880,328 C696,328 696,408 512,408 Z" fill="rgba(82,88,102,0.18)"/>
+  <!-- 焦点路径：抖动重跑（两条带合算一处焦点） -->
+  <path d="M512,72 C696,72 696,72 880,72 L880,88 C696,88 696,88 512,88 Z" fill="rgba(79,70,229,0.20)"/>
+  <path d="M512,208 C696,208 696,88 880,88 L880,92 C696,92 696,212 512,212 Z" fill="rgba(79,70,229,0.20)"/>
+  <!-- 节点：竖条实色，高 ∝ 数量（k=0.02 px/分钟） -->
+  <rect x="120" y="72" width="12" height="240" fill="#14171f"/>
+  <rect x="500" y="72" width="12" height="104" fill="#14171f"/>
+  <rect x="500" y="208" width="12" height="80" fill="#14171f"/>
+  <rect x="500" y="320" width="12" height="40" fill="#14171f"/>
+  <rect x="500" y="392" width="12" height="16" fill="#14171f"/>
+  <rect x="880" y="72" width="12" height="20" fill="#14171f"/>
+  <rect x="880" y="100" width="12" height="188" fill="#14171f"/>
+  <rect x="880" y="296" width="12" height="32" fill="#14171f"/>
+  <!-- 标签：名 sans 12·600 + 量 mono 9（纯数字，单位在口径注） -->
+  <text x="104" y="188" fill="#14171f" font-size="12" font-weight="600" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">流水线分钟</text>
+  <text x="104" y="204" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">12,000</text>
+  <text x="506" y="48" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">单元测试</text>
+  <text x="506" y="64" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">5,200</text>
+  <text x="506" y="188" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">端到端</text>
+  <text x="506" y="204" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4,000</text>
+  <text x="506" y="300" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">构建</text>
+  <text x="506" y="316" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2,000</text>
+  <text x="506" y="372" fill="#14171f" font-size="12" font-weight="600" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">静态检查</text>
+  <text x="506" y="388" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">800</text>
+  <text x="908" y="76" fill="#14171f" font-size="12" font-weight="600" text-anchor="start" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">抖动重跑</text>
+  <text x="908" y="88" fill="#525866" font-size="9" text-anchor="start" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1,000</text>
+  <text x="908" y="188" fill="#14171f" font-size="12" font-weight="600" text-anchor="start" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">通过</text>
+  <text x="908" y="200" fill="#525866" font-size="9" text-anchor="start" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">9,400</text>
+  <text x="908" y="306" fill="#14171f" font-size="12" font-weight="600" text-anchor="start" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">失败</text>
+  <text x="908" y="318" fill="#525866" font-size="9" text-anchor="start" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1,600</text>
+  <!-- 图例 -->
+  <line x1="0" y1="464" x2="1000" y2="464" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="482" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <rect x="72" y="472" width="16" height="12" fill="rgba(82,88,102,0.18)"/>
+  <text x="96" y="482" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">分流 · 阶段路由</text>
+  <rect x="228" y="472" width="16" height="12" fill="rgba(79,70,229,0.20)"/>
+  <text x="252" y="482" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">焦点流 · 抖动重跑</text>
+  <rect x="424" y="472" width="16" height="12" fill="#14171f"/>
+  <text x="448" y="482" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">节点 · 阶段总量</text>
+  <text x="1000" y="482" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">带宽即分钟数 · 两列总量恒等</text>
+</svg>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">焦点</p>
+        <div class="card-header"><span class="card-dot accent"></span><h3>一条路径一组焦点：抖动重跑</h3></div>
+        <p>两条 accent 带同属一条故事，合算一处焦点；其余带一律 muted@0.18。每条带一个颜色是彩虹图——色只留给配讲的那条路径。</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">读法</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>带宽即数量，两列恒等</h3></div>
+        <ul>
+          <li>竖条高 ∝ 通过量（k=0.02 px/分钟），全图一个比例尺</li>
+          <li>每列节点高之和同为 240px——总入=总出，不恒等即数据漏或布局错</li>
+          <li>无箭头：方向由左→右列序隐含</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">口径</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>不分流就别用桑基</h3></div>
+        <p>单一收窄量是金字塔/漏斗；不分支、不汇合、厚度不变的步骤链是流程图。桑基的存在理由是「会分叉的数量」；超过 3 列拆两张连环图。</p>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span>流水线算力分配</span>
+    </footer>
+  </div>
+</body>
+</html>

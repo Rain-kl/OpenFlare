@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>电影票选座下单 · 事件建模</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-panel:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-soft:    #7c8499;
+      --color-rule:    rgba(236,238,244,0.10);
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 0.75rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 60ch;
+      margin-bottom: 2rem;
+    }
+
+    .diagram-container { overflow-x: auto; padding: 2px 0; }
+
+
+    svg { width: 100%; min-width: 1200px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">事件建模 · 示意场景</p>
+    <h1>电影票选座下单：从命令到读模型</h1>
+    <p class="subtitle">示意性的三阶段信息流，自左向右排列。每一阶段由一条命令产生一个过去时的事件，事件再投影为用户看到的读模型。</p>
+
+    <div class="diagram-container">
+<svg viewBox="0 0 1200 720" xmlns="http://www.w3.org/2000/svg" role="img" data-diagram-type="event-modeling" aria-labelledby="example-event-modeling-dark-title example-event-modeling-dark-desc">
+<title id="example-event-modeling-dark-title">电影票选座下单：事件建模（示意）</title>
+<desc id="example-event-modeling-dark-desc">三个按场景顺序排列的阶段：锁座、支付（焦点）、出票。每个阶段由一条命令产生一个过去时的事件，事件再投影为一个读模型：选定座位并锁座产生座位已锁定，投影为场次座位图；支付订单产生订单已支付，投影为我的订单列表；出具电子票产生电子票已出具，投影为取票码页面。</desc>
+<rect width="1200" height="720" fill="#0c0e14"/>
+<text x="64" y="173" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">命令</text>
+<line x1="64" y1="191" x2="1136" y2="191" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+<text x="64" y="335" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">事件</text>
+<line x1="64" y1="353" x2="1136" y2="353" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+<text x="64" y="497" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">读模型</text>
+<line x1="64" y1="515" x2="1136" y2="515" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+<g data-event-stage="STAGE-01" data-stage-order="1" data-diagram-role="timeframe">
+<text x="64" y="71" fill="#9ca3b5" font-size="16" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"><tspan font-family="'Geist Mono', ui-monospace, monospace">01</tspan>  锁座</text>
+<line x1="64" y1="91" x2="400" y2="91" stroke="rgba(236,238,244,0.20)" stroke-width="2"/>
+<g data-diagram-role="command" data-event-kind="command" data-event-id="CMD-01"><rect x="64" y="212" width="336" height="88" rx="4" fill="#0c0e14" stroke="#2dd4bf" stroke-width="2"/>
+<text x="80" y="240" fill="#2dd4bf" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">CMD-01</text>
+<text x="384" y="240" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">LockSeats</text>
+<text x="80" y="274" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">选定座位并锁座</text>
+</g>
+<g data-diagram-role="event" data-event-kind="event" data-event-id="EVT-01"><rect x="64" y="372" width="336" height="88" rx="4" fill="#0c0e14" stroke="#9ca3b5" stroke-width="2"/>
+<text x="80" y="400" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">EVT-01</text>
+<text x="384" y="400" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">SeatsLocked</text>
+<text x="80" y="434" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">座位已锁定</text>
+</g>
+<g data-diagram-role="read-model" data-event-kind="read-model" data-event-id="VIEW-01"><rect x="64" y="536" width="336" height="88" rx="4" fill="#0c0e14" stroke="#7c8499" stroke-width="2"/>
+<text x="80" y="564" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">VIEW-01</text>
+<text x="384" y="564" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">SeatMap</text>
+<text x="80" y="598" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">场次座位图</text>
+</g>
+<g data-diagram-role="event-link" data-event-rel="emits" data-from="CMD-01" data-to="EVT-01"><path d="M 224 300 V 361" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 218 358 L 224 366 L 230 358" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+<g data-diagram-role="event-link" data-event-rel="projects" data-from="EVT-01" data-to="VIEW-01"><path d="M 224 460 V 525" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 218 522 L 224 530 L 230 522" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+</g>
+<g data-event-stage="STAGE-02" data-stage-order="2" data-diagram-role="timeframe">
+<text x="428" y="71" fill="#818cf8" font-size="16" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"><tspan font-family="'Geist Mono', ui-monospace, monospace">02</tspan>  支付</text>
+<line x1="428" y1="91" x2="764" y2="91" stroke="#818cf8" stroke-width="2"/>
+<g data-diagram-role="command" data-event-kind="command" data-event-id="CMD-02"><rect x="428" y="212" width="336" height="88" rx="4" fill="#0c0e14" stroke="#2dd4bf" stroke-width="2"/>
+<text x="444" y="240" fill="#2dd4bf" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">CMD-02</text>
+<text x="748" y="240" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">PayOrder</text>
+<text x="444" y="274" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">支付订单</text>
+</g>
+<g data-diagram-role="event" data-event-kind="event" data-event-id="EVT-02"><rect x="428" y="372" width="336" height="88" rx="4" fill="#0c0e14" stroke="#818cf8" stroke-width="2"/>
+<text x="444" y="400" fill="#818cf8" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">EVT-02</text>
+<text x="748" y="400" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">OrderPaid</text>
+<text x="444" y="434" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">订单已支付</text>
+</g>
+<g data-diagram-role="read-model" data-event-kind="read-model" data-event-id="VIEW-02"><rect x="428" y="536" width="336" height="88" rx="4" fill="#0c0e14" stroke="#7c8499" stroke-width="2"/>
+<text x="444" y="564" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">VIEW-02</text>
+<text x="748" y="564" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">MyOrders</text>
+<text x="444" y="598" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">我的订单列表</text>
+</g>
+<g data-diagram-role="event-link" data-event-rel="emits" data-from="CMD-02" data-to="EVT-02"><path d="M 588 300 V 361" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 582 358 L 588 366 L 594 358" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+<g data-diagram-role="event-link" data-event-rel="projects" data-from="EVT-02" data-to="VIEW-02"><path d="M 588 460 V 525" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 582 522 L 588 530 L 594 522" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+</g>
+<g data-event-stage="STAGE-03" data-stage-order="3" data-diagram-role="timeframe">
+<text x="792" y="71" fill="#9ca3b5" font-size="16" font-weight="700" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"><tspan font-family="'Geist Mono', ui-monospace, monospace">03</tspan>  出票</text>
+<line x1="792" y1="91" x2="1128" y2="91" stroke="rgba(236,238,244,0.20)" stroke-width="2"/>
+<g data-diagram-role="command" data-event-kind="command" data-event-id="CMD-03"><rect x="792" y="212" width="336" height="88" rx="4" fill="#0c0e14" stroke="#2dd4bf" stroke-width="2"/>
+<text x="808" y="240" fill="#2dd4bf" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">CMD-03</text>
+<text x="1112" y="240" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">IssueTicket</text>
+<text x="808" y="274" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">出具电子票</text>
+</g>
+<g data-diagram-role="event" data-event-kind="event" data-event-id="EVT-03"><rect x="792" y="372" width="336" height="88" rx="4" fill="#0c0e14" stroke="#9ca3b5" stroke-width="2"/>
+<text x="808" y="400" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">EVT-03</text>
+<text x="1112" y="400" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">TicketIssued</text>
+<text x="808" y="434" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">电子票已出具</text>
+</g>
+<g data-diagram-role="read-model" data-event-kind="read-model" data-event-id="VIEW-03"><rect x="792" y="536" width="336" height="88" rx="4" fill="#0c0e14" stroke="#7c8499" stroke-width="2"/>
+<text x="808" y="564" fill="#9ca3b5" font-size="14" font-weight="700" font-family="'Geist Mono', ui-monospace, monospace">VIEW-03</text>
+<text x="1112" y="564" fill="#9ca3b5" font-size="12" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">TicketCode</text>
+<text x="808" y="598" fill="#eceef4" font-size="16" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">取票码页面</text>
+</g>
+<g data-diagram-role="event-link" data-event-rel="emits" data-from="CMD-03" data-to="EVT-03"><path d="M 952 300 V 361" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 946 358 L 952 366 L 958 358" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+<g data-diagram-role="event-link" data-event-rel="projects" data-from="EVT-03" data-to="VIEW-03"><path d="M 952 460 V 525" fill="none" stroke="#9ca3b5" stroke-width="2"/><path d="M 946 522 L 952 530 L 958 522" fill="none" stroke="#9ca3b5" stroke-width="2"/></g>
+</g>
+<line x1="64" y1="666" x2="1136" y2="666" stroke="rgba(236,238,244,0.10)" stroke-width="1"/>
+<text x="64" y="699" fill="#9ca3b5" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif">示意流程  ·  阶段自左向右表示场景顺序，不表示耗时</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

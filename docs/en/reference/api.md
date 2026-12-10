@@ -178,7 +178,7 @@ OpenFlare control plane endpoints are organized into clean functional groups:
 | Performance Policies | `/api/v1/d/performance/policies` | Edge runtime, upstream pools, HTTP/2, and caching templates |
 | Multi-Provider DNS & Pointing | `/api/v1/d/dns-accounts`, `/api/v1/d/cloudflare` | Cloudflare / AliDNS / Tencent Cloud accounts, records, and failover |
 | SmartDNS | `/api/v1/d/smartdns` | Delegated zones, instance health, and routing policies |
-| Tunnels | `/api/v1/d/tunnels` | Relay pools, relay PoPs, connectors, and L4 services |
+| Tunnels | `/api/v1/d/tunnels` | Logical tunnels, connector attachments, and L4 services |
 | Network Tools | `/api/v1/d/network-tools` | GeoIP lookup, active probes, latency matrix, and network groups |
 | WAF Protection | `/api/v1/d/waf` | WAF flows, CRS rule groups, and IP groups |
 | PoW Captcha | `/api/v1/d/pow` | Proof-of-Work challenge configurations and custom response pages |
@@ -194,8 +194,7 @@ OpenFlare control plane endpoints are organized into clean functional groups:
 | `/api/v1/agent/ws` | WebSocket | `X-Agent-Token` | Persistent control channel for snapshot push and commands |
 | `/api/v1/dns-agent/register` | HTTP POST | `X-DNS-Discovery-Token` | Standalone SmartDNS instance registration |
 | `/api/v1/dns-agent/heartbeat`, `/snapshot`, `/ws` | HTTP / WS | `X-DNS-Token` | SmartDNS heartbeat, immutable binary snapshot pull, and control stream |
-| `/api/v1/relay/heartbeat`, `/config`, `/ws` | HTTP / WS | `X-Relay-Token` | Relay health reporting, config pull, and control channel |
-| `/api/v1/tunnel/heartbeat`, `/config`, `/attachments`, `/ws` | HTTP / WS | `X-Tunnel-Token` | Connector heartbeat, tunnel sync, and relay attachments |
+| `/api/v1/tunnel/heartbeat`, `/config`, `/attachments`, `/ws` | HTTP / WS | `X-Tunnel-Token` | Connector heartbeat, tunnel sync, and attachment state |
 
 ---
 

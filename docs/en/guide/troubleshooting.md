@@ -23,7 +23,7 @@ Diagnose common control-plane, `openflare-edge`, TLS, caching, analytics, and tu
 ## Config Changes Do Not Propagate
 
 - Control-plane pushes run over `/api/v1/agent/ws`; any reverse proxy in front of Server must forward WebSocket `Upgrade` and `Connection` headers.
-- Compare `current_version` against target version in **Nodes** or check `config_sync: synced` via `openflare node health`.
+- Compare `current_version` against target version in **Nodes** or check `config_sync: synced` via `openflare node list --include-health`.
 
 ## Origin `502` / `504` or Redirect Loops
 

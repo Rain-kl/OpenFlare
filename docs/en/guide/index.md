@@ -20,7 +20,7 @@ Step-by-step operational tasks across the OpenFlare console, CLI, and edge nodes
 | [PoW protection](./pow-usage.md) | Enable route PoW challenges and customize challenge pages |
 | [WAF auto IP group syntax](./waf-ip-group-expr.md) | Write Expr rules over access logs to maintain IP groups |
 | [Pages static hosting](./pages-usage.md) | Deploy static bundles from uploads, Remote URLs, or GitHub Releases |
-| [Tunnels and intranet penetration](./tunnel-usage.md) | Configure relay pools, relays, and `openflared` for L7 and L4 services |
+| [Tunnels and intranet penetration](./tunnel-usage.md) | Configure Edge ingress and `openflared`, and publish L7 and L4 services |
 | [Uptime Kuma monitoring sync](./uptime-kuma.md) | Sync enabled sites into Uptime Kuma monitors |
 | [SSO login configuration](./sso.md) | Integrate OIDC identity providers and account binding |
 | [Network tools and quality matrix](./network-tools.md) | Run multi-location probes, ASN/DNS diagnostics, and quality simulations |

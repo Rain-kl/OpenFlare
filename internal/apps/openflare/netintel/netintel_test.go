@@ -4,13 +4,17 @@
 package netintel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -20,6 +24,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
+	"github.com/hibiken/asynq"
 )
 
 func TestEnrichNodeASNAndReloadFromDir(t *testing.T) {
@@ -86,22 +91,32 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		fallbackCountry = []byte("mock-mmdb")
 	}
 
+	var tableGz bytes.Buffer
+	gzw := gzip.NewWriter(&tableGz)
+	_, _ = gzw.Write([]byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":999}\n"))
+	if err := gzw.Close(); err != nil {
+		t.Fatalf("close gzip table fixture: %v", err)
+	}
+
+	var observedBGPToolsUAs []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/mmdb/country.mmdb", "/mmdb/city.mmdb", "/mmdb/asn.mmdb":
 			_, _ = w.Write(fallbackCountry)
-		case "/asns.csv":
-			if r.Header.Get("User-Agent") == "" {
-				http.Error(w, "missing User-Agent", http.StatusForbidden)
-				return
-			}
+		case "/bgptools-asns.csv":
+			http.Redirect(w, r, "/cdn/bgptools-asns.csv", http.StatusFound)
+		case "/cdn/bgptools-asns.csv":
+			observedBGPToolsUAs = append(observedBGPToolsUAs, r.Header.Get("User-Agent"))
 			_, _ = w.Write([]byte("asn,name,class,cc\nAS13335,Cloudflare,Content,US\nAS174,Cogent,Transit,US\n"))
-		case "/tags.txt":
+		case "/bgptools-tags.txt":
+			observedBGPToolsUAs = append(observedBGPToolsUAs, r.Header.Get("User-Agent"))
 			_, _ = w.Write([]byte("cdn,1\nempty,0\n"))
-		case "/tags/cdn.txt":
-			_, _ = w.Write([]byte("AS13335\n"))
-		case "/table.jsonl":
-			_, _ = w.Write([]byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":999}\n"))
+		case "/bgptools-asn-tags.txt":
+			observedBGPToolsUAs = append(observedBGPToolsUAs, r.Header.Get("User-Agent"))
+			_, _ = w.Write([]byte("cdn AS13335\n"))
+		case "/bgptools-table.jsonl.gz":
+			observedBGPToolsUAs = append(observedBGPToolsUAs, r.Header.Get("User-Agent"))
+			_, _ = w.Write(tableGz.Bytes())
 		default:
 			http.NotFound(w, r)
 		}
@@ -125,9 +140,6 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	}
 	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelGeoIPSource, "fyralabs"); err != nil {
 		t.Fatalf("save geoip source config: %v", err)
-	}
-	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelBGPToolsUA, "OpenFlare-Test/1.0"); err != nil {
-		t.Fatalf("save ua config: %v", err)
 	}
 
 	node := &cpnode.OpenFlareNode{
@@ -155,6 +167,14 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	}
 	if summary.BackfilledNodes != 1 {
 		t.Fatalf("expected 1 backfilled node, got %d", summary.BackfilledNodes)
+	}
+	if len(observedBGPToolsUAs) != 4 {
+		t.Fatalf("expected 4 bgp.tools requests, got %d (%v)", len(observedBGPToolsUAs), observedBGPToolsUAs)
+	}
+	for _, ua := range observedBGPToolsUAs {
+		if ua != defaultNetIntelDownloadUA {
+			t.Fatalf("expected NetIntel User-Agent %q, got %q", defaultNetIntelDownloadUA, ua)
+		}
 	}
 
 	updatedNode, err := cpnode.GetNodeByNodeID(ctx, "node-backfill-1")
@@ -210,11 +230,11 @@ func TestSyncDatasetsPreservesExistingTagMembersOnDownloadFailureAndReportsError
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/asns.csv":
+		case "/bgptools-asns.csv":
 			_, _ = w.Write([]byte("asn,name,class,cc\nAS13335,Cloudflare,Content,US\n"))
-		case "/tags.txt":
+		case "/bgptools-tags.txt":
 			_, _ = w.Write([]byte("cdn,1\n"))
-		case "/table.jsonl":
+		case "/bgptools-table.jsonl.gz":
 			_, _ = w.Write([]byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":999}\n"))
 		default:
 			http.Error(w, "upstream failure", http.StatusBadGateway)
@@ -235,12 +255,75 @@ func TestSyncDatasetsPreservesExistingTagMembersOnDownloadFailureAndReportsError
 	if err == nil {
 		t.Fatal("expected SyncDatasets error when upstream datasets fail")
 	}
+	if errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("expected 502 failure to remain retryable, got SkipRetry: %v", err)
+	}
 	if summary == nil || summary.Errors["bgptools_asn_tags"] == "" {
 		t.Fatalf("expected bgptools_asn_tags error in summary, got %+v", summary)
 	}
 	raw, readErr := os.ReadFile(existingTags)
 	if readErr != nil || string(raw) != "cdn AS13335\n" {
 		t.Fatalf("expected existing bgptools-asn-tags.txt to remain intact, got %q (%v)", string(raw), readErr)
+	}
+}
+
+func TestSyncDatasetsTreatsHTTP403AsNonRetryableAndAbortsCascade(t *testing.T) {
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	restoreMgr := SetManagerForTest(pkgnetintel.NewManager())
+	defer restoreMgr()
+
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+		t.Fatalf("enable network quality config: %v", err)
+	}
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+		t.Fatalf("save data dir: %v", err)
+	}
+
+	var requestedBGPTools []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mmdb/country.mmdb", "/mmdb/city.mmdb", "/mmdb/asn.mmdb":
+			_, _ = w.Write([]byte("mock-mmdb"))
+		case "/bgptools-asns.csv", "/bgptools-tags.txt", "/bgptools-asn-tags.txt", "/bgptools-table.jsonl.gz":
+			requestedBGPTools = append(requestedBGPTools, r.URL.Path)
+			http.Error(w, "forbidden", http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	restoreEP := SetSyncEndpointsForTest(SyncEndpoints{
+		FyralabsCountryURL:  srv.URL + "/mmdb/country.mmdb",
+		FyralabsCityURL:     srv.URL + "/mmdb/city.mmdb",
+		FyralabsASNURL:      srv.URL + "/mmdb/asn.mmdb",
+		BGPToolsBaseURL:     srv.URL,
+		CAIDASerial2BaseURL: srv.URL + "/caida/",
+	})
+	defer restoreEP()
+
+	summary, err := SyncDatasets(ctx, true)
+	if !errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("expected HTTP 403 SyncDatasets error to match asynq.SkipRetry, got %v", err)
+	}
+	if summary == nil || summary.Errors["bgptools_asns"] == "" {
+		t.Fatalf("expected bgptools_asns error in summary, got %+v", summary)
+	}
+	if !slices.Equal(requestedBGPTools, []string{"/bgptools-asns.csv"}) {
+		t.Fatalf("expected bgp.tools cascade to abort after first 403, requested: %v", requestedBGPTools)
+	}
+
+	requestedBGPTools = nil
+	handler := &SyncHandler{}
+	_, execErr := handler.Execute(ctx, []byte(`{"force":true}`))
+	if !errors.Is(execErr, asynq.SkipRetry) {
+		t.Fatalf("expected SyncHandler.Execute HTTP 403 error to match asynq.SkipRetry, got %v", execErr)
+	}
+	if strings.Contains(execErr.Error(), asynq.SkipRetry.Error()) {
+		t.Fatalf("expected task.PermanentError not to expose asynq.SkipRetry text, got %q", execErr.Error())
 	}
 }
 

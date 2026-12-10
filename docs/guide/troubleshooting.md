@@ -23,7 +23,7 @@
 ## 配置未同步到 Edge 节点
 
 - 控制面默认通过 `/api/v1/agent/ws` 推送变更；若反向代理位于控制面之前，须放行 WebSocket `Upgrade` / `Connection` 请求头。
-- 在 **节点管理** 对比节点 `current_version` 与目标版本，或使用 CLI `openflare node health` 检查 `config_sync` 是否为 `synced`。
+- 在 **节点管理** 对比节点 `current_version` 与目标版本，或使用 CLI `openflare node list --include-health` 检查 `config_sync` 是否为 `synced`。
 
 ## 访问源站报 `502` / `504` 或重定向循环
 

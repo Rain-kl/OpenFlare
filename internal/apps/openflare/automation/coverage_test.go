@@ -18,15 +18,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
-	infratask "github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCatalogOperationsAndSecurityBoundaries(t *testing.T) {
 	ops := automationcontract.Operations()
-	require.GreaterOrEqual(t, len(ops), 240)
+	require.Equal(t, 94, len(ops))
+
+	mcpCount, cliCount := 0, 0
+	for _, op := range ops {
+		if op.SupportsMCP() {
+			mcpCount++
+		}
+		if op.SupportsCLI() {
+			cliCount++
+		}
+	}
+	require.Equal(t, 94, mcpCount)
+	require.Equal(t, 94, cliCount)
+	require.LessOrEqual(t, mcpCount, cliCount)
 
 	bound := make(map[string]struct{}, len(bindings()))
 	for _, b := range bindings() {
@@ -44,37 +56,54 @@ func TestCatalogOperationsAndSecurityBoundaries(t *testing.T) {
 		"/admin/uploads",
 		"/user",
 	}
+	retiredIDs := map[string]bool{
+		"openflare_node_create":                 true,
+		"openflare_node_unquarantine":           true,
+		"openflare_tunnel_create":               true,
+		"openflare_tunnel_unquarantine":         true,
+		"openflare_smartdns_instance_create":    true,
+		"openflare_smartdns_instance_unquarantine": true,
+		"openflare_options_get":                 true,
+		"openflare_options_set":                 true,
+		"openflare_admin_task_dispatch":         true,
+		"openflare_node_tag_create":             true,
+	}
 	for _, op := range ops {
+		require.Falsef(t, retiredIDs[op.ID], "retired operation leaked back into catalog: %s", op.ID)
 		_, ok := bound[op.ID]
 		require.Truef(t, ok, "operation %s missing handler binding", op.ID)
 		for _, prefix := range excludedPrefixes {
 			require.Falsef(t, strings.HasPrefix(op.Path, prefix), "excluded path leaked: %s", op.Path)
 		}
 		require.Falsef(t, strings.HasSuffix(op.Path, "/content"), "sensitive cert content path leaked: %s", op.Path)
-		if strings.HasSuffix(op.Path, "/deploy") {
-			require.Equalf(t, "openflare_compute_deploy", op.ID, "unexpected /deploy endpoint: %s", op.Path)
+		if strings.HasSuffix(op.Path, "/release") {
+			require.Equalf(t, "openflare_compute_release", op.ID, "unexpected /release endpoint: %s", op.Path)
 		}
 	}
 }
 
 func TestExpandedDomainOperationsAndSecretRedactions(t *testing.T) {
-	cloudflare.RegisterTasks()
 	server, _ := automationTestServer(t, false)
 	client := server.Client()
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	client.Jar, _ = cookiejar.New(nil)
 
 	const redirect = "http://127.0.0.1:4321/callback"
-	apiURL := server.URL + "/api/v1/automation"
+	apiURL, mcpURL := server.URL+"/api/v1/automation", server.URL+"/mcp"
 	rest := authorizeTestClient(t, client, server.URL, cliClientID, redirect, apiURL, "", "operate")
+	mcpClientID := registerTestClient(t, client, server.URL, "https://client.example/oauth/callback")
+	mcpTokens := authorizeTestClient(t, client, server.URL, mcpClientID, "https://client.example/oauth/callback", mcpURL, "", "operate")
 	info := testOperation[ConnectionInfo](t, client, apiURL, rest.AccessToken, "", http.MethodGet, "/connection", "", "", http.StatusOK)
 
-	// Origin CRUD round trip.
-	createdOrigin := callJSONOp[OriginWriteResult](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/origins",
-		`{"name":"primary-edge-origin","address":"origin.example.com","remark":"test"}`, requestID(), http.StatusOK)
-	require.Equal(t, "primary-edge-origin", createdOrigin.Origin.Name)
+	// Operations synced across CLI REST and MCP enforce identical secret redactions.
+	rawRESTTunnels := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/tunnels", "", "", http.StatusOK)
+	require.NotContains(t, rawRESTTunnels, "access_token")
+	require.NotContains(t, rawRESTTunnels, "bootstrap_token")
+	require.NotContains(t, rawRESTTunnels, "deploy_command")
+	rawRESTAudit := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/admin/audit", "", "", http.StatusOK)
+	require.Contains(t, rawRESTAudit, "results")
 
-	// Certificate creation redacts cert/key PEM in response and detail read.
+	// Certificate manual save via CLI REST redacts cert/key PEM in response.
 	certPEM, keyPEM := generateSelfSignedTestCert(t, "tls.example.com")
 	createCertPayload, err := json.Marshal(CertificateManualBody{
 		Name:    "test-cert",
@@ -82,53 +111,45 @@ func TestExpandedDomainOperationsAndSecretRedactions(t *testing.T) {
 		KeyPEM:  keyPEM,
 	})
 	require.NoError(t, err)
-	rawCertResp := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/certificates", string(createCertPayload), requestID(), http.StatusOK)
+	rawCertResp := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/certificates/manual", string(createCertPayload), requestID(), http.StatusOK)
 	require.NotContains(t, rawCertResp, "PRIVATE KEY")
 	require.NotContains(t, rawCertResp, "BEGIN CERTIFICATE")
 
-	// Node tag CRUD round trip.
-	createdTag := callJSONOp[NodeTagWriteResult](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/node-tags",
-		`{"name":"ap-east","slug":"ap-east","default_weight":"1.5"}`, requestID(), http.StatusOK)
-	require.Equal(t, "ap-east", createdTag.Tag.Slug)
-	callJSONOp[NodeTagDeleted](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodDelete, "/node-tags/"+createdTag.Tag.TagID, "", requestID(), http.StatusOK)
+	// Synced domain operations (Origin, Tunnel, SmartDNS, Admin Audit) redact credentials and omit OutputSchema on MCP.
+	ctx := t.Context()
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "coverage-test", Version: "1"}, nil)
+	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: mcpURL, HTTPClient: &http.Client{Transport: authorizationTransport{base: client.Transport, token: mcpTokens.AccessToken}}, DisableStandaloneSSE: true,
+	}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
 
-	// Tunnel create redacts access_token, bootstrap_token, deploy_command.
-	rawTunnelResp := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/tunnels",
-		`{"name":"office-mesh"}`, requestID(), http.StatusOK)
-	require.NotContains(t, rawTunnelResp, "access_token")
-	require.NotContains(t, rawTunnelResp, "bootstrap_token")
-	require.NotContains(t, rawTunnelResp, "deploy_command")
-
-	// SmartDNS settings & instance create redact discovery_token, access_token, install_command.
-	rawSDSSettings := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/smartdns/settings", "", "", http.StatusOK)
-	require.NotContains(t, rawSDSSettings, "discovery_token")
-	rawSDSInst := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/smartdns/instances",
-		`{"name":"dns-sg","public_addr":"198.51.100.10"}`, requestID(), http.StatusOK)
-	require.NotContains(t, rawSDSInst, "access_token")
-	require.NotContains(t, rawSDSInst, "install_command")
-
-	// Safe business options: allowlist works, sensitive option keys are rejected.
-	callJSONOp[PlatformActionState](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPatch, "/options",
-		`{"options":[{"key":"agent_heartbeat_interval","value":"15"}]}`, requestID(), http.StatusOK)
-	rawOpts := testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/options", "", "", http.StatusOK)
-	require.Contains(t, rawOpts, "agent_heartbeat_interval")
-	require.NotContains(t, rawOpts, "agent_discovery_token")
-	require.NotContains(t, rawOpts, "uptime_kuma_password")
-	testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPatch, "/options",
-		`{"options":[{"key":"agent_discovery_token","value":"leak"}]}`, requestID(), http.StatusBadRequest)
-
-	// Safe admin status & internal-only task rejection.
-	adminStatus := callJSONOp[AdminSystemStatus](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/admin/status", "", "", http.StatusOK)
-	require.Greater(t, adminStatus.NumGoroutine, 0)
-
-	taskTypes := callJSONOp[AdminTaskTypeList](t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodGet, "/admin/tasks/types", "", "", http.StatusOK)
-	for _, meta := range taskTypes.Results {
-		registered := infratask.GetTaskMeta(meta.Type)
-		require.NotNil(t, registered)
-		require.False(t, registered.InternalOnly)
+	callMCP := func(name string, args map[string]any) string {
+		t.Helper()
+		res, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, callErr)
+		require.False(t, res.IsError, "%s returned error: %v", name, res.Content)
+		raw, marshalErr := json.Marshal(res.StructuredContent)
+		require.NoError(t, marshalErr)
+		return string(raw)
 	}
-	testOperationRaw(t, client, apiURL, rest.AccessToken, info.InstanceID, http.MethodPost, "/admin/tasks/dispatch",
-		`{"task_type":"cloudflare:sync_member","payload":"{}"}`, requestID(), http.StatusBadRequest)
+
+	rawOrigin := callMCP("openflare_origin_save", map[string]any{"name": "primary-edge-origin", "address": "origin.example.com", "remark": "test"})
+	require.Contains(t, rawOrigin, "primary-edge-origin")
+
+	rawTunnels := callMCP("openflare_tunnel_list", nil)
+	require.NotContains(t, rawTunnels, "access_token")
+	require.NotContains(t, rawTunnels, "bootstrap_token")
+	require.NotContains(t, rawTunnels, "deploy_command")
+
+	rawSDSOverview := callMCP("openflare_smartdns_overview", nil)
+	require.NotContains(t, rawSDSOverview, "discovery_token")
+	rawSDSInstances := callMCP("openflare_smartdns_instance_list", nil)
+	require.NotContains(t, rawSDSInstances, "access_token")
+	require.NotContains(t, rawSDSInstances, "install_command")
+
+	rawAudit := callMCP("openflare_admin_audit", nil)
+	require.Contains(t, rawAudit, "results")
 
 	// Attack log header redaction regex check.
 	redacted := sensitiveHTTPHeaderLine.ReplaceAllString("GET / HTTP/1.1\r\nHost: example.com\r\nAuthorization: Bearer topsecret\r\nCookie: session=abc\r\nX-Api-Key: k123\r\n\r\n", "$1: [REDACTED]")

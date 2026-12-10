@@ -37,13 +37,7 @@ OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns` 与 `openfl
 CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 ```
 
-支持的子命令：
-- `all`：单进程融合运行 API + Worker + Scheduler（默认）。
-- `api`：仅启动控制面与节点通信 HTTP/WS API。
-- `worker`：仅启动 Asynq 异步任务消费 Worker。
-- `scheduler`：仅启动 Cron 定时调度器。
-- `reset-passwd`：重置指定用户密码（支持 `--user` 与 `--password`）。
-- `rotate-credentials`：预检（默认）或在单事务内重加密（`--apply`）库中加密凭证，用于安全轮换 `app.session_secret`。
+`openflare-server` 的全部子命令（`all` / `api` / `worker` / `scheduler` / `reset-passwd` / `rotate-credentials`）及参数示例见[命令与脚本](./cli.md#1-命令行子命令与参数)。
 
 ---
 
@@ -197,9 +191,9 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `update_upstream_repository` | `string` | 版本检查 GitHub 仓库 | `Rain-kl/OpenFlare` |
 | `storage_config` | `json` | 对象存储配置（支持本地与 S3 兼容存储） | 本地存储 |
 | `tunnel_update_repo` | `string` | `openflared` 更新查询仓库 | `"Rain-kl/OpenFlare"` |
-| `tunnel_heartbeat_interval` | `int` | 隧道与中继心跳汇报间隔（毫秒） | `5000` |
-| `tunnel_lease_ttl_seconds` | `int` | 中继调度租约 TTL（秒） | `30` |
-| `tunnel_default_ha_relays` | `int` | 新建中继池默认高可用中继数 | `2` |
+| `tunnel_heartbeat_interval` | `int` | 隧道连接器心跳上报间隔（毫秒） | `5000` |
+| `tunnel_lease_ttl_seconds` | `int` | 连接器接入租约有效期（秒） | `30` |
+| `tunnel_default_ha_relays` | `int` | 新建隧道默认并行接入连接数 | `2` |
 | `search_engine_indexing_enabled` | `bool` | 是否允许搜索引擎收录 | `false` |
 | `menu_display_config` | `string` | 侧边菜单可见性覆盖（JSON `{url: enabled}`） | `{}` |
 | `pages_max_package_size_mb` | `int` | Pages 部署包大小上限（MiB，1–2048） | `100` |
@@ -243,8 +237,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `smartdns_snapshot_interval_seconds` | `int` | 独立实例增量/不可变快照拉取周期（秒） | `10` |
 | `smartdns_update_repo` | `string` | `openflare-dns` 版本检查仓库 | `Rain-kl/OpenFlare` |
 | `netintel_data_dir` | `string` | IP 情报与 GeoIP/BGP 本地缓存目录 | `data/netintel` |
-| `netintel_geoip_source` | `string` | 网络情报数据源名称 | `fyralabs` |
-| `netintel_bgptools_user_agent` | `string` | 查询 bgp.tools 时的 User-Agent | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
+| `netintel_geoip_source` | `string` | 网络情报 GeoIP 数据集变体（`fyralabs` 或 `sapics`，均由 `Rain-kl/OpenFlare-Data` Release 中转拉取） | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | 是否启用 CAIDA AS 关系增强 | `false` |
 | `netintel_auto_probe_enabled` | `bool` | 是否启用节点间周期自动质量探测 | `true` |
 

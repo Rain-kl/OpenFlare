@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>公众号推文的发布生命周期 · 生命周期相位图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0c0e14;
+      --color-ink:     #eceef4;
+      --color-muted:   #9ca3b5;
+      --color-accent:  #818cf8;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">推文发布 · 生命周期相位图</p>
+    <h1>公众号推文从草稿到发出的完整生命周期</h1>
+
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-state-lifecycle-dark-title example-state-lifecycle-dark-desc">
+      <title id="example-state-lifecycle-dark-title">公众号推文从草稿到发出的完整生命周期</title>
+      <desc id="example-state-lifecycle-dark-desc">生命周期相位图：主相位轨上是草稿、编辑、排期、发送中、已发送；等待/恢复带里是审批与投递重试；终态带是已取消与已失败（重试耗尽）。</desc>
+      <defs>
+        <marker id="lifecycle-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#9ca3b5"/></marker>
+        <marker id="lifecycle-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#818cf8"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#0c0e14"/>
+      <rect x="24" y="44" width="952" height="120" rx="8" fill="rgba(236,238,244,0.02)" stroke="rgba(236,238,244,0.10)"/>
+      <rect x="24" y="400" width="952" height="104" rx="8" fill="rgba(236,238,244,0.02)" stroke="rgba(236,238,244,0.10)"/>
+      <text x="40" y="64" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">等待 / 恢复</text>
+      <text x="40" y="208" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">主相位</text>
+      <text x="40" y="420" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">终态</text>
+
+      <!-- 十条带标签转移，先画线后画态 -->
+      <line x1="26" y1="256" x2="56" y2="256" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <line x1="200" y1="256" x2="236" y2="256" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <path d="M308 220 V176 H388 V140" fill="none" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <path d="M412 140 V188 H488 V220" fill="none" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <line x1="560" y1="256" x2="616" y2="256" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <line x1="760" y1="256" x2="808" y2="256" stroke="#818cf8" stroke-width="1.4" marker-end="url(#lifecycle-arrow-accent)"/>
+      <path d="M672 220 V176 H656 V140" fill="none" stroke="#9ca3b5" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#lifecycle-arrow)"/>
+      <path d="M720 140 V188 H704 V220" fill="none" stroke="#9ca3b5" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#lifecycle-arrow)"/>
+      <path d="M488 292 V416" fill="none" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+      <path d="M616 104 H576 V380 H728 V416" fill="none" stroke="#9ca3b5" stroke-width="1.2" marker-end="url(#lifecycle-arrow)"/>
+
+      <!-- 白底遮罩保证转移动词不被线压 -->
+      <g font-size="10" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace" fill="#9ca3b5">
+        <rect x="28" y="236" width="24" height="14" rx="2" fill="#0c0e14"/><text x="40" y="247">新建</text>
+        <rect x="204" y="236" width="28" height="14" rx="2" fill="#0c0e14"/><text x="218" y="247">写入</text>
+        <rect x="372" y="158" width="32" height="14" rx="2" fill="#0c0e14"/><text x="388" y="169">提交</text>
+        <rect x="436" y="172" width="28" height="14" rx="2" fill="#0c0e14"/><text x="450" y="183">批准</text>
+        <rect x="586" y="236" width="28" height="14" rx="2" fill="#0c0e14"/><text x="600" y="247">开始</text>
+        <rect x="770" y="236" width="28" height="14" rx="2" fill="#0c0e14"/><text x="784" y="247" fill="#818cf8">送达</text>
+        <rect x="656" y="158" width="32" height="14" rx="2" fill="#0c0e14"/><text x="672" y="169">出错</text>
+        <rect x="704" y="180" width="32" height="14" rx="2" fill="#0c0e14"/><text x="720" y="191">重试</text>
+        <rect x="474" y="350" width="28" height="14" rx="2" fill="#0c0e14"/><text x="488" y="361">取消</text>
+        <rect x="638" y="373" width="28" height="14" rx="2" fill="#0c0e14"/><text x="652" y="384">耗尽</text>
+      </g>
+
+      <circle cx="20" cy="256" r="6" fill="#eceef4"/>
+
+      <!-- 主相位轨：五相（终点态 accent 双环） -->
+      <g text-anchor="middle">
+        <g><rect x="56" y="220" width="144" height="72" rx="8" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/><text x="128" y="251" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">草稿</text><text x="128" y="270" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">内容已落库</text></g>
+        <g><rect x="236" y="220" width="144" height="72" rx="8" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/><text x="308" y="251" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">编辑</text><text x="308" y="270" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">负责人修改</text></g>
+        <g><rect x="416" y="220" width="144" height="72" rx="8" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/><text x="488" y="251" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">排期</text><text x="488" y="270" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">定时已设</text></g>
+        <g><rect x="616" y="220" width="144" height="72" rx="8" fill="#0c0e14" stroke="#eceef4" stroke-width="1"/><text x="688" y="251" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">发送中</text><text x="688" y="270" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">通道执行中</text></g>
+        <g><rect x="808" y="220" width="144" height="72" rx="8" fill="rgba(129,140,248,0.08)" stroke="#818cf8" stroke-width="1"/><circle cx="832" cy="244" r="7" fill="none" stroke="#818cf8"/><circle cx="832" cy="244" r="4" fill="#818cf8"/><text x="880" y="251" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">已发送</text><text x="880" y="270" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">投递完成</text></g>
+      </g>
+
+      <!-- 支撑态（等待/恢复带，虚线框 + 拉丁徽章） -->
+      <g text-anchor="middle">
+        <g><rect x="328" y="68" width="144" height="72" rx="8" fill="#0c0e14" stroke="#9ca3b5" stroke-dasharray="5,4"/><rect x="336" y="78" width="34" height="12" rx="2" fill="none" stroke="rgba(82,88,102,0.45)"/><text x="353" y="87" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">WAIT</text><text x="400" y="111" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">审批</text><text x="398" y="126" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">编辑决定</text></g>
+        <g><rect x="616" y="68" width="144" height="72" rx="8" fill="#0c0e14" stroke="#9ca3b5" stroke-dasharray="5,4"/><rect x="626" y="78" width="62" height="12" rx="2" fill="none" stroke="rgba(82,88,102,0.45)"/><text x="657" y="87" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">RECOVERY</text><text x="688" y="111" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">投递重试</text><text x="688" y="126" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">第 1 次 / 共 3 次</text></g>
+      </g>
+
+      <!-- 终态带：取消（实线）与失败（虚线 1.5）靠文本/形状/线型三分辨 -->
+      <g text-anchor="middle">
+        <g><rect x="416" y="416" width="144" height="72" rx="8" fill="rgba(236,238,244,0.04)" stroke="#9ca3b5" stroke-width="1"/><rect x="426" y="426" width="58" height="12" rx="2" fill="none" stroke="rgba(82,88,102,0.45)"/><text x="455" y="435" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">TERMINAL</text><text x="488" y="459" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">已取消</text><text x="488" y="474" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">负责人停止</text></g>
+        <g><rect x="656" y="416" width="144" height="72" rx="8" fill="rgba(236,238,244,0.04)" stroke="#9ca3b5" stroke-width="1.5" stroke-dasharray="3,3"/><rect x="666" y="426" width="58" height="12" rx="2" fill="none" stroke="rgba(82,88,102,0.45)"/><text x="695" y="435" fill="#9ca3b5" font-size="7" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">TERMINAL</text><text x="728" y="459" fill="#eceef4" font-size="12" font-weight="600" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">已失败</text><text x="728" y="474" fill="#9ca3b5" font-size="10" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">重试耗尽</text></g>
+      </g>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

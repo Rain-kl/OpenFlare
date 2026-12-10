@@ -72,22 +72,23 @@ type bgpToolsIndex struct {
 }
 
 const (
-	bgpToolsDatasetCount = 3
-	bgpToolsLicense      = "bgp.tools (Attribution Required)"
-	csvMinColumns        = 2
-	csvClassColIdx       = 2
-	csvCountryColIdx     = 3
-	csvClassMinCols      = 3
-	csvCountryMinCols    = 4
-	bgpTagsInitBufBytes  = 64 * 1024
-	bgpTagsMaxBufBytes   = 8 * 1024 * 1024
-	bgpTableMaxBufBytes  = 2 * 1024 * 1024
-	tagLineMinFields     = 2
-	ipv4BitLen           = 32
-	ipv6BitLen           = 128
-	ipv6ByteLen          = 16
-	bitsPerByte          = 8
-	byteMaskFull         = 0xff
+	bgpToolsDatasetCount   = 3
+	bgpToolsLicense        = "bgp.tools (Attribution Required)"
+	bgpToolsDefaultBaseURL = "https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download"
+	csvMinColumns          = 2
+	csvClassColIdx         = 2
+	csvCountryColIdx       = 3
+	csvClassMinCols        = 3
+	csvCountryMinCols      = 4
+	bgpTagsInitBufBytes    = 64 * 1024
+	bgpTagsMaxBufBytes     = 8 * 1024 * 1024
+	bgpTableMaxBufBytes    = 2 * 1024 * 1024
+	tagLineMinFields       = 2
+	ipv4BitLen             = 32
+	ipv6BitLen             = 128
+	ipv6ByteLen            = 16
+	bitsPerByte            = 8
+	byteMaskFull           = 0xff
 )
 
 func loadBGPToolsIndex(dir string, manifest *Manifest) (*bgpToolsIndex, []DatasetFileStatus) {
@@ -101,7 +102,7 @@ func loadBGPToolsIndex(dir string, manifest *Manifest) (*bgpToolsIndex, []Datase
 		return idx, statuses
 	}
 
-	asnsStatus := initStatusFromManifest(dir, manifest, "bgptools_asns", "bgptools-asns.csv", "https://bgp.tools/asns.csv", bgpToolsLicense)
+	asnsStatus := initStatusFromManifest(dir, manifest, "bgptools_asns", "bgptools-asns.csv", bgpToolsDefaultBaseURL+"/bgptools-asns.csv", bgpToolsLicense)
 	if asnsStatus.Path != "" {
 		cnt, err := idx.loadASNsCSV(asnsStatus.Path)
 		if err != nil {
@@ -113,7 +114,7 @@ func loadBGPToolsIndex(dir string, manifest *Manifest) (*bgpToolsIndex, []Datase
 	}
 	statuses = append(statuses, asnsStatus)
 
-	tagsStatus := initStatusFromManifest(dir, manifest, "bgptools_asn_tags", "bgptools-asn-tags.txt", "https://bgp.tools/tags/*.txt", bgpToolsLicense)
+	tagsStatus := initStatusFromManifest(dir, manifest, "bgptools_asn_tags", "bgptools-asn-tags.txt", bgpToolsDefaultBaseURL+"/bgptools-asn-tags.txt", bgpToolsLicense)
 	if tagsStatus.Path != "" {
 		cnt, err := idx.loadASNTagMembers(tagsStatus.Path)
 		if err != nil {
@@ -125,9 +126,9 @@ func loadBGPToolsIndex(dir string, manifest *Manifest) (*bgpToolsIndex, []Datase
 	}
 	statuses = append(statuses, tagsStatus)
 
-	tableStatus := initStatusFromManifest(dir, manifest, "bgptools_table", "bgptools-table.jsonl.gz", "https://bgp.tools/table.jsonl", bgpToolsLicense)
+	tableStatus := initStatusFromManifest(dir, manifest, "bgptools_table", "bgptools-table.jsonl.gz", bgpToolsDefaultBaseURL+"/bgptools-table.jsonl.gz", bgpToolsLicense)
 	if tableStatus.Path == "" {
-		alt := initStatusFromManifest(dir, manifest, "bgptools_table", "bgptools-table.jsonl", "https://bgp.tools/table.jsonl", bgpToolsLicense)
+		alt := initStatusFromManifest(dir, manifest, "bgptools_table", "bgptools-table.jsonl", bgpToolsDefaultBaseURL+"/bgptools-table.jsonl.gz", bgpToolsLicense)
 		if alt.Path != "" {
 			tableStatus = alt
 		}

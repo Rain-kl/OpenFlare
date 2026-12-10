@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>最大的风险不是最慢的服务 · 气泡图</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #14171f;
+      --color-muted:   #525866;
+      --color-accent:  #4f46e5;
+      --font-sans:     'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+      --font-mono:     'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+
+    .eyebrow {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: normal;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+      font-weight: 600;
+      letter-spacing: 0;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; overflow: visible; }
+
+</style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">气泡图</p>
+    <h1>最大的风险不是最慢的服务</h1>
+
+    <p class="scroll-hint">左右滑动可看全图</p>
+    <div class="diagram-container">
+    <svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="example-bubble-title example-bubble-desc">
+<title id="example-bubble-title">最大的风险不是最慢的服务 · 气泡图</title>
+<desc id="example-bubble-desc">九个服务按 P95 时延与错误率分布的气泡图，气泡面积正比于每秒请求数，双轴自零起；支付服务以接近峰值的流量顶着最高错误率，是全图焦点</desc>
+  <!-- 网格：同母类型散点 -->
+  <line x1="40" y1="20" x2="1000" y2="20" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="40" y1="92" x2="1000" y2="92" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="40" y1="164" x2="1000" y2="164" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="40" y1="236" x2="1000" y2="236" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="40" y1="308" x2="1000" y2="308" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="233" y1="20" x2="233" y2="380" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="425" y1="20" x2="425" y2="380" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="617" y1="20" x2="617" y2="380" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <line x1="809" y1="20" x2="809" y2="380" stroke="rgba(20,23,31,0.08)" stroke-width="0.8"/>
+  <!-- 轴：双轴自零起——气泡位置对着原点读，截断轴会挪动每个气泡的故事 -->
+  <line x1="40" y1="0" x2="40" y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <line x1="40" y1="380" x2="1000" y2="380" stroke="rgba(20,23,31,0.30)" stroke-width="1"/>
+  <text x="32" y="384" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0</text>
+  <text x="32" y="312" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">1</text>
+  <text x="32" y="240" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">2</text>
+  <text x="32" y="168" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">3</text>
+  <text x="32" y="96" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">4</text>
+  <text x="40" y="404" fill="#525866" font-size="9" text-anchor="start" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">0</text>
+  <text x="233" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">100</text>
+  <text x="425" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">200</text>
+  <text x="617" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">300</text>
+  <text x="809" y="404" fill="#525866" font-size="9" text-anchor="middle" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">400</text>
+  <text x="1000" y="404" fill="#525866" font-size="9" text-anchor="end" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">500</text>
+  <text x="1000" y="432" fill="#525866" font-size="12" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">P95 时延（ms）</text>
+  <text transform="rotate(-90 12 200)" x="12" y="200" fill="#525866" font-size="12" text-anchor="middle" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">错误率（%）</text>
+  <!-- 气泡：面积 ∝ 每秒请求数（面积编码，不是半径）；纸底垫圈挡网格透色 -->
+  <circle cx="203.2" cy="344.0" r="36.0" fill="#ffffff"/>
+  <circle cx="203.2" cy="344.0" r="36.0" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="539.2" cy="178.4" r="33.1" fill="#ffffff"/>
+  <circle cx="539.2" cy="178.4" r="33.1" fill="rgba(79,70,229,0.15)" stroke="#4f46e5" stroke-width="1.4"/>
+  <circle cx="308.8" cy="315.2" r="29.9" fill="#ffffff"/>
+  <circle cx="308.8" cy="315.2" r="29.9" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="385.6" cy="329.6" r="27.9" fill="#ffffff"/>
+  <circle cx="385.6" cy="329.6" r="27.9" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="654.4" cy="300.8" r="26.3" fill="#ffffff"/>
+  <circle cx="654.4" cy="300.8" r="26.3" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="481.6" cy="279.2" r="21.8" fill="#ffffff"/>
+  <circle cx="481.6" cy="279.2" r="21.8" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="846.4" cy="264.8" r="17.4" fill="#ffffff"/>
+  <circle cx="846.4" cy="264.8" r="17.4" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="222.4" cy="221.6" r="14.7" fill="#ffffff"/>
+  <circle cx="222.4" cy="221.6" r="14.7" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <circle cx="923.2" cy="315.2" r="9.3" fill="#ffffff"/>
+  <circle cx="923.2" cy="315.2" r="9.3" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <!-- 标签：焦点 + 面积两极 -->
+  <rect x="507" y="116" width="64" height="12" rx="2" fill="#ffffff"/>
+  <text x="539" y="125" fill="#4f46e5" font-size="10" text-anchor="middle" letter-spacing="0.06em" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">支付</text>
+  <rect x="171" y="292" width="64" height="12" rx="2" fill="#ffffff"/>
+  <text x="203" y="301" fill="#525866" font-size="10" text-anchor="middle" letter-spacing="0.06em" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">网关</text>
+  <rect x="891" y="340" width="64" height="12" rx="2" fill="#ffffff"/>
+  <text x="923" y="349" fill="#525866" font-size="10" text-anchor="middle" letter-spacing="0.06em" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">报表</text>
+  <!-- 图例 -->
+  <line x1="0" y1="488" x2="1000" y2="488" stroke="rgba(20,23,31,0.10)" stroke-width="0.8"/>
+  <text x="0" y="506" font-size="10" fill="#525866" letter-spacing="0.1em" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo, monospace">图例</text>
+  <circle cx="77" cy="502" r="6" fill="rgba(79,70,229,0.15)" stroke="#4f46e5" stroke-width="1.4"/>
+  <text x="90" y="506" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">支付 · 高峰流量顶着最高错误率</text>
+  <circle cx="390" cy="502" r="6" fill="rgba(82,88,102,0.20)" stroke="#525866" stroke-width="1"/>
+  <text x="403" y="506" font-size="10" fill="#525866" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">服务 · 气泡面积 ∝ 每秒请求数</text>
+  <text x="1000" y="506" font-size="10" fill="#525866" text-anchor="end" font-family="'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif">双轴自零起 · 示意数据</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

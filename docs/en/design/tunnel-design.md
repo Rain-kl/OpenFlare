@@ -1,75 +1,40 @@
 # Tunnel & Intranet Penetration Design
 
-This document describes the architecture, control-plane data model, multi-relay high-availability scheduling, embedded `rathole` transport layer, CIDR SSRF validation, and two-slot self-update mechanism of OpenFlare's native tunnel subsystem.
+A logical tunnel belongs to its owner's primary region or to one sub-region. The primary region covers every enabled Edge node that actually listens for that user, while a sub-region filters by region tag. Connectors open Noise sessions outbound, and site entry nodes reach the ingress node through the same user's Edge Mesh. For migrating a standalone relay deployment, see [Migrate standalone tunnel relays](../deployment/relay.md).
 
----
-
-## Background and Architecture Evolution
-
-Private origin servers running behind NAT, firewalls, or private VPCs cannot expose inbound ports directly. OpenFlare replaces earlier external `frps`/`frpc` process wrappers with a native Rust workspace under `components/tunnel/` linking `rathole` directly in-process:
-
-1. **Embedded engine with zero external binaries**: Both `openflare-relay` and `openflared` embed `rathole` as a library and manage runtime lifecycles in memory, removing external binary path dependencies and orphaned subprocess risks.
-2. **Relay pools and zone-diverse high availability (Closest-K)**: A `Pool → Relay → Tunnel → Connector → Attachment` topology schedules connections across distinct `zone_tag` failure domains using parallel RTT probing and make-before-break hysteresis failover.
-3. **Unified L7 and L4 forwarding**: Supports L7 HTTP/WebSocket reverse proxying coordinated with `openflare-edge` (`tunnel-routing.v1`) as well as direct L4 TCP/UDP port forwarding on relays.
-4. **Independent release train (`tunnel-v*`)**: Relay and connector binaries ship and self-update independently from the control plane through staged `next → trial → active` slots.
-
----
-
-## Control-Plane Data Model
-
-The control plane maintains six core tables under the `of_` prefix (indexed without physical foreign keys, managed by `internal/repository/openflare_tunnel.go` and `internal/apps/openflare/tunnel/`):
-
-| Table | Responsibility |
-| :--- | :--- |
-| `of_tunnel_relay_pools` | Relay pool policies: preferred transport (`auto`, `noise`, `websocket`, `tcp`), fallback order, target HA relay count (`ha_relays`), proximity policy, allowed/blocked origin CIDRs, and update channel |
-| `of_tunnel_relays` | Public relay instances: advertised host/gateway address, `transport_port` (`7443`), `ws_port` (`7444`), `gateway_port` (`8443`), Noise keypair, gateway HMAC secret, `zone_tag`, `colocated_edge_node_id`, draining/quarantine flags, and runtime telemetry |
-| `of_tunnels` | Logical tunnel entities bound to a `pool_id`, default transport, per-tunnel CIDR rules, and revocable `tunnel_token` |
-| `of_tunnel_connectors` | Connector replicas identified by persistent `connector_id`, tracking egress IP, binary version, contract version, and online lease (`lease_expires_at`) |
-| `of_tunnel_attachments` | Active relay attachments recording active transport, service bindings, measured RTT, and load summary |
-| `of_tunnel_services` | L4 TCP/UDP and L7 forwarding definitions (`listen_port`, target origin, options); L7 HTTP/WS routes also bind directly to `tunnel_id` via `/proxy-routes` |
-
-> [!NOTE]
-> Historical migrations (`202611230004`–`202611230006` in PG/SQLite and `202611230001` in ClickHouse) dropped legacy FRP tables and node records when moving to the embedded `rathole` architecture.
-
----
-
-## System Architecture and Transport Links
+## How requests reach a private service
 
 ```mermaid
-graph LR
-    Client["Client Browser / TCP Client"] -->|HTTPS / L7| Edge["OpenFlare Edge<br/>(tunnel-routing.v1)"]
-    Edge -->|"HTTP/WS<br/>X-OpenFlare-Gateway-Auth"| Gateway["Relay Gateway :8443"]
-    L4Client["Public TCP/UDP Client"] -->|L4 Service Port| RatholeSrv["openflare-relay (embedded rathole server)"]
-    Gateway -->|"Local dynamic forward<br/>connector failover"| RatholeSrv
-    RatholeSrv -->|"Noise :7443 / WS :7444 / TCP"| RatholeCli["openflared (embedded rathole client)"]
-    RatholeCli -->|"L7 Ingress (CIDR SSRF check)"| OriginL7["Private Web / WS Origin"]
-    RatholeCli -->|"L4 Forward (CIDR SSRF check)"| OriginL4["Private TCP / UDP Service"]
-    Server["OpenFlare Server"] <-->|"Heartbeat + WebSocket Wake"| RatholeSrv
-    Server <-->|"Heartbeat + WebSocket Wake"| RatholeCli
+flowchart LR
+    Browser[Site visitor] -->|HTTPS or WebSocket| Entry[Site entry Edge]
+    Entry -->|Same-user QUIC Mesh| Ingress[Ingress Edge]
+    L4[TCP or UDP client] -->|Service port| Ingress
+    Connector[openflared connector] -->|Single TCP Noise port| Ingress
+    Connector --> Origin[Private target]
+    Server[OpenFlare Server] -.->|Ingress config and routes| Entry
+    Server -.->|Region candidates and attachment leases| Connector
 ```
 
-### 1. Bootstrap Tokens and Registration
+When entry and ingress are the same Edge node, the connector is reached through that node's local forwarding address. Otherwise the site entry finds an authorized path to the ingress Edge in the Mesh. A public TCP/UDP service keeps its own service port on the assigned ingress Edge, while the connector still carries every transport over one Noise port. `openflared` validates the private target against the CIDR policy; a rejected target returns `403` for HTTP and is never connected for TCP/UDP.
 
-`oftok1_` bootstrap tokens wrap Base64URL-encoded JSON carrying `server_url`, `kind` (`relay` or `tunnel`), secret material, and target `pool`. Passing `--token oftok1_...` (or `--token-file`) lets processes bootstrap without extra flags:
+## Control-plane configuration and connection selection
 
-* **Automatic relay discovery**: Relays authenticate with pool `discovery_token` or node `access_token` at `POST /api/v1/relay/register`, receiving a unique `relay_id`, Noise X25519 keypair, and `gateway_secret` persisted to `$STATE_DIR/relay_identity.json` (`0600`) with `source_token_sha256` so restarts preserve identity.
-* **WebSocket wakes and heartbeats**: Relays (`/api/v1/relay/ws`) and connectors (`/api/v1/tunnel/ws`) receive topology changes, revision updates, upgrade plans, and quarantine revocations in real time alongside 5-second heartbeats (30-second lease TTL).
+| Table | Responsibility |
+| --- | --- |
+| `of_tunnels` | Logical tunnel, owner and region, token, connection count, and target address policy. |
+| `of_tunnel_connectors` | Connector identity, version, heartbeat, and online lease. |
+| `of_tunnel_attachments` | Connector attachment to an ingress Edge, primary-link marker, and verification state. |
+| `of_tunnel_services` | Listening node, listen port, and private target for TCP/UDP services. |
 
-### 2. Multi-Relay Discovery and Make-Before-Break Failover
+1. The connector uses its existing tunnel token to fetch candidate Edge nodes, site routes, and service configuration. The control plane filters candidates by region and listening state.
+2. The connector keeps `n` stable sessions and probes one candidate with a short Noise handshake each round. A node that carries an explicit TCP/UDP service stays within the attachment scope.
+3. The primary link compares verified paths every 60 seconds. It switches only when a backup is materially better, and moves immediately to a verified backup when the primary fails.
+4. The ingress Edge checks local attachments and reports verification results with its heartbeat. The control plane only publishes valid attachments to site entries. A site entry prefers the local node; remaining candidates are ordered by primary-link state and observed latency.
 
-`openflared` queries `GET /api/v1/tunnel/relays/discover` for healthy, non-draining, non-quarantined relays in its pool:
+The node module exposes online listening nodes and their region membership, the tunnel module derives routes from the same user's valid leases, and the publication module produces the `tunnel-routing.v1` snapshot that Edge nodes pull. A site-binding change bumps the revision of the affected tunnels and notifies connectors. A TCP/UDP service change also wakes Edge nodes to pull ingress configuration.
 
-1. **Parallel latency probing**: Probes each relay gateway `/_openflare/health` endpoint and tracks EWMA RTT alongside active load and weights.
-2. **Zone diversity (Closest-K)**: Selects up to `ha_relays` (default `2`) top relays spread across distinct `zone_tag` failure domains whenever available.
-3. **Hysteresis make-before-break**: Replaces an active relay only after a challenger leads consistently for `2` consecutive probe rounds above threshold, verifying the replacement `rathole` session is ready before draining the previous session.
-4. **Transport fallback**: Attempts `preferred_transport` and `fallback_transports` in order across encrypted `noise` (`7443`), firewall-friendly `websocket` (`7444`), and raw `tcp`.
+Sub-regions of the same user share the Mesh, but forwarding still requires a currently usable path. The current Mesh topology allows at most four stable neighbors per Edge and at most three hops per route. The region candidate list describes which nodes a connector may choose; Mesh link state determines which ingress nodes an entry can actually reach.
 
-### 3. L7 Edge Coordination (`tunnel-routing.v1`) and L4 Safety
+## Updates and troubleshooting
 
-* **Dynamic edge routing**: Control plane distributes `tunnel-routing.v1` manifests to `openflare-edge` containing healthy relay gateway endpoints, colocation preference, and gateway auth tokens. Sites targeting `tunnel_id` dispatch via `X-OpenFlare-Gateway-Auth` to the lowest-latency or colocated relay gateway, which fails over across active connectors automatically.
-* **Deterministic L4 credentials & SSRF guards**: Control plane derives deterministic `rathole` service tokens and checks `listen_port` uniqueness against `gateway_port`/`transport_port`/`ws_port`. Before opening any local connection, `openflared` resolves destination IPs (unmapping IPv4-mapped IPv6 addresses such as `::ffff:169.254.169.254`) and enforces `allowed_cidrs` and `blocked_cidrs` (blocking `169.254.169.254/32` by default), rejecting unauthorized targets with `403 Forbidden` (L7) or connection drop (L4).
-
-### 4. Quarantine, Rotation, and Self-Update
-
-* **Emergency quarantine**: Isolating a relay or tunnel immediately revokes its tokens, purges caches, pushes WebSocket disconnect commands, and excludes the relay from `tunnel-routing.v1` on the next manifest sync.
-* **Two-slot self-update**: Non-root systemd-managed Linux hosts (`NOTIFY_SOCKET` and `INVOCATION_ID`) support staged upgrades from `tunnel-v*` releases with SHA-256 and version checks via `next → trial → active` binary slots.
+Connectors keep syncing configuration over heartbeats and WebSockets and update on the `tunnel-v*` release train. Disconnecting an ingress node requires existing TCP or WebSocket connections to reconnect. Other entries can accept new requests from attachments that remain valid. For management entry points, token rotation, and verification steps, see [Private network tunnels](../guide/tunnel-usage.md).

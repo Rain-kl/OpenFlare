@@ -178,7 +178,7 @@ OpenFlare 控制面路由按功能模块进行清晰分层：
 | 性能策略 | `/api/v1/d/performance/policies` | 边缘节点运行时、回源连接池、HTTP/2 及缓存策略模板 |
 | 多云 DNS 与指向 | `/api/v1/d/dns-accounts`、`/api/v1/d/cloudflare` | Cloudflare / 阿里云 / 腾讯云 DNS 账号及自动指向与故障切换 |
 | SmartDNS | `/api/v1/d/smartdns` | 权威委派域、实例状态与解析调度策略 |
-| 内网穿透 | `/api/v1/d/tunnels` | 中继池、Relay 节点、隧道连接器与 L4 服务 |
+| 内网穿透 | `/api/v1/d/tunnels` | 逻辑隧道、连接器附着与 L4 服务 |
 | 网络质量 | `/api/v1/d/network-tools` | GeoIP 检索、主动探测任务、延迟矩阵与网络组 |
 | WAF 防护 | `/api/v1/d/waf` | WAF 规则流、攻击防护组（CRS）与 IP 组 |
 | 人机验证 (PoW) | `/api/v1/d/pow` | PoW 难度配置与挑战页策略 |
@@ -194,7 +194,6 @@ OpenFlare 控制面路由按功能模块进行清晰分层：
 | `/api/v1/agent/ws` | WebSocket | `X-Agent-Token` | 实时配置快照推送与控制指令通道 |
 | `/api/v1/dns-agent/register` | HTTP POST | `X-DNS-Discovery-Token` | 独立 SmartDNS 实例注册 |
 | `/api/v1/dns-agent/heartbeat`、`/snapshot`、`/ws` | HTTP / WS | `X-DNS-Token` | SmartDNS 心跳上报与二进制快照同步 |
-| `/api/v1/relay/heartbeat`、`/config`、`/ws` | HTTP / WS | `X-Relay-Token` | 中继状态上报、配置拉取与控制通道 |
 | `/api/v1/tunnel/heartbeat`、`/config`、`/attachments`、`/ws` | HTTP / WS | `X-Tunnel-Token` | 连接器心跳、隧道配置与附着关系同步 |
 
 ---

@@ -37,13 +37,7 @@ Supported configuration sources, fields, environment variables, and defaults acr
 CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 ```
 
-Supported subcommands:
-- `all`: runs API + Worker + Scheduler in one process (default).
-- `api`: runs control-plane HTTP/WebSocket API only.
-- `worker`: runs Asynq background worker only.
-- `scheduler`: runs cron scheduler only.
-- `reset-passwd`: resets an account password (`--user`, `--password`).
-- `rotate-credentials`: dry-runs (default) or transactionally re-encrypts (`--apply`) DB credentials before changing `app.session_secret`.
+All `openflare-server` subcommands (`all` / `api` / `worker` / `scheduler` / `reset-passwd` / `rotate-credentials`) and their arguments are listed in [Command Reference](./cli.md#control-plane-service-openflare-server).
 
 ---
 
@@ -195,9 +189,9 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `update_upstream_repository` | `string` | GitHub repository checked for updates | `Rain-kl/OpenFlare` |
 | `storage_config` | `json` | Local disk or AWS S3-compatible upload storage configuration | local storage |
 | `tunnel_update_repo` | `string` | Release repository checked by `openflared` | `"Rain-kl/OpenFlare"` |
-| `tunnel_heartbeat_interval` | `int` | Tunnel connector and relay heartbeat interval (ms) | `5000` |
-| `tunnel_lease_ttl_seconds` | `int` | Relay scheduling lease TTL (seconds) | `30` |
-| `tunnel_default_ha_relays` | `int` | Default HA relay count for new relay pools | `2` |
+| `tunnel_heartbeat_interval` | `int` | Tunnel connector heartbeat interval (ms) | `5000` |
+| `tunnel_lease_ttl_seconds` | `int` | Connector ingress lease TTL (seconds) | `30` |
+| `tunnel_default_ha_relays` | `int` | Default concurrent ingress connections for a new tunnel | `2` |
 | `search_engine_indexing_enabled` | `bool` | Allow search engine indexing | `false` |
 | `menu_display_config` | `string` | Menu visibility override map (`{url: enabled}`) | `{}` |
 | `pages_max_package_size_mb` | `int` | Pages archive upload limit (`1–2048` MiB) | `100` |
@@ -241,8 +235,7 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `smartdns_snapshot_interval_seconds` | `int` | Binary snapshot refresh interval (seconds) | `10` |
 | `smartdns_update_repo` | `string` | Release repository checked by `openflare-dns` | `Rain-kl/OpenFlare` |
 | `netintel_data_dir` | `string` | Local storage directory for GeoIP/BGP data | `data/netintel` |
-| `netintel_geoip_source` | `string` | Network intelligence feed source | `fyralabs` |
-| `netintel_bgptools_user_agent` | `string` | User-Agent sent to bgp.tools | `OpenFlare-NetIntel/1.0 (+https://github.com/Rain-kl/OpenFlare)` |
+| `netintel_geoip_source` | `string` | Network intelligence GeoIP dataset variant (`fyralabs` or `sapics`, both fetched via `Rain-kl/OpenFlare-Data` releases) | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | Enable CAIDA AS relationship enrichment | `false` |
 | `netintel_auto_probe_enabled` | `bool` | Enable periodic inter-node quality probing | `true` |
 
@@ -323,6 +316,8 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `--state-dir` | `OPENFLARE_EDGE_STATE_DIR` | Persistent state dir (Docker default `/var/lib/openflare-edge`) |
 | `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP bind socket (`127.0.0.1:8080` CLI, `0.0.0.0:8080` Docker, `0.0.0.0:80` installer) |
 | `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS bind socket (`0.0.0.0:8443` Docker, `0.0.0.0:443` installer) |
+| `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | Optional HTTP/3 UDP listener (disabled by default); requires an HTTPS/TCP `--tls-listen` listener |
+| `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | Public UDP port announced in `Alt-Svc` when Docker/NAT maps the listener port; defaults to the H3 listener port and requires `--http3-listen` |
 | `--upgrade` | - | Enforce active snapshot recovery during upgrades |
 
 ---
