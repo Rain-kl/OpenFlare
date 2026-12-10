@@ -9,10 +9,10 @@
     "openflare-edge",
     "openflare-compute",
     "openflare-dns",
-    "---隧道基础设施---",
-    "relay",
+    "---隧道接入---",
     "openflared",
     "---升级维护---",
+    "relay",
     "upgrade"
   ]
 }

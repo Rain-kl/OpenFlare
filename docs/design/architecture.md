@@ -1,6 +1,6 @@
 # 系统架构
 
-OpenFlare 由 Server 控制面、OpenFlare Edge 数据面、OpenFlare DNS 权威节点、原生 Rust 穿透组件（`openflare-relay` 与 `openflared`）及管理端前端组成。边缘节点同步与运行细节见 [OpenFlare Edge 架构设计](./pingora-edge-design.md)。
+OpenFlare 由 Server 控制面、OpenFlare Edge 数据面、OpenFlare DNS 权威节点、内网连接器 `openflared` 及管理端前端组成。边缘节点同步与运行细节见 [OpenFlare Edge 架构设计](./pingora-edge-design.md)。
 
 ## 流量路径概览
 
@@ -18,17 +18,17 @@ OpenFlare Edge (TLS / WAF / PoW / Rate Limit / EdgeCache / 可选源站错误页
 Origin Server (公网或局域网直连上游)
 ```
 
-### 2. L7 内网穿透路径（Edge + Relay Gateway）
+### 2. L7 内网穿透路径（入口 Edge + 接入 Edge）
 
 ```text
 Browser
   | HTTPS / HTTP / WS
   v
-OpenFlare Edge (tunnel-routing.v1, TLS / WAF / PoW)
-  | HTTP/WS (X-OpenFlare-Gateway-Auth, 就近选择健康中继)
+站点入口 Edge (tunnel-routing.v1, TLS / WAF / PoW)
+  | 同用户 QUIC Mesh（节点认证与路径校验，同机时走本机转发）
   v
-openflare-relay Gateway (:8443)
-  | 内嵌 rathole server (Noise :7443 / WebSocket :7444 / TCP)
+接入 Edge (tunnel-ingress.v1, 默认 :19944/TCP)
+  | TCP Noise 会话
   v
 openflared (内嵌 rathole client + CIDR SSRF 校验)
   |
@@ -42,8 +42,8 @@ Internal Service (内网 HTTP / HTTPS / WS 服务)
 TCP / UDP Client
   |
   v
-openflare-relay (公开监听的 L4 TCP/UDP 服务端口)
-  | 内嵌 rathole 加密长连接 (Noise / WebSocket / TCP)
+接入 Edge (已分配的业务 TCP/UDP 服务端口)
+  | TCP Noise 会话（与 L7 共用同一接入端口）
   v
 openflared (CIDR SSRF 校验)
   |
@@ -71,8 +71,7 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 | **OpenFlare Server** | 控制台 UI/API、状态持久化、站点与隧道清单编译同步、DNS 账号与多云指向调度、SmartDNS 快照与网络质量矩阵、Pages 存储、访问日志聚合、Uptime Kuma 同步与登录验证码 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) / [SmartDNS 系统架构设计](./smartdns-design.md) / [多云 DNS 指向与故障切换设计](./cloudflare-pointing.md) / [边缘可观测性与流量统计架构](./observability-design.md) / [Uptime Kuma 监控同步设计](./kuma-design.md) / [登录验证码设计](./login-captcha.md) |
 | **OpenFlare Edge** | 承载代理与安全管线：TLS 终结、WAF DAG 规则与 `openflare-security`（CRS 检测及 SCEF v2.1 风险评估）、PoW 挑战、站点认证、TinyUFO 缓存、Pages 服务、源站错误页与主动探测 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) / [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) / [边缘缓存策略设计](./edge-cache-design.md) / [Pages 静态托管设计](./pages-design.md) / [源站错误页设计](./origin-error-page.md) |
 | **OpenFlare DNS** | 基于 `hickory-server` 与 `zen-engine` 的独立权威解析节点，支持 ECS 感知、RRL 限流、离线快照与网络质量加权选点 | [SmartDNS 系统架构设计](./smartdns-design.md) / [网络情报与链路质量感知架构](./network-quality-design.md) |
-| **OpenFlare Relay** | 公网中继进程，内嵌 `rathole` 服务端与 Relay Gateway（`:8443`），处理 L4/L7 转发、同机共置、排水迁移与热更新 | [内网穿透隧道设计](./tunnel-design.md) |
-| **OpenFlared** | 内网连接器，执行多中继 RTT 探测、Closest-K 可用区调度、Make-Before-Break 切换与 CIDR SSRF 防护 | [内网穿透隧道设计](./tunnel-design.md) |
+| **OpenFlared** | 内网连接器，向所属用户的接入 Edge 建立 Noise 会话，执行接入节点选择、Make-Before-Break 切换与 CIDR SSRF 防护 | [内网穿透隧道设计](./tunnel-design.md) |
 
 ## 控制面与数据面交互
 
@@ -86,9 +85,9 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
      +-----------------+-----------------+
      | (WebSocket 唤醒或周期心跳)           |
      v                                   v
-[OpenFlare Edge]                  [OpenFlare DNS / Relay / OpenFlared]
+[OpenFlare Edge]                  [OpenFlare DNS / OpenFlared]
 按 SHA-256 拉取增量清单             拉取最新权威快照与隧道拓扑
-校验并原子切换内存态配置             进程内热更新解析引擎与 rathole 隧道
+校验并原子切换内存态配置             进程内热更新解析引擎与 Noise 接入
 ```
 
 ### 2. 核心持久化表
@@ -113,6 +112,6 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 | 节点主动拉取 | 控制面无需节点 SSH 权限，通过 HTTP 与 WebSocket 协同保持最终一致 |
 | Zone 域名与路由分离 | Zone 管理根域与证书归属，多域名可共用同一站点路由策略 |
 | 多云 DNS 账号统一适配 | `of_dns_accounts` 统一承接 ACME DNS-01、父区委派与多厂商指向记录同步 |
-| 内嵌 `rathole` 隧道 | 消除外部进程包装，统一支持 Noise/WS/TCP 回退、Closest-K 容灾与 CIDR 防护 |
+| Edge 内嵌隧道接入 | 无需独立 Relay 进程，Edge 直接承载 Noise 接入并复用 Edge Mesh 选路与 CIDR 防护 |
 | 运行时与控制库解耦 | 边缘与 DNS 节点均在内存运行快照，控制面故障时数据面不中断 |
 | 访问日志为流量唯一真相 | 禁止边缘预聚合流量，所有看板与 Zone 统计在 Server 统一查询聚合 |

@@ -7,11 +7,10 @@
 | 组件 | 职责 |
 | --- | --- |
 | Master | 管理项目、部署产物、域名绑定和副本分配。同步现役版本、可达实例及运行指标。 |
-| Edge | 接入、TLS、站点规则、WAF、限流和 HTTP 缓存。根据本地快照和链路观测选择同版本的执行路径。 |
+| Edge | 接入、TLS、站点规则、WAF、限流和 HTTP 缓存，并作为内网 Compute 的 Noise 接入点。根据本地快照和链路观测选择同版本的执行路径。 |
 | Compute | 独立的 `openflare-compute` 进程和 Cargo 包。拉取、验证和准备分配给本机的部署。由 Wasmtime 执行 WASI HTTP 0.2 Component，上报资源和就绪状态。 |
-| Relay | 复用已有 Relay Gateway 与 Rathole Noise 传输为需要兜底的内网 Compute 提供可达性。Compute 直接与 Relay 建立 Noise 会话，不经由常规 `openflared` Tunnel。 |
 
-Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用独立 Compute 心跳与中继协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
+Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用 Compute 心跳与接入协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
 
 应用、执行节点以及接收计算路由的 Edge 使用同一所属用户。不同区域的同用户 Edge 可通过已验证的 Mesh 路径转发。固定执行节点、自动放置、包下载许可和路由发布均核对归属。
 
@@ -30,13 +29,13 @@ flowchart LR
     Cache -->|未命中或旁路| Access[统一服务访问]
     Access -->|优先级1 Unix socket| Local[同机 Compute]
     Access -->|优先级2 直连 HTTP/HTTPS| Direct[公网/私网 Compute]
-    Access -->|优先级3 中继穿透| Relay
-    Relay -->|Noise 会话| Private[内网 Compute]
+    Access -->|优先级3 接入 Edge 的 Noise 隧道| Ingress[接入 Edge]
+    Ingress -->|Noise 会话| Private[内网 Compute]
 ```
 
 站点绑定逻辑服务 ID。Edge 从本地快照确定现役部署，再从该部署的就绪实例中选择路径。路径取决于实例可达性、近期首字节延迟、在途负载及链路质量。Master 负责分配和授权，从用户的逐请求链路移除。发送前连接失败可以选择同版本的备用路径。请求一旦送出，超时或断链直接结束本次转发。应用正常返回的 HTTP 状态码透传。
 
-统一服务访问层复用 Pingora 上游机制。每条路径都定位到确定的部署和实例。接入本机 Edge 的 Compute 可以由远端入口经 Edge 互联转发。Edge 互联负责 QUIC 会话、节点认证、链路图与路径校验。Compute 在这层之上定义调用协议，校验部署权限和执行器的就绪状态。Tunnel 沿用 Relay 和 Noise 链路，转发授权针对服务和版本。 [计算放置与内网链路](./edge-compute-placement-design.md)
+统一服务访问层复用 Pingora 上游机制。每条路径都定位到确定的部署和实例。接入本机 Edge 的 Compute 可以由远端入口经 Edge 互联转发。Edge 互联负责 QUIC 会话、节点认证、链路图与路径校验。Compute 在这层之上定义调用协议，校验部署权限和执行器的就绪状态。Tunnel 沿用接入 Edge 的 Noise 链路，转发授权针对服务和版本。 [计算放置与内网链路](./edge-compute-placement-design.md)
 
 同机 socket、认证 HTTPS 直连和内网 Tunnel 共用现役版本和副本目录。Edge 认证直连节点的 TLS 证书，Compute 校验绑定目标节点、部署和有效期的授权。直连证书可以由 Edge 信任的公共或私有 CA 签发。主控为同时接入直连与 Tunnel 的副本发布两类路径，Edge 在远端路径间复用探测、选择与发送前切备。 [配置直连](../guide/automation.md#接入可直连的计算节点)
 

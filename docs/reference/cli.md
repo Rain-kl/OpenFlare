@@ -198,7 +198,7 @@ make build-flared
 ### 1. 全组件一键编译
 
 ```bash
-# 编译全套二进制（Server, Edge, Relay, OpenFlared, SmartDNS）
+# 编译全套二进制（Server、Edge、Compute、OpenFlared、SmartDNS）
 make build-all
 ```
 

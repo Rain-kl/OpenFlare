@@ -21,6 +21,7 @@
     "compute-rolling-deploy-plan",
     "---安全与防护机制---",
     "waf-orchestration-design",
+    "waf-scoring-design",
     "pow-design",
     "login-captcha",
     "---分发、缓存与隧道---",
