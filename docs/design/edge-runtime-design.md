@@ -47,7 +47,7 @@ Pages 与 Compute 共用一套权威资源源站和节点授权模型，但交�
 
 ![Wasm 部署与调用流程](../assets/images/design/compute-deploy-flow.svg)
 
-控制面保存部署意图、现役版本和就绪副本。Edge 为每次请求固定部署 ID，再按本机 Unix socket、认证直连或 Noise 隧道选择路径。请求发出后发生断链或超时，直接结束本次调用，不重复执行函数。
+控制面保存部署意图、现役版本和就绪副本。Edge 为每次请求固定部署 ID，再按本机 Unix socket 或接入 Edge 的 Noise 隧道选择路径。Compute 不提供公网直连监听。请求发出后发生断链或超时，直接结束本次调用，不重复执行函数。
 
 ## 内网接入
 

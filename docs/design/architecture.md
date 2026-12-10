@@ -39,7 +39,7 @@ Pages 部署在控制面生成 `.ofpd` 索引与部署描述，Edge 按不可变
 
 ### Compute 函数调用
 
-站点绑定逻辑服务 ID，Edge 从快照取得现役部署与发布序号，再从就绪副本中选择路径。路径优先级为同机 Unix socket、认证直连 HTTP/HTTPS、接入 Edge 的 Noise 隧道。Control plane 只负责部署目标、授权和就绪状态，不参与每次请求。
+站点绑定逻辑服务 ID，Edge 从快照取得现役部署与发布序号，再从就绪副本中选择路径。路径优先级为同机 Unix socket、接入 Edge 的 Noise 隧道。Compute 不提供公网直连监听。Control plane 只负责部署目标、授权和就绪状态，不参与每次请求。
 
 ![Wasm 部署与调用流程](../assets/images/design/compute-deploy-flow.svg)
 
