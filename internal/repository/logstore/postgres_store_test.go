@@ -1049,6 +1049,7 @@ func TestGormListTrafficHourly(t *testing.T) {
 	ResetForTest()
 	SetConfigReader(func(_ context.Context, _ string) (string, error) { return "", nil })
 	s := newTestGormStore(t)
+	installAccessHourTestSchema(t, s.db)
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Hour)
 	rows := []analyticsmodel.NodeAccessLog{
@@ -1100,6 +1101,7 @@ func TestGormListAccessLogHourly(t *testing.T) {
 	ResetForTest()
 	SetConfigReader(func(_ context.Context, _ string) (string, error) { return "", nil })
 	s := newTestGormStore(t)
+	installAccessHourTestSchema(t, s.db)
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Hour)
 	rows := []analyticsmodel.NodeAccessLog{

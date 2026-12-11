@@ -341,86 +341,12 @@ func scanDNSMetricSnapshotRows(rows driver.Rows) ([]analyticsmodel.DNSMetricSnap
 	return result, rows.Err()
 }
 
-// ListTrafficHourly 读 of_access_log_hourly rollup（M5 口径，UV 恒 0）。
+// ListTrafficHourly reads the same 90-day authority as the per-host breakdown.
 func (s *clickhouseLogStore) ListTrafficHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.NodeTrafficHourly, error) {
-	rows, err := s.ListAccessLogHourly(ctx, nodeID, since)
-	if err != nil {
-		return nil, err
-	}
-	type key struct {
-		node string
-		hour int64
-	}
-	merged := make(map[key]*analyticsmodel.NodeTrafficHourly)
-	order := make([]key, 0)
-	for _, row := range rows {
-		k := key{node: row.NodeID, hour: row.Hour.UTC().Unix()}
-		item := merged[k]
-		if item == nil {
-			item = &analyticsmodel.NodeTrafficHourly{NodeID: row.NodeID, Hour: row.Hour.UTC()}
-			merged[k] = item
-			order = append(order, k)
-		}
-		item.RequestCount += row.RequestCount
-		item.ErrorCount += row.ErrorCount
-	}
-	result := make([]analyticsmodel.NodeTrafficHourly, 0, len(order))
-	for _, k := range order {
-		result = append(result, *merged[k])
-	}
-	return result, nil
+	return persistedNodeTraffic(ctx, s, nodeID, since)
 }
-
-// ListAccessLogHourly 读 of_access_log_hourly rollup。
 func (s *clickhouseLogStore) ListAccessLogHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.AccessLogHourly, error) {
-	conn, err := chConn()
-	if err != nil {
-		return nil, err
-	}
-	clause, args := buildCHNodeObservabilityFilterClause(analyticsmodel.NodeObservabilityFilter{NodeID: nodeID, Since: since}, "hour")
-	sql := fmt.Sprintf(`
-SELECT
-	node_id,
-	hour,
-	host,
-	sum(request_count) AS request_count,
-	sum(error_count) AS error_count,
-	sum(bytes_sent) AS bytes_sent,
-	sum(request_length) AS request_length
-FROM %s
-WHERE %s
-GROUP BY node_id, hour, host
-ORDER BY hour ASC, node_id ASC, host ASC`, chTableAccessLogHourly, clause)
-	rows, err := conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list access log hourly: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var result []analyticsmodel.AccessLogHourly
-	for rows.Next() {
-		var (
-			item                                               analyticsmodel.AccessLogHourly
-			requestCount, errorCount, bytesSent, requestLength uint64
-		)
-		if err := rows.Scan(
-			&item.NodeID,
-			&item.Hour,
-			&item.Host,
-			&requestCount,
-			&errorCount,
-			&bytesSent,
-			&requestLength,
-		); err != nil {
-			return nil, fmt.Errorf("scan access log hourly row: %w", err)
-		}
-		item.Hour = item.Hour.UTC()
-		item.RequestCount = safeInt64Count(requestCount)
-		item.ErrorCount = safeInt64Count(errorCount)
-		item.BytesSent = safeInt64Count(bytesSent)
-		item.RequestLength = safeInt64Count(requestLength)
-		result = append(result, item)
-	}
-	return result, nil
+	return persistedAccessHours(ctx, s, nodeID, since)
 }
 
 // hourlyRollupMaxLead is how far after filter.Since the earliest rollup bucket may start
