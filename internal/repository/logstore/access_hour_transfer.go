@@ -18,8 +18,8 @@ import (
 	"unicode/utf8"
 )
 
-// Each physical database owns its native stream. Moving details never increments
-// it. Other streams are imported as monotonic snapshots, not additive deltas.
+// AccessHourTransfer reconciles the retained hours of two frozen stores. Each
+// store owns its native stream; imported snapshots are never additive deltas.
 type AccessHourTransfer struct {
 	src, dst     hourBackend
 	srcID, dstID string
@@ -27,6 +27,7 @@ type AccessHourTransfer struct {
 	proof        [32]byte
 }
 
+// PrepareAccessHourTransfer checks both stores without writing and records the expected merged snapshot.
 func PrepareAccessHourTransfer(ctx context.Context, src, dst *Store, now time.Time) (*AccessHourTransfer, error) {
 	a, ok := src.AccessLogs.(hourBackend)
 	if !ok {
@@ -58,6 +59,8 @@ func PrepareAccessHourTransfer(ctx context.Context, src, dst *Store, now time.Ti
 	}
 	return t, nil
 }
+
+// Apply rechecks the frozen inputs and upserts outstanding contributions. It is safe to retry.
 func (t *AccessHourTransfer) Apply(ctx context.Context) error {
 	return withHourMigration(ctx, func(ctx context.Context) error {
 		if e := t.checkIdentities(ctx); e != nil {
@@ -74,6 +77,8 @@ func (t *AccessHourTransfer) Apply(ctx context.Context) error {
 		return e
 	})
 }
+
+// Verify checks that the destination retained the complete snapshot recorded during preflight.
 func (t *AccessHourTransfer) Verify(ctx context.Context) error {
 	return withHourMigration(ctx, func(ctx context.Context) error {
 		if e := t.checkIdentities(ctx); e != nil {
@@ -127,7 +132,7 @@ func cmpKey(a, b hourKey) int {
 func cmpPart(a, b hourPart) int {
 	return cmp.Or(cmpKey(a.hourKey, b.hourKey), cmp.Compare(a.Origin, b.Origin))
 }
-func (c *hourCursor) peek(ctx context.Context) (*hourPart, error) {
+func (c *hourCursor) peek(ctx context.Context) (part *hourPart, err error) {
 	if len(c.page) > 0 {
 		return &c.page[0], nil
 	}
@@ -146,7 +151,7 @@ func (c *hourCursor) peek(ctx context.Context) (*hourPart, error) {
 	if e != nil {
 		return nil, e
 	}
-	defer rs.Close()
+	defer closeHourResource(rs, &err)
 	last := c.last
 	rows := make([]hourPart, 0, hourPageSize+1)
 	for rs.Next() {
@@ -193,24 +198,40 @@ func (c *hourCursor) take(ctx context.Context, k hourKey, h hash.Hash, side byte
 			return nil, errors.New("access hour has too many independent sources")
 		}
 		if h != nil {
-			hashHour(h, side, *r)
+			if err := hashHour(h, side, *r); err != nil {
+				return nil, err
+			}
 		}
 		result[r.Origin] = *r
 		c.page = c.page[1:]
 	}
 }
-func hashHour(h hash.Hash, side byte, p hourPart) {
+func hashHour(h hash.Hash, side byte, p hourPart) error {
 	h.Write([]byte{side})
 	var buf [8]byte
-	add := func(x int64) { binary.BigEndian.PutUint64(buf[:], uint64(x)); h.Write(buf[:]) }
-	add(p.Sec)
+	add := func(x int64) error {
+		if x < 0 {
+			return errors.New("negative access-hour proof value")
+		}
+		binary.BigEndian.PutUint64(buf[:], uint64(x))
+		h.Write(buf[:])
+		return nil
+	}
+	if err := add(p.Sec); err != nil {
+		return err
+	}
 	for _, s := range []string{p.Node, p.Host, p.Origin} {
-		add(int64(len(s)))
+		if err := add(int64(len(s))); err != nil {
+			return err
+		}
 		h.Write([]byte(s))
 	}
 	for _, x := range p.Counters {
-		add(x)
+		if err := add(x); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 func dominates(a, b hourPart) bool {
 	if delta(a) != delta(b) {
@@ -222,31 +243,42 @@ func dominates(a, b hourPart) bool {
 	}
 	return validCounters(d)
 }
+
+// preferHourSnapshot decides which version of an origin's existing snapshot
+// is authoritative. A destination may preserve a newer imported stream, but
+// neither endpoint's own native stream may regress or be replaced by its peer.
+func preferHourSnapshot(s, d hourPart, srcID, dstID string) (bool, error) {
+	if s.Counters == d.Counters {
+		return false, nil
+	}
+	if dominates(d, s) {
+		if s.Origin == srcID {
+			return false, errors.New("source native hour regressed against known snapshot")
+		}
+		return false, nil
+	}
+	if !dominates(s, d) || s.Origin == dstID {
+		return false, errors.New("conflicting access-hour origin snapshots")
+	}
+	return true, nil
+}
 func reconcileHour(src, dst map[string]hourPart, srcID, dstID string) ([]hourPart, error) {
 	// Traverse bounded per-hour sets; unknown independent historical buckets may
 	// describe the same requests. Equality of counters is not identity evidence.
 	var changed []hourPart
 	for id, s := range src {
 		if d, ok := dst[id]; ok {
-			if s.Counters == d.Counters {
+			useSource, err := preferHourSnapshot(s, d, srcID, dstID)
+			if err != nil {
+				return nil, err
+			}
+			if !useSource {
 				continue
 			}
-			if dominates(d, s) {
-				if id == srcID {
-					return nil, errors.New("source native hour regressed against known snapshot")
-				}
-				continue
-			}
-			if !dominates(s, d) || id == dstID {
-				return nil, errors.New("conflicting access-hour origin snapshots")
-			}
-		} else {
-			if id == dstID {
-				return nil, errors.New("native destination has lost a retained hour")
-			}
-			if len(dst) >= maxHourContributors {
-				return nil, errors.New("combined access hour has too many independent sources")
-			}
+		} else if id == dstID {
+			return nil, errors.New("native destination has lost a retained hour")
+		} else if len(dst) >= maxHourContributors {
+			return nil, errors.New("combined access hour has too many independent sources")
 		}
 		changed = append(changed, s)
 		dst[id] = s
@@ -274,6 +306,30 @@ func reconcileHour(src, dst map[string]hourPart, srcID, dstID string) ([]hourPar
 	}
 	return changed, nil
 }
+
+// nextHourKey chooses the first key from the two sorted cursors without
+// consuming either page. A nil key means that both cursors are exhausted.
+func nextHourKey(ctx context.Context, a, b *hourCursor) (*hourKey, error) {
+	l, err := a.peek(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := b.peek(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if l == nil {
+		if r == nil {
+			return nil, nil
+		}
+		return &r.hourKey, nil
+	}
+	if r != nil && cmpKey(r.hourKey, l.hourKey) < 0 {
+		return &r.hourKey, nil
+	}
+	return &l.hourKey, nil
+}
+
 func (t *AccessHourTransfer) walk(ctx context.Context, mode hourMode) (out [32]byte, err error) {
 	a := hourCursor{b: t.src, floor: t.floor}
 	b := hourCursor{b: t.dst, floor: t.floor}
@@ -283,28 +339,18 @@ func (t *AccessHourTransfer) walk(ctx context.Context, mode hourMode) (out [32]b
 	}
 	var writes []hourPart
 	for {
-		l, e := a.peek(ctx)
+		k, e := nextHourKey(ctx, &a, &b)
 		if e != nil {
 			return out, e
 		}
-		r, e := b.peek(ctx)
-		if e != nil {
-			return out, e
-		}
-		if r == nil && l == nil {
+		if k == nil {
 			break
 		}
-		var k hourKey
-		if l == nil || r != nil && cmpKey(r.hourKey, l.hourKey) < 0 {
-			k = r.hourKey
-		} else {
-			k = l.hourKey
-		}
-		lp, e := a.take(ctx, k, h, 0)
+		lp, e := a.take(ctx, *k, h, 0)
 		if e != nil {
 			return out, e
 		}
-		rp, e := b.take(ctx, k, nil, 1)
+		rp, e := b.take(ctx, *k, nil, 1)
 		if e != nil {
 			return out, e
 		}
@@ -314,7 +360,9 @@ func (t *AccessHourTransfer) walk(ctx context.Context, mode hourMode) (out [32]b
 		}
 		if h != nil {
 			for _, id := range slices.Sorted(maps.Keys(rp)) {
-				hashHour(h, 1, rp[id])
+				if err := hashHour(h, 1, rp[id]); err != nil {
+					return out, err
+				}
 			}
 		}
 		if mode == hourVerify && len(changes) > 0 {

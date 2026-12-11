@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -25,6 +26,14 @@ type hourRows interface {
 	Err() error
 	Close() error
 }
+
+// Preserve a read/write error as well as any error releasing the cursor or batch.
+func closeHourResource(c io.Closer, result *error) {
+	if e := c.Close(); e != nil {
+		*result = errors.Join(*result, e)
+	}
+}
+
 type hourBackend interface {
 	hourQuery(context.Context, string, ...any) (hourRows, error)
 	hourSettings() string
@@ -107,7 +116,7 @@ func hourSince(since time.Time) int64 {
 	}
 	return max(floor, s)
 }
-func hourTotals(ctx context.Context, b hourBackend, node string, since time.Time, perHost bool, visit func(string, int64, string, [4]int64) error) error {
+func hourTotals(ctx context.Context, b hourBackend, node string, since time.Time, perHost bool, visit func(string, int64, string, [4]int64) error) (err error) {
 	h := "''"
 	group := "hour_sec,node_id"
 	order := group
@@ -131,7 +140,7 @@ func hourTotals(ctx context.Context, b hourBackend, node string, since time.Time
 	if e != nil {
 		return e
 	}
-	defer rs.Close()
+	defer closeHourResource(rs, &err)
 	for rs.Next() {
 		var n, h string
 		var sec int64
@@ -216,9 +225,12 @@ func (s *gormLogStore) putCarry(ctx context.Context, vs []hourPart) error {
 	if e := sameHourPool(s.db, tx); e != nil {
 		return e
 	}
+	// Each carry row binds four key fields and eight counters. Keep batches
+	// below the default parameter limit of older SQLite databases.
+	const carryBatchRows, carryBindingCount = 70, 12
 	for len(vs) > 0 {
-		n := min(70, len(vs))
-		args := make([]any, 0, n*12)
+		n := min(carryBatchRows, len(vs))
+		args := make([]any, 0, n*carryBindingCount)
 		for _, p := range vs[:n] {
 			args = append(args, p.values()...)
 		}
@@ -230,7 +242,7 @@ func (s *gormLogStore) putCarry(ctx context.Context, vs []hourPart) error {
 	}
 	return nil
 }
-func (s *clickhouseLogStore) putCarry(ctx context.Context, vs []hourPart) error {
+func (s *clickhouseLogStore) putCarry(ctx context.Context, vs []hourPart) (err error) {
 	if len(vs) == 0 {
 		return nil
 	}
@@ -242,11 +254,14 @@ func (s *clickhouseLogStore) putCarry(ctx context.Context, vs []hourPart) error 
 	if e != nil {
 		return e
 	}
-	defer batch.Close()
+	defer closeHourResource(batch, &err)
 	for _, p := range vs {
 		a := p.values()
-		for i := 4; i < len(a); i++ {
-			a[i] = uint64(p.Counters[i-4])
+		for i, count := range p.Counters {
+			if count < 0 {
+				return errors.New("negative access-hour counter")
+			}
+			a[i+4] = uint64(count)
 		}
 		if e := batch.Append(a...); e != nil {
 			return e
@@ -254,13 +269,12 @@ func (s *clickhouseLogStore) putCarry(ctx context.Context, vs []hourPart) error 
 	}
 	return batch.Send()
 }
-func identifyHourStore(ctx context.Context, b hourBackend) (string, error) {
+func identifyHourStore(ctx context.Context, b hourBackend) (id string, err error) {
 	r, e := b.hourQuery(ctx, "SELECT slot,origin FROM of_access_hour_store LIMIT 2"+b.hourSettings())
 	if e != nil {
 		return "", e
 	}
-	defer r.Close()
-	var id string
+	defer closeHourResource(r, &err)
 	var slot uint8
 	if !r.Next() {
 		if e = r.Err(); e != nil {
