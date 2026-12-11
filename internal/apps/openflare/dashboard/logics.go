@@ -130,7 +130,7 @@ func GetOverview(ctx context.Context) (*OverviewPayload, error) {
 }
 
 func buildOverviewView(ctx context.Context) (*OverviewView, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	since := now.Add(-24 * time.Hour)
 
 	nodes, err := cpnode.ListNodes(ctx)
@@ -142,7 +142,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshots, err := cpobs.ListMetricSnapshotsSince(ctx, "", since, dashboardOverviewSnapshotLimit)
+	trends, err := observability.BuildNodeTrends(ctx, now, "")
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 			ctx, "", since, now, dashboardDistributionLimit, accessLogRegions,
 		),
 		CountryLatencies: buildCountryLatencies(accessLogRegions),
-		Trends:           observability.BuildNodeTrends(ctx, now, "", snapshots),
+		Trends:           trends,
 	}
 
 	// Global traffic summary uses true window uniqExact for UV (not sum of hourly uniques).

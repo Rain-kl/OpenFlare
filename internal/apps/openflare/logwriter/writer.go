@@ -7,12 +7,15 @@ package logwriter
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -62,7 +65,7 @@ func Init(ctx context.Context) {
 		metricSnapshotWriter = mustNewObservabilityWriter(
 			"metric_snapshots",
 			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error {
-				return s.Observability.BatchInsertNodeMetricSnapshots(ctx, rows)
+				return logstore.InsertActiveCapacitySnapshots(ctx, s, rows)
 			}),
 			metricSnapshotDedup,
 			metricSnapshotKey,
@@ -159,6 +162,12 @@ func WriterStats() []batchwriter.Stats {
 
 // QueueMetricSnapshot enqueues a metric snapshot for asynchronous flush.
 func QueueMetricSnapshot(snapshot analyticsmodel.NodeMetricSnapshot) {
+	// Keep one raw ID across this queue's retries; a new process receiving the same
+	// no-ID event may allocate another raw ID, but its capacity identity stays natural.
+	if snapshot.ID == 0 {
+		snapshot.CapacityNaturalIdentity = true
+		snapshot.ID = idgen.NextUint64ID()
+	}
 	queueWithDedup(metricSnapshotWriter, metricSnapshotDedup, metricSnapshotKey(snapshot), snapshot)
 }
 
@@ -336,7 +345,23 @@ func newActiveStoreFlusher[T any](insert func(*logstore.Store, context.Context, 
 }
 
 func metricSnapshotKey(snapshot analyticsmodel.NodeMetricSnapshot) string {
-	return fmt.Sprintf("%s|%d", snapshot.NodeID, snapshot.CapturedAt.UTC().UnixNano())
+	id := snapshot.ID
+	if snapshot.CapacityNaturalIdentity {
+		id = 0
+	}
+	// De-duplicate only full immutable observations, not all events sharing a clock
+	// tick. A differing payload must reach storage. Arrival time and transport IDs
+	// are not producer attributes. Fixed-width fields plus one suffix need no hash.
+	values := [...]uint64{id, uint64(snapshot.CapturedAt.Unix()), uint64(snapshot.CapturedAt.Nanosecond()),
+		math.Float64bits(snapshot.CPUUsagePercent), math.Float64bits(snapshot.GPUUsagePercent), uint64(snapshot.MemoryUsedBytes), uint64(snapshot.MemoryTotalBytes),
+		uint64(snapshot.SwapUsedBytes), uint64(snapshot.SwapTotalBytes), math.Float64bits(snapshot.Load1), math.Float64bits(snapshot.Load5), math.Float64bits(snapshot.Load15), math.Float64bits(snapshot.Temp),
+		uint64(snapshot.StorageUsedBytes), uint64(snapshot.StorageTotalBytes), uint64(snapshot.DiskReadBytes), uint64(snapshot.DiskWriteBytes), uint64(snapshot.NetIn), uint64(snapshot.NetOut), uint64(snapshot.NetworkTxBytes), uint64(snapshot.NetworkRxBytes),
+		uint64(snapshot.ProcessCount), uint64(snapshot.TCPConnections), uint64(snapshot.UDPConnections), uint64(snapshot.UptimeSeconds)}
+	b := make([]byte, 0, len(values)*8+len(snapshot.NodeID))
+	for _, v := range values {
+		b = binary.LittleEndian.AppendUint64(b, v)
+	}
+	return string(append(b, snapshot.NodeID...))
 }
 
 type batchStopper interface {

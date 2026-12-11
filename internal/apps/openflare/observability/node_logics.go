@@ -129,6 +129,10 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 		ctx, node.NodeID, since, now, defaultTrafficDistributionLimit, accessLogRegions,
 	)
 	trafficSummary := buildTrafficWindowSummaryFromAccessLogs(ctx, node.NodeID, since, now)
+	trends, err := BuildNodeTrends(ctx, now, node.NodeID)
+	if err != nil {
+		return nil, err
+	}
 	view := &NodeView{
 		NodeID:          node.NodeID,
 		Profile:         profile,
@@ -139,7 +143,7 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 			Distributions: distributions,
 			Health:        buildHealthSummary(latestMetricSnapshot(rawSnapshots), trafficSummary, events),
 		},
-		Trends: BuildNodeTrends(ctx, now, node.NodeID, snapshots),
+		Trends: trends,
 	}
 	if cacheable {
 		setCachedNodeObservability(node.NodeID, view)

@@ -10,7 +10,7 @@ import (
 
 const (
 	nodeMetricSnapshotTableName     = "of_node_metric_snapshots"
-	nodeMetricSnapshotInsertColumns = "id, node_id, captured_at, cpu, gpu, ram, ram_total, swap, swap_total, load, load5, load15, temp, disk, disk_total, disk_read_bytes, disk_write_bytes, net_in, net_out, net_total_up, net_total_down, process, connections, connections_udp, uptime, created_at"
+	nodeMetricSnapshotInsertColumns = "id, node_id, captured_at, cpu, gpu, ram, ram_total, swap, swap_total, load, load5, load15, temp, disk, disk_total, disk_read_bytes, disk_write_bytes, net_in, net_out, net_total_up, net_total_down, process, connections, connections_udp, uptime, created_at, capacity_natural_identity"
 
 	nodePingRecordTableName     = "of_node_ping_records"
 	nodePingRecordInsertColumns = "id, node_id, task_id, recorded_at, value, created_at"
@@ -18,7 +18,7 @@ const (
 
 // NodeMetricSnapshot stores periodic Komari-aligned node resource metrics in logstore (PG/SQLite/ClickHouse).
 type NodeMetricSnapshot struct {
-	ID                uint64    `gorm:"column:id"`
+	ID                uint64    `gorm:"column:id;autoIncrement:false"`
 	NodeID            string    `gorm:"column:node_id"`
 	CapturedAt        time.Time `gorm:"column:captured_at"`
 	CPUUsagePercent   float64   `gorm:"column:cpu"`
@@ -44,6 +44,9 @@ type NodeMetricSnapshot struct {
 	UDPConnections    int32     `gorm:"column:connections_udp"`
 	UptimeSeconds     int64     `gorm:"column:uptime"`
 	CreatedAt         time.Time `gorm:"column:created_at"`
+
+	// CapacityNaturalIdentity marks a wire sample without its own stable ID; the generated ID still identifies the raw database row.
+	CapacityNaturalIdentity bool `gorm:"column:capacity_natural_identity" json:"-"`
 }
 
 // TableName returns the table name.

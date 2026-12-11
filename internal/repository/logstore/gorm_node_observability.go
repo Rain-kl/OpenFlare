@@ -5,12 +5,16 @@ package logstore
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // InsertMetricSnapshot 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
@@ -77,10 +81,59 @@ func (s *gormLogStore) DeleteMetricSnapshotsBefore(ctx context.Context, cutoff t
 
 // BatchInsertNodeMetricSnapshots 是 batchwriter flush 目标：GORM 分批落库。
 func (s *gormLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error {
-	return batchInsertAnalyticsRows(ctx, s, rows, func(row *analyticsmodel.NodeMetricSnapshot, _ time.Time) {
-		if row.ID == 0 {
-			row.ID = idgen.NextUint64ID()
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := s.ensureWritable(ctx); err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].ID == 0 {
+			rows[i].CapacityNaturalIdentity = true
+			rows[i].ID = idgen.NextUint64ID()
 		}
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for batch := range slices.Chunk(rows, insertBatchSize) {
+			// Keep the original keys if the driver fills INSERT ... RETURNING into the destination.
+			incoming := slices.Clone(batch)
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&incoming)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == int64(len(batch)) {
+				continue
+			}
+			// Only a duplicate incurs a read. A different immutable payload sharing a primary
+			// key rolls back the entire flush, including any new members of a mixed batch.
+			ids := make([]uint64, 0, len(batch))
+			for _, r := range batch {
+				ids = append(ids, r.ID)
+			}
+			var found []analyticsmodel.NodeMetricSnapshot
+			if err := tx.Where("id IN ?", ids).Find(&found).Error; err != nil {
+				return err
+			}
+			byID := make(map[uint64]analyticsmodel.NodeMetricSnapshot, len(found))
+			canonical := func(r analyticsmodel.NodeMetricSnapshot) analyticsmodel.NodeMetricSnapshot {
+				r.CreatedAt = time.Time{}
+				r.CapturedAt = r.CapturedAt.UTC()
+				if tx.Dialector.Name() == "postgres" {
+					r.CapturedAt = r.CapturedAt.Truncate(time.Microsecond)
+				}
+				return r
+			}
+			for _, r := range found {
+				byID[r.ID] = canonical(r)
+			}
+			for _, r := range batch {
+				old, ok := byID[r.ID]
+				if !ok || old != canonical(r) {
+					return errors.New("conflicting immutable node metric snapshot")
+				}
+			}
+		}
+		return nil
 	})
 }
 
@@ -158,77 +211,6 @@ func (s *gormLogStore) ListAccessLogHourly(ctx context.Context, nodeID string, s
 			ErrorCount:    r.ErrorCount,
 			BytesSent:     r.BytesSent,
 			RequestLength: r.RequestLength,
-		}
-	}
-	return out, nil
-}
-
-// ListMetricHourly 按小时从 of_node_metric_snapshots 实时聚合，口径对齐 CH raw 兜底
-// listNodeMetricHourlyFromRaw：avg cpu/memory 用量、每节点相邻采样计数器增量
-// （LAG 按 captured_at,id 排序；负增量按 0 丢弃）、reported_nodes=distinct node_id。
-func (s *gormLogStore) ListMetricHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.NodeMetricHourly, error) {
-	expr := timeBucketSQL(s.db, "captured_at", hourBucketSeconds)
-	where := "1 = 1"
-	var args []any
-	if trimmed := strings.TrimSpace(nodeID); trimmed != "" {
-		where += " AND node_id = ?"
-		args = append(args, trimmed)
-	}
-	if !since.IsZero() {
-		where += " AND captured_at >= ?"
-		args = append(args, since.UTC())
-	}
-	counterDelta := func(col string) string {
-		lag := "LAG(" + col + ", 1, " + col + ") OVER (PARTITION BY node_id ORDER BY captured_at, id)"
-		return "CASE WHEN " + col + " - " + lag + " < 0 THEN 0 ELSE " + col + " - " + lag + " END"
-	}
-	sql := `
-SELECT hour_epoch,
-	AVG(cpu_usage_percent) AS average_cpu_usage_percent,
-	AVG(memory_usage_percent) AS average_memory_usage_percent,
-	SUM(rx_delta) AS network_rx_bytes,
-	SUM(tx_delta) AS network_tx_bytes,
-	SUM(read_delta) AS disk_read_bytes,
-	SUM(write_delta) AS disk_write_bytes,
-	COUNT(DISTINCT node_id) AS reported_nodes
-FROM (
-	SELECT node_id, ` + expr + ` AS hour_epoch,
-		cpu AS cpu_usage_percent,
-		CASE WHEN ram_total > 0 THEN (ram * 100.0) / ram_total ELSE 0 END AS memory_usage_percent,
-		` + counterDelta("net_total_down") + ` AS rx_delta,
-		` + counterDelta("net_total_up") + ` AS tx_delta,
-		` + counterDelta("disk_read_bytes") + ` AS read_delta,
-		` + counterDelta("disk_write_bytes") + ` AS write_delta
-	FROM of_node_metric_snapshots
-	WHERE ` + where + `
-) AS deltas
-GROUP BY hour_epoch
-ORDER BY hour_epoch ASC`
-	type row struct {
-		HourEpoch                 int64
-		AverageCPUUsagePercent    float64
-		AverageMemoryUsagePercent float64
-		NetworkRxBytes            int64
-		NetworkTxBytes            int64
-		DiskReadBytes             int64
-		DiskWriteBytes            int64
-		ReportedNodes             int64
-	}
-	var rows []row
-	if err := s.db.WithContext(ctx).Raw(sql, args...).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]analyticsmodel.NodeMetricHourly, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.NodeMetricHourly{
-			Hour:                      time.Unix(r.HourEpoch, 0).UTC(),
-			AverageCPUUsagePercent:    r.AverageCPUUsagePercent,
-			AverageMemoryUsagePercent: r.AverageMemoryUsagePercent,
-			NetworkRxBytes:            r.NetworkRxBytes,
-			NetworkTxBytes:            r.NetworkTxBytes,
-			DiskReadBytes:             r.DiskReadBytes,
-			DiskWriteBytes:            r.DiskWriteBytes,
-			ReportedNodes:             int(r.ReportedNodes),
 		}
 	}
 	return out, nil

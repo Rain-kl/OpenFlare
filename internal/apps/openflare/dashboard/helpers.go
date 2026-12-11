@@ -18,7 +18,6 @@ const (
 
 	dashboardDistributionLimit       = 8
 	dashboardCountryLatencyLimit     = 250
-	dashboardOverviewSnapshotLimit   = 500
 	highCPUUsagePercentThreshold     = 80
 	highMemoryUsagePercentThreshold  = 85
 	highStorageUsagePercentThreshold = 85

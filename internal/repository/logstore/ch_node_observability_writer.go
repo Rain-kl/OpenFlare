@@ -32,6 +32,7 @@ func (s *clickhouseLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context,
 			}
 			id := snapshot.ID
 			if id == 0 {
+				snapshot.CapacityNaturalIdentity = true
 				id = idgen.NextUint64ID()
 			}
 			createdAt := snapshot.CreatedAt
@@ -65,6 +66,7 @@ func (s *clickhouseLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context,
 				snapshot.UDPConnections,
 				snapshot.UptimeSeconds,
 				createdAt.UTC(),
+				snapshot.CapacityNaturalIdentity,
 			); err != nil {
 				return fmt.Errorf("append node metric snapshot to batch: %w", err)
 			}

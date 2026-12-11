@@ -60,6 +60,17 @@ type AccessLogStore interface {
 
 // ObservabilityStore 可观测表（metric snapshots / ping records / network quality samples）。
 type ObservabilityStore interface {
+	// Frozen migration reads absolute facts by stable (node_id,UTC hour).
+	// The legacy page is empty on engines which never had the old CH table.
+	ListCapacityFacts(ctx context.Context, sinceHour int64, after *analyticsmodel.CapacityHourKey, limit int) ([]analyticsmodel.CapacityHour, error)
+	ListLegacyCapacityFacts(ctx context.Context, sinceHour int64, after *analyticsmodel.CapacityHourKey, limit int) ([]analyticsmodel.CapacityHour, error)
+	ReadCapacityHourInputs(ctx context.Context, nodeID string, hour time.Time) (*analyticsmodel.CapacityHour, error)
+	BackfillCapacityHourInputs(ctx context.Context, nodeID string, hour time.Time) error
+	PublishFrozenCapacityHours(ctx context.Context, touched []analyticsmodel.CapacityHourKey, revision int64) error
+	ListPendingCapacityHours(ctx context.Context, sinceHour int64, after *analyticsmodel.CapacityHourKey, limit int) ([]analyticsmodel.CapacityHourKey, error)
+	DrainFrozenCapacityPage(ctx context.Context, key analyticsmodel.CapacityHourKey, revision int64) (int, error)
+	PruneFrozenCapacityAt(ctx context.Context, now time.Time) error
+	PutCapacityFacts(ctx context.Context, facts []analyticsmodel.CapacityHour) error
 	InsertComputeMetricSnapshot(ctx context.Context, row analyticsmodel.ComputeMetricSnapshot) error
 	BatchInsertComputeMetricSnapshots(ctx context.Context, rows []analyticsmodel.ComputeMetricSnapshot) error
 	ComputeMetricBuckets(ctx context.Context, filter analyticsmodel.ComputeMetricQuery) ([]analyticsmodel.ComputeMetricBucket, error)

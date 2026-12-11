@@ -493,7 +493,12 @@ func SetupLogStoresForTest(t *testing.T) {
 		&analyticsmodel.NetworkQualitySample{},
 		&analyticsmodel.DNSMetricSnapshot{},
 	))
+	SetupMigratedLogStoreHooks(t)
+}
 
+// SetupMigratedLogStoreHooks installs synchronous ingest hooks on a real Goose schema.
+func SetupMigratedLogStoreHooks(t *testing.T) {
+	t.Helper()
 	logstore.ResetForTest()
 	logstore.SetConfigReader(func(_ context.Context, key string) (string, error) {
 		if key == model.ConfigKeyLogDatabase {

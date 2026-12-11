@@ -656,6 +656,7 @@ CREATE TABLE IF NOT EXISTS w_user_access_logs (
 // 与 goose/postgres/202608080001_create_log_tables.sql 对齐（普通表，无分区）。
 const postgresMetricSnapshotsDDL = `
 CREATE TABLE IF NOT EXISTS of_node_metric_snapshots (
+    capacity_natural_identity BOOLEAN NOT NULL DEFAULT FALSE,
     id               BIGINT NOT NULL PRIMARY KEY,
     node_id          VARCHAR(64) NOT NULL DEFAULT '',
     captured_at      TIMESTAMPTZ NOT NULL,

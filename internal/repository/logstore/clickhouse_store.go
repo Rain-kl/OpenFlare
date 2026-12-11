@@ -33,8 +33,7 @@ var (
 )
 
 const (
-	chTableAccessLogHourly          = "of_access_log_hourly"
-	chTableNodeMetricCapacityHourly = "of_node_metric_capacity_hourly"
+	chTableAccessLogHourly = "of_access_log_hourly"
 )
 
 func chConn() (driver.Conn, error) {
