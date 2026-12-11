@@ -171,27 +171,6 @@ func cleanupTable(name string, fn func() (int64, error), summary *CleanupSummary
 	return nil
 }
 
-// partitionStatementsRange 生成覆盖 [from, to] 全部月份的两表分区 DDL，
-// 幂等 CREATE TABLE IF NOT EXISTS ... PARTITION OF ... FOR VALUES FROM ... TO ...。
-// 入参为任意时间点：按各自所在月份生成，含 from 月与 to 月（to 常用 max+1 月兜底）。
-func partitionStatementsRange(from, to time.Time) []string {
-	var out []string
-	start := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
-	end := time.Date(to.Year(), to.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	for ; start.Before(end); start = start.AddDate(0, 1, 0) {
-		monthEnd := start.AddDate(0, 1, 0)
-		suffix := start.Format("200601")
-		fromDay := start.Format("2006-01-02")
-		toDay := monthEnd.Format("2006-01-02")
-		for _, table := range accessLogPartitionTables {
-			out = append(out, fmt.Sprintf(
-				"CREATE TABLE IF NOT EXISTS %s_%s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')",
-				table, suffix, table, fromDay, toDay))
-		}
-	}
-	return out
-}
-
 // partitionNameMonth 解析按月分区表名 <table>_YYYYMM 的所属月份；命名不匹配返回 (零值, false)。
 func partitionNameMonth(table, name string) (time.Time, bool) {
 	suffix, ok := strings.CutPrefix(name, table+"_")

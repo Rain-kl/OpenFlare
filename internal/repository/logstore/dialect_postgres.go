@@ -14,7 +14,7 @@ func timeBucketSQLPostgres(column string, bucketSeconds int64) string {
 
 // dailyTrendDateSQLPostgres 返回 PG 按日聚合的日期表达式。
 func dailyTrendDateSQLPostgres() string {
-	return "to_char(created_at, 'YYYY-MM-DD')"
+	return "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
 }
 
 // epochSQLPostgres 返回 PG epoch 秒表达式（int64）。

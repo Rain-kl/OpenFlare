@@ -642,7 +642,7 @@
       "nodeIdPlaceholder": "按 node_id 搜索",
       "path": "请求路径",
       "pathPlaceholder": "按路径搜索",
-      "timeRange": "时间范围",
+      "timeRangeWithZone": "时间范围（{timeZone}）",
       "pageSize": "每页条数",
       "pageSizeItem": "{count} 条",
       "apply": "筛选",

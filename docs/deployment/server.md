@@ -242,6 +242,14 @@ OTEL_SAMPLING_RATE: "0.1"
 
 标准 SDK 会自动在 `OTEL_EXPORTER_OTLP_ENDPOINT` 后追加 `/v1/traces`；若接收端使用非标准路径，直接设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`。鉴权请求头通过 `OTEL_EXPORTER_OTLP_HEADERS`（`key=value,key2=value2`，特殊字符需百分号编码）或更高优先级的 `OTEL_EXPORTER_OTLP_TRACES_HEADERS` 传入。
 
+## 时区
+
+`TZ` 控制服务进程的本地时区和普通 Cron 表达式的执行时间。官方 Compose 示例默认使用 `Asia/Shanghai`。修改 `.env` 后，用 `docker compose up -d openflare` 应用新的容器环境。分进程部署时，在运行 `scheduler` 的服务上设置 `TZ`。直接运行二进制且未设置 `TZ` 时，使用操作系统的本地时区。
+
+从固定按上海时区调度的版本升级时，自定义了 `TZ` 的部署应检查已有排程。若某条排程需要继续按上海时间运行，可使用 `CRON_TZ=Asia/Shanghai 0 3 * * *`，将执行时间固定为上海当地凌晨 3 点。
+
+访问日志列表、趋势小时标签和筛选使用浏览器时区。管理端用户访问日报按 UTC 日期统计。`DB_TIMEZONE` 设置 PostgreSQL 会话时区。新建日志分区使用 UTC 月界，续建时沿用相邻旧分区的实际边界完成衔接。
+
 ## 首次访问与节点远程执行
 
 Server 默认监听 `:3000`（可通过 `app.addr` 或 `APP_ADDR` 修改）。启动后访问 `http://localhost:3000`，使用初始账号 `admin` 与密码 `12345678` 登录。

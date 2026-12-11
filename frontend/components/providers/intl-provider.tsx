@@ -6,6 +6,7 @@ import type { AbstractIntlMessages } from 'next-intl';
 import type { ReactNode } from 'react';
 import { resolveClientLocale } from '@/i18n/client';
 import type { AppLocale } from '@/i18n/config';
+import { defaultTimeZone } from '@/i18n/format';
 import enMessages from '@/messages/en.json';
 import ruMessages from '@/messages/ru.json';
 import zhCNMessages from '@/messages/zh-CN.json';
@@ -31,12 +32,16 @@ export function AppIntlProvider({
   // with that HTML, then apply an explicit preference before the hydrated UI
   // paints instead of switching languages in a passive effect after paint.
   const [clientLocale, setClientLocale] = useState<AppLocale | null>(null);
+  const [timeZone, setTimeZone] = useState(defaultTimeZone);
 
   useLayoutEffect(() => {
     const resolved = resolveClientLocale();
     // Formatting utilities run during the context update's render. Publish
     // its locale first, while the prepaint gate still hides stale markup.
     document.documentElement.lang = resolved;
+    const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    document.documentElement.dataset.timeZone = browserTimeZone;
+    setTimeZone(browserTimeZone);
     if (resolved !== ssrLocale) {
       setClientLocale(resolved);
     }
@@ -57,7 +62,7 @@ export function AppIntlProvider({
     <NextIntlClientProvider
       locale={locale}
       messages={clientLocale ? messagesByLocale[clientLocale] : ssrMessages}
-      timeZone='Asia/Shanghai'
+      timeZone={timeZone}
     >
       {children}
     </NextIntlClientProvider>

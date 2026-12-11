@@ -1271,7 +1271,7 @@
         "activeUsers": "Active users (top 10)",
         "activeUsersDesc": "Accounts in this week's top 10 by API requests.",
         "weeklyAccessTrend": "Weekly access trend",
-        "weeklyAccessTrendDesc": "Daily API request curve over the last 7 days",
+        "weeklyAccessTrendDesc": "Daily API requests over the last 7 days, grouped by UTC date",
         "noTrendData": "No trend data",
         "browserRanking": "Browser ranking",
         "browserRankingDesc": "Weekly distribution based on User-Agent header classification",

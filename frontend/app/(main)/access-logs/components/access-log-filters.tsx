@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
 import { CalendarIcon, ChevronDown, Search } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTimeZone, useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -157,6 +157,7 @@ export function AccessLogFilters({
 }: AccessLogFiltersProps) {
   const t = useTranslations('accessLogs.filters');
   const [moreOpen, setMoreOpen] = useState(false);
+  const timeZone = useTimeZone();
 
   return (
     <div className='space-y-3'>
@@ -249,7 +250,9 @@ export function AccessLogFilters({
                 className='h-9 text-xs'
               />
             </FilterField>
-            <FilterField label={t('timeRange')}>
+            <FilterField
+              label={t('timeRangeWithZone', { timeZone: timeZone ?? 'UTC' })}
+            >
               <div className='grid grid-cols-2 gap-2'>
                 <DateTimePicker
                   value={draft.since}

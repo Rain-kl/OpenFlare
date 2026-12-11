@@ -12,7 +12,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
-func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days int) ([]analyticsmodel.DailyTrend, error) {
+func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, start time.Time, days int) ([]analyticsmodel.DailyTrend, error) {
 	if days < 1 {
 		days = 7
 	}
@@ -21,48 +21,36 @@ func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days i
 		return nil, err
 	}
 
-	now := time.Now()
-	startTime := now.AddDate(0, 0, -(days - 1)).Truncate(dayDuration)
 	tableName := analyticsmodel.UserAccessLog{}.TableName()
 	query := fmt.Sprintf(`
-		SELECT toDate(created_at) AS date, count() AS count
+		SELECT toString(toDate(created_at, 'UTC')) AS date, count() AS count
 		FROM %s
 		WHERE created_at >= ?
 		GROUP BY date
 		ORDER BY date ASC
 	`, tableName)
 
-	rows, err := conn.Query(ctx, query, startTime)
+	rows, err := conn.Query(ctx, query, start)
 	if err != nil {
 		return nil, fmt.Errorf("get daily trend: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	trendMap := make(map[string]uint64, days)
-	for i := range days {
-		dateStr := now.AddDate(0, 0, -i).Format("2006-01-02")
-		trendMap[dateStr] = 0
-	}
+	counts := make(map[string]uint64, days)
 	for rows.Next() {
 		var (
-			date  time.Time
+			date  string
 			count uint64
 		)
 		if err := rows.Scan(&date, &count); err != nil {
 			return nil, fmt.Errorf("scan daily trend row: %w", err)
 		}
-		trendMap[date.Format("2006-01-02")] = count
+		counts[date] = count
 	}
-
-	result := make([]analyticsmodel.DailyTrend, 0, days)
-	for i := days - 1; i >= 0; i-- {
-		dateStr := now.AddDate(0, 0, -i).Format("2006-01-02")
-		result = append(result, analyticsmodel.DailyTrend{
-			Date:  dateStr,
-			Count: trendMap[dateStr],
-		})
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read daily trend: %w", err)
 	}
-	return result, nil
+	return fillDailyTrend(start, days, counts), nil
 }
 
 func (s *clickhouseUserAccessLogStore) GetBrowserDistribution(ctx context.Context, startTime time.Time) ([]analyticsmodel.BrowserShare, error) {

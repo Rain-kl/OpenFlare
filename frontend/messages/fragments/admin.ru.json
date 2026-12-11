@@ -1271,7 +1271,7 @@
         "activeUsers": "Активные пользователи (топ-10)",
         "activeUsersDesc": "Аккаунты в топ-10 на этой неделе по API запросам.",
         "weeklyAccessTrend": "Еженедельный тренд доступа",
-        "weeklyAccessTrendDesc": "Кривая ежедневных запросов API за последние 7 дней",
+        "weeklyAccessTrendDesc": "Количество запросов API за последние 7 дней по датам UTC",
         "noTrendData": "Нет данных о тенденциях",
         "browserRanking": "Рейтинг браузера",
         "browserRankingDesc": "Еженедельное распределение на основе классификации заголовков User-Agent.",

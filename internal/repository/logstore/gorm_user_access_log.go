@@ -119,21 +119,24 @@ func buildUserAccessLogWhere(filter analyticsmodel.AccessLogFilter) (string, []a
 	return strings.Join(parts, " AND "), args, true
 }
 
-func (s *userAccessLogGormStore) GetDailyTrend(ctx context.Context, days int) ([]analyticsmodel.DailyTrend, error) {
+func (s *userAccessLogGormStore) GetDailyTrend(ctx context.Context, start time.Time, days int) ([]analyticsmodel.DailyTrend, error) {
 	if days <= 0 {
 		days = 7
 	}
-	// 镜像 CH GetDailyTrend：起点 = (days-1) 天前当日零点；必须返回恰好 days 个日历日并补零。
-	start := time.Now().AddDate(0, 0, -(days - 1)).Truncate(dayDuration)
 	type row struct {
 		Date string
 		Cnt  uint64
 	}
+	dateSQL := dailyTrendDateSQL(s.db)
+	query := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{}).
+		Select(dateSQL + " AS date, COUNT(*) AS cnt")
+	if isPostgresDialect(s.db) {
+		query = query.Where("created_at >= ?", start)
+	} else {
+		query = query.Where(dateSQL+" >= ?", start.Format(time.DateOnly))
+	}
 	var rows []row
-	err := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{}).
-		Select(dailyTrendDateSQL(s.db)+" AS date, COUNT(*) AS cnt").
-		Where("created_at >= ?", start).
-		Group("date").Order("date ASC").Scan(&rows).Error
+	err := query.Group("date").Order("date ASC").Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -141,12 +144,16 @@ func (s *userAccessLogGormStore) GetDailyTrend(ctx context.Context, days int) ([
 	for _, r := range rows {
 		counts[r.Date] = r.Cnt
 	}
-	out := make([]analyticsmodel.DailyTrend, 0, days)
+	return fillDailyTrend(start, days, counts), nil
+}
+
+func fillDailyTrend(start time.Time, days int, counts map[string]uint64) []analyticsmodel.DailyTrend {
+	trend := make([]analyticsmodel.DailyTrend, 0, days)
 	for i := range days {
-		d := start.AddDate(0, 0, i).Format("2006-01-02")
-		out = append(out, analyticsmodel.DailyTrend{Date: d, Count: counts[d]})
+		date := start.AddDate(0, 0, i).Format(time.DateOnly)
+		trend = append(trend, analyticsmodel.DailyTrend{Date: date, Count: counts[date]})
 	}
-	return out, nil
+	return trend
 }
 
 func (s *userAccessLogGormStore) GetBrowserDistribution(ctx context.Context, startTime time.Time) ([]analyticsmodel.BrowserShare, error) {

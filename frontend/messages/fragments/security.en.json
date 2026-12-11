@@ -642,7 +642,7 @@
       "nodeIdPlaceholder": "Search by node_id",
       "path": "Path",
       "pathPlaceholder": "Search by path",
-      "timeRange": "Time range",
+      "timeRangeWithZone": "Time range ({timeZone})",
       "pageSize": "Per page",
       "pageSizeItem": "{count} items",
       "apply": "Filter",

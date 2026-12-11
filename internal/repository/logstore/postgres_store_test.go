@@ -525,7 +525,7 @@ func TestGormUserAccessLogCountList(t *testing.T) {
 	}
 
 	// 每日趋势：镜像 CH——恰好 days 个连续日历日、零日补零；今日 4 条全部落入网格。
-	trend, err := ua.GetDailyTrend(ctx, 7)
+	trend, err := ua.GetDailyTrend(ctx, now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -6), 7)
 	if err != nil {
 		t.Fatalf("daily trend: %v", err)
 	}

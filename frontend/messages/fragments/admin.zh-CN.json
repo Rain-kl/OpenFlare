@@ -1271,7 +1271,7 @@
         "activeUsers": "活跃独立用户数",
         "activeUsersDesc": "一周内累计发起高频请求的注册账户总量",
         "weeklyAccessTrend": "一周访问量趋势",
-        "weeklyAccessTrendDesc": "展现系统最近 7 天内的每日 API 请求曲线",
+        "weeklyAccessTrendDesc": "最近 7 天的每日 API 请求量，按 UTC 日期统计",
         "noTrendData": "暂无趋势数据",
         "browserRanking": "浏览器使用排行",
         "browserRankingDesc": "基于请求头 User-Agent 智能分类的一周占比统计",

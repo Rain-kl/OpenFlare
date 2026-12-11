@@ -23,8 +23,7 @@ const (
 	migrationPageSize = 100  // 迁移复制每页条数
 	defaultPageSize   = 20   // 用户访问日志默认分页大小
 	hourBucketSeconds = 3600 // 小时级聚合分桶秒数
-	dayDuration       = 24 * time.Hour
-	topUserAgents     = 100 // 浏览器/系统/设备分布按 user_agent 分组取 TopN
+	topUserAgents     = 100  // 浏览器/系统/设备分布按 user_agent 分组取 TopN
 
 	// List 次排序列（与 CH nodeAccessLogOrderClause 对齐）。
 	sortColumnStatusCode = "status_code"

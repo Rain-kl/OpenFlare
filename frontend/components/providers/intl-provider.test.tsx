@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
-import { useLocale, useTranslations } from 'next-intl';
+import { useLocale, useTimeZone, useTranslations } from 'next-intl';
 import { formatDateTime, formatNumber } from '@/i18n/format';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enMessages from '@/messages/en.json';
 import zhCNMessages from '@/messages/zh-CN.json';
@@ -17,9 +17,11 @@ function Probe() {
 
 function FormattingProbe() {
   const locale = useLocale();
+  const timeZone = useTimeZone();
   return (
     <span data-testid='formats'>
-      {locale}|{formatNumber(1234.5)}|{formatDateTime('2026-01-15T00:00:00Z')}
+      {locale}|{timeZone}|{formatNumber(1234.5)}|
+      {formatDateTime('2026-01-15T00:00:00Z')}
     </span>
   );
 }
@@ -42,8 +44,10 @@ describe('AppIntlProvider (static export locale resolution)', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     document.cookie = 'NEXT_LOCALE=; Max-Age=0; Path=/';
     document.documentElement.removeAttribute('data-locale-pending');
+    delete document.documentElement.dataset.timeZone;
   });
 
   it('flips to the NEXT_LOCALE cookie locale after mount when SSR locale is stale', async () => {
@@ -106,7 +110,12 @@ describe('AppIntlProvider (static export locale resolution)', () => {
     expect(document.documentElement.lang).toBe('ru');
   });
 
-  it('formats existing data in Russian on the first localized render', () => {
+  it('formats existing data in the browser time zone on the first localized render', () => {
+    const options = Intl.DateTimeFormat().resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      ...options,
+      timeZone: 'America/New_York',
+    });
     document.documentElement.lang = 'en';
     document.cookie = 'NEXT_LOCALE=ru; Path=/';
     render(
@@ -115,7 +124,7 @@ describe('AppIntlProvider (static export locale resolution)', () => {
       </AppIntlProvider>,
     );
     expect(screen.getByTestId('formats').textContent).toBe(
-      'ru|1\u00a0234,5|15.01.2026, 08:00',
+      'ru|America/New_York|1\u00a0234,5|14.01.2026, 19:00',
     );
   });
 

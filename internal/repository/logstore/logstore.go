@@ -119,7 +119,8 @@ type UserAccessLogStore interface {
 	DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error)
 	List(ctx context.Context, filter analyticsmodel.AccessLogFilter, page, pageSize int) ([]analyticsmodel.UserAccessLog, uint64, error)
-	GetDailyTrend(ctx context.Context, days int) ([]analyticsmodel.DailyTrend, error)
+	// GetDailyTrend returns consecutive UTC calendar days starting at a UTC midnight.
+	GetDailyTrend(ctx context.Context, start time.Time, days int) ([]analyticsmodel.DailyTrend, error)
 	GetBrowserDistribution(ctx context.Context, startTime time.Time) ([]analyticsmodel.BrowserShare, error)
 	GetTopActiveUsers(ctx context.Context, startTime time.Time, limit int) ([]analyticsmodel.TopUser, error)
 	// ListForMigration 按 id 升序分页读取（迁移复制用）。

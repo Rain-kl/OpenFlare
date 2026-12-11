@@ -642,7 +642,7 @@
       "nodeIdPlaceholder": "Поиск по node_id",
       "path": "Путь",
       "pathPlaceholder": "Поиск по пути",
-      "timeRange": "Временной диапазон",
+      "timeRangeWithZone": "Диапазон времени ({timeZone})",
       "pageSize": "За страницу",
       "pageSizeItem": "По {count} на странице",
       "apply": "Фильтр",
