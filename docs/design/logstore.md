@@ -65,6 +65,7 @@ ClickHouse 上的小时级物化视图（`of_access_log_hourly`、`of_node_metri
 
 * **三方言列名一致**：在 `internal/infra/persistence/migrator/goose/{clickhouse,postgres,sqlite}` 保持完全一致的列名与 Snowflake `uint64` 主键。
 * **高频表分区规划**：ClickHouse 使用 `MergeTree` + `toYYYYMM` + 原生 TTL；PostgreSQL 使用 `PARTITION BY RANGE(时间列)` 并在主键中包含分区键；SQLite 使用普通表加组合索引。
+* **PostgreSQL 历史分区清理**：月份后缀只用于识别托管分区；删除前同时检查目录中的实际范围终点。老版本按会话时区创建的分区可能覆盖下一个 UTC 月初，清理会保留这个区间，空分区也一样。预建分区会识别其他 schema 中仍挂载的月份，但只清理本 schema 同属主、无外部依赖且未启用行级策略的普通叶分区。归档分区和嵌套日分区保留。实际删除前重新锁定并验证分区，保留同期刚提交的写入；若外层事务使用可重复读等固定快照，只保留候选分区，不做整表删除。
 * **禁止旁路写入**：异步写入必须通过独立 `batchwriter` 并经 `logstore.Active` 落盘，切换任务 `copy*` 与定期清理（`cleanup.go`）须同步覆盖新表。
 
 运行时配置见 [配置项参考 · 日志存储](../reference/configuration.md#8-日志存储log-database)。
