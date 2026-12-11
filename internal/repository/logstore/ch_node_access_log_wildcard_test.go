@@ -49,8 +49,8 @@ func TestCHNodeAccessLogHostsWildcardSQL(t *testing.T) {
 				NodeID: " n1 ", Host: "ignored", Hosts: []string{"api.example.com", "*.example.com", "*.s3.example.com"},
 				StatusCode: 200, Since: since, Until: until,
 			},
-			clause: "node_id = ? AND ((lowerUTF8(trim(host)) LIKE ? AND trim(host) NOT LIKE '%..%' AND trim(host) NOT LIKE '.%') OR (lowerUTF8(trim(host)) LIKE ? AND trim(host) NOT LIKE '%..%' AND trim(host) NOT LIKE '.%') OR lowerUTF8(trim(host)) IN (?)) AND status_code = ? AND logged_at >= ? AND logged_at < ?",
-			args:   []any{"n1", "_%.example.com", "_%.s3.example.com", "api.example.com", 200, since, until},
+			clause: "node_id = ? AND ((lowerUTF8(trim(host)) LIKE ? AND trim(host) NOT LIKE '%..%' AND trim(host) NOT LIKE '.%') OR (lowerUTF8(trim(host)) LIKE ? AND trim(host) NOT LIKE '%..%' AND trim(host) NOT LIKE '.%') OR lowerUTF8(trim(host)) IN (?)) AND status_code = ? AND logged_at >= fromUnixTimestamp64Micro(?, 'UTC') AND logged_at < fromUnixTimestamp64Micro(?, 'UTC')",
+			args:   []any{"n1", "_%.example.com", "_%.s3.example.com", "api.example.com", 200, since.UnixMicro(), until.UnixMicro()},
 		},
 		{
 			name:   "wildcard_suffix_like_metacharacters_are_literal",

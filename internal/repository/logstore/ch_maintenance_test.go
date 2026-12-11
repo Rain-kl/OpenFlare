@@ -50,7 +50,7 @@ func TestClickHouseUsesRequestedRetentionCutoff(t *testing.T) {
 
 	s := newClickHouseStore()
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Date(2026, 12, 11, 0, 0, 0, 123456000, time.UTC)
 
 	_, err := s.DeletePingRecordsBefore(ctx, now)
 	require.NoError(t, err)
@@ -59,10 +59,10 @@ func TestClickHouseUsesRequestedRetentionCutoff(t *testing.T) {
 
 	require.Len(t, mock.queries, 2)
 	assert.Equal(t, "SELECT count() FROM of_node_ping_records WHERE recorded_at < ?", mock.queries[0])
-	assert.Equal(t, "SELECT count() FROM of_node_access_logs WHERE logged_at < ?", mock.queries[1])
+	assert.Equal(t, "SELECT count() FROM of_node_access_logs WHERE logged_at < fromUnixTimestamp64Micro(?, 'UTC')", mock.queries[1])
 	require.Equal(t, []string{
 		"DELETE FROM of_node_ping_records WHERE recorded_at < ? SETTINGS lightweight_deletes_sync = 1",
-		"DELETE FROM of_node_access_logs WHERE logged_at < ? SETTINGS lightweight_deletes_sync = 1",
+		"DELETE FROM of_node_access_logs WHERE logged_at < fromUnixTimestamp64Micro(?, 'UTC') SETTINGS lightweight_deletes_sync = 1",
 	}, mock.execs)
-	require.Equal(t, [][]any{{now}, {now}}, mock.execArgs)
+	require.Equal(t, [][]any{{now}, {now.UnixMicro()}}, mock.execArgs)
 }

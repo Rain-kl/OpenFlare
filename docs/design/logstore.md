@@ -28,10 +28,16 @@ Zone、节点、配置版本、任务执行记录与上传元数据必须走各�
 | 域 | 接口 | 物理表 |
 | :--- | :--- | :--- |
 | 节点访问日志 | `AccessLogStore` | `of_node_access_logs` |
-| 节点可观测、延迟探测、网络质量与 DNS 指标 | `ObservabilityStore` | `of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots` |
+| 节点可观测、延迟探测、网络质量、DNS 与 Compute 指标 | `ObservabilityStore` | `of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`of_compute_metric_snapshots` |
 | 用户访问审计 | `UserAccessLogStore` | `w_user_access_logs` |
 
-ClickHouse 上的小时级物化视图（`of_access_log_hourly`、`of_node_metric_capacity_hourly`）仅作为 CH 查询加速层；PostgreSQL 与 SQLite 不建同构汇总表，查询时从原始分区表或普通表实时聚合。历史遗留表 `of_node_edge_health`、`of_node_obs_frps` 与 `of_node_obs_frpc` 已随架构演进删除。
+ClickHouse 保留访问日志和节点容量的小时汇总。PostgreSQL 与 SQLite 从原始记录实时聚合。
+
+### ClickHouse 访问日志和审计表重建
+
+升级时先停止写入该 ClickHouse 库的旧版控制面和后台任务，再启动一个新版实例。首次启动会复制 `of_node_access_logs` 和 `w_user_access_logs` 到同库中带 `__before_202612110100` 后缀的备份表，两份备份的行数均与原表一致后，才清空并重建这两张在线表。两张新表使用 UTC 微秒时间。其余五张原始表和两张小时汇总表保留。后续启动沿用新写入的数据。
+
+PostgreSQL 原地扩大访问日志请求耗时和 TCP RTT 的列宽，保留原有记录。SQLite 的 `INTEGER` 已能接收这两个字段的完整范围。
 
 ---
 
@@ -56,15 +62,15 @@ ClickHouse 上的小时级物化视图（`of_access_log_hourly`、`of_node_metri
 
 1. 校验目标库合法且不同于当前 `log_database`。
 2. 写入 `log_db_migration=migrating`，调用在途 `batchwriter` 的 `Drain`（而非 `Stop`）排空队列；迁移冻结期间所有新写入直接返回明确错误（HTTP 503 `ErrMigrating`）。
-3. 清空目标日志表（若目标为 PostgreSQL，先调用 `EnsurePartitions` 预建对应月份分区），随后按 `id` 升序分页搬迁全量表（`of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`w_user_access_logs`）。
+3. 清空目标日志表（若目标为 PostgreSQL，先调用 `EnsurePartitions` 预建对应月份分区），随后按 `id` 升序分页搬迁全量表（`of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`of_compute_metric_snapshots`、`w_user_access_logs`）。
 4. 仅当全部表复制成功后，原子更新 `log_database=target` 并清除 `log_db_migration`；任意步骤失败则清除迁移标记并恢复写入原库，源数据不删除，重试时重清目标表保证幂等。
 
 ---
 
 ## 5. 新增日志表接入约定
 
-* **三方言列名一致**：在 `internal/infra/persistence/migrator/goose/{clickhouse,postgres,sqlite}` 保持完全一致的列名与 Snowflake `uint64` 主键。
-* **高频表分区规划**：ClickHouse 使用 `MergeTree` + `toYYYYMM` + 原生 TTL；PostgreSQL 使用 `PARTITION BY RANGE(时间列)` 并在主键中包含分区键；SQLite 使用普通表加组合索引。
+* **三方言列名一致**：在 `internal/infra/persistence/migrator/goose/{clickhouse,postgres,sqlite}` 以 PostgreSQL 为准对齐业务列、默认值与可空性。Snowflake ID 使用正的有符号 64 位整数范围，各引擎使用自身的索引和排序键。
+* **高频表分区规划**：ClickHouse 使用 `MergeTree` 与 `toYYYYMM`，原始日志保留期由应用清理，已有小时汇总表继续沿用自身 TTL；PostgreSQL 使用 `PARTITION BY RANGE(时间列)` 并在主键中包含分区键；SQLite 使用普通表加组合索引。
 * **PostgreSQL 历史分区清理**：月份后缀只用于识别托管分区；删除前同时检查目录中的实际范围终点。老版本按会话时区创建的分区可能覆盖下一个 UTC 月初，清理会保留这个区间，空分区也一样。预建分区会识别其他 schema 中仍挂载的月份，但只清理本 schema 同属主、无外部依赖且未启用行级策略的普通叶分区。归档分区和嵌套日分区保留。实际删除前重新锁定并验证分区，保留同期刚提交的写入；若外层事务使用可重复读等固定快照，只保留候选分区，不做整表删除。
 * **禁止旁路写入**：异步写入必须通过独立 `batchwriter` 并经 `logstore.Active` 落盘，切换任务 `copy*` 与定期清理（`cleanup.go`）须同步覆盖新表。
 

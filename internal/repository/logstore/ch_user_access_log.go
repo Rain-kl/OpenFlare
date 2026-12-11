@@ -45,7 +45,7 @@ func (s *clickhouseUserAccessLogStore) DeleteAll(ctx context.Context) (int64, er
 }
 
 func (s *clickhouseUserAccessLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.chDeleteMatching(ctx, analyticsmodel.UserAccessLog{}.TableName(), "created_at < ?", cutoff.UTC())
+	return s.chDeleteMatching(ctx, analyticsmodel.UserAccessLog{}.TableName(), "created_at < "+chLogTimeParam, chLogTimeBoundary(cutoff))
 }
 
 func (s *clickhouseUserAccessLogStore) Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error) {
@@ -148,12 +148,12 @@ func buildCHUserAccessLogFilterClause(filter analyticsmodel.AccessLogFilter) (st
 		args = append(args, "%"+util.EscapeLike(trimmed)+"%")
 	}
 	if filter.StartTime != nil {
-		parts = append(parts, "created_at >= ?")
-		args = append(args, *filter.StartTime)
+		parts = append(parts, "created_at >= "+chLogTimeParam)
+		args = append(args, chLogTimeBoundary(*filter.StartTime))
 	}
 	if filter.EndTime != nil {
-		parts = append(parts, "created_at <= ?")
-		args = append(args, *filter.EndTime)
+		parts = append(parts, "created_at <= "+chLogTimeParam)
+		args = append(args, filter.EndTime.UnixMicro())
 	}
 	if len(parts) == 0 {
 		return "1", args, true

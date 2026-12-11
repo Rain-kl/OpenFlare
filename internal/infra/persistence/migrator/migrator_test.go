@@ -7,10 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 
@@ -35,6 +38,7 @@ import (
 	"github.com/redis/go-redis/v9/maintnotifications"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -642,4 +646,40 @@ func TestOpenRestyColumnRenameAndCleanupMigration(t *testing.T) {
 	var afterRevision int64
 	require.NoError(t, sqliteDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&afterRevision).Error)
 	assert.Equal(t, beforeRevision+1, afterRevision)
+}
+
+func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
+	dsn := os.Getenv("OPENFLARE_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		dsn = os.Getenv("TEST_POSTGRES_DSN")
+	}
+	if dsn == "" {
+		t.Skip("set OPENFLARE_TEST_POSTGRES_DSN to a disposable PostgreSQL database")
+	}
+	ctx := t.Context()
+	database, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	sqlDB.SetMaxOpenConns(1)
+	schema := fmt.Sprintf("openflare_widen_%d", time.Now().UnixNano())
+	require.NoError(t, database.Exec("CREATE SCHEMA "+schema).Error)
+	t.Cleanup(func() { require.NoError(t, database.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
+	require.NoError(t, database.Exec("SET search_path TO "+schema).Error)
+	dir, err := fs.Sub(migrationFS, "goose/postgres")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, dir, goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, 202612100004)
+	require.NoError(t, err)
+	require.NoError(t, database.Exec("INSERT INTO of_node_access_logs (id, logged_at, request_time_ms, tcp_rtt_us) VALUES (1, now(), 42, 13)").Error)
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+	require.NoError(t, database.Exec("INSERT INTO of_node_access_logs (id, logged_at, request_time_ms, tcp_rtt_us) VALUES (2, now(), 4294967295, 4294967295)").Error)
+	var rtts, durations []uint32
+	require.NoError(t, database.Table("of_node_access_logs").Order("id").Pluck("tcp_rtt_us", &rtts).Error)
+	require.NoError(t, database.Table("of_node_access_logs").Order("id").Pluck("request_time_ms", &durations).Error)
+	require.Equal(t, []uint32{13, 4_294_967_295}, rtts)
+	require.Equal(t, []uint32{42, 4_294_967_295}, durations)
 }

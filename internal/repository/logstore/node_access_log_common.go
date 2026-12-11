@@ -116,7 +116,7 @@ type nodeAccessLogFilterDialect struct {
 	lowerHostExpr string
 	likeOp        string
 	inSliceArg    bool
-	utcTimes      bool
+	clickhouse    bool
 	emptyClause   string
 }
 
@@ -160,20 +160,22 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		args = append(args, f.StatusCode)
 	}
 	if !f.Since.IsZero() {
-		since := f.Since
-		if d.utcTimes {
-			since = since.UTC()
+		param := "?"
+		var boundary any = f.Since
+		if d.clickhouse {
+			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Since)
 		}
-		parts = append(parts, "logged_at >= ?")
-		args = append(args, since)
+		parts = append(parts, "logged_at >= "+param)
+		args = append(args, boundary)
 	}
 	if !f.Until.IsZero() {
-		until := f.Until
-		if d.utcTimes {
-			until = until.UTC()
+		param := "?"
+		var boundary any = f.Until
+		if d.clickhouse {
+			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Until)
 		}
-		parts = append(parts, "logged_at < ?")
-		args = append(args, until)
+		parts = append(parts, "logged_at < "+param)
+		args = append(args, boundary)
 	}
 	if len(parts) == 0 {
 		return d.emptyClause, nil

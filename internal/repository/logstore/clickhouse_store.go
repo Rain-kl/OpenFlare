@@ -37,6 +37,18 @@ const (
 	chTableNodeMetricCapacityHourly = "of_node_metric_capacity_hourly"
 )
 
+// The native driver binds positional time.Time values at second precision.
+const chLogTimeParam = "fromUnixTimestamp64Micro(?, 'UTC')"
+
+// Round up to a stored microsecond for inclusive lower and exclusive upper bounds.
+func chLogTimeBoundary(t time.Time) int64 {
+	us := t.UnixMicro()
+	if t.Nanosecond()%1000 != 0 {
+		us++
+	}
+	return us
+}
+
 func chConn() (driver.Conn, error) {
 	if !db.ChConnReady() {
 		return nil, errors.New("clickhouse connection is not initialized")

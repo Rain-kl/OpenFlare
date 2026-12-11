@@ -16,7 +16,6 @@ var gormNodeAccessLogFilterDialect = nodeAccessLogFilterDialect{
 	lowerHostExpr: "lower(trim(host))",
 	likeOp:        `LIKE ? ESCAPE '\'`,
 	inSliceArg:    true,
-	utcTimes:      false,
 	emptyClause:   "",
 }
 

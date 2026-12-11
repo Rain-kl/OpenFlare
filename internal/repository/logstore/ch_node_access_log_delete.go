@@ -15,9 +15,9 @@ func (s *clickhouseLogStore) DeleteAll(ctx context.Context) (int64, error) {
 }
 
 func (s *clickhouseLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "logged_at < ?", cutoff.UTC())
+	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "logged_at < "+chLogTimeParam, chLogTimeBoundary(cutoff))
 }
 
 func (s *clickhouseLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, cutoff time.Time) (int64, error) {
-	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "node_id = ? AND logged_at < ?", nodeID, cutoff.UTC())
+	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "node_id = ? AND logged_at < "+chLogTimeParam, nodeID, chLogTimeBoundary(cutoff))
 }

@@ -25,12 +25,12 @@ func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, start 
 	query := fmt.Sprintf(`
 		SELECT toString(toDate(created_at, 'UTC')) AS date, count() AS count
 		FROM %s
-		WHERE created_at >= ?
+		WHERE created_at >= %s
 		GROUP BY date
 		ORDER BY date ASC
-	`, tableName)
+	`, tableName, chLogTimeParam)
 
-	rows, err := conn.Query(ctx, query, start)
+	rows, err := conn.Query(ctx, query, chLogTimeBoundary(start))
 	if err != nil {
 		return nil, fmt.Errorf("get daily trend: %w", err)
 	}
@@ -63,13 +63,13 @@ func (s *clickhouseUserAccessLogStore) GetBrowserDistribution(ctx context.Contex
 	query := fmt.Sprintf(`
 		SELECT user_agent, count() AS count
 		FROM %s
-		WHERE created_at >= ?
+		WHERE created_at >= %s
 		GROUP BY user_agent
 		ORDER BY count DESC
 		LIMIT ?
-	`, tableName)
+	`, tableName, chLogTimeParam)
 
-	rows, err := conn.Query(ctx, query, startTime, topUserAgents)
+	rows, err := conn.Query(ctx, query, chLogTimeBoundary(startTime), topUserAgents)
 	if err != nil {
 		return nil, fmt.Errorf("get browser distribution: %w", err)
 	}
@@ -112,13 +112,13 @@ func (s *clickhouseUserAccessLogStore) GetTopActiveUsers(ctx context.Context, st
 	query := fmt.Sprintf(`
 		SELECT user_id, count() AS count
 		FROM %s
-		WHERE created_at >= ? AND user_id > 0
+		WHERE created_at >= %s AND user_id > 0
 		GROUP BY user_id
 		ORDER BY count DESC
 		LIMIT ?
-	`, tableName)
+	`, tableName, chLogTimeParam)
 
-	rows, err := conn.Query(ctx, query, startTime, limit)
+	rows, err := conn.Query(ctx, query, chLogTimeBoundary(startTime), limit)
 	if err != nil {
 		return nil, fmt.Errorf("get top active users: %w", err)
 	}
