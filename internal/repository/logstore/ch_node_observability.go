@@ -523,7 +523,7 @@ func listNodeMetricHourlyFromRaw(ctx context.Context, filter analyticsmodel.Node
 SELECT
 	hour,
 	avg(cpu_usage_percent) AS average_cpu_usage_percent,
-	avg(memory_usage_percent) AS average_memory_usage_percent,
+	ifNull(avgOrNull(memory_usage_percent), 0) AS average_memory_usage_percent,
 	sum(if(network_rx_delta >= 0, network_rx_delta, 0)) AS network_rx_bytes,
 	sum(if(network_tx_delta >= 0, network_tx_delta, 0)) AS network_tx_bytes,
 	sum(if(disk_read_delta >= 0, disk_read_delta, 0)) AS disk_read_bytes,
@@ -534,7 +534,7 @@ FROM (
 		node_id,
 		toStartOfHour(captured_at) AS hour,
 		cpu AS cpu_usage_percent,
-		if(ram_total > 0, (ram * 100.0) / ram_total, 0) AS memory_usage_percent,
+		if(ram_total > 0, (ram * 100.0) / ram_total, NULL) AS memory_usage_percent,
 		net_total_down - lagInFrame(net_total_down, 1, net_total_down) OVER (
 			PARTITION BY node_id ORDER BY captured_at, id
 			ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW

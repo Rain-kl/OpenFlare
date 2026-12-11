@@ -16,6 +16,10 @@ import (
 
 const userAccessLogFilterClauseCapacity = 4
 
+func (*clickhouseUserAccessLogStore) ValidateForExport(ctx context.Context) error {
+	return chCheckLogExportKeys(ctx, analyticsmodel.UserAccessLog{}.TableName())
+}
+
 // BatchInsert 是 batchwriter flush 目标：CH 原生批量写入；冻结期拒绝写入，空批次直接返回。
 func (s *clickhouseUserAccessLogStore) BatchInsert(ctx context.Context, logs []analyticsmodel.UserAccessLog) error {
 	return chBatchInsert(ctx, s.clickhouseLogStore, analyticsmodel.UserAccessLog{}.BatchInsertSQL(), len(logs), func(batch driver.Batch, _ time.Time) error {

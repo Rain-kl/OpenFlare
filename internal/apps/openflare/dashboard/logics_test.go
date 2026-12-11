@@ -57,6 +57,23 @@ func setupDashboardTestDB(t *testing.T) func() {
 	}
 }
 
+func TestOverviewKeepsIdleNodesAndSkipsMissingMemory(t *testing.T) {
+	overview := &OverviewView{}
+	var cpu, mem int
+	for _, sample := range []*model.OpenFlareMetricSnapshot{
+		nil,
+		{CPUUsagePercent: 0, MemoryUsedBytes: 0, MemoryTotalBytes: 100},
+		{CPUUsagePercent: 30, MemoryUsedBytes: 50, MemoryTotalBytes: 100},
+		{CPUUsagePercent: 0, MemoryUsedBytes: 50, MemoryTotalBytes: 0},
+	} {
+		cpu, mem = applyNodeSnapshotMetrics(&NodeHealth{}, sample, overview, cpu, mem)
+	}
+	require.Equal(t, 3, cpu)
+	require.Equal(t, 2, mem)
+	assert.Equal(t, 10.0, overview.Capacity.AverageCPUUsagePercent/float64(cpu))
+	assert.Equal(t, 25.0, overview.Capacity.AverageMemoryUsagePercent/float64(mem))
+}
+
 func TestGetOverviewStructure(t *testing.T) {
 	cleanup := setupDashboardTestDB(t)
 	defer cleanup()

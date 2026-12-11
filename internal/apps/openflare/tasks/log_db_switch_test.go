@@ -313,6 +313,30 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	assert.Empty(t, cfg.Value)
 }
 
+func TestLogDBSwitchStopsBeforeCopyingSubMicrosecondAudit(t *testing.T) {
+	oldDB, oldCH := config.Config.Database.Enabled, config.Config.ClickHouse.Enabled
+	config.Config.Database.Enabled, config.Config.ClickHouse.Enabled = false, true
+	t.Cleanup(func() { config.Config.Database.Enabled, config.Config.ClickHouse.Enabled = oldDB, oldCH })
+	logstore.ResetForTest()
+	t.Cleanup(logstore.ResetForTest)
+	gdb := newLogDBSwitchDB(t)
+	db.SetDB(gdb)
+	t.Cleanup(func() { db.SetDB(nil) })
+	ctx := t.Context()
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, targetSQLite))
+	old := analyticsmodel.UserAccessLog{ID: 101, CreatedAt: time.Date(2026, 12, 11, 1, 2, 3, 123456789, time.UTC)}
+	require.NoError(t, gdb.Create(&old).Error)
+
+	_, err := (&LogDBSwitchHandler{}).Execute(ctx, []byte(`{"target":"clickhouse"}`))
+	require.ErrorContains(t, err, "audit time for id 101 cannot be copied to ClickHouse without loss")
+	source, err := currentLogDatabase(ctx)
+	require.NoError(t, err)
+	require.Equal(t, targetSQLite, source)
+	flag, err := settings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
+	require.NoError(t, err)
+	require.Empty(t, flag.Value)
+}
+
 func TestMigrationMarkerObservableThroughCache(t *testing.T) {
 	logstore.ResetForTest()
 	defer logstore.ResetForTest()

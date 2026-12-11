@@ -150,6 +150,27 @@ func gormDeleteBefore[T any](ctx context.Context, s *gormLogStore, rowModel T, c
 	return res.RowsAffected, res.Error
 }
 
+func (s *gormLogStore) checkLogExportKeys(ctx context.Context, table string) error {
+	var invalid bool
+	if err := s.db.WithContext(ctx).Raw(`SELECT EXISTS (
+		SELECT id FROM ` + table + ` GROUP BY id HAVING id <= 0 OR count(*) > 1
+	)`).Scan(&invalid).Error; err != nil {
+		return err
+	}
+	if invalid {
+		return errInvalidLogExportKeys
+	}
+	return nil
+}
+
+// A microsecond column compares >= and < against the next representable time.
+func ceilLogMicrosecond(t time.Time) time.Time {
+	if rounded := t.Truncate(time.Microsecond); rounded.Before(t) {
+		return rounded.Add(time.Microsecond)
+	}
+	return t
+}
+
 func gormListForMigration[T any](ctx context.Context, gdb *gorm.DB, afterID uint64, limit int) ([]T, error) {
 	var rows []T
 	q := gdb.WithContext(ctx).Model(new(T)).

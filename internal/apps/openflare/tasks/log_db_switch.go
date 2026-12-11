@@ -115,6 +115,12 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *ta
 	if err != nil {
 		return nil, err
 	}
+	if err := src.AccessLogs.CheckAccessLogExport(ctx, time.Now()); err != nil {
+		return nil, fmt.Errorf("validate source access logs: %w", err)
+	}
+	if err := src.UserAccessLogs.ValidateForExport(ctx); err != nil {
+		return nil, fmt.Errorf("validate source user audit logs: %w", err)
+	}
 
 	// 清空目标库日志表（幂等重试前提）。
 	if err := clearTargetLogTables(ctx, dst); err != nil {

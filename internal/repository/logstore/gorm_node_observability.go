@@ -185,7 +185,7 @@ func (s *gormLogStore) ListMetricHourly(ctx context.Context, nodeID string, sinc
 	sql := `
 SELECT hour_epoch,
 	AVG(cpu_usage_percent) AS average_cpu_usage_percent,
-	AVG(memory_usage_percent) AS average_memory_usage_percent,
+	COALESCE(AVG(memory_usage_percent), 0) AS average_memory_usage_percent,
 	SUM(rx_delta) AS network_rx_bytes,
 	SUM(tx_delta) AS network_tx_bytes,
 	SUM(read_delta) AS disk_read_bytes,
@@ -194,7 +194,7 @@ SELECT hour_epoch,
 FROM (
 	SELECT node_id, ` + expr + ` AS hour_epoch,
 		cpu AS cpu_usage_percent,
-		CASE WHEN ram_total > 0 THEN (ram * 100.0) / ram_total ELSE 0 END AS memory_usage_percent,
+		CASE WHEN ram_total > 0 THEN (ram * 100.0) / ram_total END AS memory_usage_percent,
 		` + counterDelta("net_total_down") + ` AS rx_delta,
 		` + counterDelta("net_total_up") + ` AS tx_delta,
 		` + counterDelta("disk_read_bytes") + ` AS read_delta,

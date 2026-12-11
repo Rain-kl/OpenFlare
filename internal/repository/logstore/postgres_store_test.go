@@ -1180,10 +1180,10 @@ func TestGormListMetricHourly(t *testing.T) {
 	if !h0.Hour.Equal(base) || !h1.Hour.Equal(base.Add(time.Hour)) {
 		t.Fatalf("hours = %v / %v, want base / base+1h", h0.Hour, h1.Hour)
 	}
-	// h0: cpu avg=(10+20+40+60)/4=32.5；mem avg=(50+50+0+80)/4=45；
+	// h0: cpu avg=(10+20+40+60)/4=32.5；mem avg=(50+50+80)/3=60；
 	// rx 增量：n1 首条 0 + 50；n2 首条 0 + 负增量 0 → 50；reported_nodes=2。
 	assertFloat(t, "h0 cpu", h0.AverageCPUUsagePercent, 32.5)
-	assertFloat(t, "h0 mem", h0.AverageMemoryUsagePercent, 45)
+	assertFloat(t, "h0 mem", h0.AverageMemoryUsagePercent, 60)
 	if h0.NetworkRxBytes != 50 || h0.ReportedNodes != 2 {
 		t.Errorf("h0 = rx %d nodes %d, want 50/2", h0.NetworkRxBytes, h0.ReportedNodes)
 	}

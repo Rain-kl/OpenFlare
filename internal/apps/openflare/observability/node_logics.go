@@ -139,7 +139,8 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 			Distributions: distributions,
 			Health:        buildHealthSummary(latestMetricSnapshot(rawSnapshots), trafficSummary, events),
 		},
-		Trends: BuildNodeTrends(ctx, now, node.NodeID, snapshots),
+		// Downsampled chart points no longer retain sample counts or their individual memory totals.
+		Trends: BuildNodeTrends(ctx, now, node.NodeID, rawSnapshots),
 	}
 	if cacheable {
 		setCachedNodeObservability(node.NodeID, view)

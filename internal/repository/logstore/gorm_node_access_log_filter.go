@@ -62,6 +62,10 @@ func buildNodeAccessLogFilterParts(f analyticsmodel.NodeAccessLogFilter) (string
 
 // applyNodeAccessLogFilter 应用 GORM 节点访问日志过滤条件（与 CH 语义对齐）。
 func applyNodeAccessLogFilter(q *gorm.DB, f analyticsmodel.NodeAccessLogFilter) *gorm.DB {
+	if isPostgresDialect(q) {
+		f.Since = ceilLogMicrosecond(f.Since)
+		f.Until = ceilLogMicrosecond(f.Until)
+	}
 	cond, args := buildNodeAccessLogFilterParts(f)
 	if cond == "" {
 		return q

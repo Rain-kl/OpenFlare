@@ -14,6 +14,10 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
+func (s *gormLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) error {
+	return s.checkLogExportKeys(ctx, analyticsmodel.NodeAccessLog{}.TableName())
+}
+
 // InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），与现状一致。
 func (s *gormLogStore) InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error {
 	return enqueueNodeAccessLogs(ctx, s.ensureWritable, records)

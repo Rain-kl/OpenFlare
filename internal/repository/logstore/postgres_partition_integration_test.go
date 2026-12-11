@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
@@ -145,6 +147,16 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 	if !uaFrom.Equal(time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC)) || !uaTo.Equal(time.Date(2026, 3, 17, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("user MigrationRange = %s ~ %s", uaFrom, uaTo)
 	}
+
+	require.NoError(t, store.CheckAccessLogExport(ctx, time.Now()))
+	require.NoError(t, ua.ValidateForExport(ctx))
+	logs, err := store.List(ctx, model.OpenFlareAccessLogQuery{
+		Since: nodeRows[0].LoggedAt,
+		Until: nodeRows[0].LoggedAt.Add(time.Nanosecond),
+	})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	require.Equal(t, nodeRows[0].ID, logs[0].ID)
 
 	t.Run("joins legacy bounds after a session timezone change", func(t *testing.T) {
 		for _, stmt := range []string{

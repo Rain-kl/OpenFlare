@@ -264,13 +264,12 @@ func applyNodeSnapshotMetrics(nodeHealth *NodeHealth, snapshot *model.OpenFlareM
 		return cpuNodeCount, memoryNodeCount
 	}
 	nodeHealth.CPUUsagePercent = snapshot.CPUUsagePercent
-	nodeHealth.MemoryUsagePercent = observability.Percentage(snapshot.MemoryUsedBytes, snapshot.MemoryTotalBytes)
+	memoryUsage, memoryKnown := observability.MemoryUsageSample(snapshot)
+	nodeHealth.MemoryUsagePercent = memoryUsage
 	nodeHealth.StorageUsagePercent = observability.Percentage(snapshot.StorageUsedBytes, snapshot.StorageTotalBytes)
-	if snapshot.CPUUsagePercent > 0 {
-		view.Capacity.AverageCPUUsagePercent += snapshot.CPUUsagePercent
-		cpuNodeCount++
-	}
-	if nodeHealth.MemoryUsagePercent > 0 {
+	view.Capacity.AverageCPUUsagePercent += snapshot.CPUUsagePercent
+	cpuNodeCount++
+	if memoryKnown {
 		view.Capacity.AverageMemoryUsagePercent += nodeHealth.MemoryUsagePercent
 		memoryNodeCount++
 	}

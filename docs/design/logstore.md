@@ -65,6 +65,8 @@ PostgreSQL 原地扩大访问日志请求耗时和 TCP RTT 的列宽，保留原
 3. 清空目标日志表（若目标为 PostgreSQL，先调用 `EnsurePartitions` 预建对应月份分区），随后按 `id` 升序分页搬迁全量表（`of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`of_compute_metric_snapshots`、`w_user_access_logs`）。
 4. 仅当全部表复制成功后，原子更新 `log_database=target` 并清除 `log_db_migration`；任意步骤失败则清除迁移标记并恢复写入原库，源数据不删除，重试时重清目标表保证幂等。
 
+清空目标前，任务检查源访问日志和用户审计的 ID 能否用于分页复制。从 ClickHouse 切出时，任务还会核对仍在保留期内的访问小时汇总是否能由明细重建。从关系库切入时，任务会拒绝 ClickHouse 无法无损保存的审计时间。预检失败会保留当前日志库和目标库原有记录。
+
 ---
 
 ## 5. 新增日志表接入约定

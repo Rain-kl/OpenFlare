@@ -5,6 +5,8 @@ package logstore
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +25,43 @@ type userAccessLogGormStore struct {
 
 func newUserAccessLogGormStore(db *gormDB) *userAccessLogGormStore {
 	return &userAccessLogGormStore{gormLogStore: newGormStore(db)}
+}
+
+func (s *userAccessLogGormStore) ValidateForExport(ctx context.Context) error {
+	if err := s.checkLogExportKeys(ctx, analyticsmodel.UserAccessLog{}.TableName()); err != nil {
+		return err
+	}
+	first := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	last := time.Unix(0, math.MaxInt64).Truncate(time.Microsecond).UTC()
+	query := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{})
+	if isPostgresDialect(s.db) {
+		var id uint64
+		result := query.Select("id").Where("created_at < ? OR created_at > ?", first, last).Limit(1).Scan(&id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 0 {
+			return fmt.Errorf("audit time for id %d outside the ClickHouse range", id)
+		}
+		return nil
+	}
+	// SQLite may contain legacy nanosecond values in more than one timestamp format.
+	rows, err := query.Select("id, created_at").Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uint64
+		var createdAt time.Time
+		if err := rows.Scan(&id, &createdAt); err != nil {
+			return err
+		}
+		if createdAt.Before(first) || createdAt.After(last) || createdAt.Nanosecond()%1000 != 0 {
+			return fmt.Errorf("audit time for id %d cannot be copied to ClickHouse without loss", id)
+		}
+	}
+	return rows.Err()
 }
 
 // BatchInsert 是 batchwriter flush 目标：GORM 分批落库。

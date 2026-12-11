@@ -119,6 +119,9 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	config.Config.ClickHouse.Password = ""
 	config.Config.ClickHouse.DialTimeout = 5
 	db.SetChConnForTest(conn)
+	legacy, err := logstore.BuildForMigration(ctx, "clickhouse")
+	require.NoError(t, err)
+	require.NoError(t, legacy.AccessLogs.CheckAccessLogExport(ctx, time.Now()))
 	const auditBackup = "w_user_access_logs__before_202612110100"
 	const accessBackup = "of_node_access_logs__before_202612110100"
 	require.NoError(t, conn.Exec(ctx, "CREATE TABLE "+auditBackup+" AS w_user_access_logs"))
@@ -150,6 +153,7 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 
 	store, err := logstore.BuildForMigration(ctx, "clickhouse")
 	require.NoError(t, err)
+	require.ErrorContains(t, store.AccessLogs.CheckAccessLogExport(ctx, time.Now()), "raw log copy would change 1 access-hour buckets")
 	at := time.Now().UTC().Truncate(time.Hour).Add(123456 * time.Microsecond)
 	require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(ctx, []analytics.NodeAccessLog{
 		{ID: 1, NodeID: "edge", LoggedAt: at, Host: "example.test", StatusCode: 503, TCPRTTUs: 4_294_967_295},
@@ -174,6 +178,9 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	require.EqualValues(t, 1, total)
 	require.Len(t, audit, 1)
 	require.Equal(t, at, audit[0].CreatedAt.UTC())
+	require.NoError(t, store.UserAccessLogs.ValidateForExport(ctx))
+	require.NoError(t, conn.Exec(ctx, "INSERT INTO w_user_access_logs (id, created_at) VALUES (30, now64())"))
+	require.ErrorContains(t, store.UserAccessLogs.ValidateForExport(ctx), "IDs must be unique")
 
 	second, err := runClickHouseMigrations()
 	require.NoError(t, err)

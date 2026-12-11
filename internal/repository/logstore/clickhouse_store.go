@@ -42,11 +42,7 @@ const chLogTimeParam = "fromUnixTimestamp64Micro(?, 'UTC')"
 
 // Round up to a stored microsecond for inclusive lower and exclusive upper bounds.
 func chLogTimeBoundary(t time.Time) int64 {
-	us := t.UnixMicro()
-	if t.Nanosecond()%1000 != 0 {
-		us++
-	}
-	return us
+	return ceilLogMicrosecond(t).UnixMicro()
 }
 
 func chConn() (driver.Conn, error) {

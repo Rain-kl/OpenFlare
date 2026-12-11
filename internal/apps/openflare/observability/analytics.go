@@ -323,13 +323,16 @@ func BuildNodeTrends(
 	trendSince := now.Add(-24 * time.Hour)
 
 	trafficTrend, networkTrend := buildAccessLogTrends(ctx, now, nodeID, trendSince)
-	capacityTrend := BuildCapacityTrendPoints(now, snapshots)
-	diskIOTrend := BuildDiskIOTrendPoints(now, snapshots)
+	var capacityTrend []CapacityTrendPoint
+	var diskIOTrend []DiskIOTrendPoint
 
 	metricHourly, metricErr := cpobs.ListMetricHourlySince(ctx, nodeID, trendSince)
 	if metricErr == nil && len(metricHourly) > 0 {
 		capacityTrend = BuildCapacityTrendPointsFromHourly(now, metricHourly)
 		diskIOTrend = BuildDiskIOTrendPointsFromHourly(now, metricHourly)
+	} else {
+		capacityTrend = BuildCapacityTrendPoints(now, snapshots)
+		diskIOTrend = BuildDiskIOTrendPoints(now, snapshots)
 	}
 
 	return NodeTrends{
@@ -452,12 +455,10 @@ func BuildCapacityTrendPoints(now time.Time, snapshots []*model.OpenFlareMetricS
 		if !ok {
 			continue
 		}
-		if snapshot.CPUUsagePercent > 0 {
-			accumulators[index].cpuSum += snapshot.CPUUsagePercent
-			accumulators[index].cpuCount++
-		}
-		if memoryUsage := Percentage(snapshot.MemoryUsedBytes, snapshot.MemoryTotalBytes); memoryUsage > 0 {
-			accumulators[index].memSum += memoryUsage
+		accumulators[index].cpuSum += snapshot.CPUUsagePercent
+		accumulators[index].cpuCount++
+		if usage, known := MemoryUsageSample(snapshot); known {
+			accumulators[index].memSum += usage
 			accumulators[index].memCount++
 		}
 		if snapshot.NodeID != "" {
@@ -612,6 +613,12 @@ func ActiveHealthEventsByNode(events []*model.OpenFlareHealthEvent) map[string][
 		result[event.NodeID] = append(result[event.NodeID], event)
 	}
 	return result
+}
+
+// MemoryUsageSample reports the ratio and whether the snapshot supplied its denominator.
+// Stored node metrics use this positive-total predicate; zero used bytes is a real sample.
+func MemoryUsageSample(snapshot *model.OpenFlareMetricSnapshot) (float64, bool) {
+	return Percentage(snapshot.MemoryUsedBytes, snapshot.MemoryTotalBytes), snapshot.MemoryTotalBytes > 0
 }
 
 // Percentage returns used/total as a percentage.
