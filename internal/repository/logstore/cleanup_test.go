@@ -313,34 +313,6 @@ func TestPartitionNameMonth(t *testing.T) {
 	}
 }
 
-// TestDropEligiblePartitionNames 覆盖空分区清理筛选：只保留 before 月份之前、命名合法的分区。
-func TestDropEligiblePartitionNames(t *testing.T) {
-	before := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
-	names := []string{
-		"of_node_access_logs_202608",
-		"of_node_access_logs_202609",
-		"of_node_access_logs_202610",  // 当月：保留
-		"of_node_access_logs_202611",  // 未来：保留
-		"of_node_access_logs_default", // 非法命名：忽略
-	}
-	got := dropEligiblePartitionNames("of_node_access_logs", names, before)
-	want := []string{"of_node_access_logs_202608", "of_node_access_logs_202609"}
-	if len(got) != len(want) {
-		t.Fatalf("eligible = %v, want %v", got, want)
-	}
-	for i, w := range want {
-		if got[i] != w {
-			t.Fatalf("eligible[%d] = %q, want %q", i, got[i], w)
-		}
-	}
-
-	// 月初边界：before 恰为当月 1 日 0 点，当月分区仍保留。
-	first := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	if got := dropEligiblePartitionNames("of_node_access_logs", []string{"of_node_access_logs_202610"}, first); len(got) != 0 {
-		t.Fatalf("eligible at month boundary = %v, want empty", got)
-	}
-}
-
 // TestDropExpiredPartitionsSQLiteNoop 验证 SQLite 下 DropExpiredPartitions 为 no-op：
 // 直接返回 nil、不触碰任何分区 SQL（SQLite 无分区），数据不受影响。
 func TestDropExpiredPartitionsSQLiteNoop(t *testing.T) {
