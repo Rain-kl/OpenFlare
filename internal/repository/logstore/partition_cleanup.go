@@ -110,6 +110,16 @@ func (p monthlyPartition) expired(table string, month time.Time) bool {
 	return p.ManagedLeaf && ok && nameMonth.Before(month) && !p.UpperTime.After(month)
 }
 
+// After the child lock, confirm the same named OID is still attached and
+// prunable. A concurrent administrative rename or new dependent must win.
+func (p monthlyPartition) stillPrunable(tx *gorm.DB, table string, month time.Time) (bool, error) {
+	locked, err := listMonthlyPartitions(tx, table, p.ObjectID)
+	if err != nil {
+		return false, err
+	}
+	return len(locked) == 1 && locked[0].Qualified == p.Qualified && locked[0].expired(table, month), nil
+}
+
 // The pre-lock pass is only a performance filter. Bind DDL to the same OID,
 // re-read bounds under the parent DDL lock, and lock the child before the
 // final emptiness check (including direct partition writes).
@@ -162,15 +172,9 @@ func pruneMonthlyPartitions(db *gorm.DB, table string, before time.Time, emptyOn
 			if e = tx.Exec("LOCK TABLE ONLY " + actual.Qualified + " IN ACCESS EXCLUSIVE MODE").Error; e != nil {
 				return e
 			}
-			// An administrator may move or rename a child (or add a dependent
-			// view) independently of application work. Never drop a replacement
-			// with the old name. Revalidate authority after locking the child.
-			locked, e := listMonthlyPartitions(tx, table, candidate.ObjectID)
-			if e != nil {
+			authorized, e := actual.stillPrunable(tx, table, month)
+			if e != nil || !authorized {
 				return e
-			}
-			if len(locked) != 1 || locked[0].Qualified != actual.Qualified || !locked[0].expired(table, month) {
-				return nil
 			}
 			if emptyOnly {
 				keep, e := nonempty(tx, actual)
