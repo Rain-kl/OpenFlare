@@ -31,7 +31,8 @@ func (s *gormLogStore) BatchInsertNodeAccessLogs(ctx context.Context, rows []ana
 		if row.ID == 0 {
 			row.ID = idgen.NextUint64ID()
 		}
-		row.LoggedAt = sqliteLogTime(s.db, row.LoggedAt)
+		row.LoggedAt = row.LoggedAt.UTC()
+		row.CreatedAt = row.CreatedAt.UTC()
 	})
 }
 
@@ -163,7 +164,7 @@ func (s *gormLogStore) RegionCounts(ctx context.Context, nodeID string, since ti
 	var rows []row
 	q := s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}).
 		Select("trim(region) AS trimmed_region, COUNT(*) AS count, COALESCE(AVG(CASE WHEN request_time_ms > 0 THEN request_time_ms END), 0) AS avg_request_time_ms, COALESCE(AVG(CASE WHEN tcp_rtt_us > 0 THEN tcp_rtt_us END), 0) AS avg_tcp_rtt_us").
-		Where("trim(region) <> '' AND logged_at >= ?", sqliteLogTime(s.db, since))
+		Where("trim(region) <> '' AND logged_at >= ?", since.UTC())
 	// 空 nodeID 表示全节点聚合（对齐 CH 语义），仅非空时追加 node_id 过滤，
 	// 避免 `node_id = ''` 恒空导致首页来源分布无数据。
 	if nodeID = strings.TrimSpace(nodeID); nodeID != "" {
@@ -189,14 +190,14 @@ func (s *gormLogStore) DeleteAll(ctx context.Context) (int64, error) {
 }
 
 func (s *gormLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return gormDeleteBefore(ctx, s, &analyticsmodel.NodeAccessLog{}, "logged_at < ?", sqliteLogTime(s.db, cutoff))
+	return gormDeleteBefore(ctx, s, &analyticsmodel.NodeAccessLog{}, "logged_at < ?", cutoff.UTC())
 }
 
 func (s *gormLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, before time.Time) (int64, error) {
 	if err := s.ensureWritable(ctx); err != nil {
 		return 0, err
 	}
-	res := s.db.WithContext(ctx).Where("node_id = ? AND logged_at < ?", nodeID, sqliteLogTime(s.db, before)).Delete(&analyticsmodel.NodeAccessLog{})
+	res := s.db.WithContext(ctx).Where("node_id = ? AND logged_at < ?", nodeID, before.UTC()).Delete(&analyticsmodel.NodeAccessLog{})
 	return res.RowsAffected, res.Error
 }
 

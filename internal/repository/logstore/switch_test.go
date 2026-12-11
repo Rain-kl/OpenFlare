@@ -34,7 +34,7 @@ func TestUserAccessTrendUsesUTCDateAcrossDatabases(t *testing.T) {
 			{ID: 2, CreatedAt: time.Date(2026, time.December, 11, 8, 30, 0, 0, shanghai)},
 			{ID: 3, CreatedAt: time.Date(2026, time.December, 9, 19, 30, 0, 0, newYork)},
 		}))
-		trend, err := store.UserAccessLogs.GetDailyTrend(ctx, start, 3)
+		trend, err := store.UserAccessLogs.GetDailyTrend(ctx, start.In(newYork), 3)
 		require.NoError(t, err)
 		require.Equal(t, []analyticsmodel.DailyTrend{
 			{Date: "2026-12-10", Count: 2},

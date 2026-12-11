@@ -161,7 +161,7 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 	}
 	if !f.Since.IsZero() {
 		param := "?"
-		var boundary any = f.Since
+		var boundary any = f.Since.UTC()
 		if d.clickhouse {
 			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Since)
 		}
@@ -170,7 +170,7 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 	}
 	if !f.Until.IsZero() {
 		param := "?"
-		var boundary any = f.Until
+		var boundary any = f.Until.UTC()
 		if d.clickhouse {
 			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Until)
 		}

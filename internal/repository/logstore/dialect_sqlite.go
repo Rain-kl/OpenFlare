@@ -5,7 +5,6 @@ package logstore
 
 import (
 	"strconv"
-	"time"
 
 	"gorm.io/gorm"
 )
@@ -14,14 +13,6 @@ import (
 // Dialector 经 gorm.Config 内嵌提升，Name() 可直接在 DB 上调用。
 func isPostgresDialect(db *gorm.DB) bool {
 	return db != nil && db.Dialector != nil && db.Name() == "postgres"
-}
-
-// sqliteLogTime aligns writes and range bounds for SQLite's text timestamps.
-func sqliteLogTime(db *gorm.DB, t time.Time) time.Time {
-	if db.Name() == "sqlite" {
-		return t.UTC()
-	}
-	return t
 }
 
 // timeBucketSQLSQLite 返回 SQLite 时间分桶表达式（epoch 秒 -> 分桶起点）。

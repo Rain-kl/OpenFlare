@@ -56,9 +56,7 @@ func nodeAccessLogValueColumn(column string) (string, bool) {
 }
 
 // buildNodeAccessLogFilterParts 拼装 GORM 节点访问日志过滤条件（无任何条件时返回空串与 nil）。
-func buildNodeAccessLogFilterParts(db *gorm.DB, f analyticsmodel.NodeAccessLogFilter) (string, []any) {
-	f.Since = sqliteLogTime(db, f.Since)
-	f.Until = sqliteLogTime(db, f.Until)
+func buildNodeAccessLogFilterParts(f analyticsmodel.NodeAccessLogFilter) (string, []any) {
 	return buildNodeAccessLogFilterWithDialect(f, gormNodeAccessLogFilterDialect)
 }
 
@@ -68,7 +66,7 @@ func applyNodeAccessLogFilter(q *gorm.DB, f analyticsmodel.NodeAccessLogFilter) 
 		f.Since = ceilLogMicrosecond(f.Since)
 		f.Until = ceilLogMicrosecond(f.Until)
 	}
-	cond, args := buildNodeAccessLogFilterParts(q, f)
+	cond, args := buildNodeAccessLogFilterParts(f)
 	if cond == "" {
 		return q
 	}

@@ -34,7 +34,7 @@ func (s *clickhouseUserAccessLogStore) BatchInsert(ctx context.Context, logs []a
 				logItem.Headers,
 				logItem.Status,
 				logItem.Latency,
-				logItem.CreatedAt,
+				logItem.CreatedAt.UTC(),
 			); err != nil {
 				return fmt.Errorf("append access log to batch: %w", err)
 			}
