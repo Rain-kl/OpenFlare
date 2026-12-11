@@ -93,10 +93,9 @@ export function formatOverviewTrendLabel(value: string, hours: number) {
   const month = `${date.getMonth() + 1}`.padStart(2, '0');
   const day = `${date.getDate()}`.padStart(2, '0');
   const hour = `${date.getHours()}`.padStart(2, '0');
-  if (hours <= 24) {
-    return `${hour}:00`;
-  }
-  return `${month}/${day} ${hour}:00`;
+  const minute = `${date.getMinutes()}`.padStart(2, '0');
+  const time = `${hour}:${minute}`;
+  return hours <= 24 ? time : `${month}/${day} ${time}`;
 }
 
 export type CacheOutcome = 'hit' | 'origin' | 'uncached';
