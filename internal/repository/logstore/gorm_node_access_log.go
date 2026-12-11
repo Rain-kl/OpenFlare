@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -27,6 +28,32 @@ func (s *gormLogStore) BatchInsertNodeAccessLogs(ctx context.Context, rows []ana
 		if row.ID == 0 {
 			row.ID = idgen.NextUint64ID()
 		}
+	})
+}
+
+// Import uses an explicit field rather than the store's skipFreeze flag:
+// both live flushes and migration destinations are built with that flag.
+func (s *gormLogStore) ImportNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
+	type rawImport struct {
+		analyticsmodel.NodeAccessLog `gorm:"embedded"`
+		RollupInput                  int8 `gorm:"column:rollup_input"`
+	}
+	return withHourMigration(ctx, func(ctx context.Context) error {
+		if len(rows) == 0 {
+			return nil
+		}
+		items := make([]rawImport, len(rows))
+		for i, r := range rows {
+			if r.ID == 0 {
+				return fmt.Errorf("access log import requires a stored ID")
+			}
+			items[i].NodeAccessLog = r
+		}
+		tx := db.DB(ctx)
+		if e := sameHourPool(s.db, tx); e != nil {
+			return e
+		}
+		return tx.Table(analyticsmodel.NodeAccessLog{}.TableName()).CreateInBatches(items, insertBatchSize).Error
 	})
 }
 

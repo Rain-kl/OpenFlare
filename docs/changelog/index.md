@@ -21,6 +21,8 @@ sidebar: false
 >[4.3.2] 生产环境禁止使用空值或默认占位符作为会话密钥，更换密钥前须先重加密库内凭证。详见 [v4.3.2](#v432---2026-12-05) 与[轮换 Session Secret](../guide/session-secret-rotation.md)。
 ## [Unreleased]
 
+- 三种日志库都保留 90 天访问小时统计。切库不会把重放的明细算作新访问；无法核实的旧小时重叠会在清理目标前提示。详见[升级和切库说明](../design/logstore.md#访问小时首次升级和切库)。
+
 ### ✨ 新功能
 
 - OpenFlare Edge 新增实验性 HTTP/3（QUIC）接入，默认关闭。配置 `--http3-listen` 并开放 UDP 入站后，已启用 HTTPS 和 HTTP/2 的站点可使用 HTTP/3，沿用现有证书、WAF、认证和缓存。UDP 不可达时，客户端可回退到 TCP 上的 HTTP/2 或 HTTP/1.1。热升级期间，已有 QUIC 连接可能中断。详见 [Edge 部署指南](../deployment/openflare-edge.md)。
