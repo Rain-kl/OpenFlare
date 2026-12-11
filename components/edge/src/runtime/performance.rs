@@ -66,6 +66,8 @@ pub(crate) struct Startup {
     pub downstream_tls_offload_threadpools: usize,
     pub downstream_tls_offload_thread_per_pool: usize,
     pub keepalive_request_limit: u32,
+    #[serde(default = "default_h1_idle_timeout")]
+    pub h1_idle_timeout: u64,
     pub h2_idle_timeout: u64,
     pub h2c: bool,
     pub so_reuseport: bool,
@@ -99,6 +101,13 @@ pub(crate) struct Upstream {
 
 const fn default_true() -> bool {
     true
+}
+
+/// Matches Cloudflare's client HTTP/1.1 keep-alive limit. Policies saved
+/// before this setting existed omit the key and must not fall back to
+/// Pingora's unlimited downstream keep-alive.
+const fn default_h1_idle_timeout() -> u64 {
+    400
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -380,6 +389,17 @@ impl LivePolicy {
             .clone()
     }
 
+    /// Downstream HTTP/1.x keep-alive idle timeout in seconds; 0 leaves
+    /// idle connections open. Without a policy the default still applies,
+    /// because Pingora otherwise keeps reusable H1 connections forever.
+    pub fn h1_idle_timeout(&self) -> u64 {
+        self.current()
+            .policy
+            .settings
+            .as_ref()
+            .map_or(default_h1_idle_timeout(), |s| s.startup.h1_idle_timeout)
+    }
+
     pub fn reconcile(
         &self,
         state_dir: &Path,
@@ -501,6 +521,28 @@ mod tests {
             pingora::connectors::ConnectorOptions::from_server_conf(&conf).keepalive_pool_size,
             expected.0 * expected.1
         );
+    }
+
+    #[test]
+    fn h1_idle_timeout_defaults_to_400_without_a_policy_or_key() {
+        assert_eq!(
+            LivePolicy::new(NodePolicy::default()).h1_idle_timeout(),
+            400
+        );
+
+        let raw = include_str!("../../tests/performance_policy.json");
+        let mut legacy: serde_json::Value = serde_json::from_str(raw).unwrap();
+        legacy.as_object_mut().unwrap().remove("h1_idle_timeout");
+        let settings: Settings = serde_json::from_value(legacy).expect("legacy settings");
+        assert_eq!(settings.startup.h1_idle_timeout, 400);
+
+        let mut settings: Settings = serde_json::from_str(raw).unwrap();
+        assert_eq!(settings.startup.h1_idle_timeout, 400);
+        settings.startup.h1_idle_timeout = 0;
+        let live = LivePolicy::new(NodePolicy {
+            settings: Some(settings),
+        });
+        assert_eq!(live.h1_idle_timeout(), 0);
     }
 
     #[test]

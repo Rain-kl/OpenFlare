@@ -34,6 +34,7 @@
   "downstream_tls_offload_threadpools": 0,
   "downstream_tls_offload_thread_per_pool": 1,
   "keepalive_request_limit": 0,
+  "h1_idle_timeout": 400,
   "h2_idle_timeout": 0,
   "h2c": false,
   "so_reuseport": false,

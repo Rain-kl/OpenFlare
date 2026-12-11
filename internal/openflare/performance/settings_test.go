@@ -16,6 +16,7 @@ func TestPolicyDefaultsAndValidation(t *testing.T) {
 	require.Equal(t, 128, defaults["upstream_keepalive_pool_size"])
 	require.Equal(t, false, defaults["verify_cert"])
 	require.Equal(t, false, defaults["verify_hostname"])
+	require.Equal(t, 400, defaults["h1_idle_timeout"])
 	require.Equal(t, true, defaults["cache_enabled"])
 	require.Equal(t, true, defaults["cache_distributed_enabled"])
 	require.Equal(t, 0, defaults["ofc_memory_capacity_mib"])

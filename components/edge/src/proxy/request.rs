@@ -57,6 +57,17 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<bool> {
+        // Pingora turns a reusable H1 request's keep-alive unlimited once
+        // the header is parsed, and HttpServerOptions has no downstream H1
+        // idle timeout, so re-apply the policy here, before any early
+        // response or the prebuffer wrapper captures the session settings.
+        // A disabled keep-alive (Connection: close, HTTP/1.0 default, H2 or
+        // custom sessions) stays disabled; later WAF/PoW paths may still
+        // turn reuse off, and upgraded bodies are governed by the read
+        // timeout cleared on 101, not by this between-requests limit.
+        if session.get_keepalive().is_some() {
+            session.set_keepalive(Some(self.performance.h1_idle_timeout()));
+        }
         // Drop obsolete private relay headers on all TCP entry points as well;
         // H3 now supplies its identity through the native Custom Session.
         for private in [

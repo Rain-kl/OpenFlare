@@ -193,6 +193,10 @@
         "label": "Requests per keep-alive connection",
         "help": "Applies to HTTP/1.x. Use 0 for no limit."
       },
+      "h1_idle_timeout": {
+        "label": "Downstream HTTP/1.1 idle timeout",
+        "help": "In seconds, 400 by default. Use 0 to leave idle connections open."
+      },
       "h2_idle_timeout": {
         "label": "Downstream HTTP/2 idle timeout",
         "help": "In seconds. Use 0 to leave idle connections open."
