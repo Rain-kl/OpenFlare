@@ -80,6 +80,7 @@ var Parameters = []Parameter{
 	integer("tls", "downstream_tls_offload_threadpools", 0, 0, 16),
 	integer("tls", "downstream_tls_offload_thread_per_pool", 1, 1, 16),
 	integer("listener", "keepalive_request_limit", 0, 0, 1000000),
+	integer("listener", "h1_idle_timeout", 400, 0, 86400),
 	integer("listener", "h2_idle_timeout", 0, 0, 86400),
 	toggle("listener", "h2c", false),
 	toggle("listener", "so_reuseport", false),
