@@ -26,7 +26,6 @@ const (
 	defaultPage     = 1
 	defaultPageSize = 20
 	maxPageSize     = 100
-	hoursInDay      = 24
 	analyticsDays   = 7
 	topActiveLimit  = 10
 )
@@ -335,9 +334,10 @@ func queryLogsAnalytics(ctx context.Context) (logsAnalyticsResponse, error) {
 		return logsAnalyticsResponse{}, newBadRequestError(errAnalyticsDisabled)
 	}
 
-	startTime := time.Now().AddDate(0, 0, -(analyticsDays - 1)).Truncate(hoursInDay * time.Hour)
+	year, month, day := time.Now().UTC().Date()
+	startTime := time.Date(year, month, day-(analyticsDays-1), 0, 0, 0, 0, time.UTC)
 
-	trendPoints, err := store.UserAccessLogs.GetDailyTrend(ctx, analyticsDays)
+	trendPoints, err := store.UserAccessLogs.GetDailyTrend(ctx, startTime, analyticsDays)
 	if err != nil {
 		return logsAnalyticsResponse{}, newInternalError(errQueryTrendsFailed, err)
 	}

@@ -214,9 +214,9 @@ func (s *gormLogStore) EnsurePartitions(ctx context.Context, from, to time.Time)
 	if !isPostgresDialect(s.db) {
 		return nil
 	}
-	for _, sql := range partitionStatementsRange(from, to) {
-		if err := s.db.WithContext(ctx).Exec(sql).Error; err != nil {
-			return fmt.Errorf("ensure partition: %w", err)
+	for _, table := range accessLogPartitionTables {
+		if err := ensureMonthlyPartitions(s.db.WithContext(ctx), table, from, to); err != nil {
+			return fmt.Errorf("ensure partitions of %s: %w", table, err)
 		}
 	}
 	return nil

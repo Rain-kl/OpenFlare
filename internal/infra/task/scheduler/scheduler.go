@@ -82,16 +82,11 @@ func ReloadScheduler(ctx context.Context) error {
 		return fmt.Errorf("load schedules from db failed: %w", err)
 	}
 
-	location, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		return fmt.Errorf("failed to load location: %w", err)
-	}
-
 	// 3. 实例化新的调度器
 	newScheduler := asynq.NewScheduler(
 		task.EnsureRedisOpt(),
 		&asynq.SchedulerOpts{
-			Location: location,
+			Location: time.Local,
 		},
 	)
 

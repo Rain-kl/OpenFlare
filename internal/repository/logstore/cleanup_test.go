@@ -6,7 +6,6 @@ package logstore
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -284,49 +283,6 @@ func TestRetentionDaysForDatabase(t *testing.T) {
 	if got := retentionDaysForDatabase(context.Background(), "postgres"); got != 90 {
 		t.Fatalf("retentionDaysForDatabase reader error = %d, want 90", got)
 	}
-}
-
-// TestPartitionStatements 验证 PG 分区 DDL 生成：当前月 + 未来 2 个月 × 2 表，
-// 幂等 PARTITION OF 语句与迁移 SQL 命名一致（含跨年）。
-func TestPartitionStatements(t *testing.T) {
-	now := time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC)
-	stmts := partitionStatementsRange(now, now.AddDate(0, 2, 0))
-	if len(stmts) != 6 {
-		t.Fatalf("partitionStatements len = %d, want 6", len(stmts))
-	}
-	want := []string{
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202608 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-08-01') TO ('2026-09-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202608 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-08-01') TO ('2026-09-01')",
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202609 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-09-01') TO ('2026-10-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202609 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-09-01') TO ('2026-10-01')",
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202610 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202610 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
-	}
-	for i, w := range want {
-		if stmts[i] != w {
-			t.Fatalf("stmt[%d] = %q, want %q", i, stmts[i], w)
-		}
-	}
-
-	// 跨年：2026-11 → 202611, 202612, 202701。
-	nov := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	suffixes := []string{"202611", "202612", "202701"}
-	for _, stmt := range partitionStatementsRange(nov, nov.AddDate(0, 2, 0)) {
-		if !hasAnySuffix(stmt, suffixes) {
-			t.Fatalf("statement lacks expected month suffix: %s", stmt)
-		}
-	}
-}
-
-func hasAnySuffix(stmt string, suffixes []string) bool {
-	for _, table := range []string{"of_node_access_logs", "w_user_access_logs"} {
-		for _, suf := range suffixes {
-			if strings.Contains(stmt, table+"_"+suf) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // TestPartitionNameMonth 覆盖按月分区表名解析：合法命名返回所属月份，非法/其它表前缀返回 false。

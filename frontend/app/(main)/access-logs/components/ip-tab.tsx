@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Eye } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTimeZone, useTranslations } from 'next-intl';
 
 import {
   EmptyStateWithBorder,
@@ -206,6 +206,7 @@ export function IpTab({
   isFetching: boolean;
 }) {
   const t = useTranslations('accessLogs');
+  const timeZone = useTimeZone();
   const [selected, setSelected] = useState<AccessLogIPSummaryItem | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [draftSince, setDraftSince] = useState(customSince);
@@ -260,7 +261,13 @@ export function IpTab({
         <div className='rounded-lg border border-dashed bg-background p-4 space-y-3'>
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <div className='space-y-1'>
-              <p className='text-sm font-medium'>{t('ip.timeRange')}</p>
+              <p className='text-sm font-medium'>
+                {timeMode === 'custom'
+                  ? t('filters.timeRangeWithZone', {
+                      timeZone: timeZone ?? 'UTC',
+                    })
+                  : t('ip.timeRange')}
+              </p>
               <p className='text-xs text-muted-foreground'>
                 {t('ip.current', { range: rangeHint })}
                 {data?.total_ip != null

@@ -144,6 +144,45 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 	if !uaFrom.Equal(time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC)) || !uaTo.Equal(time.Date(2026, 3, 17, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("user MigrationRange = %s ~ %s", uaFrom, uaTo)
 	}
+
+	t.Run("joins legacy bounds after a session timezone change", func(t *testing.T) {
+		for _, stmt := range []string{
+			"SET TIME ZONE 'Asia/Shanghai'",
+			"CREATE TABLE of_node_access_logs_202701 PARTITION OF of_node_access_logs FOR VALUES FROM ('2027-01-01') TO ('2027-02-01')",
+			"SET TIME ZONE 'America/New_York'",
+			"CREATE TABLE w_user_access_logs_202701 PARTITION OF w_user_access_logs FOR VALUES FROM ('2027-01-01') TO ('2027-02-01')",
+			"SET TIME ZONE 'UTC'",
+		} {
+			if err := gdb.Exec(stmt).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		from := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+		to := time.Date(2027, 1, 31, 17, 0, 0, 0, time.UTC)
+		if err := store.EnsurePartitions(ctx, from, to); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.EnsurePartitions(ctx, from, to.AddDate(0, 2, 0)); err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			table, column, wantPartition string
+			at                           time.Time
+		}{
+			{"of_node_access_logs", "logged_at", "of_node_access_logs_202701", to.Add(-2 * time.Hour)},
+			{"of_node_access_logs", "logged_at", "of_node_access_logs_202702", to},
+			{"of_node_access_logs", "logged_at", "of_node_access_logs_202703", time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)},
+			{"w_user_access_logs", "created_at", "w_user_access_logs_202612", from},
+			{"w_user_access_logs", "created_at", "w_user_access_logs_202701", from.Add(5 * time.Hour)},
+			{"w_user_access_logs", "created_at", "w_user_access_logs_202702", time.Date(2027, 2, 1, 5, 0, 0, 0, time.UTC)},
+		} {
+			var actual string
+			query := fmt.Sprintf("INSERT INTO %s (id, %s) VALUES (42, ?) RETURNING tableoid::regclass::text", test.table, test.column)
+			if err := gdb.Raw(query, test.at).Scan(&actual).Error; err != nil || actual != test.wantPartition {
+				t.Fatalf("insert %s at %s reached %q, want %q, error %v", test.table, test.at, actual, test.wantPartition, err)
+			}
+		}
+	})
 }
 
 // TestDropEmptyPartitionsPostgres 需要 TEST_POSTGRES_DSN（未设置时跳过）：

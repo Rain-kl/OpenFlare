@@ -9,6 +9,14 @@ export function getFormattingLocale(): AppLocale {
     : normalizeLocale(document.documentElement.lang);
 }
 
+export const defaultTimeZone = 'UTC';
+
+function getFormattingTimeZone(): string {
+  return typeof document === 'undefined'
+    ? defaultTimeZone
+    : (document.documentElement.dataset.timeZone ?? defaultTimeZone);
+}
+
 const localeToIntl: Record<AppLocale, string> = {
   'zh-CN': 'zh-CN',
   en: 'en-US',
@@ -18,7 +26,7 @@ const localeToIntl: Record<AppLocale, string> = {
 export function formatDateTime(
   dateStr: string | Date,
   locale: AppLocale = getFormattingLocale(),
-  timeZone = 'Asia/Shanghai',
+  timeZone = getFormattingTimeZone(),
 ): string {
   try {
     const date = typeof dateStr === 'string' ? new Date(dateStr) : dateStr;

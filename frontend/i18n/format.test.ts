@@ -3,6 +3,7 @@ import { formatDateTime, formatNumber, getFormattingLocale } from './format';
 
 afterEach(() => {
   document.documentElement.lang = '';
+  delete document.documentElement.dataset.timeZone;
 });
 
 describe('locale-aware formatting', () => {
@@ -18,5 +19,12 @@ describe('locale-aware formatting', () => {
       new Intl.NumberFormat('ru-RU').format(1234.5),
     );
     expect(formatDateTime('自定义文本')).toBe('自定义文本');
+  });
+
+  it('formats timestamps in the browser time zone after hydration', () => {
+    const instant = '2026-12-11T02:00:00Z';
+    expect(formatDateTime(instant, 'en')).toBe('12/11/2026, 02:00');
+    document.documentElement.dataset.timeZone = 'America/New_York';
+    expect(formatDateTime(instant, 'en')).toBe('12/10/2026, 21:00');
   });
 });

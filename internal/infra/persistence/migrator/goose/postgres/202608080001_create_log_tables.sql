@@ -90,18 +90,19 @@ CREATE TABLE IF NOT EXISTS of_node_obs_frpc (
 );
 CREATE INDEX IF NOT EXISTS idx_of_node_obs_frpc_node ON of_node_obs_frpc (node_id, captured_at DESC);
 
--- 分区预建：创建当月及未来 2 个月分区（共 3 个月）。
+-- 全新安装按 UTC 月界预建当月及未来 2 个月分区。
 -- +goose StatementBegin
 DO $$
 DECLARE
     d date;
+    utc_month date := date_trunc('month', now() AT TIME ZONE 'UTC')::date;
 BEGIN
-    FOR d IN SELECT generate_series(date_trunc('month', now())::date, (date_trunc('month', now()) + interval '2 months')::date, interval '1 month')::date
+    FOR d IN SELECT generate_series(utc_month::timestamp, utc_month + interval '2 months', interval '1 month')::date
     LOOP
         EXECUTE format('CREATE TABLE IF NOT EXISTS of_node_access_logs_%s PARTITION OF of_node_access_logs FOR VALUES FROM (%L) TO (%L)',
-            to_char(d, 'YYYYMM'), d, d + interval '1 month');
+            to_char(d, 'YYYYMM'), d::timestamp AT TIME ZONE 'UTC', (d + interval '1 month') AT TIME ZONE 'UTC');
         EXECUTE format('CREATE TABLE IF NOT EXISTS w_user_access_logs_%s PARTITION OF w_user_access_logs FOR VALUES FROM (%L) TO (%L)',
-            to_char(d, 'YYYYMM'), d, d + interval '1 month');
+            to_char(d, 'YYYYMM'), d::timestamp AT TIME ZONE 'UTC', (d + interval '1 month') AT TIME ZONE 'UTC');
     END LOOP;
 END $$;
 -- +goose StatementEnd
