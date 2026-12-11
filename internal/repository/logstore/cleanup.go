@@ -183,17 +183,3 @@ func partitionNameMonth(table, name string) (time.Time, bool) {
 	}
 	return m, true
 }
-
-// dropEligiblePartitionNames 返回 before 月份之前、命名合法的分区表名（是否为空由调用方校验）。
-func dropEligiblePartitionNames(table string, names []string, before time.Time) []string {
-	beforeMonth := time.Date(before.Year(), before.Month(), 1, 0, 0, 0, 0, time.UTC)
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		month, ok := partitionNameMonth(table, name)
-		if !ok || !month.Before(beforeMonth) {
-			continue // 非法命名或当月/未来月分区，必须保留
-		}
-		out = append(out, name)
-	}
-	return out
-}

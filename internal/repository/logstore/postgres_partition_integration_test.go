@@ -5,6 +5,7 @@ package logstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"regexp"
@@ -165,6 +166,14 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 		if err := store.EnsurePartitions(ctx, from, to.AddDate(0, 2, 0)); err != nil {
 			t.Fatal(err)
 		}
+		// The UTC month has started, but the named previous month's bridge
+		// still covers 01:00 UTC in the New York legacy table.
+		if err := store.DropEmptyPartitions(ctx, from); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DropExpiredPartitions(ctx, from); err != nil {
+			t.Fatal(err)
+		}
 		for _, test := range []struct {
 			table, column, wantPartition string
 			at                           time.Time
@@ -183,6 +192,28 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 			}
 		}
 	})
+	t.Run("Chicago legacy winter bound protects nonempty previous node month", func(t *testing.T) {
+		// Intentionally finish the old month at civil midnight (= 06:00Z).
+		for _, stmt := range []string{
+			"SET TIME ZONE 'America/Chicago'",
+			"CREATE TABLE of_node_access_logs_202811 PARTITION OF of_node_access_logs FOR VALUES FROM ('2028-11-01') TO ('2028-12-01')",
+			"SET TIME ZONE 'Asia/Shanghai'",
+			"INSERT INTO of_node_access_logs(id,logged_at) VALUES (953,'2028-12-01 05:59:59.999999Z')",
+		} {
+			if err := gdb.Exec(stmt).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		cutoff := time.Date(2028, 12, 1, 0, 0, 0, 0, time.UTC)
+		if err := store.DropExpiredPartitions(ctx, cutoff); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := gdb.Raw("SELECT count(*) FROM of_node_access_logs WHERE id=953 AND logged_at >= ?", cutoff).Scan(&n).Error; err != nil || n != 1 {
+			t.Fatalf("Chicago bridge lost protected data n=%d err=%v", n, err)
+		}
+	})
+
 }
 
 // TestDropEmptyPartitionsPostgres 需要 TEST_POSTGRES_DSN（未设置时跳过）：
@@ -282,6 +313,159 @@ func TestDropEmptyPartitionsPostgres(t *testing.T) {
 	if nodeCount != 1 || userCount != 1 {
 		t.Fatalf("data counts = (%d, %d), want (1, 1)", nodeCount, userCount)
 	}
+	t.Run("rechecks empty partition when concurrent parent insert commits", func(t *testing.T) {
+		// Use a separate session with an uncommitted real insert. It remains
+		// invisible to the optimistic check but blocks the pruning DDL lock.
+		other, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, err := other.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		tx := other.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		if err = tx.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
+			t.Fatal(err)
+		}
+		when := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+		if err = store.EnsurePartitions(ctx, when, when); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Exec("INSERT INTO of_node_access_logs (id,logged_at) VALUES (143,?)", when).Error; err != nil {
+			t.Fatal(err)
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- store.DropEmptyPartitions(waitCtx, when.AddDate(0, 1, 0)) }()
+		for {
+			var waiting bool
+			if err = tx.Raw("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='of_node_access_logs'::regclass AND mode='AccessExclusiveLock' AND NOT granted)").Scan(&waiting).Error; err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				break
+			}
+			select {
+			case e := <-done:
+				t.Fatalf("cleaner did not wait for writer: %v", e)
+			case <-waitCtx.Done():
+				t.Fatal(waitCtx.Err())
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if err = tx.Commit().Error; err != nil {
+			t.Fatal(err)
+		}
+		if err = <-done; err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err = gdb.Raw("SELECT count(*) FROM of_node_access_logs WHERE id=143").Scan(&n).Error; err != nil || n != 1 {
+			t.Fatalf("concurrent commit lost n=%d err=%v", n, err)
+		}
+	})
+
+	t.Run("nested cleanup retains partitions under a repeatable outer snapshot", func(t *testing.T) {
+		// WriteActive already has a transaction. In that case GORM's inner
+		// Transaction is only a savepoint and cannot change the snapshot.
+		when := time.Date(2029, 7, 12, 0, 0, 0, 0, time.UTC)
+		if e := store.EnsurePartitions(ctx, when, when); e != nil {
+			t.Fatal(e)
+		}
+		other, e := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		pool, e := other.DB()
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer pool.Close()
+		tx := gdb.Begin(&sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		count := func(conn *gorm.DB) int {
+			t.Helper()
+			var n int
+			if e := conn.Raw("SELECT count(*) FROM of_node_access_logs WHERE id=7701").Scan(&n).Error; e != nil {
+				t.Fatal(e)
+			}
+			return n
+		}
+		if n := count(tx); n != 0 {
+			t.Fatalf("unexpected old snapshot %d", n)
+		}
+		if e = other.Exec("INSERT INTO "+schema+".of_node_access_logs(id,logged_at) VALUES(7701,?)", when).Error; e != nil {
+			t.Fatal(e)
+		}
+		if n := count(tx); n != 0 {
+			t.Fatalf("test did not hold a repeatable snapshot: %d", n)
+		}
+		if e = newGormStore(tx).DropEmptyPartitions(ctx, when.AddDate(0, 1, 0)); e != nil {
+			t.Fatal(e)
+		}
+		if e = tx.Commit().Error; e != nil {
+			t.Fatal(e)
+		}
+		if n := count(gdb); n != 1 {
+			t.Fatalf("lost separately committed row: %d", n)
+		}
+	})
+	t.Run("coverage includes archives; pruning only owns ordinary managed leaves", func(t *testing.T) {
+		archive := schema + "_archive"
+		run := func(s string) {
+			t.Helper()
+			if e := gdb.Exec(s).Error; e != nil {
+				t.Fatal(e)
+			}
+		}
+		run("CREATE SCHEMA " + archive)
+		t.Cleanup(func() { _ = gdb.Exec("DROP SCHEMA " + archive + " CASCADE").Error })
+		run("CREATE TABLE " + archive + ".of_node_access_logs_203606 PARTITION OF of_node_access_logs FOR VALUES FROM ('2036-06-01 00:00Z') TO ('2036-07-01 00:00Z')")
+		testMonth := time.Date(2036, 6, 12, 0, 0, 0, 0, time.UTC)
+		if e := store.EnsurePartitions(ctx, testMonth, testMonth); e != nil {
+			t.Fatal(e)
+		}
+		// A managed-looking month can have real data exclusively in a child.
+		run("CREATE TABLE of_node_access_logs_203603 PARTITION OF of_node_access_logs FOR VALUES FROM ('2036-03-01 00:00Z') TO ('2036-04-01 00:00Z') PARTITION BY RANGE(logged_at)")
+		run("CREATE TABLE operator_day PARTITION OF of_node_access_logs_203603 FOR VALUES FROM ('2036-03-01 00:00Z') TO ('2036-03-02 00:00Z')")
+		run("INSERT INTO of_node_access_logs(id,logged_at) VALUES (898,'2036-03-01 01:00Z')")
+		run("CREATE TABLE of_node_access_logs_203604 PARTITION OF of_node_access_logs FOR VALUES FROM ('2036-04-01 00:00Z') TO ('2036-05-01 00:00Z')")
+		run("CREATE VIEW operator_held_view AS SELECT id FROM of_node_access_logs_203604")
+		run("CREATE TABLE of_node_access_logs_203605 PARTITION OF of_node_access_logs FOR VALUES FROM ('2036-05-01 00:00Z') TO ('2036-06-01 00:00Z')")
+		run("ALTER TABLE of_node_access_logs_203605 ENABLE ROW LEVEL SECURITY")
+		after := testMonth.AddDate(0, 2, 0)
+		if e := store.DropEmptyPartitions(ctx, after); e != nil {
+			t.Fatal(e)
+		}
+		if e := store.DropExpiredPartitions(ctx, after); e != nil {
+			t.Fatal(e)
+		}
+		for _, protected := range []string{archive + ".of_node_access_logs_203606", "of_node_access_logs_203603", "operator_day", "operator_held_view", "of_node_access_logs_203604", "of_node_access_logs_203605"} {
+			var kept bool
+			if e := gdb.Raw("SELECT to_regclass(?) IS NOT NULL", protected).Scan(&kept).Error; e != nil || !kept {
+				t.Fatalf("lost protected relation %s: %v", protected, e)
+			}
+		}
+		var n int
+		if e := gdb.Raw("SELECT count(*) FROM operator_day WHERE id=898").Scan(&n).Error; e != nil || n != 1 {
+			t.Fatalf("nested month lost its row (count=%d): %v", n, e)
+		}
+		var routed string
+		if e := gdb.Raw("INSERT INTO of_node_access_logs(id,logged_at) VALUES(899,?) RETURNING tableoid::regclass::text", testMonth).Scan(&routed).Error; e != nil || routed != archive+".of_node_access_logs_203606" {
+			t.Fatalf("archived month unavailable: %s, %v", routed, e)
+		}
+	})
+
 }
 
 // TestDropExpiredPartitionsPostgres 需要 TEST_POSTGRES_DSN（未设置时跳过）：

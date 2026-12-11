@@ -229,22 +229,10 @@ func (s *gormLogStore) DropEmptyPartitions(ctx context.Context, before time.Time
 		return nil
 	}
 	for _, table := range accessLogPartitionTables {
-		names, err := listPartitionNames(ctx, s.db, table)
-		if err != nil {
+		if err := pruneMonthlyPartitions(s.db.WithContext(ctx), table, before, true); err != nil {
 			return err
 		}
-		for _, name := range dropEligiblePartitionNames(table, names, before) {
-			var one int
-			if err := s.db.WithContext(ctx).Raw("SELECT 1 FROM " + name + " LIMIT 1").Scan(&one).Error; err != nil {
-				return fmt.Errorf("check partition %s empty: %w", name, err)
-			}
-			if one == 1 {
-				continue // 仍有数据，保留
-			}
-			if err := s.db.WithContext(ctx).Exec("DROP TABLE IF EXISTS " + name).Error; err != nil {
-				return fmt.Errorf("drop empty partition %s: %w", name, err)
-			}
-		}
+
 	}
 	return nil
 }
