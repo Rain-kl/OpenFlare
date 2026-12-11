@@ -39,6 +39,10 @@ ClickHouse 保留访问日志和节点容量的小时汇总。PostgreSQL 与 SQL
 
 PostgreSQL 原地扩大访问日志请求耗时和 TCP RTT 的列宽，保留原有记录。SQLite 的 `INTEGER` 已能接收这两个字段的完整范围。
 
+### SQLite 日志时间
+
+SQLite 的 `of_node_access_logs.logged_at` 和 `w_user_access_logs.created_at` 使用 `DATETIME` 列保存时间文本。日志仓储将写入值和范围参数统一为 UTC，使 `Z` 与其他偏移表示的同一时间窗口命中相同的 UTC 记录。范围条件直接比较时间列，继续使用现有索引。升级时保留原有行和时间值。旧库若曾写入其他偏移或文本格式，历史行的时间比较仍取决于原来的存储格式。
+
 ---
 
 ## 3. 分层架构

@@ -70,6 +70,7 @@ func (s *userAccessLogGormStore) BatchInsert(ctx context.Context, logs []analyti
 		if row.ID == 0 {
 			row.ID = idgen.NextUint64ID()
 		}
+		row.CreatedAt = sqliteLogTime(s.db, row.CreatedAt)
 	})
 }
 
@@ -95,7 +96,7 @@ func (s *userAccessLogGormStore) MigrationRange(ctx context.Context) (time.Time,
 }
 
 func (s *userAccessLogGormStore) Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error) {
-	where, args, ok := buildUserAccessLogWhere(filter)
+	where, args, ok := s.buildUserAccessLogWhere(filter)
 	if !ok {
 		return 0, nil
 	}
@@ -107,7 +108,7 @@ func (s *userAccessLogGormStore) Count(ctx context.Context, filter analyticsmode
 }
 
 func (s *userAccessLogGormStore) List(ctx context.Context, filter analyticsmodel.AccessLogFilter, page, pageSize int) ([]analyticsmodel.UserAccessLog, uint64, error) {
-	where, args, ok := buildUserAccessLogWhere(filter)
+	where, args, ok := s.buildUserAccessLogWhere(filter)
 	if !ok {
 		return []analyticsmodel.UserAccessLog{}, 0, nil
 	}
@@ -129,7 +130,7 @@ func (s *userAccessLogGormStore) List(ctx context.Context, filter analyticsmodel
 // buildUserAccessLogWhere 构建用户访问日志过滤条件（Count/List 共用，保证口径一致）。
 // 镜像 CH buildCHUserAccessLogFilterClause：user_id IN、path LIKE '%trim(path)%'、
 // StartTime 闭区间 >=、EndTime 闭区间 <=（与 CH 一致）；空非 nil UserIDs 视为无匹配（ok=false）。
-func buildUserAccessLogWhere(filter analyticsmodel.AccessLogFilter) (string, []any, bool) {
+func (s *userAccessLogGormStore) buildUserAccessLogWhere(filter analyticsmodel.AccessLogFilter) (string, []any, bool) {
 	if filter.UserIDs != nil && len(filter.UserIDs) == 0 {
 		return "", nil, false
 	}
@@ -145,11 +146,11 @@ func buildUserAccessLogWhere(filter analyticsmodel.AccessLogFilter) (string, []a
 	}
 	if filter.StartTime != nil {
 		parts = append(parts, "created_at >= ?")
-		args = append(args, *filter.StartTime)
+		args = append(args, sqliteLogTime(s.db, *filter.StartTime))
 	}
 	if filter.EndTime != nil {
 		parts = append(parts, "created_at <= ?")
-		args = append(args, *filter.EndTime)
+		args = append(args, sqliteLogTime(s.db, *filter.EndTime))
 	}
 	if len(parts) == 0 {
 		// GORM 对裸字符串 "1" 会误判为按主键查询，统一用显式恒真条件。
@@ -159,6 +160,7 @@ func buildUserAccessLogWhere(filter analyticsmodel.AccessLogFilter) (string, []a
 }
 
 func (s *userAccessLogGormStore) GetDailyTrend(ctx context.Context, start time.Time, days int) ([]analyticsmodel.DailyTrend, error) {
+	start = sqliteLogTime(s.db, start)
 	if days <= 0 {
 		days = 7
 	}
@@ -203,7 +205,7 @@ func (s *userAccessLogGormStore) GetBrowserDistribution(ctx context.Context, sta
 	var rows []row
 	err := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{}).
 		Select("user_agent, COUNT(*) AS cnt").
-		Where("created_at >= ?", startTime).
+		Where("created_at >= ?", sqliteLogTime(s.db, startTime)).
 		Group("user_agent").Order("cnt DESC").Limit(topUserAgents).Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -228,7 +230,7 @@ func (s *userAccessLogGormStore) GetTopActiveUsers(ctx context.Context, startTim
 	var rows []row
 	err := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{}).
 		Select("user_id, COUNT(*) AS cnt").
-		Where("user_id <> 0 AND created_at >= ?", startTime).
+		Where("user_id <> 0 AND created_at >= ?", sqliteLogTime(s.db, startTime)).
 		Group("user_id").Order("cnt DESC").Limit(limitOr(limit, defaultTopN)).Scan(&rows).Error
 	if err != nil {
 		return nil, err

@@ -33,7 +33,7 @@ const attackEventPageSQL = ` ORDER BY last_unix DESC, remote_addr, host, bucket_
 const attackEventCountSQL = `SELECT COUNT(*) FROM (%s) AS attack_events`
 
 func (s *gormLogStore) AttackEvents(ctx context.Context, query model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]model.OpenFlareAttackEvent, int64, error) {
-	where, args := buildNodeAccessLogFilterParts(toNodeAccessLogFilter(query))
+	where, args := buildNodeAccessLogFilterParts(s.db, toNodeAccessLogFilter(query))
 	sql := attackEventSQL(timeBucketSQL(s.db, "logged_at", bucketSeconds), epochSQL(s.db, "logged_at"), where)
 	var total int64
 	if err := s.db.WithContext(ctx).Raw(fmt.Sprintf(attackEventCountSQL, sql), args...).Scan(&total).Error; err != nil {
