@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/behavior"
@@ -19,10 +20,11 @@ import (
 // The commit callback can only offer a summary. Neither scenario evaluation
 // nor a blocked evidence flush can wait on the durable receipt path.
 type temporalWorker struct {
-	signals *logstore.RequestSignals
-	writer  *batchwriter.Writer[m.TemporalEvidence]
-	cancel  context.CancelFunc
-	done    chan struct{}
+	signals         *logstore.RequestSignals
+	writer          *batchwriter.Writer[m.TemporalEvidence]
+	cancel          context.CancelFunc
+	done            chan struct{}
+	detectorRunning atomic.Bool
 }
 
 func flushTemporal(ctx context.Context, sink logstore.AccessLogStore, rows []m.TemporalEvidence) error {
@@ -43,11 +45,20 @@ func startTemporalWorker(parent context.Context, writer *batchwriter.Writer[m.Te
 	w.writer.Start(parent)
 	go func() {
 		defer close(w.done)
-		if err := behavior.Run(ctx, w.signals, w.accept); err != nil {
+		defer w.detectorRunning.Store(false)
+		ready := func() { w.detectorRunning.Store(true) }
+		if err := behavior.Run(ctx, w.signals, w.accept, ready); err != nil {
 			logger.ErrorF(ctx, "[OpenFlare] temporal analysis unavailable: %v", err)
 		}
 	}()
 	return w
+}
+
+// Stats reports the embedded detector and its evidence queue as one pipeline.
+func (w *temporalWorker) Stats() batchwriter.Stats {
+	stats := w.writer.Stats()
+	stats.Running = stats.Running && w.detectorRunning.Load()
+	return stats
 }
 
 func (w *temporalWorker) accept(e behavior.Evidence) {

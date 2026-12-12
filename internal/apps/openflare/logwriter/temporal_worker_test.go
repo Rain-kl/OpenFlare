@@ -6,6 +6,7 @@ package logwriter
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,26 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestTemporalWorkerUnavailable(t *testing.T) {
+	// The scenario loader needs a writable temporary directory. A failed
+	// startup must not appear healthy just because the output queue started.
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, missing)
+	}
+	out, err := batchwriter.New(batchwriter.Config{Name: "temporal_evidence", QueueSize: 2, MaxBatchSize: 1, FlushInterval: time.Second},
+		func(context.Context, []m.TemporalEvidence) error { return nil })
+	require.NoError(t, err)
+	w := startTemporalWorker(t.Context(), out)
+	defer func() { require.NoError(t, w.stop(t.Context())) }()
+	select {
+	case <-w.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("detector did not report failed initialization")
+	}
+	require.False(t, w.Stats().Running)
+}
 
 func TestTemporalWorker(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) { exerciseTemporalWorker(t, dialect) })
@@ -61,6 +82,7 @@ func exerciseTemporalWorker(t *testing.T, dialect string) {
 	case <-time.After(8 * time.Second):
 		t.Fatal("no evidence after event-time window")
 	}
+	require.True(t, w.Stats().Running)
 	checkEvidenceOutage(t, d)
 	for i := range rows {
 		rows[i].ID = 0
@@ -68,6 +90,7 @@ func exerciseTemporalWorker(t *testing.T, dialect string) {
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
 
 	require.NoError(t, w.stop(ctx))
+	require.False(t, w.Stats().Running)
 	require.Empty(t, began)
 	require.Zero(t, out.Stats().FlushErrors)
 	got, err := store.AccessLogs.TemporalEvidence(ctx, m.TemporalQuery{RemoteAddr: rows[0].RemoteAddr, SiteRouteID: 10, Limit: 10})

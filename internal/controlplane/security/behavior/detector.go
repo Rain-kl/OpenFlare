@@ -85,13 +85,15 @@ func (w *pendingWindow) seal(now time.Time, send func(logstore.RequestSignal)) {
 }
 
 // Run owns all scenario buckets and their output. The caller supplies a
-// nonblocking evidence writer, never a request/heartbeat handler.
-func Run(ctx context.Context, signals *logstore.RequestSignals, emit func(Evidence)) error {
+// nonblocking evidence writer, never a request/heartbeat handler. Notify
+// the host only after the embedded scenarios have loaded successfully.
+func Run(ctx context.Context, signals *logstore.RequestSignals, emit func(Evidence), ready func()) error {
 	engine, err := loadEngine(emit)
 	if err != nil {
 		return err
 	}
 	defer engine.close()
+	ready()
 	w := pendingWindow{seen: make(map[string]logstore.RequestSignal)}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

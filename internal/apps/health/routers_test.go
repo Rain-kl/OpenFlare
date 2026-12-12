@@ -41,12 +41,17 @@ func TestReadyzAndMetrics(t *testing.T) {
 	// Restore migrated DB for metrics check and simulate shutdown transition.
 	testdb.OpenMigratedSQLite(t)
 	RegisterBatchWriterStatsProvider(func() []analytics.BatchWriterStats {
-		return []analytics.BatchWriterStats{{Name: "test_writer", Depth: 3, Cap: 16, Drops: 1, MeasuresBacklog: true, BufferedBytes: 512, OldestMS: 37}}
+		return []analytics.BatchWriterStats{
+			{Name: "test_writer", Running: true, Depth: 3, Cap: 16, Drops: 1, MeasuresBacklog: true, BufferedBytes: 512, OldestMS: 37},
+			{Name: "temporal_evidence", Running: false},
+		}
 	})
 	wMetrics := httptest.NewRecorder()
 	r.ServeHTTP(wMetrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	assert.Equal(t, http.StatusOK, wMetrics.Code)
 	assert.Contains(t, wMetrics.Body.String(), "openflare_ready 1")
+	assert.Contains(t, wMetrics.Body.String(), `openflare_batchwriter_running{writer="test_writer"} 1`)
+	assert.Contains(t, wMetrics.Body.String(), `openflare_batchwriter_running{writer="temporal_evidence"} 0`)
 	assert.Contains(t, wMetrics.Body.String(), `openflare_batchwriter_buffered_bytes{writer="test_writer"} 512`)
 	assert.Contains(t, wMetrics.Body.String(), `openflare_batchwriter_oldest_milliseconds{writer="test_writer"} 37`)
 	assert.Contains(t, wMetrics.Body.String(), `openflare_batchwriter_queue_depth{writer="test_writer"} 3`)

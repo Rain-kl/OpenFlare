@@ -158,7 +158,7 @@ func WriterStats() []batchwriter.Stats {
 		deliveryWriter,
 	}
 	if temporal != nil {
-		writers = append(writers, temporal.writer)
+		writers = append(writers, temporal)
 	}
 	out := make([]batchwriter.Stats, 0, len(writers))
 	for _, w := range writers {
