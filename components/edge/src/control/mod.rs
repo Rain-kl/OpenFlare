@@ -948,19 +948,24 @@ impl Runtime {
     ) -> Result<Heartbeat> {
         const MAX_HEARTBEAT_ACCESS_LOGS: usize = 1024;
         let spool = self.access_logs.clone();
-        let logs = match tokio::task::spawn_blocking(move || spool.peek(MAX_HEARTBEAT_ACCESS_LOGS))
-            .await
-            .context("access log reader stopped")
-            .and_then(|result| result)
-        {
-            Ok(logs) => logs,
-            Err(error) => {
-                tracing::warn!(%error, "access log spool unavailable");
-                vec![]
-            }
-        };
-        let (acknowledged, access_logs): (Vec<_>, Vec<_>) =
-            logs.into_iter().map(|entry| (entry.id, entry.log)).unzip();
+        let logs =
+            match tokio::task::spawn_blocking(move || spool.deliveries(MAX_HEARTBEAT_ACCESS_LOGS))
+                .await
+                .context("access log reader stopped")
+                .and_then(|result| result)
+            {
+                Ok(logs) => logs,
+                Err(error) => {
+                    tracing::warn!(%error, "access log spool unavailable");
+                    vec![]
+                }
+            };
+        let acknowledged: Vec<_> = logs.iter().map(|batch| batch.batch_id.clone()).collect();
+        let access_logs = logs
+            .into_iter()
+            .flat_map(|batch| batch.entries)
+            .map(|entry| entry.log)
+            .collect();
         let (status, message) = if !self.listeners.ready().await {
             ("unhealthy", "Pingora listener unavailable")
         } else if current.is_some() {

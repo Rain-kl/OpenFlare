@@ -14,7 +14,7 @@ use std::{
         Arc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore},
@@ -130,6 +130,15 @@ pub struct AccessLogSpool {
 pub struct LogEntry<Log = NodeAccessLog> {
     pub id: u128,
     pub log: Log,
+}
+
+/// Frozen before transmission: neither new records nor WAF-first compaction
+/// may change a batch's identity, order or membership on retry.
+#[derive(Serialize, Deserialize)]
+pub struct AccessBatch {
+    pub batch_id: String,
+    pub issued_at: u64,
+    pub entries: Vec<LogEntry>,
 }
 
 impl AccessLogBuffer {
@@ -454,11 +463,8 @@ impl AccessLogSpool {
         Ok(())
     }
 
-    pub fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
-        let bytes = {
-            let _lock = self.lock()?;
-            self.read()?
-        };
+    fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
+        let bytes = self.read()?;
         let mut security = Vec::new();
         let mut routine = Vec::new();
         for entry in lines(&bytes).filter_map(|line| serde_json::from_slice::<LogEntry>(line).ok())
@@ -472,21 +478,77 @@ impl AccessLogSpool {
         Ok(security.into_iter().chain(routine).take(limit).collect())
     }
 
-    pub fn commit(&self, acknowledged: Vec<u128>) -> Result<()> {
-        if acknowledged.is_empty() {
-            return Ok(());
+    fn inflight(&self) -> PathBuf {
+        self.state_dir.join("access-logs.inflight.json")
+    }
+
+    fn pending(&self) -> Result<Vec<AccessBatch>> {
+        let bytes = match std::fs::read(self.inflight()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let batches: Vec<AccessBatch> =
+            serde_json::from_slice(&bytes).context("decode frozen access log batches")?;
+        let mut ids = HashSet::new();
+        anyhow::ensure!(
+            batches.iter().all(|batch| !batch.batch_id.is_empty()
+                && ids.insert(&batch.batch_id)
+                && !batch.entries.is_empty()
+                && batch.entries.len() <= BATCH_SIZE),
+            "invalid frozen access log batches"
+        );
+        Ok(batches)
+    }
+
+    pub fn deliveries(&self, limit: usize) -> Result<Vec<AccessBatch>> {
+        let _lock = self.lock()?;
+        let mut pending = self.pending()?;
+        if !pending.is_empty() {
+            return Ok(pending);
         }
+        let mut entries = self.peek(limit)?.into_iter();
+        let issued_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        while !entries.as_slice().is_empty() {
+            pending.push(AccessBatch {
+                batch_id: crate::telemetry::new_log_id(),
+                issued_at,
+                entries: entries.by_ref().take(BATCH_SIZE).collect(),
+            });
+        }
+        if !pending.is_empty() {
+            crate::config::persist_private_json(&self.inflight(), &pending)?;
+        }
+        Ok(pending)
+    }
+
+    pub fn commit(&self, batch_ids: Vec<String>) -> Result<()> {
         #[derive(Deserialize)]
         struct EntryId {
             id: u128,
         }
-        let acknowledged: HashSet<_> = acknowledged.into_iter().collect();
         let _lock = self.lock()?;
+        let mut pending = self.pending()?;
+        let mut acknowledged = HashSet::new();
+        pending.retain(|batch| {
+            if !batch_ids.contains(&batch.batch_id) {
+                return true;
+            }
+            acknowledged.extend(batch.entries.iter().map(|entry| entry.id));
+            false
+        });
+        if acknowledged.is_empty() {
+            return Ok(());
+        }
         let bytes = self.read()?;
         self.replace_lines(lines(&bytes).filter(|line| {
             serde_json::from_slice::<EntryId>(line)
                 .is_ok_and(|entry| !acknowledged.contains(&entry.id))
-        }))
+        }))?;
+        // Persist the spool rename first. A crash between renames will replay
+        // the old batch ID, never resubmit its entries under a new identity.
+        File::open(&self.state_dir)?.sync_all()?;
+        crate::config::persist_private_json(&self.inflight(), &pending)
     }
 }
 
@@ -577,10 +639,10 @@ mod tests {
             serde_json::to_value(&retry[1].log).unwrap()["request_id"],
             identified.request_id
         );
-        reopened.commit(vec![batch[1].id]).unwrap();
-        let remaining = reopened.peek(2).unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].log.path, "/legacy");
+        let delivery = reopened.deliveries(2).unwrap().pop().unwrap();
+        assert_eq!(delivery.entries[1].id, batch[1].id);
+        reopened.commit(vec![delivery.batch_id]).unwrap();
+        assert!(reopened.peek(2).unwrap().is_empty());
     }
 
     #[test]
@@ -591,7 +653,7 @@ mod tests {
         buffer.push(log("/first"));
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         let first = loop {
-            if let Some(entry) = spool.peek(1).unwrap().pop() {
+            if let Some(entry) = spool.deliveries(1).unwrap().pop() {
                 break entry;
             }
             assert!(
@@ -600,23 +662,80 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(first.log.path, "/first");
+        assert_eq!(first.entries[0].log.path, "/first");
         for index in 0..=BATCH_SIZE {
             buffer.push(log(&format!("/next-{index}")));
         }
         drop(writer);
 
         let reopened = AccessLogSpool::persistent(state_dir.path());
-        reopened.commit(vec![first.id]).unwrap();
+        reopened.commit(vec![first.batch_id]).unwrap();
         let remaining = reopened.peek(MAX_ENTRIES).unwrap();
         assert_eq!(remaining.len(), BATCH_SIZE + 1);
         for (index, entry) in remaining.iter().enumerate() {
             assert_eq!(entry.log.path, format!("/next-{index}"));
         }
+        let deliveries = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(deliveries.len(), 2);
         reopened
-            .commit(remaining.into_iter().map(|entry| entry.id).collect())
+            .commit(deliveries.into_iter().map(|batch| batch.batch_id).collect())
             .unwrap();
         assert!(reopened.peek(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn frozen_batches_survive_restart_partial_receipts_and_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let row = log("/pending");
+        spool
+            .write_batch(std::iter::repeat_n(&row, BATCH_SIZE + 1))
+            .unwrap();
+        let sent = spool.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_ne!(sent[0].batch_id, sent[1].batch_id);
+        let metadata = std::fs::metadata(spool.inflight()).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        let large = log(&"x".repeat(4096));
+        for _ in 0..5 {
+            spool
+                .write_batch(std::iter::repeat_n(&large, BATCH_SIZE))
+                .unwrap();
+        }
+        spool.write_batch([&blocked("/new")]).unwrap();
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let retry = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&sent).unwrap(),
+            serde_json::to_vec(&retry).unwrap()
+        );
+        let ack = sent[0].batch_id.clone();
+        reopened.commit(vec![ack.clone(), ack.clone()]).unwrap();
+        reopened.commit(vec![ack, "other".into()]).unwrap();
+        let remaining = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&sent[1..]).unwrap(),
+            serde_json::to_vec(&remaining).unwrap()
+        );
+        reopened.commit(vec![sent[1].batch_id.clone()]).unwrap();
+        let next = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(next[0].entries[0].log.path, "/new");
+        assert!(next
+            .iter()
+            .flat_map(|b| &b.entries)
+            .all(|e| e.log.path != "/pending"));
+    }
+
+    #[test]
+    fn corrupt_inflight_file_does_not_reissue_pending_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        spool.write_batch([&log("/original")]).unwrap();
+        let sent = spool.deliveries(1).unwrap();
+        std::fs::write(spool.inflight(), b"[").unwrap();
+        assert!(spool.deliveries(1).is_err());
+        assert!(spool.commit(vec![sent[0].batch_id.clone()]).is_err());
+        assert_eq!(spool.peek(1).unwrap()[0].log.path, "/original");
     }
 
     #[test]
@@ -753,10 +872,11 @@ mod tests {
         spool
             .write_batch([&log("/old-normal"), &blocked("/urgent-waf")])
             .unwrap();
-        let first = spool.peek(1).unwrap();
+        let delivery = spool.deliveries(1).unwrap().pop().unwrap();
+        let first = delivery.entries;
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].log.path, "/urgent-waf");
-        spool.commit(vec![first[0].id]).unwrap();
+        spool.commit(vec![delivery.batch_id]).unwrap();
         let next = spool.peek(1).unwrap();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].log.path, "/old-normal");
@@ -773,11 +893,12 @@ mod tests {
                 .write_batch(std::iter::repeat_n(&routine, BATCH_SIZE))
                 .unwrap();
         }
-        let urgent = spool.peek(1).unwrap();
+        let delivery = spool.deliveries(1).unwrap().pop().unwrap();
+        let urgent = delivery.entries;
         assert_eq!(urgent.len(), 1);
         assert_eq!(urgent[0].log.path, "/security-incident");
         assert!(urgent[0].log.waf.is_some());
-        spool.commit(vec![urgent[0].id]).unwrap();
+        spool.commit(vec![delivery.batch_id]).unwrap();
         assert!(spool
             .peek(MAX_ENTRIES)
             .unwrap()
