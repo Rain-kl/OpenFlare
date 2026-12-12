@@ -31,6 +31,7 @@ import (
 )
 
 const (
+	ipGroupSyncSuccess             = "success"
 	maxWAFIPGroupSubscriptionBytes = 2 * 1024 * 1024
 	ipGroupSubscriptionTimeout     = 15 * time.Second
 )
@@ -158,6 +159,9 @@ func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 	if group == nil {
 		return nil, gorm.ErrRecordNotFound
 	}
+	if group.BuiltinKey == cpsecurity.RiskGroupKey {
+		return nil, &RuleValidationError{Err: errors.New("risk group updates only after assessment")}
+	}
 	switch group.Type {
 	case wafIPGroupTypeSubscription:
 		return syncIPGroupSubscription(ctx, group, now)
@@ -187,7 +191,7 @@ func syncIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 	group.IPList = string(ipListJSON)
 	group.LastSyncedAt = &now
 	group.NextSyncAt = &nextSyncAt
-	group.LastSyncStatus = "success"
+	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Synchronization completed; %d IP addresses or ranges", len(ips))
 	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
@@ -280,7 +284,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 	group.ExtIPs = string(extIPsJSON)
 	group.LastSyncedAt = &now
 	group.NextSyncAt = &nextSyncAt
-	group.LastSyncStatus = "success"
+	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Automatic rules completed; matched %d IPs, currently active %d IPs", len(ips), len(finalIPs))
 	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err

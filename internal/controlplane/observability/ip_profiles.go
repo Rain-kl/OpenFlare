@@ -97,6 +97,13 @@ func attachAssessments(ctx context.Context, rows []m.NodeAccessLogIPSummary, asO
 	return out
 }
 
+// Above uses the same validity checks as profile reads. A missing assessment
+// never matches, even when the administrator sets the threshold to zero.
+func (a IPAssessment) Above(threshold int, asOf time.Time) bool {
+	value := validateAssessment(a, asOf)
+	return value.Score != nil && *value.Score > threshold
+}
+
 func validateAssessment(a IPAssessment, asOf time.Time) IPAssessment {
 	if a.Status == riskPending || a.Status == riskInsufficient {
 		return IPAssessment{Status: a.Status}

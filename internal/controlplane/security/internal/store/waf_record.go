@@ -37,6 +37,7 @@ func (wafRuleGroupRow) TableName() string {
 
 // WAFIPGroup stores a WAF IP group.
 type WAFIPGroup struct {
+	BuiltinKey              string     `json:"builtin_key,omitempty"`
 	ID                      uint       `json:"id"`
 	Name                    string     `json:"name"`
 	Type                    string     `json:"type"`
@@ -57,10 +58,11 @@ type WAFIPGroup struct {
 }
 
 type wafIPGroupRow struct {
+	BuiltinKey              string `gorm:"not null;default:''"`
 	ID                      uint   `gorm:"primaryKey;autoIncrement"`
 	Name                    string `gorm:"size:255;not null"`
 	Type                    string `gorm:"size:32;not null;index"`
-	Enabled                 bool   `gorm:"not null;default:true"`
+	Enabled                 bool   `gorm:"not null"`
 	IPList                  string `gorm:"type:text;not null;default:'[]'"`
 	AutoConfig              string `gorm:"type:text;not null;default:'{}'"`
 	ExtIPs                  string `gorm:"type:text;not null;default:'[]'"`

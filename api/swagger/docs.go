@@ -38283,6 +38283,9 @@ const docTemplate = `{
         "apps_openflare_automation.IPGroupSummary": {
             "type": "object",
             "properties": {
+                "builtin_key": {
+                    "type": "string"
+                },
                 "enabled": {
                     "type": "boolean"
                 },
@@ -48251,8 +48254,14 @@ const docTemplate = `{
                 "captured_at": {
                     "type": "string"
                 },
+                "confidence": {
+                    "type": "number"
+                },
                 "ip": {
                     "type": "string"
+                },
+                "score": {
+                    "type": "integer"
                 }
             }
         },
@@ -48325,6 +48334,9 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "builtin_key": {
+                    "type": "string"
                 },
                 "created_at": {
                     "type": "string"
@@ -51621,8 +51633,14 @@ const docTemplate = `{
                 "captured_at": {
                     "type": "string"
                 },
+                "confidence": {
+                    "type": "number"
+                },
                 "ip": {
                     "type": "string"
+                },
+                "score": {
+                    "type": "integer"
                 }
             }
         },

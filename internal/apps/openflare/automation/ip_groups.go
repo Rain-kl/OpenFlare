@@ -65,6 +65,7 @@ func registerIPGroupBindings(handlers map[string]operationFunc) {
 
 // IPGroupSummary reports group metadata without subscription credentials.
 type IPGroupSummary struct {
+	BuiltinKey     string `json:"builtin_key,omitempty"`
 	GroupID        string `json:"group_id"`
 	Name           string `json:"name"`
 	Type           string `json:"type"`
@@ -92,7 +93,8 @@ type IPGroupList struct {
 
 func summarizeIPGroup(group waf.IPGroupView) IPGroupSummary {
 	return IPGroupSummary{
-		GroupID: decimalID(group.ID), Name: group.Name, Type: group.Type, Enabled: group.Enabled,
+		BuiltinKey: group.BuiltinKey,
+		GroupID:    decimalID(group.ID), Name: group.Name, Type: group.Type, Enabled: group.Enabled,
 		EntryCount: len(group.IPList), SyncedCount: len(group.ExtIPs), FlowReferences: group.ReferencedByRuleCount,
 		LastSyncedAt: group.LastSyncedAt, NextSyncAt: group.NextSyncAt, LastSyncStatus: group.LastSyncStatus,
 	}

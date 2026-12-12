@@ -1734,6 +1734,8 @@ definitions:
     type: object
   apps_openflare_automation.IPGroupSummary:
     properties:
+      builtin_key:
+        type: string
       enabled:
         type: boolean
       entry_count:
@@ -8422,8 +8424,12 @@ definitions:
     properties:
       captured_at:
         type: string
+      confidence:
+        type: number
       ip:
         type: string
+      score:
+        type: integer
     type: object
   apps_openflare_waf.IPGroupInput:
     properties:
@@ -8471,6 +8477,8 @@ definitions:
         items:
           type: integer
         type: array
+      builtin_key:
+        type: string
       created_at:
         type: string
       enabled:
@@ -10655,8 +10663,12 @@ definitions:
     properties:
       captured_at:
         type: string
+      confidence:
+        type: number
       ip:
         type: string
+      score:
+        type: integer
     type: object
   github_com_Rain-kl_OpenFlare_internal_apps_openflare_zone.Stats:
     properties:

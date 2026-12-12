@@ -45,12 +45,15 @@ type IPGroupInput struct {
 
 // IPGroupExtIPView is an external IP entry in API responses.
 type IPGroupExtIPView struct {
-	IP         string `json:"ip"`
-	CapturedAt string `json:"captured_at"`
+	Score      *int     `json:"score,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
+	IP         string   `json:"ip"`
+	CapturedAt string   `json:"captured_at"`
 }
 
 // IPGroupView is the API view for a WAF IP group.
 type IPGroupView struct {
+	BuiltinKey              string             `json:"builtin_key,omitempty"`
 	ID                      uint               `json:"id"`
 	Name                    string             `json:"name"`
 	Type                    string             `json:"type"`
@@ -82,6 +85,8 @@ type IPGroupSyncResult struct {
 }
 
 type ipGroupExtIP struct {
+	Score      *int      `json:"score,omitempty"`
+	Confidence *float64  `json:"confidence,omitempty"`
 	IP         string    `json:"ip"`
 	CapturedAt time.Time `json:"captured_at"`
 }
@@ -159,6 +164,9 @@ func DeleteIPGroup(ctx context.Context, id uint) error {
 	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return err
+	}
+	if group.BuiltinKey != "" {
+		return &RuleValidationError{Err: errors.New("built-in IP groups cannot be deleted")}
 	}
 	counts, err := loadIPGroupReferenceCounts(ctx)
 	if err != nil {
@@ -332,6 +340,9 @@ func nextIPGroupSyncAt(groupType string, enabled bool, interval int, current *ti
 }
 
 func buildIPGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
+	if group != nil && group.BuiltinKey != "" {
+		return updateBuiltinGroup(group, input)
+	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("IP group name must not be empty")
@@ -415,11 +426,13 @@ func buildIPGroupView(group *cpsecurity.WAFIPGroup, referenceCount int) (IPGroup
 	viewExtIPs := make([]IPGroupExtIPView, 0, len(extIPs))
 	for _, extIP := range extIPs {
 		viewExtIPs = append(viewExtIPs, IPGroupExtIPView{
+			Score: extIP.Score, Confidence: extIP.Confidence,
 			IP:         extIP.IP,
 			CapturedAt: extIP.CapturedAt.Format(time.RFC3339),
 		})
 	}
 	view := IPGroupView{
+		BuiltinKey:              group.BuiltinKey,
 		ID:                      group.ID,
 		Name:                    group.Name,
 		Type:                    group.Type,

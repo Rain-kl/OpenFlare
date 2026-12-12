@@ -74,7 +74,7 @@ func TestRequestSearch(t *testing.T) {
 			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
 			require.NotContains(t, rec.Body.String(), "PRIVATE")
 			if status == http.StatusOK {
-				require.NotContains(t, rec.Body.String(), "33.5")
+				require.NotContains(t, rec.Body.String(), `"display_score"`)
 				require.NotContains(t, rec.Body.String(), "test-only")
 			}
 			var out response.Response[ipProfilePage]
