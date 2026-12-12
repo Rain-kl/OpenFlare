@@ -17,6 +17,7 @@ import (
 // Evidence carries facts only. RequestIDs is the bounded tail retained by
 // CrowdSec, not a claim of complete coverage of all Count observations.
 type Evidence struct {
+	NodeID      string
 	ID          string
 	SiteRouteID uint64
 	Host        string
@@ -82,21 +83,24 @@ func (e *Evidence) attachIDs(event pipeline.Event) bool {
 			return false
 		}
 		last = t
-		var id, ip string
+		var id, ip, node string
 		for _, pair := range item.Meta {
 			if pair == nil {
 				continue
 			}
 			switch pair.Key {
+			case "node_id":
+				node = pair.Value
 			case "request_id":
 				id = pair.Value
 			case "source_ip":
 				ip = pair.Value
 			}
 		}
-		if ip != e.IP.String() || len(id) != 32 || slices.Contains(e.RequestIDs, id) {
+		if node == "" || ip != e.IP.String() || len(id) != 32 || slices.Contains(e.RequestIDs, id) {
 			return false
 		}
+		e.NodeID = node
 		e.RequestIDs = append(e.RequestIDs, id)
 	}
 	return last.Equal(e.EndedAt)

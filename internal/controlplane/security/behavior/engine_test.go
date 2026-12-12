@@ -16,7 +16,7 @@ import (
 )
 
 func signal(i int, at time.Time) logstore.RequestSignal {
-	return logstore.RequestSignal{Host: "example.org", SiteRouteID: 71, IP: netip.MustParseAddr("192.0.2.1"), RequestID: fmt.Sprintf("%032x", i), StartedAtUnixUs: at.UnixMicro(), AttackRule: true}
+	return logstore.RequestSignal{NodeID: "edge", Host: "example.org", SiteRouteID: 71, IP: netip.MustParseAddr("192.0.2.1"), RequestID: fmt.Sprintf("%032x", i), StartedAtUnixUs: at.UnixMicro(), AttackRule: true}
 }
 
 func TestEventTimeWindow(t *testing.T) {
@@ -26,7 +26,9 @@ func TestEventTimeWindow(t *testing.T) {
 	var got []logstore.RequestSignal
 	record := func(s logstore.RequestSignal) { got = append(got, s) }
 	first := signal(1, start)
-	for _, s := range []logstore.RequestSignal{signal(3, start.Add(time.Microsecond)), signal(2, start), first, first, signal(4, start.Add(-time.Hour)), signal(5, now.Add(time.Minute))} {
+	forwarded := first
+	forwarded.NodeID = "other-edge"
+	for _, s := range []logstore.RequestSignal{signal(3, start.Add(time.Microsecond)), signal(2, start), first, forwarded, signal(4, start.Add(-time.Hour)), signal(5, now.Add(time.Minute))} {
 		w.admit(s, now)
 	}
 	w.seal(start.Add(reorderDelay), record)

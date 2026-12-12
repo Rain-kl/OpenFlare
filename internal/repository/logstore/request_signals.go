@@ -15,6 +15,7 @@ import (
 // audit JSON, or an optional attachment. Rule facts refer to the primary
 // decision only; an observation elsewhere in the graph did not cause a block.
 type RequestSignal struct {
+	NodeID          string
 	Host            string
 	SiteRouteID     uint64
 	IP              netip.Addr
@@ -60,7 +61,10 @@ func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
 }
 
 func projectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
-	const maxHostLen = 253
+	const maxHostLen, maxNodeLen = 253, 64
+	if r.NodeID == "" || len(r.NodeID) > maxNodeLen {
+		return RequestSignal{}, false
+	}
 	host := strings.ToLower(strings.TrimSuffix(r.Host, "."))
 	if host == "" || len(host) > maxHostLen || r.SiteRouteID == 0 || r.SiteReleaseSequence <= 0 || !deliveryDigest.MatchString(r.SitePayloadChecksum) ||
 		r.StartedAtUnixUs <= 0 || r.StartedAtUnixUs > r.LoggedAt.UnixMicro() ||
@@ -73,7 +77,7 @@ func projectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
 		return RequestSignal{}, false
 	}
 	return RequestSignal{
-		Host: host, SiteRouteID: r.SiteRouteID, IP: ip.Unmap(), RequestID: r.RequestID,
+		NodeID: r.NodeID, Host: host, SiteRouteID: r.SiteRouteID, IP: ip.Unmap(), RequestID: r.RequestID,
 		StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: r.StatusCode, AttackRule: primaryAttackRule(r),
 	}, true
 }

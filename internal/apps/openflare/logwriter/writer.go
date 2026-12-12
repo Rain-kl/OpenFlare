@@ -52,6 +52,7 @@ var (
 	dnsMetricSnapshotWriter     *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
 	nodeAccessLogWriter         *batchwriter.Writer[analyticsmodel.NodeAccessLog]
 
+	temporal            *temporalWorker
 	deliveryWriter      *accessWorker
 	metricSnapshotDedup *dedupSet
 )
@@ -112,6 +113,9 @@ func Init(ctx context.Context) {
 		computeMetricSnapshotWriter.Start(ctx)
 		nodeAccessLogWriter.Start(ctx)
 
+		temporal = startTemporalWorker(ctx, mustNewObservabilityWriter("temporal_evidence", newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.TemporalEvidence) error {
+			return flushTemporal(ctx, s.AccessLogs, rows)
+		}), nil, nil))
 		deliveryWriter = startAccessWorker(ctx, accessFlushEvery, logstore.CommitAccessDelivery)
 		wireModelInsertHooks()
 	})
@@ -119,7 +123,7 @@ func Init(ctx context.Context) {
 
 // Stop drains all OpenFlare ClickHouse writers.
 func Stop(ctx context.Context) error {
-	firstErr := deliveryWriter.stop(ctx)
+	firstErr := errors.Join(deliveryWriter.stop(ctx), temporal.stop(ctx))
 	if !running() {
 		return firstErr
 	}
@@ -152,6 +156,9 @@ func WriterStats() []batchwriter.Stats {
 		computeMetricSnapshotWriter,
 		nodeAccessLogWriter,
 		deliveryWriter,
+	}
+	if temporal != nil {
+		writers = append(writers, temporal.writer)
 	}
 	out := make([]batchwriter.Stats, 0, len(writers))
 	for _, w := range writers {
@@ -320,6 +327,7 @@ func wireModelInsertHooks() {
 		},
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
+		CommittedRequests:     temporal.signals,
 		QueueNodeAccessLogs:   QueueNodeAccessLogs,
 		QueueAccessDelivery:   deliveryWriter.publish,
 		QueueAccessReadback:   deliveryWriter.readback,

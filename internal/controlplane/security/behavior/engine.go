@@ -82,7 +82,7 @@ func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 	factory := e.factories[scenario]
 	key := factory.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + s.Host + "/" + s.IP.String())
 	at := time.UnixMicro(s.StartedAtUnixUs).UTC()
-	evt := &pipeline.Event{Type: pipeline.LOG, ExpectMode: pipeline.TIMEMACHINE, Process: true, Time: at, MarshaledTime: at.Format(time.RFC3339Nano), Meta: map[string]string{"source_ip": s.IP.String(), "request_id": s.RequestID}}
+	evt := &pipeline.Event{Type: pipeline.LOG, ExpectMode: pipeline.TIMEMACHINE, Process: true, Time: at, MarshaledTime: at.Format(time.RFC3339Nano), Meta: map[string]string{"source_ip": s.IP.String(), "request_id": s.RequestID, "node_id": s.NodeID}}
 	for ctx.Err() == nil {
 		if prior, ok := e.active[key]; ok && !at.Before(prior.expires) {
 			e.release(key)

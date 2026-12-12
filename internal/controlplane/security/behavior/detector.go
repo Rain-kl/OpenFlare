@@ -40,6 +40,8 @@ func (w *pendingWindow) admit(s logstore.RequestSignal, now time.Time) {
 		return
 	}
 	if prior, ok := w.seen[s.RequestID]; ok {
+		// A forwarded copy has one origin even when received on another node.
+		prior.NodeID = s.NodeID
 		if prior != s && prior.RequestID != "" {
 			w.missed++
 			w.seen[s.RequestID] = logstore.RequestSignal{}
