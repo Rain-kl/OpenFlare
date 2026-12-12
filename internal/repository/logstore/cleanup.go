@@ -104,6 +104,9 @@ func cleanupActiveStore(ctx context.Context, s *Store) (*CleanupSummary, error) 
 	metricCutoff := now.AddDate(0, 0, -metricDays)
 	summary := &CleanupSummary{ActiveDatabase: dbName, RetentionDays: days, MetricRetentionDays: metricDays, Tables: []string{}}
 
+	if err := pruneAccessReceipts(ctx, now); err != nil {
+		return nil, fmt.Errorf("prune access delivery receipts: %w", err)
+	}
 	if err := PruneActiveCapacity(ctx, s, now); err != nil {
 		return nil, fmt.Errorf("cleanup capacity hours: %w", err)
 	}

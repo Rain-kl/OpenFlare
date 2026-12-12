@@ -17,12 +17,13 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/redis/go-redis/v9"
 )
 
 const (
 	accessGroup          = "request-writers-v1"
-	accessBatchLimit     = 256
+	accessBatchLimit     = logstore.MaxAccessBatchItems
 	accessBatchBytes     = 256 << 10
 	accessStreamCapacity = 512 // at most 128 MiB of payload, excluding stream overhead
 	accessClaimDelay     = time.Minute

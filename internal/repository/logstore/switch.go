@@ -32,6 +32,15 @@ func BeginMigration(ctx context.Context) error {
 		if result.RowsAffected != 1 {
 			return ErrMigrating
 		}
+		// The same write fence excludes a new external reservation while
+		// checking the durable markers left by interrupted ClickHouse writes.
+		var pending bool
+		if err := conn.Raw("SELECT EXISTS(SELECT 1 FROM w_access_delivery_receipts WHERE pending_ids IS NOT NULL)").Scan(&pending).Error; err != nil {
+			return err
+		}
+		if pending {
+			return ErrRequestCommitUnknown
+		}
 		return nil
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -20,7 +21,36 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestAccessRequestContextLiveCH(t *testing.T) {
+func TestAccessDeliveryLiveCH(t *testing.T) {
+	ch := newRequestCH(t)
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		ctx := t.Context()
+		checkDeliveryReplay(t, "clickhouse", "confirmed-"+dialect)
+		d, rows := deliveryFixture("partial-" + dialect)
+		rows[0].DetectionCount = 1
+		rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: primaryEvent, Reason: "policy"}}
+		rows[1].ClientIPSource = "invalid"
+		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
+		_, err := logstore.AccessDeliveryCommitted(ctx, d)
+		require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
+		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
+		require.ErrorIs(t, logstore.BeginMigration(ctx), logstore.ErrRequestCommitUnknown)
+		var n uint64
+		require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_request_security_events WHERE node_id=?", d.NodeID).Scan(&n))
+		require.EqualValues(t, 1, n)
+		require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
+		require.Zero(t, n)
+		var state model.SystemConfig
+		require.NoError(t, conn.Take(&state, "key=?", model.ConfigKeyLogDBMigration).Error)
+		require.Empty(t, state.Value)
+		var current model.SystemConfig
+		require.NoError(t, conn.Take(&current, "key=?", model.ConfigKeyLogDatabase).Error)
+		require.Equal(t, "clickhouse", current.Value)
+	})
+}
+
+func newRequestCH(t *testing.T) clickhouse.Conn {
+	t.Helper()
 	configureLiveClickHouse(t)
 	require.True(t, migrator.MigrateClickHouse().Applied)
 	require.False(t, migrator.MigrateClickHouse().Applied)
@@ -29,6 +59,11 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 	old := db.ChConn
 	db.SetChConnForTest(ch)
 	t.Cleanup(func() { db.SetChConnForTest(old); require.NoError(t, ch.Close()) })
+	return ch
+}
+
+func TestAccessRequestContextLiveCH(t *testing.T) {
+	ch := newRequestCH(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseRequestContext(t, store.AccessLogs)
