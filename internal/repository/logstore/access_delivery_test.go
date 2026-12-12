@@ -5,6 +5,7 @@ package logstore_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,62 @@ func deliveryFixture(node string) (logstore.AccessDelivery, []m.NodeAccessLog) {
 	rows := []m.NodeAccessLog{{NodeID: node, Host: "test.example", Path: "/one", LoggedAt: now, StatusCode: 200, RequestID: strings.Repeat("1", 32)},
 		{NodeID: node, Host: "test.example", Path: "/two", LoggedAt: now, StatusCode: 200, RequestID: strings.Repeat("2", 32)}}
 	return d, rows
+}
+
+func checkOptionalDetails(t *testing.T, store logstore.AccessLogStore, node string) {
+	t.Helper()
+	ctx := t.Context()
+	d, rows := deliveryFixture(node + "-optional")
+	r := &rows[0]
+	r.WAFAction = "observed"
+	r.DetailState = "collected"
+	r.SiteRouteID = 42
+	r.SiteReleaseSequence = 2
+	r.SitePayloadChecksum = strings.Repeat("b", 64)
+	body := `{"page":"73"}`
+	p := m.RequestProjection{Headers: []m.ProjectedHeader{{Name: "cookie"}}, BodyState: "projected", Body: &body}
+	original, err := json.Marshal(rows)
+	require.NoError(t, err)
+	expiry := r.LoggedAt.Add(time.Hour)
+	detail := &m.PendingRequestDetail{Projection: p.Canonical(), ExpiresAtUnixUs: expiry.UnixMicro()}
+	r.PendingDetail = detail
+	encoded, err := json.Marshal(rows)
+	require.NoError(t, err)
+	require.Equal(t, original, encoded)
+	rows[1].PendingDetail = detail // ineligible sibling
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.Nil(t, r.PendingDetail)
+	require.Nil(t, rows[1].PendingDetail)
+	hits, err := store.List(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID, RequestID: r.RequestID})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	parent := hits[0]
+	require.Nil(t, parent.PendingDetail)
+	got, err := store.OpenRequestDetail(ctx, parent)
+	require.NoError(t, err)
+	require.Equal(t, expiry.UnixMicro(), got.ExpiresAtUnixUs)
+	require.Equal(t, body, *got.Body)
+	count, err := store.DeleteExpiredRequestDetails(ctx, expiry)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	// A lost ACK or retry with a later deadline must not revive details.
+	r.PendingDetail = &m.PendingRequestDetail{Projection: p.Canonical(), ExpiresAtUnixUs: expiry.Add(time.Hour).UnixMicro()}
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.NoError(t, store.CheckRequestDetailsEmpty(ctx))
+	// A rejected attachment leaves a fully committed, independently readable receipt.
+	d.BatchID = strings.Repeat("d", 32)
+	r.ID, rows[1].ID = 0, 0
+	r.RequestID = strings.Repeat("c", 32)
+	rows[1].RequestID = strings.Repeat("d", 32)
+	r.PendingDetail = &m.PendingRequestDetail{Projection: "invalid", ExpiresAtUnixUs: expiry.UnixMicro()}
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	ack, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, ack)
+	require.NoError(t, store.CheckRequestDetailsEmpty(ctx))
+	total, _, _, err := store.Count(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID})
+	require.NoError(t, err)
+	require.EqualValues(t, 4, total)
 }
 
 func checkDeliveryReplay(t *testing.T, target, node string) {
@@ -62,6 +119,7 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.NoError(t, err)
 	require.Len(t, hours, 1)
 	require.EqualValues(t, 2, hours[0].RequestCount)
+	checkOptionalDetails(t, st.AccessLogs, node)
 	require.NoError(t, logstore.BeginMigration(ctx))
 	require.NoError(t, logstore.FinishMigration(ctx, ""))
 }

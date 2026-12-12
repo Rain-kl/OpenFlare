@@ -5,6 +5,19 @@ package analytics
 
 import "time"
 
+// PendingRequestDetail is a controller-only, disposable attachment. It must
+// never participate in serialization, summary storage or recovery manifests.
+type PendingRequestDetail struct {
+	Projection      string `json:"-"`
+	ExpiresAtUnixUs int64  `json:"-"`
+}
+
+// String hides even whitelisted data in diagnostics.
+func (PendingRequestDetail) String() string { return "[request detail omitted]" }
+
+// GoString hides the projection in Go-syntax diagnostics.
+func (p PendingRequestDetail) GoString() string { return p.String() }
+
 // RequestDetail is the separately expiring projection of a confirmed request.
 // Its identity is copied from the parent, never from the uploaded attachment.
 type RequestDetail struct {

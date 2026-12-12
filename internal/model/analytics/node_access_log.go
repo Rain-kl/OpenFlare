@@ -24,6 +24,7 @@ type NodeAccessLog struct {
 	SitePayloadChecksum string                 `gorm:"column:site_payload_checksum"`
 	DetectionCount      int16                  `gorm:"column:detection_count"`
 	DetectionsTruncated int16                  `gorm:"column:detections_truncated"`
+	PendingDetail       *PendingRequestDetail  `json:"-" gorm:"-"`
 	DetailState         string                 `json:",omitempty" gorm:"column:detail_state"`
 	SecurityEvents      []RequestSecurityEvent `gorm:"-"`
 

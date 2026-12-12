@@ -36,6 +36,32 @@ func memoryDelivery() logstore.AccessDelivery {
 	return logstore.AccessDelivery{NodeID: "memory-test", BatchID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), IssuedAt: time.Now().Unix(), ItemCount: 1}
 }
 
+func TestAccessOptionalBudget(t *testing.T) {
+	for _, fits := range []bool{true, false} {
+		ctx := t.Context()
+		rows := memoryRow()
+		rows[0].PendingDetail = &m.PendingRequestDetail{Projection: strings.Repeat("x", 1024)}
+		if !fits {
+			rows[0].WAFAudit = strings.Repeat("s", accessGroupBytes-deliverySize(rows))
+		}
+		summary := deliverySize(rows)
+		expected := summary
+		if fits {
+			expected += attachmentSize(rows)
+		}
+		observed := make(chan bool, 1)
+		w := startAccessWorker(ctx, time.Hour, func(_ context.Context, _ logstore.AccessDelivery, batch []m.NodeAccessLog) error {
+			observed <- batch[0].PendingDetail != nil
+			return nil
+		})
+		require.NoError(t, w.publish(ctx, memoryDelivery(), rows))
+		require.EqualValues(t, expected, w.Stats().BufferedBytes)
+		require.NoError(t, w.stop(ctx))
+		require.Equal(t, fits, <-observed)
+		require.Zero(t, w.Stats().BufferedBytes)
+	}
+}
+
 func TestAccessMemoryWorker(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
 		ctx := t.Context()

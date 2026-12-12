@@ -213,12 +213,20 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 	if err := d.checkRows(rows); err != nil {
 		return err
 	}
+	details := detachDetails(rows)
 	var external *string
+	var inserted bool
+	var backend string
 	err := WriteActive(ctx, func(ctx context.Context, st *Store) error {
 		if !d.fresh(time.Now()) {
 			return requireCommitted(ctx, d)
 		}
-		receipt, err := prepareAccessReceipt(ctx, st, d, rows)
+		name, err := st.Status.ActiveDatabase(ctx)
+		if err != nil {
+			return err
+		}
+		backend = name
+		receipt, err := prepareAccessReceipt(ctx, st, d, rows, backend)
 		if err != nil {
 			return err
 		}
@@ -237,19 +245,22 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 		if external != nil {
 			return nil
 		}
+		inserted = true
 		return st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
 	})
-	if err != nil || external == nil {
-		return err
+	if err == nil && external != nil {
+		inserted, err = commitReservedAccess(ctx, d, rows, *external)
 	}
-	return commitReservedAccess(ctx, d, rows, *external)
+	if err == nil && inserted && len(details) > 0 {
+		persistOptionalDetails(ctx, d, backend, rows, details)
+	}
+	return err
 }
 
-func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows []m.NodeAccessLog) (accessReceipt, error) {
+func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows []m.NodeAccessLog, name string) (accessReceipt, error) {
 	r := accessReceipt{AccessDelivery: d}
-	name, err := st.Status.ActiveDatabase(ctx)
-	if err != nil || name != dbNameClickHouse {
-		return r, err
+	if name != dbNameClickHouse {
+		return r, nil
 	}
 	ids := make([]uint64, len(rows))
 	for i := range rows {
@@ -282,7 +293,8 @@ func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows
 	return r, nil
 }
 
-func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAccessLog, manifest string) error {
+func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAccessLog, manifest string) (bool, error) {
+	var inserted bool
 	err := WriteActive(ctx, func(ctx context.Context, st *Store) error {
 		name, err := st.Status.ActiveDatabase(ctx)
 		if err != nil {
@@ -292,13 +304,14 @@ func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 			return ErrRequestCommitUnknown
 		}
 		return resolveAccessReceipt(ctx, d, manifest, func() error {
+			inserted = true
 			return st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrRequestCommitUnknown, err)
+		return false, fmt.Errorf("%w: %w", ErrRequestCommitUnknown, err)
 	}
-	return nil
+	return inserted, nil
 }
 
 // WriteActive fences cutover. Lock the receipt as well so a redelivered

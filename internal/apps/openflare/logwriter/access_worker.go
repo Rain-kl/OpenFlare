@@ -109,6 +109,7 @@ func (w *accessWorker) stage(ctx context.Context, d logstore.AccessDelivery, row
 	// accessRows transfers a fresh projection; detach normalized strings
 	// outside the admission lock so a short path cannot retain a long query.
 	size := deliverySize(rows)
+	optional := attachmentSize(rows)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -124,6 +125,14 @@ func (w *accessWorker) stage(ctx context.Context, d logstore.AccessDelivery, row
 		w.rejected++
 		return errAccessBufferFull
 	}
+	// Never reject an otherwise admissible group for its attachments.
+	if size+optional > accessGroupBytes || w.bytes+size+optional > accessMaxBytes {
+		for i := range rows {
+			rows[i].PendingDetail = nil
+		}
+	} else {
+		size += optional
+	}
 	key := deliveryKey{d.NodeID, d.BatchID}
 	if !w.writer.TryEnqueue(key) {
 		return logstore.ErrDeliveryUnavailable
@@ -132,6 +141,16 @@ func (w *accessWorker) stage(ctx context.Context, d logstore.AccessDelivery, row
 	w.rows += len(rows)
 	w.bytes += size
 	return nil
+}
+
+func attachmentSize(rows []m.NodeAccessLog) int {
+	size := 0
+	for i := range rows {
+		if p := rows[i].PendingDetail; p != nil {
+			size += int(reflect.TypeFor[m.PendingRequestDetail]().Size()) + len(p.Projection)
+		}
+	}
+	return size
 }
 
 func deliverySize(rows []m.NodeAccessLog) int {
