@@ -12,6 +12,8 @@ Status: implemented
 
 每次上报必须有 `access_log_batches`，注册和空闲心跳传空数组。旧的 `access_logs`、`buffered` 在入口只用于拒绝无回执或混合请求。Edge 核实响应版本，再根据本次发送的批次与[数据库回执](../architecture/2026-12-12-log-history.md)的交集清理原盘。原始批次对象参与摘要计算，升级不得改写未确认批次中的字段、顺序或时间精度。
 
+Go 的 JSON 解码器传给 `UnmarshalJSON` 的是已通过语法检查的单个值。`http_method` 和 `detail_state` 共用 `accessMarker`：普通字符串直接去引号，带转义的字符串仍由标准库解码，非字符串记为未知。方法按原始 JSON 限 64 字节，限内非空自定义方法归为 `OTHER`。采集状态只接收四个既定值。两者归一化均不改变原始批次的回执摘要，见 `TestAccessBatchMarkerTokens`。
+
 ## Alternatives considered
 
 保留两条入库队列允许逐节点慢慢升级，但没有批次 ID 的投递一旦中断就无法可靠补发。给旧日志按内容补 ID 又会把两个相同请求误合并。保留双路径与统一切版的运维要求冲突。

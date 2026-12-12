@@ -5,6 +5,7 @@
 package protocol
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -433,15 +434,29 @@ const (
 	DetailOverLimit   DetailCapture = "over_limit"
 )
 
-// UnmarshalJSON leaves unrecognized observations in the legacy (unknown) state.
+// The JSON decoder passes one validated token to UnmarshalJSON. Edge writes
+// plain ASCII markers; let encoding/json handle escaped spellings.
+func accessMarker(data []byte) string {
+	if len(data) < 2 || data[0] != '"' {
+		return ""
+	}
+	if bytes.IndexByte(data, '\\') < 0 {
+		return string(data[1 : len(data)-1])
+	}
+	var value string
+	if json.Unmarshal(data, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+// UnmarshalJSON leaves unrecognized observations in the unknown state.
 func (state *DetailCapture) UnmarshalJSON(data []byte) error {
-	*state = ""
-	var marker string
-	if json.Unmarshal(data, &marker) == nil {
-		switch candidate := DetailCapture(marker); candidate {
-		case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
-			*state = candidate
-		}
+	switch candidate := DetailCapture(accessMarker(data)); candidate {
+	case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
+		*state = candidate
+	default:
+		*state = ""
 	}
 	return nil
 }
@@ -452,14 +467,16 @@ type HTTPMethod string
 
 // UnmarshalJSON prevents custom verbs from becoming free-form log storage.
 func (m *HTTPMethod) UnmarshalJSON(data []byte) error {
-	*m = ""
-	var value string
-	if len(data) <= 64 && json.Unmarshal(data, &value) == nil && value != "" {
-		if !analytics.ValidHTTPMethod(value) {
-			value = "OTHER"
-		}
-		*m = HTTPMethod(value)
+	const maxEncodedMethodBytes = 64
+	if len(data) > maxEncodedMethodBytes {
+		*m = ""
+		return nil
 	}
+	value := accessMarker(data)
+	if value != "" && !analytics.ValidHTTPMethod(value) {
+		value = "OTHER"
+	}
+	*m = HTTPMethod(value)
 	return nil
 }
 

@@ -4,6 +4,8 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -108,6 +110,37 @@ func TestAccessBatchPreservesFrozenRowsWithoutRequestIDs(t *testing.T) {
 	}
 	if _, ok := fields["request_id"]; ok || legacy.Path != "/old" {
 		t.Fatalf("unexpected legacy replay: %s", encoded)
+	}
+}
+
+func TestAccessBatchMarkerTokens(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"logs":[
+		{"http_method":"GET","detail_state":"collected"},
+		{"http_method":"P\u004fST","detail_state":"not\u005fobserved"},
+		{"http_method":"APP\/READ","detail_state":"unknown"},
+		{"http_method":null,"detail_state":{"value":"disabled"}},
+		{"http_method":"012345678901234567890123456789012345678901234567890123456789123","detail_state":"disabled"}
+	]}`)
+	var batch AccessLogBatch
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	if batch.Digest != hex.EncodeToString(digest[:]) {
+		t.Fatal("normalizing markers changed the frozen receipt identity")
+	}
+	want := []struct {
+		method HTTPMethod
+		detail DetailCapture
+	}{{"GET", DetailCollected}, {"POST", DetailNotObserved}, {"OTHER", ""}, {"", ""}, {"", DetailDisabled}}
+	if len(batch.Logs) != len(want) {
+		t.Fatalf("got %d rows, want %d", len(batch.Logs), len(want))
+	}
+	for i, w := range want {
+		if got := batch.Logs[i]; got.HTTPMethod != w.method || got.DetailState != w.detail {
+			t.Errorf("row %d: method=%q detail=%q, want %q/%q", i, got.HTTPMethod, got.DetailState, w.method, w.detail)
+		}
 	}
 }
 
