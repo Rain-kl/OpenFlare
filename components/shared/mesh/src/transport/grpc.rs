@@ -304,6 +304,33 @@ fn build_channel(identity: &NodeIdentity, peer: &PeerDescriptor) -> Result<Chann
     Ok(endpoint.connect_with_connector_lazy(connector))
 }
 
+async fn prepare_rpc(
+    client: &mut tonic::client::Grpc<Channel>,
+    request: RpcRequest,
+    deadline: tokio::time::Instant,
+) -> Result<Request<WireRpcRequest>, MeshError> {
+    timeout_at(deadline, client.ready())
+        .await
+        .map_err(|_| MeshError::Timeout)?
+        .map_err(|err| MeshError::PeerDisconnected(err.to_string()))?;
+    // Readiness can win the same poll as expiry. Never send zero: the
+    // receiver interprets it as the default five-second budget.
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let timeout_ms = remaining.as_millis().min(u32::MAX as u128) as u32;
+    if timeout_ms == 0 {
+        return Err(MeshError::Timeout);
+    }
+    let mut req = Request::new(WireRpcRequest {
+        service: request.service,
+        method: request.method,
+        payload: request.payload,
+        metadata: request.metadata,
+        timeout_ms,
+    });
+    req.set_timeout(Duration::from_millis(u64::from(timeout_ms)));
+    Ok(req)
+}
+
 #[async_trait]
 impl MeshTransport for GrpcTransport {
     fn kind(&self) -> TransportKind {
@@ -453,19 +480,7 @@ impl MeshTransport for GrpcTransport {
             .max_encoding_message_size(MAX_RPC_MESSAGE_BYTES);
         // Acquiring a slot in Tonic's send buffer consumes the same RPC budget.
         let deadline = tokio::time::Instant::now() + op_timeout;
-        timeout_at(deadline, client.ready())
-            .await
-            .map_err(|_| MeshError::Timeout)?
-            .map_err(|err| MeshError::PeerDisconnected(err.to_string()))?;
-        let wire = WireRpcRequest {
-            service: request.service,
-            method: request.method,
-            payload: request.payload,
-            metadata: request.metadata,
-            timeout_ms: op_timeout.as_millis().min(u32::MAX as u128) as u32,
-        };
-        let mut req = Request::new(wire);
-        req.set_timeout(op_timeout);
+        let req = prepare_rpc(&mut client, request, deadline).await?;
         let path = PathAndQuery::from_static("/openflare.mesh.v1.MeshService/Invoke");
         let codec = ProstCodec::<WireRpcRequest, WireRpcResponse>::default();
         let resp = match timeout_at(deadline, client.unary(req, path, codec)).await {
@@ -879,6 +894,48 @@ mod tests {
     use super::*;
     use crate::{peer_entry_for_test, Mesh, MeshConfig};
 
+    fn request() -> RpcRequest {
+        RpcRequest {
+            service: "test".into(),
+            method: "test".into(),
+            payload: Default::default(),
+            metadata: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn late_readiness_only_forwards_whole_milliseconds_still_available() {
+        let channel = Endpoint::from_static("http://127.0.0.1:0")
+            .buffer_size(1)
+            .connect_lazy();
+        let mut held = tonic::client::Grpc::new(channel.clone());
+        held.ready().await.unwrap();
+        let mut client = tonic::client::Grpc::new(channel);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let req = {
+            let mut queued = Box::pin(prepare_rpc(&mut client, request(), deadline));
+            assert!(futures_util::poll!(&mut queued).is_pending());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop(held);
+            queued.await.unwrap()
+        };
+        let ms = req.get_ref().timeout_ms;
+        assert!((1..=1980).contains(&ms));
+        let mut expected = Request::new(());
+        expected.set_timeout(Duration::from_millis(u64::from(ms)));
+        assert_eq!(
+            req.metadata().get("grpc-timeout"),
+            expected.metadata().get("grpc-timeout")
+        );
+        for micros in [0, 999] {
+            let deadline = tokio::time::Instant::now() + Duration::from_micros(micros);
+            assert!(matches!(
+                prepare_rpc(&mut client, request(), deadline).await,
+                Err(MeshError::Timeout)
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn rpc_deadline_covers_waiting_for_channel_capacity() {
         let config = MeshConfig {
@@ -905,15 +962,9 @@ mod tests {
             entry.channel = channel;
             entry.permits.clone()
         };
-        let request = RpcRequest {
-            service: "test".into(),
-            method: "test".into(),
-            payload: Default::default(),
-            metadata: Default::default(),
-        };
         let result = timeout(
             Duration::from_millis(500),
-            transport.invoke_rpc("b", kind, request, Duration::from_millis(15)),
+            transport.invoke_rpc("b", kind, request(), Duration::from_millis(15)),
         )
         .await
         .expect("channel readiness exceeded RPC deadline");

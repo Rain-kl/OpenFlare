@@ -47,7 +47,7 @@
 - **缓存控制与数据 RPC（`ChannelKind::CacheRpc` -> gRPC over HTTP/2 mTLS）**：专用于 `<20ms` 延迟敏感的 1 跳直连缓存读写与失效（`ofc.v1/batch_read`、`http-cache.v1/get`、`http-cache.v1/invalidate`），规避公网机房 UDP 限速并采用 `2 MiB` 初始流窗口与自适应流量控制；入站连接绑定撤销信号与 `PeerDirectory` 实时校验，节点隔离、换证或移出即刻断流拒权。
 - **算力与内网穿透中继（`ChannelKind::ComputeRelay` / `TunnelRelay` -> Quinn QUIC mTLS）**：`node_id < peer_id` 单向拨号建连，配合 `RoutingTable` 在共享的 `petgraph` 拓扑上按跳数分层，选取 1~3 跳预算内的最短合规路径与 `SignedEnvelope` 路由鉴权完成跨节点 L4/HTTP 中继；节点移出目录时立即关闭 QUIC 连接（仅本地证书轮换保留平滑排空窗口）。
 
-缓存 RPC 从等待 gRPC 发送缓冲区空位开始计时。排队与调用共用同一个截止时间，超时后释放该邻居的并发名额。
+缓存 RPC 从等待 gRPC 发送缓冲区空位开始计时。排队与调用共用同一个截止时间，超时后释放该邻居的并发名额。通道就绪后，gRPC 与消息体只转发剩余的整毫秒，剩余不足 1 毫秒时直接返回超时。
 
 ### 同区查读与拓扑发现（>25 节点轮转）
 
