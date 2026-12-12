@@ -5,6 +5,8 @@ package logstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,8 +52,24 @@ type AccessDelivery struct {
 // Physical identity matters on recovery: another empty database at the
 // same address cannot prove that the original write is missing.
 type accessReservation struct {
-	Origin string   `json:"origin"`
-	IDs    []uint64 `json:"ids"`
+	Origin     string   `json:"origin"`
+	IDs        []uint64 `json:"ids"`
+	Projection string   `json:"projection,omitempty"`
+}
+
+// The Edge digest covers the wire, not the server's site and location
+// enrichment. Bind the ordered projection too. Hash one row at a time so a
+// large group needs no second batch-sized serialization buffer.
+func accessProjection(rows []m.NodeAccessLog) (string, error) {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	enc.SetEscapeHTML(false)
+	for i := range rows {
+		if err := enc.Encode(&rows[i]); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // A non-null manifest is an unresolved external write. A committed receipt
@@ -212,13 +230,7 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 			if receipt.PendingIDs == nil {
 				return requireCommitted(ctx, d)
 			}
-			return resolveAccessReceipt(ctx, d, *receipt.PendingIDs, func() error {
-				delta, err := inspectCHDelivery(ctx, rows)
-				if err != nil {
-					return err
-				}
-				return delta.complete()
-			})
+			return reconcileReservedAccess(ctx, st, d, rows)
 		}
 		external = receipt.PendingIDs
 		if external != nil {
@@ -256,7 +268,11 @@ func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows
 	if err != nil {
 		return r, err
 	}
-	encoded, err := json.Marshal(accessReservation{Origin: origin, IDs: ids})
+	projection, err := accessProjection(rows)
+	if err != nil {
+		return r, err
+	}
+	encoded, err := json.Marshal(accessReservation{Origin: origin, IDs: ids, Projection: projection})
 	if err != nil {
 		return r, err
 	}

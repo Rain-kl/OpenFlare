@@ -92,6 +92,7 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	var origin string
 	require.NoError(t, ch.QueryRow(ctx, "SELECT origin FROM of_access_hour_store").Scan(&origin))
 	require.Contains(t, manifest, origin)
+	require.Contains(t, manifest, `"projection":`)
 	other := strings.Replace(manifest, origin, strings.Repeat("0", 32), 1)
 	setReservation := func(s string) {
 		require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", s, d.NodeID).Error)
@@ -102,6 +103,9 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
 	setReservation(manifest)
+	rows[0].Region = "changed"
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	rows[0].Region = ""
 	rows[0].SecurityEvents[0].Reason = "changed"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	rows[0].SecurityEvents[0].Reason = "policy"
@@ -135,6 +139,8 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryMissing)
 	rows[0].ID, rows[1].ID = 0, 0
 	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryMissing)
+	rows[1].SiteRouteID = 7
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
 	require.Zero(t, n)
 }

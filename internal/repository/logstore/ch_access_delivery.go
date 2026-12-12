@@ -40,26 +40,30 @@ func ReconcileAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.Nod
 		return ErrRequestCommitUnknown
 	}
 	return WriteActive(ctx, func(ctx context.Context, st *Store) error {
-		ch, ok := st.AccessLogs.(*clickhouseLogStore)
-		if !ok {
-			return ErrRequestCommitUnknown
+		return reconcileReservedAccess(ctx, st, d, rows)
+	})
+}
+
+func reconcileReservedAccess(ctx context.Context, st *Store, d AccessDelivery, rows []m.NodeAccessLog) error {
+	ch, ok := st.AccessLogs.(*clickhouseLogStore)
+	if !ok {
+		return ErrRequestCommitUnknown
+	}
+	return withAccessReservation(ctx, d, func(manifest string) error {
+		if err := restoreAccessIDs(ctx, ch, rows, manifest, false); err != nil {
+			return err
 		}
-		return withAccessReservation(ctx, d, func(manifest string) error {
-			if err := restoreAccessIDs(ctx, ch, rows, manifest); err != nil {
-				return err
-			}
-			delta, err := inspectCHDelivery(ctx, rows)
-			if err != nil {
-				return err
-			}
-			return delta.complete()
-		})
+		delta, err := inspectCHDelivery(ctx, rows)
+		if err != nil {
+			return err
+		}
+		return delta.complete()
 	})
 }
 
 // Only controller-generated row IDs are restored. The request projection,
 // event contents and ordering are checked independently against native data.
-func restoreAccessIDs(ctx context.Context, ch *clickhouseLogStore, rows []m.NodeAccessLog, manifest string) error {
+func restoreAccessIDs(ctx context.Context, ch *clickhouseLogStore, rows []m.NodeAccessLog, manifest string, requireProjection bool) error {
 	var original accessReservation
 	if err := json.Unmarshal([]byte(manifest), &original); err != nil || len(original.IDs) != len(rows) {
 		return ErrDeliveryConflict
@@ -83,6 +87,18 @@ func restoreAccessIDs(ctx context.Context, ch *clickhouseLogStore, rows []m.Node
 		}
 		seen[id] = struct{}{}
 		rows[i].ID = id
+	}
+	// Older development reservations may only confirm a complete native
+	// readback. They cannot prove which fields belong to an absent row.
+	if original.Projection == "" && !requireProjection {
+		return nil
+	}
+	projection, err := accessProjection(rows)
+	if err != nil {
+		return err
+	}
+	if projection != original.Projection {
+		return ErrDeliveryConflict
 	}
 	return nil
 }
