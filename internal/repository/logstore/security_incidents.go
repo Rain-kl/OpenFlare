@@ -24,7 +24,7 @@ func incidentEpoch(pg bool) string {
 // Starting at zero avoids sentinel dates. Computing the running sum in a
 // separate stage keeps window functions unnested on all three engines.
 func incidentStatement(q model.IncidentQuery, epoch string, d nodeAccessLogFilterDialect) (string, []any) {
-	where, args := buildNodeAccessLogFilterWithDialect(m.NodeAccessLogFilter{WAFAction: "all", Since: q.Since, Until: q.Until}, d)
+	where, args := buildNodeAccessLogFilterWithDialect(m.NodeAccessLogFilter{WAFAction: allSecurityHits, Since: q.Since, Until: q.Until}, d)
 	state := ""
 	switch q.State {
 	case "ongoing":

@@ -40,3 +40,13 @@ func SecurityIncidents(ctx context.Context, q model.IncidentQuery) ([]model.Secu
 	}
 	return rows, false, nil
 }
+
+// SiteObservations reports grouped activity only; the caller must join against
+// the current site inventory by authoritative route ID, never by host text.
+func SiteObservations(ctx context.Context, until time.Time, limit int) ([]model.SiteObservations, error) {
+	st, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return st.AccessLogs.SiteObservations(ctx, until, limit)
+}

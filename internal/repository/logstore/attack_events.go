@@ -11,11 +11,13 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
+const allSecurityHits = "all"
+
 func appendWAFLogFilter(parts []string, args []any, action string) ([]string, []any) {
 	switch action {
 	case "none":
 		parts = append(parts, "waf_action = ''")
-	case "all":
+	case allSecurityHits:
 		parts = append(parts, "waf_action <> ''")
 	case "blocked", "observed":
 		parts = append(parts, "waf_action <> '' AND waf_action = ?")

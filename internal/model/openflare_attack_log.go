@@ -41,3 +41,12 @@ type IncidentQuery struct {
 
 // IncidentGap ends an incident once the full silence period has elapsed.
 const IncidentGap = 5 * time.Minute
+
+// SiteObservations holds one hour of attributed security activity.
+type SiteObservations struct {
+	SiteRouteID uint64
+	LastUs      int64
+	Ongoing     int64
+	Blocked     int64
+	Requests    int64
+}

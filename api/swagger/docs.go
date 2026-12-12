@@ -16965,6 +16965,80 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/site-posture": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询启用站点近一小时的安全命中和当前事件",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "页码，从 0 开始",
+                        "name": "p",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，最多 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.sitePosturePage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/{request_id}/detail": {
             "get": {
                 "security": [
@@ -44862,6 +44936,74 @@ const docTemplate = `{
                 },
                 "waf_action": {
                     "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.sitePosturePage": {
+            "type": "object",
+            "properties": {
+                "active_sites": {
+                    "type": "integer"
+                },
+                "as_of": {
+                    "type": "string"
+                },
+                "blocked": {
+                    "type": "integer"
+                },
+                "gap_seconds": {
+                    "type": "integer"
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.sitePostureView"
+                    }
+                },
+                "ongoing": {
+                    "type": "integer"
+                },
+                "outside_roster": {
+                    "type": "integer"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "quiet_sites": {
+                    "type": "integer"
+                },
+                "sites": {
+                    "type": "integer"
+                }
+            }
+        },
+        "apps_openflare_observability.sitePostureView": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "type": "integer"
+                },
+                "last": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ongoing": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "site_route_id": {
+                    "type": "string",
+                    "example": "0"
                 }
             }
         },

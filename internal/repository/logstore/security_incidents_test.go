@@ -85,6 +85,13 @@ func exerciseSecurityIncidents(t *testing.T, s logstore.AccessLogStore) {
 		require.NoError(t, e)
 		require.Equal(t, r.Requests, n)
 	}
+	observations, err := s.SiteObservations(ctx, q.Until, 100)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []model.SiteObservations{
+		{SiteRouteID: 11, LastUs: rows[10].LoggedAt.UnixMicro(), Ongoing: 1, Blocked: 2, Requests: 10},
+		{SiteRouteID: 12, LastUs: start.UnixMicro(), Requests: 1},
+		{SiteRouteID: 0, LastUs: start.UnixMicro(), Requests: 1},
+	}, observations)
 	q.State = "ongoing"
 	active, err := s.SecurityIncidents(ctx, q)
 	require.NoError(t, err)

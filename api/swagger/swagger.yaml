@@ -6364,6 +6364,51 @@ definitions:
       waf_action:
         type: string
     type: object
+  apps_openflare_observability.sitePosturePage:
+    properties:
+      active_sites:
+        type: integer
+      as_of:
+        type: string
+      blocked:
+        type: integer
+      gap_seconds:
+        type: integer
+      has_more:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/apps_openflare_observability.sitePostureView'
+        type: array
+      ongoing:
+        type: integer
+      outside_roster:
+        type: integer
+      page:
+        type: integer
+      page_size:
+        type: integer
+      quiet_sites:
+        type: integer
+      sites:
+        type: integer
+    type: object
+  apps_openflare_observability.sitePostureView:
+    properties:
+      blocked:
+        type: integer
+      last:
+        type: string
+      name:
+        type: string
+      ongoing:
+        type: integer
+      requests:
+        type: integer
+      site_route_id:
+        example: "0"
+        type: string
+    type: object
   apps_openflare_option.geoIPLookupRequest:
     properties:
       ip:
@@ -24459,6 +24504,50 @@ paths:
       security:
       - SessionCookie: []
       summary: 查询统一请求日志
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/site-posture:
+    get:
+      parameters:
+      - description: 页码，从 0 开始
+        in: query
+        name: p
+        type: integer
+      - description: 每页条数，最多 200
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.sitePosturePage'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查询启用站点近一小时的安全命中和当前事件
       tags:
       - openflare-observability
   /api/v1/d/acme-accounts/default:

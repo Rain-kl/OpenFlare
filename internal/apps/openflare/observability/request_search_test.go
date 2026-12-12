@@ -13,6 +13,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -21,13 +22,14 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
 func TestRequestSearch(t *testing.T) {
-	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, db *gorm.DB) {
 		ctx := t.Context()
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
@@ -50,6 +52,28 @@ func TestRequestSearch(t *testing.T) {
 		router := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
 		router.GET("/requests", SearchRequestsHandler)
 		router.GET("/incidents", SecurityIncidentsHandler)
+		router.GET("/site-posture", SitePostureHandler)
+		require.NoError(t, db.Create(&fixtures.ProxyRoute{SiteName: "temporary-site", Enabled: true, OriginURL: "https://private-origin.example"}).Error)
+		posture := func(q string, status int) sitePosturePage {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/site-posture?"+q, nil))
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "private-origin")
+			var out response.Response[sitePosturePage]
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			return out.Data
+		}
+		dashboard := posture("", http.StatusOK)
+		require.Equal(t, 1, dashboard.Sites)
+		require.Equal(t, 0, dashboard.ActiveSites)
+		require.Equal(t, 1, dashboard.QuietSites)
+		require.EqualValues(t, 1, dashboard.OutsideRoster)
+		require.Len(t, dashboard.Items, 1)
+		require.Equal(t, "temporary-site", dashboard.Items[0].Name)
+		require.Nil(t, dashboard.Items[0].Last)
+		posture("page_size=0", http.StatusBadRequest)
 		incidents := func(q string, status int) incidentPage {
 			t.Helper()
 			rec := httptest.NewRecorder()
@@ -133,5 +157,30 @@ func TestRequestSearch(t *testing.T) {
 		require.NoError(t, identity.UpdateUserActive(ctx, user.ID, false))
 		lookup("", http.StatusNotFound)
 		incidents("", http.StatusNotFound)
+		posture("", http.StatusNotFound)
 	})
+}
+
+func TestSitePosturePage(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	sites := []cpsite.EnabledSite{{ID: 2, SiteName: "quiet"}, {ID: 1, SiteName: "active"}, {ID: 3, SiteName: "ended"}}
+	hits := []model.SiteObservations{
+		{SiteRouteID: 1, LastUs: now.UnixMicro(), Ongoing: 3, Requests: 17, Blocked: 10},
+		{SiteRouteID: 3, LastUs: now.Add(-model.IncidentGap).UnixMicro(), Requests: 2, Blocked: 2},
+		{SiteRouteID: 0, Ongoing: 7, Requests: 13, Blocked: 8},
+		{SiteRouteID: 5, Requests: 1},
+	}
+	first := buildSitePosture(sites, hits, now, 0, 1)
+	require.True(t, first.HasMore)
+	require.Len(t, first.Items, 1)
+	require.Equal(t, "active", first.Items[0].Name)
+	require.Equal(t, 1, first.ActiveSites)
+	require.Equal(t, 2, first.QuietSites)
+	require.EqualValues(t, 3, first.Ongoing)
+	require.EqualValues(t, 12, first.Blocked)
+	require.EqualValues(t, 14, first.OutsideRoster)
+	last := buildSitePosture(sites, hits, now, 1, 2)
+	require.False(t, last.HasMore)
+	require.Equal(t, "quiet", last.Items[0].Name)
+	require.Nil(t, last.Items[0].Last)
 }
