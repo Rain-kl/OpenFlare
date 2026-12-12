@@ -1,1 +1,3 @@
 * -text
+# Exclude diagram examples from GitHub language statistics.
+.agents/skills/diagram-design-cn/assets/example-*.html -linguist-detectable
