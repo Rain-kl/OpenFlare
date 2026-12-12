@@ -10,15 +10,18 @@ import (
 
 const (
 	nodeAccessLogTableName     = "of_node_access_logs"
-	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source"
+	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum"
 )
 
 // NodeAccessLog stores OpenFlare edge node access records in ClickHouse.
 type NodeAccessLog struct {
-	RequestID       string `gorm:"column:request_id"`
-	StartedAtUnixUs int64  `gorm:"column:started_at_unix_us"`
-	PeerAddr        string `gorm:"column:peer_addr"`
-	ClientIPSource  string `gorm:"column:client_ip_source"`
+	RequestID           string `gorm:"column:request_id"`
+	StartedAtUnixUs     int64  `gorm:"column:started_at_unix_us"`
+	PeerAddr            string `gorm:"column:peer_addr"`
+	ClientIPSource      string `gorm:"column:client_ip_source"`
+	SiteRouteID         uint64 `gorm:"column:site_route_id"`
+	SiteReleaseSequence int64  `gorm:"column:site_release_sequence"`
+	SitePayloadChecksum string `gorm:"column:site_payload_checksum"`
 
 	WAFAction     string    `gorm:"column:waf_action"`
 	WAFAudit      string    `gorm:"column:waf_audit"`

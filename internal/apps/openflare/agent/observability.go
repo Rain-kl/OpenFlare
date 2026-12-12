@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -29,11 +32,12 @@ const (
 	accessLogCacheStatusMaxLength = 32
 )
 
-// PersistHeartbeatObservability stores profile, host metrics, and access logs.
-func PersistHeartbeatObservability(ctx context.Context, nodeID string, payload protocol.NodePayload, reportedAt time.Time) {
-	if strings.TrimSpace(nodeID) == "" {
+// persistHeartbeatObservability stores profile, host metrics, and access logs.
+func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) {
+	if node == nil || strings.TrimSpace(node.NodeID) == "" {
 		return
 	}
+	nodeID := node.NodeID
 	if payload.Profile == nil &&
 		payload.HostMetrics == nil &&
 		len(payload.AccessLogs) == 0 &&
@@ -42,7 +46,7 @@ func PersistHeartbeatObservability(ctx context.Context, nodeID string, payload p
 		return
 	}
 
-	accessLogRecords, err := buildNodeAccessLogRecords(ctx, nodeID, payload.AccessLogs, payload.Buffered, reportedAt)
+	accessLogRecords, err := buildNodeAccessLogRecords(ctx, node, payload.AccessLogs, payload.Buffered, reportedAt)
 	if err != nil {
 		zap.L().Error("build heartbeat access logs failed", zap.String("node_id", nodeID), zap.Error(err))
 		return
@@ -74,7 +78,22 @@ func persistBufferedObservability(ctx context.Context, nodeID string, records []
 	return nil
 }
 
-func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
+// Buffered and direct logs share a single lookup. Old agents, missing route
+// claims and non-edge nodes do not query site publications.
+func requestSiteScope(ctx context.Context, node *cpnode.OpenFlareNode) func() *publication.SiteScope {
+	return sync.OnceValue(func() *publication.SiteScope {
+		if node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
+			return nil
+		}
+		sites, err := publication.ActiveSiteScope(ctx)
+		if err != nil && !isActiveConfigNotFound(err) {
+			zap.L().Error("load published site scope failed", zap.String("node_id", node.NodeID), zap.Error(err))
+		}
+		return sites
+	})
+}
+
+func buildNodeAccessLogRecords(ctx context.Context, node *cpnode.OpenFlareNode, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
 	total := len(direct)
 	for _, record := range buffered {
 		total += len(record.AccessLogs)
@@ -83,6 +102,8 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 		return nil, nil
 	}
 
+	nodeID := node.NodeID
+	scope := requestSiteScope(ctx, node)
 	qualityEnabled := settings.IsNetworkQualityEnabled(ctx)
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
@@ -134,6 +155,11 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 				TCPRTTUs:      item.TCPRTTUs,
 			}
 			attachRequestContext(record, &item, normalizedIP)
+			if match := item.SiteMatch; record.RequestID != "" && match != nil && scope().Confirms(record.Host, match) {
+				record.SiteRouteID = match.RouteID
+				record.SiteReleaseSequence = match.ReleaseSequence
+				record.SitePayloadChecksum = match.PayloadChecksum
+			}
 			if qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
 					NodeID:        nodeID,

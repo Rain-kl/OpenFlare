@@ -243,10 +243,13 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		statusCode = math.MinInt32
 	}
 	return analyticsmodel.NodeAccessLog{
-		RequestID:       record.RequestID,
-		StartedAtUnixUs: record.StartedAtUnixUs,
-		PeerAddr:        record.PeerAddr,
-		ClientIPSource:  record.ClientIPSource,
+		RequestID:           record.RequestID,
+		StartedAtUnixUs:     record.StartedAtUnixUs,
+		PeerAddr:            record.PeerAddr,
+		ClientIPSource:      record.ClientIPSource,
+		SiteRouteID:         record.SiteRouteID,
+		SiteReleaseSequence: record.SiteReleaseSequence,
+		SitePayloadChecksum: record.SitePayloadChecksum,
 
 		ID:            record.ID,
 		NodeID:        record.NodeID,
@@ -287,10 +290,13 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			requestLength = math.MaxInt64
 		}
 		result[index] = &model.OpenFlareAccessLog{
-			RequestID:       row.RequestID,
-			StartedAtUnixUs: row.StartedAtUnixUs,
-			PeerAddr:        row.PeerAddr,
-			ClientIPSource:  row.ClientIPSource,
+			RequestID:           row.RequestID,
+			StartedAtUnixUs:     row.StartedAtUnixUs,
+			PeerAddr:            row.PeerAddr,
+			ClientIPSource:      row.ClientIPSource,
+			SiteRouteID:         row.SiteRouteID,
+			SiteReleaseSequence: row.SiteReleaseSequence,
+			SitePayloadChecksum: row.SitePayloadChecksum,
 
 			ID:            row.ID,
 			NodeID:        row.NodeID,

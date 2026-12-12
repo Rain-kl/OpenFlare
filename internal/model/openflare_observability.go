@@ -46,10 +46,13 @@ func (OpenFlareMetricSnapshot) TableName() string {
 // OpenFlareAccessLog stores a single access log row in ClickHouse (database: openflare, table: of_node_access_logs).
 // ClickHouse DDL is managed by goose; reads/writes go through internal/repository/logstore.
 type OpenFlareAccessLog struct {
-	RequestID       string `json:"-" gorm:"column:request_id"`
-	StartedAtUnixUs int64  `json:"-" gorm:"column:started_at_unix_us"`
-	PeerAddr        string `json:"-" gorm:"column:peer_addr"`
-	ClientIPSource  string `json:"-" gorm:"column:client_ip_source"`
+	RequestID           string `json:"-" gorm:"column:request_id"`
+	StartedAtUnixUs     int64  `json:"-" gorm:"column:started_at_unix_us"`
+	PeerAddr            string `json:"-" gorm:"column:peer_addr"`
+	ClientIPSource      string `json:"-" gorm:"column:client_ip_source"`
+	SiteRouteID         uint64 `json:"-" gorm:"column:site_route_id"`
+	SiteReleaseSequence int64  `json:"-" gorm:"column:site_release_sequence"`
+	SitePayloadChecksum string `json:"-" gorm:"column:site_payload_checksum"`
 
 	WAFAction     string    `json:"-" gorm:"column:waf_action"`
 	WAFAudit      string    `json:"-" gorm:"column:waf_audit"`

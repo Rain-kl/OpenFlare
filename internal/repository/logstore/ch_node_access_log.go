@@ -73,6 +73,9 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 			&item.StartedAtUnixUs,
 			&item.PeerAddr,
 			&item.ClientIPSource,
+			&item.SiteRouteID,
+			&item.SiteReleaseSequence,
+			&item.SitePayloadChecksum,
 		); err != nil {
 			return nil, fmt.Errorf("scan node access log row: %w", err)
 		}

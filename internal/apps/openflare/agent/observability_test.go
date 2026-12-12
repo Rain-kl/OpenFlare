@@ -10,8 +10,14 @@ import (
 	"testing"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
@@ -20,7 +26,7 @@ func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
 	var payload protocol.NodePayload
 	require.NoError(t, json.Unmarshal([]byte(wire), &payload))
 	require.Equal(t, int64(1783814399000001), payload.AccessLogs[0].StartedAtUnixUs)
-	records, err := buildNodeAccessLogRecords(context.Background(), "edge-a", payload.AccessLogs, payload.Buffered, reported)
+	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, payload.AccessLogs, payload.Buffered, reported)
 	require.NoError(t, err)
 	midnight := time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC)
 	fallback := reported.UTC().Truncate(time.Microsecond)
@@ -47,7 +53,7 @@ func TestBuildNodeAccessLogRecordsKeepsOnlySupportedRequestContext(t *testing.T)
 	invalid.RequestID = strings.ToUpper(id)
 	legacy := protocol.NodeAccessLog{RemoteAddr: "192.0.2.1", RequestTimeMs: 80}
 	zero := protocol.NodeAccessLog{RequestID: strings.Repeat("0", 32)}
-	records, err := buildNodeAccessLogRecords(t.Context(), "edge", []protocol.NodeAccessLog{base, invalid, legacy, zero},
+	records, err := buildNodeAccessLogRecords(t.Context(), &cpnode.OpenFlareNode{NodeID: "edge"}, []protocol.NodeAccessLog{base, invalid, legacy, zero},
 		[]protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{forwarded}}}, now)
 	require.NoError(t, err)
 	require.Len(t, records, 5)
@@ -66,10 +72,102 @@ func TestBuildNodeAccessLogRecordsKeepsOnlySupportedRequestContext(t *testing.T)
 	require.Equal(t, forwarded.PeerAddr, records[4].PeerAddr)
 }
 
+func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		now := time.Now().UTC()
+		ctx := t.Context()
+		edge := &cpnode.OpenFlareNode{NodeID: "edge", NodeType: nodeTypeEdge, Engine: enginePingora}
+		const snapshot = `{"routes":[
+            {"id":1,"domains":["*.example.test"],"enabled":true,"pages_deployment":{"project_id":19}},
+            {"id":2,"domains":["a.example.test","duplicate.example.test"],"enabled":true},
+            {"id":3,"domains":["duplicate.example.test"],"enabled":true},
+            {"id":4,"domains":["disabled.test"],"enabled":false,"pages_deployment":{"project_id":23}}
+        ]}`
+		payload, err := edgeconfig.Encode(snapshot, "[]")
+		require.NoError(t, err)
+		digest := resourceDigest(payload)
+		release := fixtures.ConfigVersion{Version: "site-one-" + dialect, Engine: enginePingora, IsActive: true, ReleaseSequence: 7,
+			PayloadChecksum: digest, Checksum: digest, SnapshotJSON: snapshot, SupportFilesJSON: "[]", CreatedBy: "test"}
+		require.NoError(t, conn.Create(&release).Error)
+		match := func(host string, id uint64) protocol.NodeAccessLog {
+			return protocol.NodeAccessLog{Host: host, RequestID: "0123456789abcdef0123456789abcdef",
+				SiteMatch: &protocol.SiteMatch{RouteID: id, ReleaseSequence: 7, PayloadChecksum: digest}}
+		}
+		valid := match("A.example.test.", 2)
+		noID := match(valid.Host, 2)
+		noID.RequestID = ""
+		badDigest := match(valid.Host, 2)
+		badDigest.SiteMatch.PayloadChecksum = strings.Repeat("d", 64)
+		stale := match(valid.Host, 2)
+		stale.SiteMatch.ReleaseSequence--
+		records, err := buildNodeAccessLogRecords(ctx, edge, []protocol.NodeAccessLog{
+			valid, noID, badDigest, stale, {}, match(valid.Host, 1), match("b.c.example.test", 1),
+			match("duplicate.example.test", 1), match("duplicate.example.test", 2), match("disabled.test", 4),
+		}, []protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{match("b.example.test", 1)}}}, now)
+		require.NoError(t, err)
+		require.Len(t, records, 11)
+		require.EqualValues(t, 2, records[0].SiteRouteID)
+		require.Equal(t, digest, records[0].SitePayloadChecksum)
+		require.EqualValues(t, 7, records[0].SiteReleaseSequence)
+		require.EqualValues(t, 1, records[10].SiteRouteID)
+		for _, r := range records[1:10] {
+			require.Zero(t, r.SiteRouteID)
+			require.Zero(t, r.SiteReleaseSequence)
+			require.Empty(t, r.SitePayloadChecksum)
+		}
+		meta, err := publication.ActiveSiteMetadata(ctx)
+		require.NoError(t, err)
+		projects, err := publication.PublishedPagesProjects(ctx, meta)
+		require.NoError(t, err)
+		require.Equal(t, map[uint]struct{}{19: {}}, projects)
+
+		checkUnknown := func(node *cpnode.OpenFlareNode) {
+			t.Helper()
+			logs, err := buildNodeAccessLogRecords(ctx, node, []protocol.NodeAccessLog{valid}, nil, now)
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			require.Equal(t, valid.RequestID, logs[0].RequestID)
+			require.Zero(t, logs[0].SiteRouteID)
+		}
+		checkUnknown(&cpnode.OpenFlareNode{NodeID: "other", Engine: enginePingora})
+		edge.QuarantinedAt = &now
+		checkUnknown(edge)
+		edge.QuarantinedAt = nil
+		require.NoError(t, conn.Model(&release).Update("is_active", false).Error)
+		checkUnknown(edge)
+		release.Version = "site-two-" + dialect
+		release.IsActive = true
+		release.ReleaseSequence++
+		release.SnapshotJSON = strings.Replace(snapshot, `"id":2`, `"id":5`, 1)
+		next, err := edgeconfig.Encode(release.SnapshotJSON, "[]")
+		require.NoError(t, err)
+		release.PayloadChecksum = resourceDigest(next)
+		release.Checksum = release.PayloadChecksum
+		require.NoError(t, conn.Create(&release).Error)
+		checkUnknown(edge)
+		valid.SiteMatch = &protocol.SiteMatch{RouteID: 5, ReleaseSequence: release.ReleaseSequence, PayloadChecksum: release.PayloadChecksum}
+		updated, err := buildNodeAccessLogRecords(ctx, edge, []protocol.NodeAccessLog{valid}, nil, now)
+		require.NoError(t, err)
+		require.Len(t, updated, 1)
+		require.EqualValues(t, 5, updated[0].SiteRouteID)
+
+		// A matching claim and published metadata cannot legitimize an
+		// inconsistent payload. Keep request evidence without site attribution.
+		require.NoError(t, conn.Model(&release).Update("is_active", false).Error)
+		release.Version = "site-bad-" + dialect
+		release.IsActive = true
+		release.ReleaseSequence++
+		release.SnapshotJSON = snapshot
+		require.NoError(t, conn.Create(&release).Error)
+		valid.SiteMatch = &protocol.SiteMatch{RouteID: 2, ReleaseSequence: release.ReleaseSequence, PayloadChecksum: release.PayloadChecksum}
+		checkUnknown(edge)
+	})
+}
+
 func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 	reportedAt := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
 
-	records, err := buildNodeAccessLogRecords(context.Background(), "node-a", []protocol.NodeAccessLog{
+	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "node-a"}, []protocol.NodeAccessLog{
 		{
 			LoggedAtUnix: reportedAt.Unix(),
 			RemoteAddr:   "203.0.113.10",
@@ -98,7 +196,7 @@ func TestBuildNodeAccessLogRecordsPreservesWAFDecisionAndStripsQuery(t *testing.
 		},
 		Request: &protocol.WAFRequestPreview{Message: "GET /search?q=term HTTP/1.1\r\nhost: example.test\r\n\r\n"},
 	}
-	records, err := buildNodeAccessLogRecords(context.Background(), "edge-a", []protocol.NodeAccessLog{
+	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, []protocol.NodeAccessLog{
 		{Path: "/search?q=private", WAF: audit, StatusCode: 403},
 	}, nil, time.Now())
 	require.NoError(t, err)
