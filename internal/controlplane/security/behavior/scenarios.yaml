@@ -1,0 +1,19 @@
+# Only committed primary attack-rule hits enter this bucket.
+type: leaky
+name: openflare/repeated-attack-rule
+description: Repeated effective attack-rule decisions for one site and source
+filter: "true"
+capacity: 4
+leakspeed: 15s
+labels:
+  remediation: false
+---
+# A repeated response status is an observation, not a verdict of abuse.
+type: leaky
+name: openflare/repeated-429
+description: Repeated HTTP 429 responses for one site and source
+filter: "true"
+capacity: 10
+leakspeed: 6s
+labels:
+  remediation: false

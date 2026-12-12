@@ -5,6 +5,7 @@ package logstore
 
 import (
 	"net/netip"
+	"strings"
 	"sync/atomic"
 
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -14,6 +15,7 @@ import (
 // audit JSON, or an optional attachment. Rule facts refer to the primary
 // decision only; an observation elsewhere in the graph did not cause a block.
 type RequestSignal struct {
+	Host            string
 	SiteRouteID     uint64
 	IP              netip.Addr
 	RequestID       string
@@ -58,7 +60,9 @@ func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
 }
 
 func projectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
-	if r.SiteRouteID == 0 || r.SiteReleaseSequence <= 0 || !deliveryDigest.MatchString(r.SitePayloadChecksum) ||
+	const maxHostLen = 253
+	host := strings.ToLower(strings.TrimSuffix(r.Host, "."))
+	if host == "" || len(host) > maxHostLen || r.SiteRouteID == 0 || r.SiteReleaseSequence <= 0 || !deliveryDigest.MatchString(r.SitePayloadChecksum) ||
 		r.StartedAtUnixUs <= 0 || r.StartedAtUnixUs > r.LoggedAt.UnixMicro() ||
 		!deliveryID.MatchString(r.RequestID) || r.RequestID == "00000000000000000000000000000000" ||
 		(r.ClientIPSource != "peer" && r.ClientIPSource != "trusted_proxy") {
@@ -69,7 +73,7 @@ func projectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
 		return RequestSignal{}, false
 	}
 	return RequestSignal{
-		SiteRouteID: r.SiteRouteID, IP: ip.Unmap(), RequestID: r.RequestID,
+		Host: host, SiteRouteID: r.SiteRouteID, IP: ip.Unmap(), RequestID: r.RequestID,
 		StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: r.StatusCode, AttackRule: primaryAttackRule(r),
 	}, true
 }

@@ -96,7 +96,7 @@ RUN set -e; \
         echo "==> Building ${OUTPUT} (version=${VERSION})..."; \
         CGO_ENABLED=0 GOOS=${GOOS} GOARCH=${GOARCH} \
           go build \
-            -tags embed_frontend \
+            -tags embed_frontend,sqlite_modernc \
             -trimpath \
             -ldflags="-s -w -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=${VERSION} -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=${BUILD_DATE}" \
             -o "${OUTPUT}" \

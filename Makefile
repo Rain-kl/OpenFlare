@@ -33,7 +33,7 @@ build-embedded:
 	rm -rf internal/router/root/dist
 	cp -R frontend/out internal/router/root/dist
 	go build \
-		-tags embed_frontend \
+		-tags embed_frontend,sqlite_modernc \
 		-ldflags "-s -w -X '$(MODULE)/internal/platform/buildinfo.Version=$(VERSION)' -X '$(MODULE)/internal/platform/buildinfo.BuildTime=$(BUILD_DATE)'" \
 		-o bin/openflare-server \
 		cmd/server/main.go
@@ -54,7 +54,7 @@ code-check:
 
 build-backend:
 	@echo "==> Building backend version=$(VERSION) build_date=$(BUILD_DATE)..."
-	go build \
+	go build -tags sqlite_modernc \
 		-ldflags "-s -w -X '$(MODULE)/internal/platform/buildinfo.Version=$(VERSION)' -X '$(MODULE)/internal/platform/buildinfo.BuildTime=$(BUILD_DATE)'" \
 		-o bin/openflare-server \
 		cmd/server/main.go
