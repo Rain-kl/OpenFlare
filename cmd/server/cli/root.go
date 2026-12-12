@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
 	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
@@ -60,6 +61,14 @@ var rootCmd = &cobra.Command{
 }
 
 func runAllMigrations() migrationState {
+	// Lock before reading Goose versions, including the first installation.
+	ctx := context.Background()
+	unlock, err := upgrade.AcquireStartupLock(ctx, db.DB(db.WithPrimaryReads(ctx)))
+	if err != nil {
+		log.Fatalf("[Upgrade] migration lock failed: %v", err)
+	}
+	defer unlock()
+
 	return migrationState{
 		relationalDB: migrator.Migrate(),
 		clickHouseDB: migrator.MigrateClickHouse(),
