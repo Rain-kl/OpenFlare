@@ -38,6 +38,7 @@ func newLogDBSwitchDB(t *testing.T) *gorm.DB {
 		&model.SystemConfig{},
 		&analyticsmodel.NodeAccessLog{},
 		&analyticsmodel.RequestSecurityEvent{},
+		&analyticsmodel.RequestDetail{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},
@@ -315,6 +316,21 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	cfg, err := settings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Value)
+}
+
+func TestLogDBSwitchPreservesPendingDetails(t *testing.T) {
+	logstore.ResetForTest()
+	t.Cleanup(logstore.ResetForTest)
+	gdb := newLogDBSwitchDB(t)
+	db.SetDB(gdb)
+	t.Cleanup(func() { db.SetDB(nil) })
+	ctx := t.Context()
+	item := analyticsmodel.RequestDetail{AccessLogID: 51, LoggedAt: time.Now().UTC(), ExpiresAtUnixUs: time.Now().Add(time.Hour).UnixMicro()}
+	require.NoError(t, gdb.Create(&item).Error)
+	require.ErrorIs(t, copyFrozenLogs(ctx, targetSQLite, targetClickHouse), logstore.ErrRequestDetailsPending)
+	var count int64
+	require.NoError(t, gdb.Model(&analyticsmodel.RequestDetail{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
 }
 
 func TestLogDBSwitchStopsBeforeCopyingSubMicrosecondAudit(t *testing.T) {

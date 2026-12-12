@@ -43,6 +43,7 @@ const partitionLeadMonths = 2
 var accessLogPartitionTables = []string{
 	analyticsmodel.NodeAccessLog{}.TableName(),
 	analyticsmodel.RequestSecurityEvent{}.TableName(),
+	analyticsmodel.RequestDetail{}.TableName(),
 	analyticsmodel.UserAccessLog{}.TableName(),
 }
 

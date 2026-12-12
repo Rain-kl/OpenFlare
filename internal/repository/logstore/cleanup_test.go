@@ -30,6 +30,7 @@ func cleanupTestModels() []any {
 		&analyticsmodel.UserAccessLog{},
 		&analyticsmodel.NodeAccessLog{},
 		&analyticsmodel.RequestSecurityEvent{},
+		&analyticsmodel.RequestDetail{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},

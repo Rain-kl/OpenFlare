@@ -63,7 +63,7 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 	})
 
 	// 与 goose/postgres/202608080001_create_log_tables.sql 保持一致的分区父表 DDL。
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL, postgresRequestDetailsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -269,7 +269,7 @@ func TestDropEmptyPartitionsPostgres(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL, postgresRequestDetailsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -522,7 +522,7 @@ func TestDropExpiredPartitionsPostgres(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL, postgresRequestDetailsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -630,7 +630,7 @@ func TestDropExpiredPartitionsTimezoneSafety(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL, postgresRequestDetailsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -742,6 +742,7 @@ func TestBatchInsertGeneratesIDsPostgres(t *testing.T) {
 		postgresNodeAccessLogsDDL,
 		postgresUserAccessLogsDDL,
 		postgresRequestEventsDDL,
+		postgresRequestDetailsDDL,
 		postgresMetricSnapshotsDDL,
 	} {
 		if err := gdb.Exec(ddl).Error; err != nil {
@@ -857,6 +858,12 @@ const postgresRequestEventsDDL = `CREATE TABLE IF NOT EXISTS of_request_security
     request_id TEXT NOT NULL,
     node_id TEXT NOT NULL,
     ordinal SMALLINT NOT NULL,
+    logged_at TIMESTAMPTZ NOT NULL
+) PARTITION BY RANGE (logged_at)`
+
+const postgresRequestDetailsDDL = `CREATE TABLE IF NOT EXISTS of_request_details (
+    access_log_id BIGINT NOT NULL,
+    node_id TEXT NOT NULL,
     logged_at TIMESTAMPTZ NOT NULL
 ) PARTITION BY RANGE (logged_at)`
 

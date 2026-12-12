@@ -173,7 +173,10 @@ func (s *gormLogStore) deleteRequestFacts(ctx context.Context, condition string,
 			return result.Error
 		}
 		affected = result.RowsAffected
-		return tx.Where(condition, args...).Delete(&m.RequestSecurityEvent{}).Error
+		if err := tx.Where(condition, args...).Delete(&m.RequestSecurityEvent{}).Error; err != nil {
+			return err
+		}
+		return tx.Where(condition, args...).Delete(&m.RequestDetail{}).Error
 	})
 	return affected, err
 }

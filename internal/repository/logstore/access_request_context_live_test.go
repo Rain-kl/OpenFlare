@@ -269,6 +269,18 @@ func newRequestCH(t *testing.T) clickhouse.Conn {
 	return ch
 }
 
+func TestRequestDetailsLiveCH(t *testing.T) {
+	ch := newRequestCH(t)
+	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
+	require.NoError(t, err)
+	exerciseDetails(t, store.AccessLogs, func(d m.RequestDetail) {
+		batch, err := ch.PrepareBatch(t.Context(), d.BatchInsertSQL())
+		require.NoError(t, err)
+		require.NoError(t, batch.Append(d.AccessLogID, d.LoggedAt, d.RequestID, d.NodeID, d.SiteRouteID, d.SiteReleaseSequence, d.SitePayloadChecksum, d.ExpiresAtUnixUs, d.Projection))
+		require.NoError(t, batch.Send())
+	})
+}
+
 func TestAccessRequestContextLiveCH(t *testing.T) {
 	ch := newRequestCH(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")

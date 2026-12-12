@@ -11,6 +11,9 @@ import (
 )
 
 func (s *clickhouseLogStore) DeleteAll(ctx context.Context) (int64, error) {
+	if _, err := s.chTruncateTable(ctx, analyticsmodel.RequestDetail{}.TableName()); err != nil {
+		return 0, err
+	}
 	count, err := s.chTruncateTable(ctx, analyticsmodel.NodeAccessLog{}.TableName())
 	if err != nil {
 		return 0, err
@@ -28,6 +31,9 @@ func (s *clickhouseLogStore) DeleteByNodeBefore(ctx context.Context, nodeID stri
 }
 
 func (s *clickhouseLogStore) deleteRequestFacts(ctx context.Context, condition string, args ...any) (int64, error) {
+	if _, err := s.chDeleteMatching(ctx, analyticsmodel.RequestDetail{}.TableName(), condition, args...); err != nil {
+		return 0, err
+	}
 	count, err := s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), condition, args...)
 	if err != nil {
 		return 0, err

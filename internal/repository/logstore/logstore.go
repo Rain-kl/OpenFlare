@@ -23,6 +23,12 @@ var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation
 
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	// The caller must authorize a unique request before opening its attachment.
+	OpenRequestDetail(ctx context.Context, parent *model.OpenFlareAccessLog) (*analyticsmodel.RequestProjection, error)
+	BatchInsertRequestDetails(ctx context.Context, rows []analyticsmodel.RequestDetail) error
+	DeleteExpiredRequestDetails(ctx context.Context, now time.Time) (int64, error)
+	CheckRequestDetailsEmpty(ctx context.Context) error
+
 	// RequestIDByEvent returns a lookup key only. Callers must reapply all
 	// request filters and permissions; an event ID never confers access.
 	RequestIDByEvent(ctx context.Context, eventID string) (string, error)

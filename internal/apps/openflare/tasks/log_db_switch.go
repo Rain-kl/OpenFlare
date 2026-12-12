@@ -140,6 +140,9 @@ func copyFrozenLogs(ctx context.Context, source, target string) error {
 		return err
 	}
 	now := time.Now().UTC()
+	if err := src.AccessLogs.CheckRequestDetailsEmpty(ctx); err != nil {
+		return fmt.Errorf("validate source request details: %w", err)
+	}
 	if err := src.AccessLogs.CheckAccessLogExport(ctx, now); err != nil {
 		return fmt.Errorf("validate source access logs: %w", err)
 	}
@@ -149,6 +152,9 @@ func copyFrozenLogs(ctx context.Context, source, target string) error {
 
 	if err := src.Observability.CheckObservabilityExport(ctx); err != nil {
 		return fmt.Errorf("validate source observability: %w", err)
+	}
+	if err := dst.AccessLogs.CheckRequestDetailsEmpty(ctx); err != nil {
+		return fmt.Errorf("validate target request details: %w", err)
 	}
 	hours, err := logstore.PrepareAccessHourTransfer(ctx, src, dst, now)
 	if err != nil {

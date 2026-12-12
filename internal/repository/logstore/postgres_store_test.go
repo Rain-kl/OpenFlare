@@ -387,7 +387,7 @@ func newTestGormStoreWithModels(t *testing.T, models ...any) *gormLogStore {
 	}
 	for _, table := range models {
 		if _, ok := table.(*analyticsmodel.NodeAccessLog); ok {
-			models = append(models, &analyticsmodel.RequestSecurityEvent{})
+			models = append(models, &analyticsmodel.RequestSecurityEvent{}, &analyticsmodel.RequestDetail{})
 			break
 		}
 	}
