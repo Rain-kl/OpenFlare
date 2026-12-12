@@ -618,7 +618,7 @@ func UpsertAssignedReplica(ctx context.Context, executorID uint, target TargetRo
 }
 
 // ListRoutingTargets returns active non-stopped regional targets owned by ownerID.
-func ListRoutingTargets(ctx context.Context, ownerID uint64, rolling bool) ([]TargetReleaseRow, error) {
+func ListRoutingTargets(ctx context.Context, ownerID uint64) ([]TargetReleaseRow, error) {
 	if ownerID == 0 {
 		return nil, nil
 	}
@@ -626,19 +626,16 @@ func ListRoutingTargets(ctx context.Context, ownerID uint64, rolling bool) ([]Ta
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	query := conn.Table("of_compute_targets AS target").
-		Select("target.project_id, target.region_id, target.deployment_id, target.revision").
-		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ? AND p.stopped = ?", ownerID, false)
-	if !rolling {
-		query = query.Where("target.region_id = 0")
-	}
 	var rows []TargetReleaseRow
-	err := query.Order("target.project_id, target.region_id").Scan(&rows).Error
+	err := conn.Table("of_compute_targets AS target").
+		Select("target.project_id, target.region_id, target.deployment_id, target.revision").
+		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ? AND p.stopped = ?", ownerID, false).
+		Order("target.project_id, target.region_id").Scan(&rows).Error
 	return rows, err
 }
 
 // ListServingReplicas returns currently serving ready replicas owned by ownerID.
-func ListServingReplicas(ctx context.Context, ownerID uint64, now time.Time, rolling bool) ([]ServingReplicaRow, error) {
+func ListServingReplicas(ctx context.Context, ownerID uint64, now time.Time) ([]ServingReplicaRow, error) {
 	if ownerID == 0 {
 		return nil, nil
 	}
@@ -646,16 +643,13 @@ func ListServingReplicas(ctx context.Context, ownerID uint64, now time.Time, rol
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	query := conn.Table("of_compute_replicas AS r").
+	var rows []ServingReplicaRow
+	err := conn.Table("of_compute_replicas AS r").
 		Select("d.project_id, d.id AS deployment_id, r.executor_node_id, r.region_id, r.ready_until").
 		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id AND d.upload_id > 0").
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND p.owner_user_id = ? AND p.stopped = ?", ownerID, false).
-		Where("r.serving = ? AND r.ready_until > ? AND r.retire_at IS NULL", true, now)
-	if !rolling {
-		query = query.Where("r.region_id = 0")
-	}
-	var rows []ServingReplicaRow
-	err := query.Order("d.project_id, r.region_id, r.executor_node_id").Scan(&rows).Error
+		Where("r.serving = ? AND r.ready_until > ? AND r.retire_at IS NULL", true, now).
+		Order("d.project_id, r.region_id, r.executor_node_id").Scan(&rows).Error
 	return rows, err
 }
 

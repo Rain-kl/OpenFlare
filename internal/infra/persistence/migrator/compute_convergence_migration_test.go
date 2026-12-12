@@ -163,31 +163,20 @@ func testComputeConvergenceForDialect(
 		require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = 32").Count(&pendingCount).Error)
 		require.Zero(t, pendingCount)
 
-		// Verify both rolling and legacy Edge routing read the adopted active deployment.
-		rollingSnap, err := cpcompute.ListRoutingSnapshot(context.Background(), owner.ID, now, true)
+		// Adopted deployments must reach the same regional publisher as a new deployment.
+		snap, err := cpcompute.ListRoutingSnapshot(t.Context(), owner.ID, now)
 		require.NoError(t, err)
-		require.Len(t, rollingSnap.Targets, 1)
-		require.EqualValues(t, 31, rollingSnap.Targets[0].DeploymentID)
-		require.Len(t, rollingSnap.Replicas, 1)
-		require.EqualValues(t, 11, rollingSnap.Replicas[0].ExecutorNodeID)
-
-		legacySnap, err := cpcompute.ListRoutingSnapshot(context.Background(), owner.ID, now, false)
-		require.NoError(t, err)
-		require.Len(t, legacySnap.Targets, 1)
-		require.EqualValues(t, 31, legacySnap.Targets[0].DeploymentID)
-		require.Len(t, legacySnap.Replicas, 1)
-		require.EqualValues(t, 11, legacySnap.Replicas[0].ExecutorNodeID)
+		require.Len(t, snap.Targets, 1)
+		require.EqualValues(t, 31, snap.Targets[0].DeploymentID)
+		require.Len(t, snap.Replicas, 1)
+		require.EqualValues(t, 11, snap.Replicas[0].ExecutorNodeID)
 
 		edgeCtx := cpnode.EdgeRoutingContext{ID: 12, NodeID: "legacy-edge", OwnerUserID: owner.ID}
-		rollingReleases, _, _, err := publication.BuildRollingComputeRouting(context.Background(), edgeCtx)
+		releases, _, _, err := publication.BuildRollingComputeRouting(t.Context(), edgeCtx)
 		require.NoError(t, err)
-		require.Len(t, rollingReleases, 1)
-		require.EqualValues(t, 31, rollingReleases[0].DeploymentID)
-
-		legacyReleases, _, _, err := publication.BuildComputeRouting(context.Background(), edgeCtx)
-		require.NoError(t, err)
-		require.Len(t, legacyReleases, 1)
-		require.EqualValues(t, 31, legacyReleases[0].DeploymentID)
+		require.Equal(t, []cpcompute.Release{{
+			ProjectID: 21, RegionID: 0, DeploymentID: 31, ReleaseSequence: project.Targets[0].Revision, Rolling: true,
+		}}, releases)
 	})
 
 	t.Run("blocks ambiguous owner active project instead of dropping", func(t *testing.T) {

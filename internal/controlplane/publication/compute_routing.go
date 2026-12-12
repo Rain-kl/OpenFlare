@@ -44,26 +44,10 @@ type readyReplicaCandidate struct {
 	releaseSequence  uint64
 }
 
-// BuildComputeRouting compiles main-region Compute releases, routes, and probes for Edge nodes without rolling support.
-func BuildComputeRouting(
-	ctx context.Context,
-	edge cpnode.EdgeRoutingContext,
-) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
-	return buildComputeRouting(ctx, edge, false)
-}
-
-// BuildRollingComputeRouting compiles regional Compute releases, per-replica routes, and probes for rolling Edges.
+// BuildRollingComputeRouting publishes regional targets and the deployment serving each ready replica.
 func BuildRollingComputeRouting(
 	ctx context.Context,
 	edge cpnode.EdgeRoutingContext,
-) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
-	return buildComputeRouting(ctx, edge, true)
-}
-
-func buildComputeRouting(
-	ctx context.Context,
-	edge cpnode.EdgeRoutingContext,
-	rolling bool,
 ) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
 	releases := []cpcompute.Release{}
@@ -72,7 +56,7 @@ func buildComputeRouting(
 		err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
 			var candidates []readyReplicaCandidate
 			var err error
-			releases, candidates, err = assembleRoutingInputs(txCtx, edge.OwnerUserID, now, rolling)
+			releases, candidates, err = assembleRoutingInputs(txCtx, edge.OwnerUserID, now)
 			if err != nil {
 				return err
 			}
@@ -94,9 +78,8 @@ func assembleRoutingInputs(
 	ctx context.Context,
 	ownerID uint64,
 	now time.Time,
-	rolling bool,
 ) ([]cpcompute.Release, []readyReplicaCandidate, error) {
-	snap, err := cpcompute.ListRoutingSnapshot(ctx, ownerID, now, rolling)
+	snap, err := cpcompute.ListRoutingSnapshot(ctx, ownerID, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -115,7 +98,7 @@ func assembleRoutingInputs(
 			DeploymentID:    target.DeploymentID,
 			ReleaseSequence: target.Revision,
 			RegionID:        target.RegionID,
-			Rolling:         rolling,
+			Rolling:         true,
 		})
 		targetByKey[projectRegionKey{project: target.ProjectID, region: target.RegionID}] = target
 		if _, seen := seenProjects[target.ProjectID]; !seen {
@@ -155,7 +138,7 @@ func assembleRoutingInputs(
 			continue
 		}
 		target, hasTarget := targetByKey[key]
-		if !hasTarget || (!rolling && replica.DeploymentID != target.DeploymentID) {
+		if !hasTarget {
 			continue
 		}
 		exec, eligible := executorsByID[replica.ExecutorNodeID]
