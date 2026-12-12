@@ -129,6 +129,17 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *ta
 	return &task.TaskResult{Message: fmt.Sprintf("Log database switched from %s to %s", source, p.Target)}, nil
 }
 
+func checkSwitchDetails(ctx context.Context, logs logstore.AccessLogStore, target bool) error {
+	err := logs.CheckRequestDetailsEmpty(ctx)
+	if !errors.Is(err, logstore.ErrRequestDetailsPending) {
+		return err
+	}
+	if target {
+		return fmt.Errorf("target: %w; scheduled cleanup only runs on the active database; select a clean migrated target", err)
+	}
+	return fmt.Errorf("source: %w; disable capture and wait for expiry and a successful system cleanup before retrying", err)
+}
+
 func copyFrozenLogs(ctx context.Context, source, target string) error {
 	ctx = db.WithPrimaryReads(ctx)
 	src, err := logstore.Build(ctx, source)
@@ -140,7 +151,7 @@ func copyFrozenLogs(ctx context.Context, source, target string) error {
 		return err
 	}
 	now := time.Now().UTC()
-	if err := src.AccessLogs.CheckRequestDetailsEmpty(ctx); err != nil {
+	if err := checkSwitchDetails(ctx, src.AccessLogs, false); err != nil {
 		return fmt.Errorf("validate source request details: %w", err)
 	}
 	if err := src.AccessLogs.CheckAccessLogExport(ctx, now); err != nil {
@@ -153,7 +164,7 @@ func copyFrozenLogs(ctx context.Context, source, target string) error {
 	if err := src.Observability.CheckObservabilityExport(ctx); err != nil {
 		return fmt.Errorf("validate source observability: %w", err)
 	}
-	if err := dst.AccessLogs.CheckRequestDetailsEmpty(ctx); err != nil {
+	if err := checkSwitchDetails(ctx, dst.AccessLogs, true); err != nil {
 		return fmt.Errorf("validate target request details: %w", err)
 	}
 	hours, err := logstore.PrepareAccessHourTransfer(ctx, src, dst, now)

@@ -17,14 +17,12 @@ func (s *clickhouseLogStore) CheckRequestDetailsEmpty(ctx context.Context) error
 	if err != nil {
 		return err
 	}
-	var n uint64
-	if err := conn.QueryRow(ctx, checkDetailsSQL+chExactReadSettings).Scan(&n); err != nil {
+	now := time.Now().UnixMicro()
+	var live, expired uint64
+	if err := conn.QueryRow(ctx, checkDetailsSQL+chExactReadSettings, now, now).Scan(&live, &expired); err != nil {
 		return err
 	}
-	if n != 0 {
-		return ErrRequestDetailsPending
-	}
-	return nil
+	return detailPresence(live, expired)
 }
 
 func (s *clickhouseLogStore) BatchInsertRequestDetails(ctx context.Context, rows []m.RequestDetail) error {

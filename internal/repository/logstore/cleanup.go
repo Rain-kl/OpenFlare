@@ -105,6 +105,13 @@ func cleanupActiveStore(ctx context.Context, s *Store) (*CleanupSummary, error) 
 	metricCutoff := now.AddDate(0, 0, -metricDays)
 	summary := &CleanupSummary{ActiveDatabase: dbName, RetentionDays: days, MetricRetentionDays: metricDays, Tables: []string{}}
 
+	// Capture may be off today; expire previously stored projections by
+	// their original deadlines, never by the current capture policy.
+	if err := cleanupTable("request_details", func() (int64, error) {
+		return s.AccessLogs.DeleteExpiredRequestDetails(ctx, now)
+	}, summary); err != nil {
+		return nil, err
+	}
 	if err := pruneAccessReceipts(ctx, now); err != nil {
 		return nil, fmt.Errorf("prune access delivery receipts: %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -19,7 +20,7 @@ import (
 var (
 	// ErrRequestDetailsPending prevents a cutover from discarding an
 	// attachment or leaving a second copy outside active retention.
-	ErrRequestDetailsPending = errors.New("request details remain; disable capture and wait for scheduled expiry cleanup before retrying the switch")
+	ErrRequestDetailsPending = errors.New("request details remain")
 	// ErrRequestDetailUnavailable covers missing or ambiguous attachments.
 	ErrRequestDetailUnavailable = errors.New("request detail unavailable")
 	// ErrRequestDetailExpired is distinct while the row awaits cleanup.
@@ -27,7 +28,10 @@ var (
 )
 
 const (
-	checkDetailsSQL       = "SELECT count(*) FROM (SELECT 1 FROM of_request_details LIMIT 1) AS remaining"
+	// Two existence checks return one row without counting all attachments.
+	checkDetailsSQL = `SELECT
+        (SELECT count(*) FROM (SELECT 1 FROM of_request_details WHERE expires_at_unix_us > ? LIMIT 1) AS live_rows),
+        (SELECT count(*) FROM (SELECT 1 FROM of_request_details WHERE expires_at_unix_us <= ? LIMIT 1) AS expired_rows)`
 	maxDetailRows         = 32
 	detailUniquenessLimit = 2
 	// Do not even transfer the projection out of the DB after absolute expiry.
@@ -91,12 +95,17 @@ func openDetail(parent *model.OpenFlareAccessLog, rows []m.RequestDetail) (*m.Re
 }
 
 func (s *gormLogStore) CheckRequestDetailsEmpty(ctx context.Context) error {
-	var n int64
-	if err := s.db.WithContext(ctx).Raw(checkDetailsSQL).Scan(&n).Error; err != nil {
+	now := time.Now().UnixMicro()
+	var live, expired uint64
+	if err := s.db.WithContext(ctx).Raw(checkDetailsSQL, now, now).Row().Scan(&live, &expired); err != nil {
 		return err
 	}
-	if n != 0 {
-		return ErrRequestDetailsPending
+	return detailPresence(live, expired)
+}
+
+func detailPresence(live, expired uint64) error {
+	if live != 0 || expired != 0 {
+		return fmt.Errorf("%w: live=%t, expired=%t", ErrRequestDetailsPending, live != 0, expired != 0)
 	}
 	return nil
 }
