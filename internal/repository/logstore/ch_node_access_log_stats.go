@@ -411,7 +411,8 @@ func (s *clickhouseLogStore) IPTrend(ctx context.Context, query model.OpenFlareA
 	sql := fmt.Sprintf(`
 SELECT
 	%s AS bucket_epoch,
-	count() AS request_count
+	count() AS request_count,
+    countIf(waf_action != '') AS security_hits
 FROM %s
 WHERE %s
 GROUP BY bucket_epoch
@@ -425,15 +426,15 @@ ORDER BY bucket_epoch ASC`, bucketExpr, analyticsmodel.NodeAccessLog{}.TableName
 	var result []analyticsmodel.NodeAccessLogIPTrend
 	for rows.Next() {
 		var (
-			bucketEpoch  int64
-			requestCount uint64
+			bucketEpoch                int64
+			requestCount, securityHits uint64
 		)
-		if err := rows.Scan(&bucketEpoch, &requestCount); err != nil {
+		if err := rows.Scan(&bucketEpoch, &requestCount, &securityHits); err != nil {
 			return nil, fmt.Errorf("scan ip trend row: %w", err)
 		}
 		result = append(result, analyticsmodel.NodeAccessLogIPTrend{
 			BucketEpoch:  bucketEpoch,
-			RequestCount: safeInt64Count(requestCount),
+			RequestCount: safeInt64Count(requestCount), SecurityHits: safeInt64Count(securityHits),
 		})
 	}
 	return result, nil

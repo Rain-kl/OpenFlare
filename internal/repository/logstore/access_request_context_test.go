@@ -84,6 +84,11 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	matched, _, _, err := s.Count(ctx, filtered)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, matched)
+	trend, err := s.IPTrend(ctx, filtered, 60)
+	require.NoError(t, err)
+	require.Len(t, trend, 1)
+	require.EqualValues(t, 1, trend[0].RequestCount)
+	require.EqualValues(t, 1, trend[0].SecurityHits)
 	filtered.MatchedRuleID--
 	matched, _, _, err = s.Count(ctx, filtered)
 	require.NoError(t, err)

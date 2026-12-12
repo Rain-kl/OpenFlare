@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -16,14 +17,16 @@ import (
 
 // RequestPage counts requests, not security events.
 type RequestPage struct {
-	Rows  []*model.OpenFlareAccessLog
-	Total int64
-	IPs   int64
+	Trend       []m.NodeAccessLogIPTrend
+	StepSeconds int64
+	Rows        []*model.OpenFlareAccessLog
+	Total       int64
+	IPs         int64
 }
 
 // SearchRequests resolves an optional event on the same backend as the
 // parent lookup. A lookup key never replaces a scope, time or action filter.
-func SearchRequests(ctx context.Context, q model.OpenFlareAccessLogQuery, eventID string) (RequestPage, error) {
+func SearchRequests(ctx context.Context, q model.OpenFlareAccessLogQuery, eventID string, withTrend bool) (RequestPage, error) {
 	var result RequestPage
 	st, err := logstore.Active(ctx)
 	if err != nil {
@@ -57,6 +60,16 @@ func SearchRequests(ctx context.Context, q model.OpenFlareAccessLogQuery, eventI
 	result.Total, result.IPs, _, err = st.AccessLogs.Count(ctx, q)
 	if err != nil {
 		return RequestPage{}, err
+	}
+	if withTrend {
+		const resolution = 60
+		const bucketUnit = resolution * time.Minute
+		units := max(1, (q.Until.Sub(q.Since)+bucketUnit-1)/bucketUnit)
+		result.StepSeconds = int64(units) * secondsPerMinute
+		result.Trend, err = st.AccessLogs.IPTrend(ctx, q, result.StepSeconds)
+		if err != nil {
+			return RequestPage{}, err
+		}
 	}
 	result.Rows = rows
 	return result, nil

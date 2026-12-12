@@ -6223,6 +6223,8 @@ definitions:
     type: object
   apps_openflare_observability.requestPage:
     properties:
+      bucket_seconds:
+        type: integer
       has_more:
         type: boolean
       items:
@@ -6236,6 +6238,19 @@ definitions:
       total_ip:
         type: integer
       total_record:
+        type: integer
+      trend:
+        items:
+          $ref: '#/definitions/apps_openflare_observability.requestTrendPoint'
+        type: array
+    type: object
+  apps_openflare_observability.requestTrendPoint:
+    properties:
+      at:
+        type: string
+      requests:
+        type: integer
+      security_hits:
         type: integer
     type: object
   apps_openflare_observability.requestView:
@@ -24252,6 +24267,10 @@ paths:
         in: query
         name: rule_id
         type: integer
+      - description: 按当前过滤条件查询请求与命中趋势，精确 ID 查询不返回趋势
+        in: query
+        name: trend
+        type: boolean
       - description: 采集状态或 available（存在未到期行）
         in: query
         name: detail_state

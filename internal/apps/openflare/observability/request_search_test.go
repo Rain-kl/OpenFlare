@@ -60,7 +60,19 @@ func TestRequestSearch(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 			return out.Data
 		}
-		all := lookup("", http.StatusOK)
+		all := lookup("trend=true&page_size=1", http.StatusOK)
+		require.Len(t, all.Items, 1)
+		require.EqualValues(t, 60, all.BucketSeconds)
+		require.GreaterOrEqual(t, len(all.Trend), 60)
+		require.LessOrEqual(t, len(all.Trend), 61)
+		var total, hits int64
+		for _, point := range all.Trend {
+			total += point.Requests
+			hits += point.SecurityHits
+		}
+		require.EqualValues(t, 2, total)
+		require.EqualValues(t, 1, hits)
+		require.Empty(t, lookup("trend=true&request_id="+requestID, http.StatusOK).Trend)
 		require.EqualValues(t, 2, all.TotalRecord)
 		summary := lookup("http_method=POST&remote_addr=192.0.2.1&waf_action=all&rule_id=101&detail_state=collected", http.StatusOK)
 		require.Len(t, summary.Items, 1)

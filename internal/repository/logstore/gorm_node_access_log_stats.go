@@ -323,19 +323,11 @@ func (s *gormLogStore) mergeWAFIPStatusAndHostCounts(ctx context.Context, f anal
 func (s *gormLogStore) IPTrend(ctx context.Context, query model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]analyticsmodel.NodeAccessLogIPTrend, error) {
 	f := toNodeAccessLogFilter(query)
 	expr := timeBucketSQL(s.db, "logged_at", bucketSeconds)
-	type row struct {
-		BucketEpoch  int64
-		RequestCount int64
-	}
-	var rows []row
+	rows := []analyticsmodel.NodeAccessLogIPTrend{}
 	q := applyNodeAccessLogFilter(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), f)
-	q = q.Select(expr + " AS bucket_epoch, COUNT(*) AS request_count")
+	q = q.Select(expr + " AS bucket_epoch, COUNT(*) AS request_count, COUNT(CASE WHEN waf_action <> '' THEN 1 END) AS security_hits")
 	if err := q.Group(expr).Order("bucket_epoch ASC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]analyticsmodel.NodeAccessLogIPTrend, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.NodeAccessLogIPTrend{BucketEpoch: r.BucketEpoch, RequestCount: r.RequestCount}
-	}
-	return out, nil
+	return rows, nil
 }

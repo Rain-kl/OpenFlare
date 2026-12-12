@@ -63,6 +63,7 @@ type NodeAccessLogIPSummary struct {
 
 // NodeAccessLogIPTrend is an IP trend bucket row.
 type NodeAccessLogIPTrend struct {
+	SecurityHits int64 `gorm:"column:security_hits"`
 	BucketEpoch  int64 `gorm:"column:bucket_epoch"`
 	RequestCount int64 `gorm:"column:request_count"`
 }

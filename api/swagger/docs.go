@@ -16743,6 +16743,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "按当前过滤条件查询请求与命中趋势，精确 ID 查询不返回趋势",
+                        "name": "trend",
+                        "in": "query"
+                    },
+                    {
                         "type": "string",
                         "description": "采集状态或 available（存在未到期行）",
                         "name": "detail_state",
@@ -44542,6 +44548,9 @@ const docTemplate = `{
         "apps_openflare_observability.requestPage": {
             "type": "object",
             "properties": {
+                "bucket_seconds": {
+                    "type": "integer"
+                },
                 "has_more": {
                     "type": "boolean"
                 },
@@ -44561,6 +44570,26 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "total_record": {
+                    "type": "integer"
+                },
+                "trend": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.requestTrendPoint"
+                    }
+                }
+            }
+        },
+        "apps_openflare_observability.requestTrendPoint": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "security_hits": {
                     "type": "integer"
                 }
             }

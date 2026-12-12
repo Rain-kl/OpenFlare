@@ -56,13 +56,21 @@ type requestView struct {
 	Decision        *decisionView   `json:"decision,omitempty"`
 }
 
+type requestTrendPoint struct {
+	At           time.Time `json:"at"`
+	Requests     int64     `json:"requests"`
+	SecurityHits int64     `json:"security_hits"`
+}
+
 type requestPage struct {
-	Items       []requestView `json:"items"`
-	Page        int           `json:"page"`
-	PageSize    int           `json:"page_size"`
-	HasMore     bool          `json:"has_more"`
-	TotalRecord int64         `json:"total_record"`
-	TotalIP     int64         `json:"total_ip"`
+	Trend         []requestTrendPoint `json:"trend,omitempty"`
+	BucketSeconds int64               `json:"bucket_seconds,omitempty"`
+	Items         []requestView       `json:"items"`
+	Page          int                 `json:"page"`
+	PageSize      int                 `json:"page_size"`
+	HasMore       bool                `json:"has_more"`
+	TotalRecord   int64               `json:"total_record"`
+	TotalIP       int64               `json:"total_ip"`
 }
 
 func projectRequest(r *model.OpenFlareAccessLog, names map[string]string, exact bool) requestView {
@@ -168,6 +176,35 @@ func readRequestSearch(c *gin.Context) (model.OpenFlareAccessLogQuery, string, e
 	return q, eventID, nil
 }
 
+// Fill empty UTC buckets only inside this explicit query window. A partial
+// first or last bucket counts only rows allowed by the same request filters.
+func requestTrend(q model.OpenFlareAccessLogQuery, page cpobs.RequestPage) []requestTrendPoint {
+	step := page.StepSeconds
+	if step <= 0 || !q.Since.Before(q.Until) {
+		return nil
+	}
+	start := q.Since.Unix()
+	start -= ((start % step) + step) % step
+	last := q.Until.Add(-time.Nanosecond).Unix()
+	n := (last-start)/step + 1
+	const maxPoints = 61
+	if n < 1 || n > maxPoints {
+		return nil
+	}
+	out := make([]requestTrendPoint, n)
+	for i := range out {
+		out[i].At = time.Unix(start+int64(i)*step, 0).UTC()
+	}
+	for _, p := range page.Trend {
+		if p.BucketEpoch >= start && p.BucketEpoch <= last {
+			i := (p.BucketEpoch - start) / step
+			out[i].Requests = p.RequestCount
+			out[i].SecurityHits = p.SecurityHits
+		}
+	}
+	return out
+}
+
 // SearchRequestsHandler searches request summaries, never request attachments.
 // @Summary 查询统一请求日志
 // @Description 仅管理员会话。默认最近一小时，时间窗最长 31 天。精确请求或事件 ID 未指定时间且未筛规则或有效详情时可跨保留期查询；只有精确定位时返回检测事件和裁决摘要。详情内容必须另行通过审计接口读取。
@@ -179,6 +216,7 @@ func readRequestSearch(c *gin.Context) (model.OpenFlareAccessLogQuery, string, e
 // @Param http_method query string false "原始方法"
 // @Param waf_action query string false "防护结果：all、none、blocked、observed"
 // @Param rule_id query int false "检测规则 ID"
+// @Param trend query bool false "按当前过滤条件查询请求与命中趋势，精确 ID 查询不返回趋势"
 // @Param detail_state query string false "采集状态或 available（存在未到期行）"
 // @Param node_id query string false "节点 ID"
 // @Param remote_addr query string false "来源地址精确匹配"
@@ -206,7 +244,7 @@ func SearchRequestsHandler(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	page, err := cpobs.SearchRequests(ctx, q, eventID)
+	page, err := cpobs.SearchRequests(ctx, q, eventID, c.Query("trend") == "true")
 	if err != nil {
 		response.AbortWithError(c, http.StatusServiceUnavailable, "Request search unavailable")
 		return
@@ -216,7 +254,7 @@ func SearchRequestsHandler(c *gin.Context) {
 		response.AbortWithError(c, http.StatusServiceUnavailable, "Request search unavailable")
 		return
 	}
-	result := requestPage{Items: make([]requestView, 0, len(page.Rows)), Page: q.Page, PageSize: q.PageSize,
+	result := requestPage{Trend: requestTrend(q, page), BucketSeconds: page.StepSeconds, Items: make([]requestView, 0, len(page.Rows)), Page: q.Page, PageSize: q.PageSize,
 		HasMore: int64((q.Page+1)*q.PageSize) < page.Total, TotalRecord: page.Total, TotalIP: page.IPs}
 	for _, r := range page.Rows {
 		result.Items = append(result.Items, projectRequest(r, names, q.RequestID != "" || eventID != ""))
