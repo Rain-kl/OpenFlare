@@ -49,6 +49,7 @@
       "accessLogs": "请求日志",
       "performance": "性能策略",
       "applyLogs": "应用日志",
+      "intelligenceSettings": "设置",
       "ipProfiles": "IP 画像"
     },
     "groups": {
@@ -155,6 +156,7 @@
         "securityAuditDesc": "查看 CLI 与 MCP 的写入、请求失败和幂等重放记录。",
         "logsDesc": "查看系统日志与后台异步任务执行日志（仅管理员）",
         "attackLogsDesc": "查看站点安全态势与连续命中的请求",
+        "intelligenceSettingsDesc": "情报中心设置",
         "ipProfilesDesc": "按地址或 CIDR 搜索风险画像与访问统计"
       }
     },

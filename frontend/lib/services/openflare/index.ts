@@ -113,6 +113,7 @@ export type {
   AccessLogIPTrendFilters,
   AccessLogItem,
   AccessLogList,
+  IntelligenceStatus,
   IPProfileFilters,
   IPProfile,
   IPProfilePage,

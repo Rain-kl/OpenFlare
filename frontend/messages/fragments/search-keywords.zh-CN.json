@@ -42,6 +42,7 @@
         "admin-security-audit": "审计|安全|自动化|重试|幂等|CLI|MCP",
         "admin-logs": "admin|管理员|日志|logs|system log|terminal",
         "console-attack-logs": "攻击|事件|防护|站点态势|攻击日志",
+        "console-intelligence-settings": "情报中心设置|记录请求体|检测引擎",
         "console-ip-profiles": "IP|画像|网段|CIDR|风险|访问统计"
       }
     }

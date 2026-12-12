@@ -249,6 +249,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.console-attack-logs',
   },
   {
+    id: 'console-intelligence-settings',
+    titleKey: 'nav.intelligenceSettings',
+    descriptionKey: 'search.items.intelligenceSettingsDesc',
+    url: '/intelligence-settings',
+    category: 'admin',
+    keywordKey: 'search.keywords.console-intelligence-settings',
+  },
+  {
     id: 'console-ip-profiles',
     titleKey: 'nav.ipProfiles',
     descriptionKey: 'search.items.ipProfilesDesc',

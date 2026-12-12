@@ -225,6 +225,7 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       '/access-logs',
       '/ip-profiles',
       '/ip-groups',
+      '/intelligence-settings',
     ];
     const nav = openflareSidebarNav.flatMap((entry) =>
       entry.kind === 'group' ? entry.items.map((x) => x.url) : [entry.url],
@@ -246,7 +247,11 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       visibleGroupItems(openflareThreatIntelNavGroup, {}, false).map(
         (x) => x.url,
       ),
-    ).toEqual(routes.filter((x) => x !== '/ip-profiles'));
+    ).toEqual(
+      routes.filter(
+        (x) => x !== '/ip-profiles' && x !== '/intelligence-settings',
+      ),
+    );
     expect(
       visibleGroupItems(
         openflareThreatIntelNavGroup,
@@ -254,7 +259,11 @@ describe('Security menu split, dashboard layout, and global settings', () => {
         true,
       ),
     ).toEqual([]);
-    for (const url of ['/ip-profiles', '/attack-logs']) {
+    for (const url of [
+      '/ip-profiles',
+      '/attack-logs',
+      '/intelligence-settings',
+    ]) {
       expect(searchItems('', false, (k) => k).some((x) => x.url === url)).toBe(
         false,
       );

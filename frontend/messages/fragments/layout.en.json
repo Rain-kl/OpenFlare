@@ -49,6 +49,7 @@
       "accessLogs": "Request logs",
       "performance": "Performance policies",
       "applyLogs": "Apply Logs",
+      "intelligenceSettings": "Settings",
       "ipProfiles": "IP profiles"
     },
     "groups": {
@@ -155,6 +156,7 @@
         "securityAuditDesc": "Review CLI and MCP writes, failed requests, and idempotent replays.",
         "logsDesc": "View system logs and background task execution logs (admin only)",
         "attackLogsDesc": "Inspect site security and consecutive matches",
+        "intelligenceSettingsDesc": "Intelligence settings",
         "ipProfilesDesc": "Search IP profiles and traffic by address or CIDR"
       }
     },
