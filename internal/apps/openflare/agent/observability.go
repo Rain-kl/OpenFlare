@@ -37,7 +37,7 @@ const (
 func validAccessBatches(payload protocol.NodePayload) bool {
 	const maxHeartbeatItems = 1024
 	const maxHeartbeatBatches = 64
-	if len(payload.AccessLogBatches) == 0 {
+	if payload.AccessLogBatches == nil {
 		return true
 	}
 	if len(payload.AccessLogBatches) > maxHeartbeatBatches || len(payload.AccessLogs) > 0 {

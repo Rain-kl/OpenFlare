@@ -299,7 +299,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 wait_for(lambda: self.server.config_ws)
             assert_valid_reported_ip(payload.get("ip"))
             assert "access_logs" not in payload
-            batches = payload.get("access_log_batches", [])
+            batches = payload["access_log_batches"]
             for batch in batches:
                 assert set(batch) == {"batch_id", "issued_at", "logs"}
                 assert re.fullmatch(r"[0-9a-f]{32}", batch["batch_id"])

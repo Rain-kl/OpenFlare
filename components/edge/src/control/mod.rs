@@ -169,7 +169,7 @@ struct NodePayload<'a> {
     ofc_peer: Option<Advertisement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_ingress: Option<tunnel_ingress::Report>,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    // An empty array advertises receipt support even when the spool is idle.
     access_log_batches: Vec<ReportedBatch>,
     #[serde(skip_serializing_if = "str::is_empty")]
     last_error: &'a str,

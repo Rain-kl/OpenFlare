@@ -36,6 +36,7 @@ const (
 	defaultAgentHeartbeatInterval = 3000 // 默认心跳间隔 3 秒（毫秒）
 	enginePingora                 = "pingora"
 	nodeTypeEdge                  = "edge_node"
+	accessReceiptCapability       = "access-log-receipts-v1"
 	unspecifiedNodeIP             = "0.0.0.0"
 )
 
@@ -132,6 +133,7 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 	node.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
+	updateNodeCapability(ctx, node, accessReceiptCapability, payload.AccessLogBatches != nil)
 	updateNodeCapability(ctx, node, cpnode.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	report := payload.TunnelIngress

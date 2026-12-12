@@ -10,7 +10,7 @@ OpenFlare 可观测性体系围绕 **「边缘只采集原始事实，控制面�
 
 | 层级 | 核心问题 | 数据源 | 存储表 / 位置 | 典型产品指标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **L1 业务交付** | 实际交付了多少内容、服务了多少请求 | `openflare-edge` 每请求生成的 `access_logs` | `of_node_access_logs`（CH 含小时物化视图 `of_access_log_hourly`） | 已提供数据（`sum(bytes_sent)`）、接收数据（`sum(request_length)`）、请求数、独立访客（`uniqExact(remote_addr)`）、状态码、Top 域名、WAF 审计与来源地区 |
+| **L1 业务交付** | 实际交付了多少内容、服务了多少请求 | `openflare-edge` 每请求生成的 `access_log_batches[].logs[]` | `of_node_access_logs`（CH 含小时物化视图 `of_access_log_hourly`） | 已提供数据（`sum(bytes_sent)`）、接收数据（`sum(request_length)`）、请求数、独立访客（`uniqExact(remote_addr)`）、状态码、Top 域名、WAF 审计与来源地区 |
 | **L2 边缘健康** | 代理运行时是否存活、当前建立连接数 | 控制面最近状态 + `edge_health` 瞬时连接读数 | 主库 `of_nodes` 最新状态列（`edge_status`、`edge_message`、`edge_connections`） | 节点健康状态、在线/离线阈值判定、当前已建立连接数 |
 | **L3 宿主机容量与主动探测** | 节点硬件利用率、宿主网卡与多点延迟 | `openflare-probe` OS 读数（Komari 对齐）与隔离探测子进程 | `of_node_metric_snapshots`、`of_node_system_profiles`、`of_node_ping_records` | CPU/GPU/内存/Swap/负载/磁盘 IO、宿主机网卡 `net_in`/`net_out`/`net_total_*`、Ping 延迟曲线 |
 
@@ -61,7 +61,7 @@ flowchart TB
 | **离线补传** | `buffered[]` 按采集时间窗暂存断网期间的 `host_metrics`、`edge_health` 与 `access_logs` 事实批次 | 默认保留窗口约 `60` 分钟（`observability_replay_minutes`），恢复连接后沿同一入库逻辑回放 |
 | **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | WebSocket 连接正常时复用同一 `NodePayload` 结构上报 `status` 消息，不重复发起 HTTP 心跳 |
 
-Edge 为进入代理处理的每个外部请求生成独立的 128 位随机标识。磁盘记录的 `log.request_id` 和心跳的 `access_logs[].request_id` 使用相同的 32 位小写十六进制字符串。上游重试、未确认日志重传和进程重启后的重读沿用该标识。客户端的 `X-Request-ID` 不参与生成。后台缓存刷新不另记访问日志。
+Edge 为进入代理处理的每个外部请求生成独立的 128 位随机标识。磁盘记录的 `log.request_id` 和新版心跳的 `access_log_batches[].logs[].request_id` 使用相同的 32 位小写十六进制字符串。上游重试、未确认日志重传和进程重启后的重读沿用该标识。客户端的 `X-Request-ID` 不参与生成。后台缓存刷新不另记访问日志。
 
 `started_at_unix_us` 是请求进入代理的时间，`logged_at_unix_us` 是结束记录的时间，两者均为 UTC Unix 微秒，重传不会刷新。主控按结束时间写入 `logged_at`。仅上报秒值的旧节点继续按秒记录；若微秒和秒字段冲突，保留秒字段。两者都缺失或超出日志库范围时，用主控接收时间。开始时间未上报时保持未知，耗时仍按单调时钟计算。
 
@@ -88,6 +88,21 @@ SQLite 和 PostgreSQL 在同一事务内写入请求、事件和小时汇总。C
 先升级主控并确认 Valkey 消费者可用，再更新 Edge。新版节点不会向旧主控回退重发 `access_logs`。旧主控缺少回执，节点会保留已发批次，后续新日志仍受缓冲容量限制。
 
 主控仅在 `access_log_receipts` 中返回本次心跳已确认的批次 ID。成功完成心跳、排入队列或收到空回执时都应保留未确认批次。相同节点和批次 ID 更换内容时不确认。每批可以单独确认；另一个批次出现错误不会撤销已确认批次。旧的 `access_logs` 及 `buffered[].access_logs` 仍可独立上报，同一次心跳不能混用两种访问日志格式。
+
+#### 识别旧节点
+
+新版 Edge 即使没有访问日志，也会发送空数组 `access_log_batches: []`。主控在原有 `of_nodes.capabilities_json` 中记录 `access-log-receipts-v1`。升级后第一次心跳就能识别空闲节点；回退为旧节点时移除标记。标记只表示客户端支持协议，不代表队列正常或数据已落盘。
+
+在 SQLite 或 PostgreSQL **主库**查询仍未声明该能力的节点数（含离线、尚未重连或版本未知的节点）：
+
+```sql
+SELECT count(*) AS unconfirmed_edge_nodes
+FROM of_nodes
+WHERE node_type = 'edge_node' AND engine = 'pingora'
+  AND COALESCE(capabilities_json, '') NOT LIKE '%"access-log-receipts-v1"%';
+```
+
+旧版 `access_logs` 与 `buffered[].access_logs` 走原进程内队列，心跳成功时日志可能仍在内存中。进程中断可能丢失记录，相同内容的重传也可能重复计数。旧记录没有可靠批次身份，不用内容摘要构造替代请求 ID。下线旧接收路径前，先确认所有在役节点完成升级、离线节点均已核实或退役，旧缓冲及进程内队列已排空，且整个回滚观察期内未再收到旧格式。
 
 #### 主控数据库回执
 

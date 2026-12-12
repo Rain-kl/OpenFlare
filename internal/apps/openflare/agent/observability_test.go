@@ -29,6 +29,7 @@ func TestAccessBatchValidation(t *testing.T) {
 	logs := []protocol.NodeAccessLog{{Path: "/example"}}
 	batch := protocol.AccessLogBatch{BatchID: strings.Repeat("a", 32), IssuedAt: 1, Logs: logs}
 	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogs: logs}))
+	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogs: logs, AccessLogBatches: []protocol.AccessLogBatch{}}))
 	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
 	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch, batch}}))
 	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}, AccessLogs: logs}))
@@ -51,6 +52,18 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		decode := func(path string) {
 			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"path":"%s","host":"site.example","logged_at_unix":%d}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
 			require.NoError(t, json.Unmarshal([]byte(raw), &payload.AccessLogBatches))
+		}
+		// Check the actual persisted capability, including a downgrade.
+		for _, stage := range []struct {
+			wire    string
+			capable bool
+		}{{"[]", true}, {"null", false}} {
+			require.NoError(t, json.Unmarshal([]byte(stage.wire), &payload.AccessLogBatches))
+			_, err := HeartbeatNode(ctx, node, payload)
+			require.NoError(t, err)
+			stored, err := cpnode.GetNodeByNodeID(ctx, node.NodeID)
+			require.NoError(t, err)
+			require.Equal(t, stage.capable, stored.HasCapability(accessReceiptCapability))
 		}
 		decode("/first")
 		var delivery logstore.AccessDelivery
