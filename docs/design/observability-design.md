@@ -95,6 +95,10 @@ SQLite 和 PostgreSQL 在同一事务内写入请求、事件和小时汇总。C
 
 源码构建主控时使用 `-tags sqlite_modernc`，嵌入前端时使用 `-tags embed_frontend,sqlite_modernc`。只沿用上游所需的 `golang.org/x/time` 替换项，不覆盖 Coraza。预编译程序不需要安装 CrowdSec 或其他数据库。
 
+#### 离线复核基线
+
+独立工具 `tools/risk-replay` 从标准输入读取一份经授权的最小摘要快照，重算当时可知的独立行为段。结果是复核次序，不是概率，也不写回线上画像和 IP 组。输入要求、历史重放及复核分母见[离线复核说明](./risk-replay.md)。
+
 #### 受控请求详情（Edge 采集协议）
 
 新写入的摘要只含路径，不带查询参数和旧版 WAF 请求预览。已冻结的历史批次仍按原字节重传。可选详情使用独立的 `access_log_details`，按本次心跳的批次 ID 和请求 ID 关联。摘要只记录采集状态 `detail_state`：旧版缺失，`disabled` 未开启，`not_observed` 未观察，`over_limit` 超出预算，`collected` 已生成投影。最后一种状态不代表附件已经写入；缺少相应附件时应显示详情不可用，不能伪装成关闭或请求无正文。
