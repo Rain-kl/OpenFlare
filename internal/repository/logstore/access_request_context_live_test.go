@@ -281,6 +281,13 @@ func TestRequestDetailsLiveCH(t *testing.T) {
 	})
 }
 
+func TestSecurityIncidentsLiveCH(t *testing.T) {
+	newRequestCH(t)
+	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
+	require.NoError(t, err)
+	exerciseSecurityIncidents(t, store.AccessLogs)
+}
+
 func TestAccessRequestContextLiveCH(t *testing.T) {
 	ch := newRequestCH(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")

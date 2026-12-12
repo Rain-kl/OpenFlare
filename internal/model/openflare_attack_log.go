@@ -3,6 +3,8 @@
 
 package model
 
+import "time"
+
 // OpenFlareAttackEvent groups matching requests from one source to one host in a time window.
 type OpenFlareAttackEvent struct {
 	RemoteAddr string `json:"remote_addr"`
@@ -12,3 +14,30 @@ type OpenFlareAttackEvent struct {
 	LastUnix   int64  `json:"last_unix"`
 	Count      int64  `json:"count"`
 }
+
+// SecurityIncident joins consecutive matching requests in a bounded observation
+// window. It is neither a stable detection event nor an assertion of identity.
+type SecurityIncident struct {
+	SiteRouteID    uint64
+	Host           string
+	RemoteAddr     string
+	Region         string
+	FirstUs        int64
+	LastUs         int64
+	Requests       int64
+	Blocked        int64
+	DetectionCount int64
+	Truncated      int64
+}
+
+// IncidentQuery uses an explicit observation clock to keep state filters,
+// pagination, and the rendered status on the same instant.
+type IncidentQuery struct {
+	Since, Until   time.Time
+	ActiveSince    time.Time
+	State          string
+	Page, PageSize int
+}
+
+// IncidentGap ends an incident once the full silence period has elapsed.
+const IncidentGap = 5 * time.Minute

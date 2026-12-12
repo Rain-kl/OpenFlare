@@ -21,6 +21,8 @@ type AccessLogFilter struct {
 
 // NodeAccessLogFilter scopes ClickHouse node access log queries.
 type NodeAccessLogFilter struct {
+	ExactHost          string
+	SiteRouteID        *uint64
 	HTTPMethod         string
 	DetailState        string
 	DetailLiveAtUnixUs int64

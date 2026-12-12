@@ -98,6 +98,19 @@ func projectRequest(r *model.OpenFlareAccessLog, names map[string]string, exact 
 }
 
 func readRequestFilters(c *gin.Context, q *model.OpenFlareAccessLogQuery) error {
+	if host, ok := c.GetQuery("exact_host"); ok {
+		if host == "" || strings.TrimSpace(host) != host || q.Host != "" {
+			return newValidationError("invalid exact_host")
+		}
+		q.ExactHost = host
+	}
+	if raw, ok := c.GetQuery("site_route_id"); ok {
+		id, err := strconv.ParseUint(raw, 10, 63)
+		if err != nil {
+			return newValidationError("invalid site_route_id")
+		}
+		q.SiteRouteID = &id
+	}
 	q.HTTPMethod = c.Query("http_method")
 	if q.HTTPMethod != "" && !analytics.ValidHTTPMethod(q.HTTPMethod) {
 		return newValidationError("invalid http_method")
@@ -158,6 +171,9 @@ func readRequestSearch(c *gin.Context) (model.OpenFlareAccessLogQuery, string, e
 	if err != nil {
 		return q, "", err
 	}
+	if q.Since.IsZero() || q.Until.IsZero() {
+		return q, "", newValidationError("invalid request window")
+	}
 	if q.Until.Sub(q.Since) > maxWindow {
 		return q, "", newValidationError("request window exceeds 31 days")
 	}
@@ -211,6 +227,8 @@ func requestTrend(q model.OpenFlareAccessLogQuery, page cpobs.RequestPage) []req
 // @Tags openflare-observability
 // @Produce json
 // @Security SessionCookie
+// @Param exact_host query string false "精确域名，不和 host 前缀同时使用"
+// @Param site_route_id query string false "请求记录的站点路由 ID，0 表示未知"
 // @Param request_id query string false "请求 ID"
 // @Param event_id query string false "检测事件 ID"
 // @Param http_method query string false "原始方法"

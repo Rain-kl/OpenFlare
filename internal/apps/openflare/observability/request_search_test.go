@@ -49,6 +49,32 @@ func TestRequestSearch(t *testing.T) {
 		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row, {ID: 102, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/legacy", RemoteAddr: "192.0.2.10"}}))
 		router := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
 		router.GET("/requests", SearchRequestsHandler)
+		router.GET("/incidents", SecurityIncidentsHandler)
+		incidents := func(q string, status int) incidentPage {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/incidents?"+q, nil))
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "PRIVATE")
+			var out response.Response[incidentPage]
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			return out.Data
+		}
+		for _, q := range []string{"hours=25", "hours=0", "state=unknown", "until=invalid", "until=0001-01-01T00:00:00Z", "until=2099-01-01T00:00:00Z", "page_size=999"} {
+			incidents(q, http.StatusBadRequest)
+		}
+		list := incidents("state=ongoing", http.StatusOK)
+		require.Len(t, list.Items, 1)
+		hit := list.Items[0]
+		require.True(t, hit.Ongoing)
+		require.EqualValues(t, 2, hit.DetectionCount)
+		require.EqualValues(t, 1, hit.Requests)
+		require.EqualValues(t, 0, hit.Blocked)
+		require.Equal(t, now, hit.First)
+		require.Equal(t, now.Add(time.Microsecond), hit.Until)
+		require.Empty(t, incidents("state=ended", http.StatusOK).Items)
+
 		lookup := func(q string, status int) requestPage {
 			t.Helper()
 			rec := httptest.NewRecorder()
@@ -60,6 +86,12 @@ func TestRequestSearch(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 			return out.Data
 		}
+		drill := "exact_host=example.test&remote_addr=192.0.2.1&site_route_id=0&waf_action=all&since=" + hit.First.Format(time.RFC3339Nano) + "&until=" + hit.Until.Format(time.RFC3339Nano)
+		require.Len(t, lookup(drill, http.StatusOK).Items, 1)
+		require.Empty(t, lookup("exact_host=example", http.StatusOK).Items)
+		require.Empty(t, lookup("site_route_id=1", http.StatusOK).Items)
+		lookup("site_route_id=-1", http.StatusBadRequest)
+		lookup("exact_host=example.test&host=example", http.StatusBadRequest)
 		all := lookup("trend=true&page_size=1", http.StatusOK)
 		require.Len(t, all.Items, 1)
 		require.EqualValues(t, 60, all.BucketSeconds)
@@ -100,5 +132,6 @@ func TestRequestSearch(t *testing.T) {
 		}
 		require.NoError(t, identity.UpdateUserActive(ctx, user.ID, false))
 		lookup("", http.StatusNotFound)
+		incidents("", http.StatusNotFound)
 	})
 }

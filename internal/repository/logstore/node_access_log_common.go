@@ -80,6 +80,8 @@ func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.N
 	return analyticsmodel.NodeAccessLogFilter{
 		HTTPMethod: query.HTTPMethod, DetailState: query.DetailState, DetailLiveAtUnixUs: query.DetailLiveAtUnixUs, MatchedRuleID: query.MatchedRuleID,
 		ID:              query.ID,
+		ExactHost:       query.ExactHost,
+		SiteRouteID:     query.SiteRouteID,
 		RequestID:       query.RequestID,
 		NodeID:          query.NodeID,
 		RemoteAddr:      query.RemoteAddr,
@@ -159,6 +161,14 @@ func appendInvestigationFilters(parts []string, args []any, f analyticsmodel.Nod
 	if f.DetailState != "" {
 		parts = append(parts, "detail_state = ?")
 		args = append(args, f.DetailState)
+	}
+	if f.ExactHost != "" {
+		parts = append(parts, "host = ?")
+		args = append(args, f.ExactHost)
+	}
+	if f.SiteRouteID != nil {
+		parts = append(parts, "site_route_id = ?")
+		args = append(args, *f.SiteRouteID)
 	}
 	if f.MatchedRuleID > 0 {
 		sub, bind := appendAccessWindow([]string{"rule_id = ?"}, []any{f.MatchedRuleID}, f, d)

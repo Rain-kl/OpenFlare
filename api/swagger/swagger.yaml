@@ -6201,6 +6201,55 @@ definitions:
       rule_level:
         type: string
     type: object
+  apps_openflare_observability.incidentPage:
+    properties:
+      as_of:
+        type: string
+      gap_seconds:
+        type: integer
+      has_more:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/apps_openflare_observability.incidentView'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      since:
+        type: string
+      until:
+        type: string
+    type: object
+  apps_openflare_observability.incidentView:
+    properties:
+      blocked:
+        type: integer
+      detection_count:
+        type: integer
+      detections_truncated:
+        type: boolean
+      first:
+        type: string
+      host:
+        type: string
+      last:
+        type: string
+      ongoing:
+        type: boolean
+      region:
+        type: string
+      remote_addr:
+        type: string
+      requests:
+        type: integer
+      site_route_id:
+        example: "0"
+        type: string
+      until:
+        type: string
+    type: object
   apps_openflare_observability.requestDetailView:
     properties:
       body:
@@ -23996,6 +24045,62 @@ paths:
       summary: 列出折叠访问日志 IP 汇总
       tags:
       - openflare-observability
+  /api/v1/d/access-logs/incidents:
+    get:
+      parameters:
+      - description: 1 至 24 小时，默认 1
+        in: query
+        name: hours
+        type: integer
+      - description: 可复用上一页的 UTC 截止时间
+        in: query
+        name: until
+        type: string
+      - description: ongoing 或 ended，省略返回全部
+        in: query
+        name: state
+        type: string
+      - description: 页码，从 0 开始
+        in: query
+        name: p
+        type: integer
+      - description: 每页条数，最多 200
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.incidentPage'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 按连续安全命中聚合攻击事件
+      tags:
+      - openflare-observability
   /api/v1/d/access-logs/ip-summary:
     get:
       description: 按 IP 聚合访问日志统计并分页返回；支持 hours 或 since/until 时间窗，需要管理员权限
@@ -24247,6 +24352,14 @@ paths:
     get:
       description: 仅管理员会话。默认最近一小时，时间窗最长 31 天。精确请求或事件 ID 未指定时间且未筛规则或有效详情时可跨保留期查询；只有精确定位时返回检测事件和裁决摘要。详情内容必须另行通过审计接口读取。
       parameters:
+      - description: 精确域名，不和 host 前缀同时使用
+        in: query
+        name: exact_host
+        type: string
+      - description: 请求记录的站点路由 ID，0 表示未知
+        in: query
+        name: site_route_id
+        type: string
       - description: 请求 ID
         in: query
         name: request_id
