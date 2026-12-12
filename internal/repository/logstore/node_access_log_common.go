@@ -78,6 +78,7 @@ func enqueueObservability[M any, A any](
 // toNodeAccessLogFilter 由 model 查询 DTO 转为 analytics 过滤结构。
 func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.NodeAccessLogFilter {
 	return analyticsmodel.NodeAccessLogFilter{
+		HTTPMethod: query.HTTPMethod, DetailState: query.DetailState, DetailLiveAtUnixUs: query.DetailLiveAtUnixUs, MatchedRuleID: query.MatchedRuleID,
 		ID:              query.ID,
 		RequestID:       query.RequestID,
 		NodeID:          query.NodeID,
@@ -126,6 +127,52 @@ type nodeAccessLogFilterDialect struct {
 	emptyClause   string
 }
 
+func appendAccessWindow(parts []string, args []any, f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) ([]string, []any) {
+	if !f.Since.IsZero() {
+		param := "?"
+		var boundary any = f.Since.UTC()
+		if d.clickhouse {
+			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Since)
+		}
+		parts = append(parts, "logged_at >= "+param)
+		args = append(args, boundary)
+	}
+	if !f.Until.IsZero() {
+		param := "?"
+		var boundary any = f.Until.UTC()
+		if d.clickhouse {
+			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Until)
+		}
+		parts = append(parts, "logged_at < "+param)
+		args = append(args, boundary)
+	}
+	return parts, args
+}
+
+// Use bounded, identity-matched semijoins: one row per request even when
+// several events match. Never select a detail payload merely to filter.
+func appendInvestigationFilters(parts []string, args []any, f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) ([]string, []any) {
+	if f.HTTPMethod != "" {
+		parts = append(parts, "http_method = ?")
+		args = append(args, f.HTTPMethod)
+	}
+	if f.DetailState != "" {
+		parts = append(parts, "detail_state = ?")
+		args = append(args, f.DetailState)
+	}
+	if f.MatchedRuleID > 0 {
+		sub, bind := appendAccessWindow([]string{"rule_id = ?"}, []any{f.MatchedRuleID}, f, d)
+		parts = append(parts, "(id, logged_at, request_id, node_id) IN (SELECT access_log_id, logged_at, request_id, node_id FROM of_request_security_events WHERE "+strings.Join(sub, " AND ")+")")
+		args = append(args, bind...)
+	}
+	if f.DetailLiveAtUnixUs > 0 {
+		sub, bind := appendAccessWindow([]string{"expires_at_unix_us > ?"}, []any{f.DetailLiveAtUnixUs}, f, d)
+		parts = append(parts, "detail_state = 'collected' AND (id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum) IN (SELECT access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum FROM of_request_details WHERE "+strings.Join(sub, " AND ")+")")
+		args = append(args, bind...)
+	}
+	return parts, args
+}
+
 func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) (string, []any) {
 	parts := make([]string, 0, nodeAccessLogFilterClauseCapacity)
 	args := make([]any, 0, nodeAccessLogFilterClauseCapacity)
@@ -152,6 +199,7 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		}
 	}
 	parts, args = appendWAFLogFilter(parts, args, f.WAFAction)
+	parts, args = appendInvestigationFilters(parts, args, f, d)
 
 	hosts := normalizeNodeAccessLogHosts(f.Hosts)
 	if len(hosts) > 0 {
@@ -169,24 +217,7 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		parts = append(parts, "status_code = ?")
 		args = append(args, f.StatusCode)
 	}
-	if !f.Since.IsZero() {
-		param := "?"
-		var boundary any = f.Since.UTC()
-		if d.clickhouse {
-			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Since)
-		}
-		parts = append(parts, "logged_at >= "+param)
-		args = append(args, boundary)
-	}
-	if !f.Until.IsZero() {
-		param := "?"
-		var boundary any = f.Until.UTC()
-		if d.clickhouse {
-			param, boundary = chLogTimeParam, chLogTimeBoundary(f.Until)
-		}
-		parts = append(parts, "logged_at < "+param)
-		args = append(args, boundary)
-	}
+	parts, args = appendAccessWindow(parts, args, f, d)
 	if len(parts) == 0 {
 		return d.emptyClause, nil
 	}

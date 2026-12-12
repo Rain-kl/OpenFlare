@@ -76,6 +76,18 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.NoError(t, err)
 	require.Empty(t, none)
 	require.NoError(t, s.CheckAccessLogExport(ctx, now))
+	filtered := model.OpenFlareAccessLogQuery{Since: now.Add(-time.Hour), Until: now.Add(time.Hour), HTTPMethod: "PATCH", WAFAction: "all", DetailState: "collected", MatchedRuleID: primaryRule, PageSize: 20}
+	selected, err := s.List(ctx, filtered)
+	require.NoError(t, err)
+	require.Len(t, selected, 1)
+	require.Equal(t, id, selected[0].RequestID)
+	matched, _, _, err := s.Count(ctx, filtered)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, matched)
+	filtered.MatchedRuleID--
+	matched, _, _, err = s.Count(ctx, filtered)
+	require.NoError(t, err)
+	require.Zero(t, matched)
 	query := model.OpenFlareAccessLogQuery{RequestID: got, NodeID: input.NodeID}
 	count, _, _, err := s.Count(ctx, query)
 	require.NoError(t, err)

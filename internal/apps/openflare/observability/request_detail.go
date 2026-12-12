@@ -16,6 +16,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func requestAdmin(c *gin.Context) (uint64, bool) {
+	id, ok := oauth.CurrentUserID(c)
+	if !ok || (config.Config != nil && config.Config.DemoMode) {
+		response.AbortNotFound(c, "Request detail unavailable")
+		return 0, false
+	}
+	ctx := db.WithPrimaryReads(c.Request.Context())
+	user, err := identity.GetActiveUserByID(ctx, id)
+	if err != nil || !user.IsAdmin {
+		response.AbortNotFound(c, "Request detail unavailable")
+		return 0, false
+	}
+	return id, true
+}
+
 // Keep storage identity, retention metadata and any future internal attributes private.
 type requestDetailView struct {
 	Headers          []analytics.ProjectedHeader `json:"headers"`
@@ -40,17 +55,11 @@ type requestDetailView struct {
 // @Router /api/v1/d/access-logs/{request_id}/detail [get]
 func GetRequestDetailHandler(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	id, ok := oauth.CurrentUserID(c)
-	if !ok || (config.Config != nil && config.Config.DemoMode) {
-		response.AbortNotFound(c, "Request detail unavailable")
+	id, ok := requestAdmin(c)
+	if !ok {
 		return
 	}
 	ctx := db.WithPrimaryReads(c.Request.Context())
-	user, err := identity.GetActiveUserByID(ctx, id)
-	if err != nil || !user.IsAdmin {
-		response.AbortNotFound(c, "Request detail unavailable")
-		return
-	}
 	detail, status := cpobs.InspectRequestDetail(ctx, id, c.ClientIP(), c.Param("request_id"))
 	switch status {
 	case http.StatusOK:

@@ -13,6 +13,8 @@ import (
 
 func appendWAFLogFilter(parts []string, args []any, action string) ([]string, []any) {
 	switch action {
+	case "none":
+		parts = append(parts, "waf_action = ''")
 	case "all":
 		parts = append(parts, "waf_action <> ''")
 	case "blocked", "observed":

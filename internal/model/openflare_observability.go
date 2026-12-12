@@ -119,6 +119,11 @@ func (OpenFlareHealthEvent) TableName() string {
 
 // OpenFlareAccessLogQuery filters access log list queries.
 type OpenFlareAccessLogQuery struct {
+	HTTPMethod         string
+	DetailState        string
+	DetailLiveAtUnixUs int64
+	MatchedRuleID      uint32
+
 	RequestID       string
 	ID              uint64
 	WAFAction       string

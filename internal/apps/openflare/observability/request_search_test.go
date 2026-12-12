@@ -1,0 +1,92 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package observability
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func TestRequestSearch(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
+		user := identity.User{ID: idgen.NextUint64ID(), Username: "search-test", Nickname: "search-test", Email: "search@example.test", IsActive: true, IsAdmin: true}
+		require.NoError(t, identity.CreateUser(ctx, &user))
+		st, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		now := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
+		require.NoError(t, st.AccessLogs.EnsurePartitions(ctx, now, now))
+		requestID := strings.Repeat("a", 32)
+		first, second := strings.Repeat("b", 32), strings.Repeat("c", 32)
+		rule := uint32(101)
+		row := m.NodeAccessLog{ID: 101, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/one?PRIVATE", RemoteAddr: "192.0.2.1", RequestID: requestID, HTTPMethod: "POST", StatusCode: 200, DetailState: "collected",
+			WAFAudit:  `{"request":{"message":"PRIVATE"},"raw_units":7,"display_score":33.5,"actual_action":"observe"}`,
+			WAFAction: "observed", DetectionCount: 2, SecurityEvents: []m.RequestSecurityEvent{
+				{EventID: first, RuleID: &rule, FlowID: 1, FlowNodeID: "one", Reason: "rule", RuleLevel: "observe"},
+				{EventID: second, RuleID: &rule, FlowID: 2, FlowNodeID: "two", Reason: "rule", RuleLevel: "observe"},
+			}}
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row, {ID: 102, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/legacy", RemoteAddr: "192.0.2.10"}}))
+		router := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
+		router.GET("/requests", SearchRequestsHandler)
+		lookup := func(q string, status int) requestPage {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/requests?"+q, nil))
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "PRIVATE")
+			var out response.Response[requestPage]
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			return out.Data
+		}
+		all := lookup("", http.StatusOK)
+		require.EqualValues(t, 2, all.TotalRecord)
+		summary := lookup("http_method=POST&remote_addr=192.0.2.1&waf_action=all&rule_id=101&detail_state=collected", http.StatusOK)
+		require.Len(t, summary.Items, 1)
+		require.EqualValues(t, 1, summary.TotalRecord)
+		require.EqualValues(t, 2, summary.Items[0].DetectionCount)
+		require.Empty(t, summary.Items[0].Detections)
+		require.Nil(t, summary.Items[0].Decision)
+		require.Equal(t, "/one", summary.Items[0].Path)
+		require.Zero(t, lookup("detail_state=available", http.StatusOK).TotalRecord)
+		for _, key := range []string{"request_id=" + requestID, "event_id=" + second} {
+			result := lookup(key, http.StatusOK)
+			require.Len(t, result.Items, 1)
+			hit := result.Items[0]
+			require.Equal(t, requestID, hit.RequestID)
+			require.Len(t, hit.Detections, 2)
+			require.Equal(t, second, hit.Detections[1].EventID)
+			require.NotNil(t, hit.Decision)
+			require.Equal(t, 33.5, *hit.Decision.DisplayScore)
+		}
+		for _, q := range []string{"event_id=" + first + "&node_id=other", "event_id=" + first + "&request_id=" + second, "event_id=" + requestID, "remote_addr=192.0.2.11", "rule_id=102"} {
+			require.Empty(t, lookup(q, http.StatusOK).Items)
+		}
+		for _, q := range []string{"p=-1", "p=bad", "page_size=0", "page_size=201", "request_id=no", "event_id=" + strings.Repeat("0", 32), "http_method=FAKE", "detail_state=made_up", "waf_action=maybe", "rule_id=-5", "since=2026-01-01T00:00:00Z&until=2026-04-01T00:00:00Z"} {
+			lookup(q, http.StatusBadRequest)
+		}
+		require.NoError(t, identity.UpdateUserActive(ctx, user.ID, false))
+		lookup("", http.StatusNotFound)
+	})
+}
