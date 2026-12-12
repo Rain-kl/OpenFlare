@@ -52149,6 +52149,46 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent"
+                    }
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent": {
+            "type": "object",
+            "properties": {
+                "attack_group_id": {
+                    "type": "integer"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "flow_id": {
+                    "type": "integer"
+                },
+                "flow_node_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "rule_id": {
+                    "type": "integer"
+                },
+                "rule_level": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.EdgeUpdateSettings": {
             "type": "object",
             "properties": {
@@ -52233,6 +52273,9 @@ const docTemplate = `{
                 "cache_status": {
                     "description": "$upstream_cache_status",
                     "type": "string"
+                },
+                "detections": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
                 },
                 "host": {
                     "type": "string"

@@ -16,7 +16,7 @@ pub use pow::{
     POW_STATIC_PREFIX,
 };
 pub(crate) use service_worker::select as service_worker;
-pub(crate) use waf::{compile as compile_waf, sync_snapshot_registry};
+pub(crate) use waf::{compile as compile_waf, sync_snapshot_registry, DetectionBatch};
 pub use waf::{
     has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafPrecheck, WafRequest, WafRequestPreview,
 };

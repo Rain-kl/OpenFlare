@@ -11401,6 +11401,32 @@ definitions:
       status:
         type: string
     type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch:
+    properties:
+      events:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent'
+        type: array
+      truncated:
+        type: boolean
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent:
+    properties:
+      attack_group_id:
+        type: integer
+      event_id:
+        type: string
+      flow_id:
+        type: integer
+      flow_node_id:
+        type: string
+      reason:
+        type: string
+      rule_id:
+        type: integer
+      rule_level:
+        type: string
+    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.EdgeUpdateSettings:
     properties:
       auto_update:
@@ -11457,6 +11483,8 @@ definitions:
       cache_status:
         description: $upstream_cache_status
         type: string
+      detections:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch'
       host:
         type: string
       logged_at_unix:

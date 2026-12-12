@@ -113,6 +113,27 @@ func TestNodePayloadRequestIDCompatibility(t *testing.T) {
 	}
 }
 
+func TestNodePayloadDetectionEvents(t *testing.T) {
+	t.Parallel()
+	const wire = `{"access_logs":[{"request_id":"123456789abcdef0123456789abcdef0","waf":{"action":"blocked"},"detections":{"events":[{"event_id":"00000000000000000000000000000001","flow_id":7,"reason":"block"},{"event_id":"00000000000000000000000000000002","flow_id":8,"rule_id":9,"rule_level":"observe"}],"truncated":true}},{"path":"/legacy"}]}`
+	var payload NodePayload
+	if err := json.Unmarshal([]byte(wire), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.AccessLogs) != 2 || payload.AccessLogs[1].Detections != nil {
+		t.Fatalf("unexpected logs: %+v", payload.AccessLogs)
+	}
+	record := payload.AccessLogs[0]
+	batch := record.Detections
+	if record.WAF == nil || record.WAF.Action != "blocked" || batch == nil || !batch.Truncated || len(batch.Events) != 2 {
+		t.Fatalf("lost primary action or event batch: %+v", record)
+	}
+	first, second := batch.Events[0], batch.Events[1]
+	if first.RuleID != nil || second.RuleID == nil || *second.RuleID != 9 || second.RuleLevel != "observe" || first.EventID == second.EventID || first.EventID == "" {
+		t.Fatalf("unexpected evidence: %+v", batch)
+	}
+}
+
 func TestNodePayloadJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 

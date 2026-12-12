@@ -57,6 +57,23 @@ type WAFRequestPreview struct {
 	BodyOmitted bool   `json:"body_omitted"`
 }
 
+// DetectionBatch contains bounded evidence for one request; the primary WAF audit carries its action.
+type DetectionBatch struct {
+	Events    []DetectionEvent `json:"events"`
+	Truncated bool             `json:"truncated"`
+}
+
+// DetectionEvent identifies one rule observation or a policy decision without a rule.
+type DetectionEvent struct {
+	EventID       string  `json:"event_id"`
+	FlowID        uint64  `json:"flow_id"`
+	FlowNodeID    string  `json:"flow_node_id"`
+	Reason        string  `json:"reason"`
+	AttackGroupID *uint64 `json:"attack_group_id,omitempty"`
+	RuleID        *uint32 `json:"rule_id,omitempty"`
+	RuleLevel     string  `json:"rule_level,omitempty"`
+}
+
 // WAFRuleMatch is the identifying metadata for a matching attack protection rule.
 type WAFRuleMatch struct {
 	ID       uint   `json:"id"`

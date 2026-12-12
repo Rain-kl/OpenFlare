@@ -116,7 +116,7 @@ impl RequestLogContext {
             request_id: if session.as_downstream().is_subrequest() {
                 String::new()
             } else {
-                format!("{:032x}", rand::random::<std::num::NonZeroU128>())
+                crate::telemetry::new_log_id()
             },
             ..Self::default()
         };
@@ -618,7 +618,7 @@ impl ProxyHttp for ProxyService {
             .map(|response| response.status.as_u16())
             .unwrap_or_default();
         let downstream = session.as_downstream();
-        let waf = ctx.waf.take();
+        let mut waf = ctx.waf.take();
         let mut path = std::mem::take(&mut ctx.path);
         if waf.is_some() {
             if let Some(query_start) = path.find('?') {
@@ -661,6 +661,7 @@ impl ProxyHttp for ProxyService {
             tcp_retrans,
             tcp_segs_out,
             tls_handshake_ms,
+            detections: waf.as_mut().map(policy::WafAudit::take_detections),
             waf,
         };
         self.access_logs.push(log);

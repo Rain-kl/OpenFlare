@@ -62,6 +62,8 @@ pub struct NodeAccessLog {
     pub tls_handshake_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waf: Option<crate::policy::WafAudit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detections: Option<crate::policy::DetectionBatch>,
 }
 
 impl NodeAccessLog {
@@ -73,6 +75,10 @@ impl NodeAccessLog {
             + self.user_agent.capacity()
             + self.cache_status.capacity()
             + self.waf.as_ref().map_or(0, |waf| waf.heap_bytes())
+            + self
+                .detections
+                .as_ref()
+                .map_or(0, |batch| batch.heap_bytes())
     }
 }
 
@@ -498,6 +504,7 @@ mod tests {
             tcp_segs_out: None,
             tls_handshake_ms: None,
             waf: None,
+            detections: None,
         }
     }
 
@@ -600,8 +607,44 @@ mod tests {
             rules: Vec::new(),
             request: None,
             scef: None,
+            detections: Default::default(),
         });
         entry
+    }
+
+    #[test]
+    fn detection_events_share_one_request_and_survive_spool_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let mut record = blocked("/synthetic");
+        record.request_id = crate::telemetry::new_log_id();
+        let waf = record.waf.as_mut().unwrap();
+        waf.rules = [1, 2]
+            .into_iter()
+            .map(|id| openflare_security::audit::RuleMatch {
+                id,
+                category: "fixture".into(),
+                message: "fixture".into(),
+                level: "observe".into(),
+            })
+            .collect();
+        let events = waf.take_detections();
+        let baseline = record.heap_bytes();
+        record.detections = Some(events);
+        assert!(record.heap_bytes() > baseline);
+        spool.write_batch([&record]).unwrap();
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let batch = reopened.peek(10).unwrap();
+        assert_eq!(batch.len(), 1);
+        let replay = &batch[0].log;
+        assert_eq!(replay.request_id, record.request_id);
+        assert_eq!(replay.detections, record.detections);
+        let wire = serde_json::to_value(replay).unwrap();
+        let events = wire["detections"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_ne!(events[0]["event_id"], events[1]["event_id"]);
+        assert_ne!(events[0]["event_id"], wire["request_id"]);
+        assert!(wire["waf"].get("detections").is_none());
     }
 
     #[test]

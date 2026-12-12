@@ -405,6 +405,8 @@ type NodeAccessLog struct {
 	TCPSegsOut     uint32    `json:"tcp_segs_out,omitempty"`
 	TLSHandshakeMs uint32    `json:"tls_handshake_ms,omitempty"`
 	WAF            *WAFAudit `json:"waf,omitempty"`
+
+	Detections *DetectionBatch `json:"detections,omitempty"`
 }
 
 // BufferedObservabilityRecord is a buffered observability record (facts only).
