@@ -34,7 +34,9 @@ type Trial struct {
 // Metrics count source-time pairs. Brier is an uncalibrated diagnostic only.
 type Metrics struct {
 	Evaluation
-	Brier *float64 `json:"brier,omitempty"`
+	Brier           *float64    `json:"brier,omitempty"`
+	UnknownPositive *Evaluation `json:"all_unknown_positive,omitempty"`
+	UnknownNegative *Evaluation `json:"all_unknown_negative,omitempty"`
 }
 
 // Comparison uses the same selected-slot denominator for all rankings.
@@ -83,8 +85,15 @@ func (t Trial) check(round, prev *Round) error {
 // in this round, after the disjoint window check. In-window duplicates and
 // correlated observations remain the responsibility of Build.
 type calendar struct {
-	last *Round
-	ids  map[string]int64
+	last     *Round
+	ids      map[string]owner
+	sites    *heldSites
+	reserved bool
+}
+
+type owner struct {
+	round   *Round
+	request string
 }
 
 func (c *calendar) advance(r *Round) error {
@@ -92,14 +101,20 @@ func (c *calendar) advance(r *Round) error {
 		if f.Started <= r.Plan.AsOf-r.Plan.Window || f.Started > r.Plan.AsOf || f.Available > r.Plan.AsOf {
 			continue
 		}
+		if c.sites != nil {
+			if err := c.sites.visit(f, c.reserved); err != nil {
+				return err
+			}
+		}
+		key := owner{r, f.RequestID}
 		for _, id := range []string{f.RequestID, f.EvidenceID} {
 			if id == "" {
 				continue
 			}
-			if first, ok := c.ids[id]; ok && first != r.Plan.AsOf {
-				return errors.New("request or observation reused across rounds")
+			if first, ok := c.ids[id]; ok && first != key {
+				return errors.New("request or observation reused outside its original case")
 			}
-			c.ids[id] = r.Plan.AsOf
+			c.ids[id] = key
 		}
 	}
 	c.last = r
@@ -188,10 +203,14 @@ func (f Freeze) compare(data [][]sample, budget int) Comparison {
 // Freeze fits only on earlier, mature reviews. Validation never contributes
 // to features or coefficients. The digest binds the protocol and both splits.
 func (t Trial) Freeze() (Freeze, error) {
+	return t.freeze(new(calendar))
+}
+
+func (t Trial) freeze(timeline *calendar) (Freeze, error) {
 	if t.L2 <= 0 || math.IsNaN(t.L2) || math.IsInf(t.L2, 0) || t.HalfLife <= 0 || t.MinClass < 1 {
 		return Freeze{}, errors.New("supply positive l2, half_life_us and min_per_class")
 	}
-	timeline := &calendar{ids: make(map[string]int64)}
+	timeline.ids = make(map[string]owner)
 	training, err := t.dataset(t.Training, timeline)
 	if err != nil {
 		return Freeze{}, err

@@ -172,3 +172,86 @@ func TestLogisticGradientMatchesFiniteDifferences(t *testing.T) {
 		}
 	}
 }
+
+// Change only the population, then bind a new independent sheet. Test labels
+// remain synthetic and the site cohort has no common routes, hosts or IPs.
+func isolatedRound(t *testing.T) Round {
+	t.Helper()
+	r := reviewRound(t, 3)
+	for i, f := range r.Facts {
+		r.Facts[i].Site = 99
+		r.Facts[i].CanonicalHost = "reserved.example"
+		r.Facts[i].IP = netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", f.IP.As4()[3]))
+	}
+	for i, l := range r.Study.Labels {
+		r.Study.Labels[i].IP = netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", l.IP.As4()[3]))
+	}
+	b, err := Build(r.Plan, r.Facts)
+	require.NoError(t, err)
+	r.Study.Snapshot, err = b.binding(r.Study)
+	require.NoError(t, err)
+	return r
+}
+
+func TestFinalHoldoutRequiresFrozenTrialAndSeparatesSites(t *testing.T) {
+	trial := labTrial(t)
+	f, err := trial.Freeze()
+	require.NoError(t, err)
+	exam := Holdout{Trial: trial, Frozen: f.Digest, Later: []Round{reviewRound(t, 2)}}
+	result, err := exam.Compare()
+	require.NoError(t, err)
+	require.Nil(t, result.Sites)
+	require.Equal(t, f.Digest, result.Frozen)
+	require.Equal(t, 1, result.Later.Count.TP)
+	require.Equal(t, 2, result.Later.Type.TP)
+	require.Equal(t, 1, result.Later.Count.UnknownOther)
+	require.Equal(t, 2, result.Later.Count.UnknownPositive.FN)
+	require.Equal(t, 3, result.Later.Count.UnknownNegative.TN)
+
+	exam.Sites = []Round{isolatedRound(t)}
+	exam.Sites[0].Study.Labels[1].Outcome = "disputed"
+	exam.Sites[0].Study.Labels[1].NewEpisodeStart = 0
+	next, err := exam.Compare()
+	require.NoError(t, err)
+	require.Equal(t, result.Later, next.Later)
+	require.Equal(t, 1, next.Sites.Type.UnknownSelected)
+	require.Equal(t, 1, next.Sites.Type.TP)
+	require.Equal(t, 2, next.Sites.Type.UnknownPositive.TP)
+	require.Equal(t, 1, next.Sites.Type.UnknownNegative.FP)
+	require.Equal(t, 0.5, *next.Sites.Type.UnknownNegative.Precision)
+	require.Equal(t, 1.0, *next.Sites.Type.UnknownPositive.Precision)
+
+	for _, edit := range []func(*Round){
+		func(r *Round) { r.Facts[0].Site = 2 },
+		func(r *Round) { r.Facts[0].CanonicalHost = "dEMO.example." },
+		func(r *Round) { r.Facts[len(r.Facts)-1].IP = netip.MustParseAddr("::ffff:192.0.2.5") },
+	} {
+		exam.Sites[0] = isolatedRound(t)
+		edit(&exam.Sites[0])
+		_, err = exam.Compare()
+		require.ErrorContains(t, err, "overlap")
+	}
+}
+
+func TestHoldoutRejectsLateTuningInvalidTimeAndSharedIdentifiers(t *testing.T) {
+	for _, change := range []func(*Holdout){
+		func(h *Holdout) { h.Frozen = "" },
+		func(h *Holdout) { h.Frozen = "other" },
+		func(h *Holdout) { h.Trial.HalfLife++ },
+		func(h *Holdout) { h.Trial.Validation[0].Study.Labels[0].Visible = false },
+		func(h *Holdout) { h.Trial.Training[0].Study.Labels[1].Independent = false },
+		func(h *Holdout) { h.Later = nil },
+		func(h *Holdout) { h.Later = h.Trial.Validation },
+		func(h *Holdout) { h.Later[0].Study.ReviewBudget++ },
+		func(h *Holdout) { h.Later[0].Facts[0].RequestID = h.Trial.Training[0].Facts[0].RequestID },
+		func(h *Holdout) { h.Later[0].Facts[2].EvidenceID = h.Later[0].Facts[5].EvidenceID },
+	} {
+		trial := labTrial(t)
+		f, err := trial.Freeze()
+		require.NoError(t, err)
+		h := Holdout{Trial: trial, Frozen: f.Digest, Later: []Round{reviewRound(t, 2)}}
+		change(&h)
+		_, err = h.Compare()
+		require.Error(t, err)
+	}
+}

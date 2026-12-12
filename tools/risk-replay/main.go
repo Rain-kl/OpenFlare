@@ -130,6 +130,14 @@ func freeze(src io.Reader) (riskreplay.Freeze, error) {
 	return trial.Freeze()
 }
 
+func compare(src io.Reader) (riskreplay.Result, error) {
+	var exam riskreplay.Holdout
+	if err := readJSON(src, &exam); err != nil {
+		return riskreplay.Result{}, err
+	}
+	return exam.Compare()
+}
+
 func execute() error {
 	const (
 		argsWithOutputPath = 2
@@ -144,8 +152,10 @@ func execute() error {
 		result, err = blind(os.Stdin)
 	case len(os.Args) == argsWithSubcommand && os.Args[1] == "freeze":
 		result, err = freeze(os.Stdin)
+	case len(os.Args) == argsWithSubcommand && os.Args[1] == "compare":
+		result, err = compare(os.Stdin)
 	default:
-		return errors.New("usage: risk-replay [blind|freeze] result.json < snapshot.json")
+		return errors.New("usage: risk-replay [blind|freeze|compare] result.json < snapshot.json")
 	}
 	if err != nil {
 		return err
