@@ -87,14 +87,18 @@ HTTP 正文和 Pages 使用同一套 `openflare-ofc` 存储引擎，共享 `64 K
 
 | 接口 | OFC 实现 |
 | --- | --- |
-| `Storage::lookup` / `HandleHit` | 先按本机 `CompactCacheKey` 与 `Vary` 查索引，固定块引用并结合 `Range` 预取目标块（内存热点绕过磁盘信号量，磁盘首块限时 `20 ms`）。本机未命中且允许分布式读时，向 `<20ms` 1-hop HRW 邻近节点发起 `http-cache.v1/get`（仅对 `primary` 做 HRW、对端未命中次级槽位时回查主槽位匹配 `variance`），并通过二进制 `WireHttpMeta` 与 `RemoteMeshHit` 标记实现 `HIT_MESH` 观测。 |
+| `Storage::lookup` / `HandleHit` | 先按本机 `CompactCacheKey` 与 `Vary` 查索引，固定块引用并结合 `Range` 预取目标块（内存热点绕过磁盘信号量，磁盘首块限时 `20 ms`）。本机未命中且允许分布式读时，向 `<20ms` 1-hop HRW 邻近节点发起 `http-cache.v2/get`（仅对 `primary` 做 HRW、对端未命中次级槽位时回查主槽位匹配 `variance`），并通过二进制 `WireHttpMeta` 与 `RemoteMeshHit` 标记实现 `HIT_MESH` 观测。 |
 | `get_miss_handler` / `HandleMiss` | 回源响应按 `64 KiB` 分块暂存。收到完整响应且资源代次未失效、长度符合准入后才由 `finish` 原子发布元数据和数据引用，并发请求由 Pingora 的 `CacheLock` 合并。 |
 | `update_meta` | 使用 `CacheMeta` 自带序列化。命中时通过 `CacheMeta::extensions` 携带原条目身份和代次，`304` 只更新仍匹配的元数据，继续引用已有响应体。被替换或删除的条目不能被晚到的 `304` 恢复。 |
 | `purge` / `expire` | 用 `CacheEntryId` 区分同键新旧记录，精确删除只作用于给定条目。主动失效同步撤下本地映射并推进资源围栏，拒绝旧代次的填充提交；单纯标陈旧时保留响应体交由 Pingora 重验证。 |
 
 ### HTTP 缓存与失效边界
 
-HTTP 缓存条目由处理请求的 Edge 按源站新鲜度与 `Vary` 独立管理。写请求收到源站成功/重定向响应（含 RFC 9111 §4.4 同源 `Location` / `Content-Location`）、或 `304` 改变 `Vary`/触发不可缓存头时，处理请求的 Edge 清除本地全部变体与在途填充，并向同互联组内**所有已连接的 1-hop `Cache` 邻居**异步广播 `http-cache.v1/invalidate`（不设 `<20ms` RTT 过滤，防止链路抖动导致旧缓存“读回复活”）。该异步广播为 best-effort 最终一致语义；强一致更新仍依赖源站声明 `no-cache` 与 `ETag`/`Last-Modified` 条件验证。[HTTP 缓存失效语义](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4)
+HTTP 缓存条目由处理请求的 Edge 按源站新鲜度与 `Vary` 独立管理。写请求收到源站成功/重定向响应（含 RFC 9111 §4.4 同源 `Location` / `Content-Location`）、或 `304` 改变 `Vary`/触发不可缓存头时，处理请求的 Edge 清除本地全部变体、撤销在途填充，并向同互联组内**所有符合选路条件的一跳 `Cache` 邻居**异步广播 `http-cache.v2/invalidate`（不设 `<20ms` RTT 过滤，防止链路抖动导致旧缓存“读回复活”）。该异步广播为 best-effort 最终一致语义；强一致更新仍依赖源站声明 `no-cache` 与 `ETag`/`Last-Modified` 条件验证。[HTTP 缓存失效语义](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4)
+
+一个 Edge 只启动一个失效调度器。请求处理线程把路由 ID 和资源摘要放进容量为 1,024 的内存队列，不等待网络。调度器取出当前已有的通知，每批最多 512 条，按「路由 ID + 资源摘要」去重，不等凑满再发送。每个邻居最多同时发送 4 批，慢邻居另存最多 512 个待发键。已发送的键不参与去重，否则两次写入间重新填充的内容可能漏清。
+
+同一调度器最多保留 48 个仍有在途调用的邻居，允许两组各 24 个邻居交接。超出队列、待发键或邻居上限时跳过超额通知并记录告警，不扩大清理范围。断联、过载、RPC 失败或进程退出后，漏收通知的邻居可能继续提供旧副本，直到过期、重验证或下次成功失效。请同步升级全部组件；HTTP 缓存的查询和失效共用新版服务，节点不会回退到旧协议。
 
 ### 验收与故障校验
 

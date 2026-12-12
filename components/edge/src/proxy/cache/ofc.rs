@@ -1,3 +1,5 @@
+mod invalidation;
+
 use crate::runtime::performance::LivePolicy;
 use async_trait::async_trait;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -30,17 +32,14 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore},
-    task::JoinSet,
-};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub(super) type ResourceId = [u8; 16];
 
 #[derive(Clone, Copy)]
 pub(super) struct RemoteMeshHit;
 
-pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v1";
+pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v2";
 const METHOD_GET: &str = "get";
 const METHOD_INVALIDATE: &str = "invalidate";
 const WIRE_HTTP_META_VERSION: u8 = 1;
@@ -54,9 +53,7 @@ const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
 const MAX_FILL_DURATION: Duration = Duration::from_secs(30);
 const MAX_DISTRIBUTED_OBJECT_BYTES: usize = 1536 << 10;
 const PEER_GET_BUDGET: Duration = Duration::from_millis(75);
-const PEER_INVALIDATE_BUDGET: Duration = Duration::from_millis(250);
 const MAX_GET_REQUEST_BYTES: usize = 512;
-const MAX_INVALIDATE_REQUEST_BYTES: usize = 256;
 const MAX_WIRE_META_BYTES: usize = 64 << 10;
 
 #[derive(Clone, Copy)]
@@ -71,6 +68,7 @@ pub(in crate::proxy) struct HttpStorage {
     mesh: Option<Arc<OnceLock<Arc<Mesh>>>>,
     performance: Option<LivePolicy>,
     index: Mutex<Index>,
+    invalidations: Mutex<invalidation::Queue>,
     hits: Arc<Semaphore>,
     peer_gets: Arc<Semaphore>,
     fills: Arc<Semaphore>,
@@ -80,7 +78,7 @@ struct Index {
     entries: LruCache<CompactCacheKey, Record>,
     used: usize,
     max_bytes: usize,
-    pending: HashMap<CompactCacheKey, Pending>,
+    pending: HashMap<CompactCacheKey, CacheEntryId>,
     resources: HashMap<ResourceKey, HashSet<CompactCacheKey>>,
     active_fences: HashMap<ResourceKey, Weak<AtomicU64>>,
     fence_prune_at: usize,
@@ -127,7 +125,7 @@ impl Record {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ResourceKey {
     route: u64,
     target: ResourceId,
@@ -144,11 +142,6 @@ impl ResourceStamp {
     fn is_current(&self) -> bool {
         self.counter.load(Ordering::Acquire) == self.version
     }
-}
-
-struct Pending {
-    id: CacheEntryId,
-    resource: Option<ResourceKey>,
 }
 
 impl Index {
@@ -190,13 +183,17 @@ impl Index {
                 }
             }
         }
-        let pending_before = self.pending.len();
-        self.pending
-            .retain(|_, pending| pending.resource != Some(id));
-        if self.pending.len() != pending_before {
-            invalidated = true;
-        }
+        // Every in-flight resource fill holds its stamp until finish or
+        // cancellation. Advancing it fences the fill without scanning pending.
         invalidated
+    }
+
+    fn take_fill(&mut self, key: &CompactCacheKey, id: CacheEntryId) -> bool {
+        if self.pending.get(key) != Some(&id) {
+            return false;
+        }
+        self.pending.remove(key);
+        true
     }
 
     fn remove(&mut self, key: &CompactCacheKey) -> Option<Record> {
@@ -253,6 +250,7 @@ impl HttpStorage {
             blocks,
             mesh,
             performance,
+            invalidations: Mutex::default(),
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
                 used: 0,
@@ -300,66 +298,30 @@ impl HttpStorage {
         key.extensions.insert(policy);
     }
 
-    fn notify_write_local(&self, route: u64, resource: ResourceId) -> bool {
-        self.index
+    pub(super) fn notify_write(&self, route: u64, resource: ResourceId, broadcast_if_unhit: bool) {
+        let id = ResourceKey {
+            route,
+            target: resource,
+        };
+        let touched = self
+            .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned")
-            .invalidate_resource(ResourceKey {
-                route,
-                target: resource,
-            })
-    }
-
-    pub(super) fn notify_write(&self, route: u64, resource: ResourceId, broadcast_if_unhit: bool) {
-        let touched = self.notify_write_local(route, resource);
+            .invalidate_resource(id);
         if (!touched && !broadcast_if_unhit) || !self.distributed_enabled() {
             return;
         }
-        let Some(mesh) = self.mesh.as_ref().and_then(|lock| lock.get().cloned()) else {
-            return;
-        };
-        if !mesh.is_active() {
-            return;
+        if let Some(mesh) = self
+            .mesh
+            .as_ref()
+            .and_then(|lock| lock.get())
+            .filter(|mesh| mesh.is_active())
+        {
+            self.invalidations
+                .lock()
+                .expect("HTTP invalidation lock poisoned")
+                .enqueue(mesh, id);
         }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let Ok(payload) = serde_json::to_vec(&HttpInvalidateRequest { route, resource }) else {
-            return;
-        };
-        let payload = Bytes::from(payload);
-        handle.spawn(async move {
-            let Ok(routes) = mesh.select_routes(&RouteFilter {
-                channel: ChannelKind::CacheRpc,
-                targets: None,
-                max_rtt: None,
-                max_hops: 1,
-                required_capability: Some(Capability::Cache),
-            }) else {
-                return;
-            };
-            let mut set = JoinSet::new();
-            for candidate in routes {
-                let mesh = mesh.clone();
-                let payload = payload.clone();
-                set.spawn(async move {
-                    let _ = mesh
-                        .invoke_rpc(
-                            &candidate,
-                            ChannelKind::CacheRpc,
-                            RpcRequest {
-                                service: HTTP_CACHE_SERVICE.to_owned(),
-                                method: METHOD_INVALIDATE.to_owned(),
-                                payload,
-                                metadata: Default::default(),
-                            },
-                            PEER_INVALIDATE_BUDGET,
-                        )
-                        .await;
-                });
-            }
-            while set.join_next().await.is_some() {}
-        });
     }
 
     fn reserve_fill(
@@ -382,13 +344,7 @@ impl HttpStorage {
         }
         index.next += 1;
         let id = CacheEntryId::new(index.next);
-        index.pending.insert(
-            key,
-            Pending {
-                id,
-                resource: resource.as_ref().map(|stamp| stamp.id),
-            },
-        );
+        index.pending.insert(key, id);
         Some(Admission {
             id,
             metadata,
@@ -984,13 +940,7 @@ impl Miss {
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
-            if index
-                .pending
-                .get(&self.key)
-                .is_some_and(|pending| pending.id == admission.id)
-            {
-                index.pending.remove(&self.key);
-            }
+            index.take_fill(&self.key, admission.id);
         }
         self.blocks.clear();
         self.pending = BytesMut::new();
@@ -1056,24 +1006,20 @@ impl HandleMiss for Miss {
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        if index
-            .pending
-            .get(&self.key)
-            .is_none_or(|pending| pending.id != admission.id)
+        if !index.take_fill(&self.key, admission.id)
+            || admission
+                .resource
+                .as_ref()
+                .is_some_and(|stamp| !stamp.is_current())
         {
             return Err(Error::explain(
                 InternalError,
                 "OFC HTTP cache admission was superseded",
             ));
         }
-        index.pending.remove(&self.key);
         if admission
-            .resource
-            .as_ref()
-            .is_some_and(|stamp| !stamp.is_current())
-            || admission
-                .declared_length
-                .is_some_and(|length| length != self.length)
+            .declared_length
+            .is_some_and(|length| length != self.length)
             || !index.insert(
                 self.key.clone(),
                 Record {
@@ -1244,12 +1190,6 @@ struct HttpGetRequest {
     max_bytes: usize,
 }
 
-#[derive(Serialize, Deserialize)]
-struct HttpInvalidateRequest {
-    route: u64,
-    resource: ResourceId,
-}
-
 struct WireHttpMeta {
     meta_internal: Vec<u8>,
     meta_header: Vec<u8>,
@@ -1413,14 +1353,15 @@ impl RpcHandler for HttpCacheRpc {
                 })
             }
             METHOD_INVALIDATE => {
-                if request.payload.len() > MAX_INVALIDATE_REQUEST_BYTES {
-                    return Err(MeshError::InvalidRoute(
-                        "HTTP cache invalidate request too large".into(),
-                    ));
+                let keys = invalidation::decode(&request.payload)?;
+                let mut index = self
+                    .0
+                    .index
+                    .lock()
+                    .expect("OFC HTTP cache index lock poisoned");
+                for id in keys {
+                    index.invalidate_resource(id);
                 }
-                let req: HttpInvalidateRequest = serde_json::from_slice(&request.payload)
-                    .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
-                self.0.notify_write_local(req.route, req.resource);
                 Ok(RpcResponse {
                     payload: Bytes::new(),
                     metadata: Default::default(),
@@ -1632,7 +1573,17 @@ mod tests {
         }
         let mut older = CacheKey::new("older request", "");
         storage.bind_request(&mut older, 1, id, policy);
+        let mut pre_write = storage
+            .get_miss_handler(&local, &meta, &trace)
+            .await
+            .unwrap();
+        pre_write
+            .write_body(Bytes::from_static(b"stale"), true)
+            .await
+            .unwrap();
         storage.notify_write(1, id, true);
+        assert!(pre_write.finish().await.is_err());
+        assert!(storage.index.lock().unwrap().pending.is_empty());
         assert!(storage.lookup(&local, &trace).await.unwrap().is_none());
         assert!(storage.lookup(&variant, &trace).await.unwrap().is_none());
         assert!(storage.lookup(&other, &trace).await.unwrap().is_some());
@@ -1964,6 +1915,40 @@ mod tests {
         })
         .await
         .expect("async invalidation should purge node-a");
+
+        // A single-threaded burst exceeds the client's RPC permit count. All
+        // keys must reach the peer without crossing the route boundary.
+        let resources: Vec<_> = (0u128..257)
+            .map(|i| ResourceKey {
+                route: 17,
+                target: i.to_be_bytes(),
+            })
+            .collect();
+        let (stamps, unrelated) = {
+            let mut index = storage_a.index.lock().unwrap();
+            let stamps: Vec<_> = resources.iter().map(|&id| index.stamp(id)).collect();
+            let unrelated = index.stamp(ResourceKey {
+                route: 18,
+                ..resources[0]
+            });
+            (stamps, unrelated)
+        };
+        storage_b.notify_write(resources[0].route, resources[0].target, true);
+        for id in resources {
+            storage_b.notify_write(id.route, id.target, true);
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while stamps.iter().any(ResourceStamp::is_current) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a burst must invalidate every resource on node-a");
+        assert_eq!(
+            stamps[0].counter.load(Ordering::Acquire),
+            stamps[0].version + 1
+        );
+        assert!(unrelated.is_current());
 
         // 4. Disabling cache_distributed_enabled stops cross-node fetch without restart.
         let mut disabled_settings = base_settings;
