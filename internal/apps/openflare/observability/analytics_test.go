@@ -83,33 +83,6 @@ func TestBuildTrafficWindowSummaryFromAccessLogsNilWithoutData(t *testing.T) {
 	}
 }
 
-func TestCapacitySnapshotTrendKeepsIdleSamples(t *testing.T) {
-	now := time.Date(2026, 7, 10, 9, 30, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		totals []int64
-		used   []int64
-		want   float64
-	}{
-		{"missing totals", []int64{100, 100, 0, 0}, []int64{50, 50, 50, 50}, 50},
-		{"idle with known total", []int64{100, 100, 0, 0}, []int64{50, 0, 50, 0}, 25},
-		{"no valid denominators", []int64{0, 0, 0, 0}, []int64{50, 0, 50, 0}, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var snapshots []*model.OpenFlareMetricSnapshot
-			cpu := [...]float64{0, 20, 0, 20}
-			for i, total := range tc.totals {
-				snapshots = append(snapshots, &model.OpenFlareMetricSnapshot{NodeID: "edge", CapturedAt: now.Add(-time.Duration(i) * time.Second), CPUUsagePercent: cpu[i], MemoryUsedBytes: tc.used[i], MemoryTotalBytes: total})
-			}
-			points := BuildCapacityTrendPoints(now, snapshots)
-			got := points[len(points)-1]
-			if got.AverageMemoryUsagePercent != tc.want || got.AverageCPUUsagePercent != 10 || got.ReportedNodes != 1 {
-				t.Fatalf("bucket: %+v; want memory %v, CPU 10 and one node", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestBuildCapacityTrendPointsFromHourlyFillsBuckets(t *testing.T) {
 	t.Parallel()
 

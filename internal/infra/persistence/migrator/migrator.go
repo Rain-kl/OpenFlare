@@ -111,8 +111,9 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	}
 	// Normalize before the first hourly backfill. Older SQLite writers stored
 	// offsets in indexed DATETIME text. Rebinding via the driver keeps nanoseconds.
-	if dialect == dialectSqlite && !freshInstall && previousVersion < 202612120010 {
-		if err := goose.UpTo(sqlDB, dir, 202612110100); err != nil {
+	const beforeHours, accessHours = 202612110100, 202612120010
+	if dialect == dialectSqlite && !freshInstall && previousVersion < accessHours {
+		if err := goose.UpTo(sqlDB, dir, beforeHours); err != nil {
 			return Report{}, fmt.Errorf("prepare access log migration: %w", err)
 		}
 		if err := normalizeSQLiteLogTimes(gormDB); err != nil {
@@ -265,11 +266,12 @@ func hasAppVersionsTable(ctx context.Context, sqlDB *sql.DB, dialect string) (bo
 }
 
 // Page by primary key and close each cursor before updating the same table.
-// A failed conversion rolls back both tables; retrying before Goose advances is safe.
+// A failed conversion rolls back all three tables; retrying before Goose advances is safe.
 func normalizeSQLiteLogTimes(database *gorm.DB) error {
+	const pageSize = 1000
 	return database.Transaction(func(tx *gorm.DB) error {
 		for _, field := range []struct{ table, column string }{
-			{"of_node_access_logs", "logged_at"}, {"of_node_access_logs", "created_at"}, {"w_user_access_logs", "created_at"},
+			{"of_node_access_logs", "logged_at"}, {"of_node_access_logs", "created_at"}, {"w_user_access_logs", "created_at"}, {"of_node_metric_snapshots", "captured_at"},
 		} {
 			var last *int64
 			for {
@@ -278,7 +280,7 @@ func normalizeSQLiteLogTimes(database *gorm.DB) error {
 					Stamp time.Time
 					Raw   string
 				}
-				q := tx.Table(field.table).Select("id, " + field.column + " AS stamp, CAST(" + field.column + " AS TEXT) AS raw").Order("id").Limit(1000)
+				q := tx.Table(field.table).Select("id, " + field.column + " AS stamp, CAST(" + field.column + " AS TEXT) AS raw").Order("id").Limit(pageSize)
 				if last != nil {
 					q = q.Where("id > ?", *last)
 				}
@@ -294,7 +296,7 @@ func normalizeSQLiteLogTimes(database *gorm.DB) error {
 					}
 					last = &row.ID
 				}
-				if len(page) < 1000 {
+				if len(page) < pageSize {
 					break
 				}
 			}

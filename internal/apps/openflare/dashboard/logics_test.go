@@ -15,6 +15,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -22,28 +23,19 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func setupDashboardTestDB(t *testing.T) func() {
 	t.Helper()
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	sqlDB, err := sqliteDB.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.OpenFlareNode{}, &fixtures.SystemProfile{}, &model.OpenFlareHealthEvent{}))
-
-	db.SetDB(sqliteDB)
-	testhelper.SetupLogStoresForTest(t)
+	testdb.OpenMigratedSQLite(t)
+	testhelper.SetupMigratedLogStoreHooks(t)
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(t.Context(), model.ConfigKeyLogDatabase, "sqlite"))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(t.Context(), model.ConfigKeyLogDBMigration, ""))
 	overviewCache.mu.Lock()
 	overviewCache.payload = nil
 	overviewCache.expiresAt = time.Time{}
@@ -146,6 +138,8 @@ func TestGetOverviewStructure(t *testing.T) {
 	})
 	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, logs))
 
+	_, _, err = logstore.SweepCapacityHours(ctx, nil)
+	require.NoError(t, err)
 	overview, err := GetOverview(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, overview)
@@ -234,7 +228,7 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 	cleanup := setupDashboardTestDB(t)
 	t.Cleanup(cleanup)
 	ctx := context.Background()
-	now := time.Now()
+	now := time.Now().UTC()
 	logs := []*model.OpenFlareAccessLog{
 		{NodeID: "edge-a", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 200},
 		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 399},

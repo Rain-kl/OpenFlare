@@ -96,8 +96,10 @@ func TestClickHouseLogSchemaMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Exec(ctx, "INSERT INTO w_user_access_logs (id, path, created_at) VALUES (10, '/old-audit', toDateTime(1700000000))"))
 	require.NoError(t, conn.Exec(ctx, "INSERT INTO of_node_access_logs (id, node_id, path, logged_at) VALUES (11, 'old-edge', '/old-access', now())"))
+	require.NoError(t, conn.Exec(ctx, "INSERT INTO w_user_access_logs (id,path,created_at) VALUES (12,'/expired',now())"))
+	require.NoError(t, conn.Exec(ctx, "DELETE FROM w_user_access_logs WHERE id=12 SETTINGS lightweight_deletes_sync=1"))
 	untouchedTables := []struct{ name, fields string }{
-		{"of_node_metric_snapshots", "(id, captured_at) VALUES (20, now())"},
+		{"of_node_metric_snapshots", "(id, node_id, captured_at) VALUES (20, 'historical', now())"},
 		{"of_node_ping_records", "(id, recorded_at) VALUES (20, now())"},
 		{"of_network_quality_samples", "(id, captured_at) VALUES (20, now())"},
 		{"of_dns_metric_snapshots", "(id, captured_at) VALUES (20, now())"},
@@ -131,6 +133,19 @@ func TestClickHouseLogSchemaMigration(t *testing.T) {
 	require.NoError(t, conn.QueryRow(ctx, "SELECT count() FROM of_node_access_logs").Scan(&count))
 	require.EqualValues(t, 1, count)
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE "+auditBackup+" SYNC"))
+
+	// A filtered connection must not publish a partial dataset even if
+	// both the clone and the original appear to have matching row counts.
+	policy := "hide_access ON " + name + ".of_node_access_logs"
+	require.NoError(t, admin.Exec(ctx, "CREATE ROW POLICY "+policy+" FOR SELECT USING 0 TO default"))
+	backupPolicy := policy + "__before_202612110100"
+	require.NoError(t, admin.Exec(ctx, "CREATE ROW POLICY "+backupPolicy+" FOR SELECT USING 0 TO default"))
+	_, err = runClickHouseMigrations()
+	require.NoError(t, admin.Exec(ctx, "DROP ROW POLICY "+backupPolicy))
+	require.NoError(t, admin.Exec(ctx, "DROP ROW POLICY "+policy))
+	require.ErrorContains(t, err, "requires unfiltered history")
+	require.NoError(t, conn.QueryRow(ctx, "SELECT count() FROM of_node_access_logs").Scan(&count))
+	require.EqualValues(t, 1, count)
 
 	first, err := runClickHouseMigrations()
 	require.NoError(t, err)

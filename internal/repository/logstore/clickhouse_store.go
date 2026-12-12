@@ -14,6 +14,15 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
+// Apply these settings on every migration and publication read. A profile
+// limit must fail the query instead of returning a truncated page. Keep
+// pending predicates after FINAL so old versions cannot reappear.
+const chExactReadSettings = " SETTINGS read_overflow_mode='throw',read_overflow_mode_leaf='throw'," +
+	"timeout_overflow_mode='throw',timeout_overflow_mode_leaf='throw',group_by_overflow_mode='throw'," +
+	"result_overflow_mode='throw',distinct_overflow_mode='throw',sort_overflow_mode='throw'," +
+	"join_overflow_mode='throw',set_overflow_mode='throw',transfer_overflow_mode='throw'," +
+	"optimize_move_to_prewhere_if_final=0,use_query_cache=0,final=0"
+
 // clickhouseLogStore 实现 AccessLogStore / ObservabilityStore / StatusStore。
 // UserAccessLogStore 由 clickhouseUserAccessLogStore 实现（List/Count 方法名已被
 // AccessLogStore 占用，Go 不允许同名不同签名方法）。
@@ -32,10 +41,7 @@ var (
 	_ UserAccessLogStore = (*clickhouseUserAccessLogStore)(nil)
 )
 
-const (
-	chTableAccessLogHourly          = "of_access_log_hourly"
-	chTableNodeMetricCapacityHourly = "of_node_metric_capacity_hourly"
-)
+const ()
 
 // The native driver binds positional time.Time values at second precision.
 const chLogTimeParam = "fromUnixTimestamp64Micro(?, 'UTC')"
@@ -176,7 +182,7 @@ SELECT `+columns+`
 FROM `+table+`
 WHERE id > ?
 ORDER BY id ASC
-LIMIT ?`, afterID, limitOr(limit, migrationPageSize))
+LIMIT ?`+chExactReadSettings, afterID, limitOr(limit, migrationPageSize))
 	if err != nil {
 		return nil, fmt.Errorf("list %s for migration: %w", table, err)
 	}

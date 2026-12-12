@@ -23,6 +23,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
 )
 
 var logDBSwitchDBSeq int64
@@ -43,6 +44,7 @@ func newLogDBSwitchDB(t *testing.T) *gorm.DB {
 		&analyticsmodel.ComputeMetricSnapshot{},
 		&analyticsmodel.UserAccessLog{},
 	))
+	logschema.InstallHourSchema(t, gdb)
 	return gdb
 }
 

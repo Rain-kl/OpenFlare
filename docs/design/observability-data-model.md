@@ -10,7 +10,7 @@
 NodePayload (schema_version=2, engine="pingora")
   ├─ access_logs[] + buffered[].access_logs ─▶ logstore.AccessLogs ─▶ of_node_access_logs ─▶ of_access_log_hourly（本库小时）
   │                                        └─▶ TCP_INFO + NetIntel ─▶ netquality.passive ─▶ of_network_quality_samples
-  ├─ host_metrics + buffered[].host_metrics  ─▶ logstore.Observability ─▶ of_node_metric_snapshots ─▶ of_node_metric_capacity_hourly (CH MV)
+  ├─ host_metrics + buffered[].host_metrics  ─▶ logstore.Observability ─▶ of_node_metric_snapshots ─▶ of_node_capacity_samples ─▶ of_node_capacity_hours
   ├─ edge_health + edge_status/edge_message  ─▶ 主库 of_nodes 最新态（of_node_edge_health 已移除）
   ├─ profile                                 ─▶ 主库 of_node_system_profiles（硬件清单 upsert）
   └─ health_events[]                         ─▶ 主库健康事件表（不进入分析明细库）
@@ -55,7 +55,7 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 
 ### 2.3 `host_metrics`（Komari 对齐主机指标）
 
-所有网卡与磁盘字节字段上报 OS **累计计数器原值**，由控制面在查询时做相邻采样非负差分（节点重启计数器归零时当段记为 `0`），禁止边缘在本地折算为 24 小时增量或混同业务「已提供数据」：
+所有网卡与磁盘字节字段上报 OS **累计计数器原值**，由控制面计算相邻采样的非负差分（节点重启计数器归零时当段记为 `0`），禁止边缘在本地折算为 24 小时增量或混同业务「已提供数据」：
 
 | 协议字段 | 入库列 (`of_node_metric_snapshots`) | 含义 |
 | :--- | :--- | :--- |
@@ -103,15 +103,15 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 
 ### 3.1 `of_node_access_logs`（L1 业务明细，默认 90 天保留）
 
-* **ClickHouse 主键排序**：`ORDER BY (node_id, logged_at, host, status_code, remote_addr)`，TTL `90 DAY`。
+* **ClickHouse 主键排序**：`ORDER BY (node_id, logged_at, remote_addr, host, path, status_code)`，明细由应用定期清理。
 * **核心列**：`id`、`node_id`、`logged_at`、`remote_addr`、`region`、`host`、`path`、`user_agent`、`cache_status`、`status_code`、`bytes_sent`、`request_length`、`request_time_ms`、`waf_action`、`waf_audit`、`client_asn`、`tcp_rtt_us`、`created_at`。
 * **访问小时（三库）**：`of_access_log_hourly` 按 `(node_id, hour, host)` 汇总请求数、服务端错误数与双向字节数，各数据库均保留 90 天。趋势查询合并本库和已转移的小时来源，详见[日志存储解耦](./logstore.md)。
 
 ### 3.2 `of_node_metric_snapshots`（L3 主机快照，默认 30 天保留）
 
-* **ClickHouse 主键排序**：`ORDER BY (node_id, captured_at, id)`，TTL `30 DAY`。
+* **ClickHouse 主键排序**：`ORDER BY (node_id, captured_at, id)`，明细由应用定期清理。
 * **核心列**：`id`、`node_id`、`captured_at`、`cpu`、`gpu`、`ram`、`ram_total`、`swap`、`swap_total`、`load`、`load5`、`load15`、`temp`、`disk`、`disk_total`、`disk_read_bytes`、`disk_write_bytes`、`net_in`、`net_out`、`net_total_up`、`net_total_down`、`process`、`connections`、`connections_udp`、`uptime`、`created_at`。
-* **派生小时物化视图（仅 ClickHouse）**：`of_node_metric_capacity_hourly`（`AggregatingMergeTree`，保存 CPU/内存加和与计数，以及 `net_total_down`、`net_total_up`、`disk_read_bytes`、`disk_write_bytes` 的小时 `min`/`max`）。
+* 三库均按节点和 UTC 小时保存 30 天容量统计。Go 从 `of_node_capacity_samples` 读取用于统计的样本，按采样时间和来源 ID 排序，处理重复上报、延迟上报和计数器归零，再将结果写入 `of_node_capacity_hours`。CPU 和内存各自保存总和及有效样本数，内存总量未知的采样仍参与 CPU 计算。旧 ClickHouse 极值汇总作为历史基线保留，详见[升级说明](./logstore.md#节点容量小时与数据核验)。
 
 ### 3.3 `of_node_ping_records` 与 `of_dns_metric_snapshots`
 

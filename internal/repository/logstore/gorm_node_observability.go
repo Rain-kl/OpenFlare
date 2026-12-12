@@ -5,12 +5,16 @@ package logstore
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // InsertMetricSnapshot 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
@@ -22,7 +26,7 @@ func (s *gormLogStore) InsertMetricSnapshot(ctx context.Context, record *model.O
 
 func (s *gormLogStore) ListMetricSnapshots(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error) {
 	var rows []analyticsmodel.NodeMetricSnapshot
-	q := nodeIDScope(s.db.WithContext(ctx), nodeID).Where("captured_at >= ?", since).Order("captured_at DESC, id DESC")
+	q := nodeIDScope(s.db.WithContext(ctx), nodeID).Where("captured_at >= ?", since.UTC()).Order("captured_at DESC, id DESC")
 	if err := q.Limit(limitOr(limit, migrationPageSize)).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -72,16 +76,99 @@ func (s *gormLogStore) DeleteAllMetricSnapshots(ctx context.Context) (int64, err
 }
 
 func (s *gormLogStore) DeleteMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return gormDeleteBefore(ctx, s, &analyticsmodel.NodeMetricSnapshot{}, "captured_at < ?", cutoff)
+	return gormDeleteBefore(ctx, s, &analyticsmodel.NodeMetricSnapshot{}, "captured_at < ?", cutoff.UTC())
 }
 
 // BatchInsertNodeMetricSnapshots 是 batchwriter flush 目标：GORM 分批落库。
 func (s *gormLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error {
-	return batchInsertAnalyticsRows(ctx, s, rows, func(row *analyticsmodel.NodeMetricSnapshot, _ time.Time) {
-		if row.ID == 0 {
-			row.ID = idgen.NextUint64ID()
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := s.ensureWritable(ctx); err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].CapturedAt = rows[i].CapturedAt.UTC()
+		if rows[i].ID == 0 {
+			rows[i].CapacityNaturalIdentity = true
+			rows[i].ID = idgen.NextUint64ID()
 		}
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for batch := range slices.Chunk(rows, insertBatchSize) {
+			// Keep the original keys if the driver fills INSERT ... RETURNING into the destination.
+			incoming := slices.Clone(batch)
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&incoming)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == int64(len(batch)) {
+				continue
+			}
+			// Only a duplicate incurs a read. A different immutable payload sharing a primary
+			// key rolls back the entire flush, including any new members of a mixed batch.
+			ids := make([]uint64, 0, len(batch))
+			for _, r := range batch {
+				ids = append(ids, r.ID)
+			}
+			var found []analyticsmodel.NodeMetricSnapshot
+			if err := tx.Where("id IN ?", ids).Find(&found).Error; err != nil {
+				return err
+			}
+			byID := make(map[uint64]analyticsmodel.NodeMetricSnapshot, len(found))
+			canonical := func(r analyticsmodel.NodeMetricSnapshot) analyticsmodel.NodeMetricSnapshot {
+				r.CreatedAt = time.Time{}
+				r.CapturedAt = r.CapturedAt.UTC()
+				if tx.Name() == "postgres" {
+					r.CapturedAt = r.CapturedAt.Truncate(time.Microsecond)
+				}
+				return r
+			}
+			for _, r := range found {
+				byID[r.ID] = canonical(r)
+			}
+			for _, r := range batch {
+				old, ok := byID[r.ID]
+				if !ok || old != canonical(r) {
+					return errors.New("conflicting immutable node metric snapshot")
+				}
+			}
+		}
+		return projectCapacitySamples(tx, rows)
 	})
+}
+
+const portableBindLimit = 999 // SQLite before 3.32
+const capacitySampleBindings = 10
+
+// Keep the projection atomic with the detail batch, without database triggers.
+// Replays must not reset the revision of an already published sample.
+func projectCapacitySamples(tx *gorm.DB, rows []analyticsmodel.NodeMetricSnapshot) error {
+	var floor int64
+	if err := tx.Raw("SELECT " + capacityFloorSQL).Row().Scan(&floor); err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(rows, portableBindLimit/capacitySampleBindings) {
+		args := make([]any, 0, len(batch)*capacitySampleBindings)
+		for _, r := range batch {
+			if r.CapturedAt.Unix() < floor {
+				continue
+			}
+			id := r.ID
+			if r.CapacityNaturalIdentity {
+				id = 0
+			}
+			args = append(args, r.NodeID, r.CapturedAt.UnixMilli(), id, r.CPUUsagePercent, r.MemoryUsedBytes, r.MemoryTotalBytes, r.NetworkRxBytes, r.NetworkTxBytes, r.DiskReadBytes, r.DiskWriteBytes)
+		}
+		if len(args) == 0 {
+			continue
+		}
+		q := "INSERT INTO of_node_capacity_samples (" + pendingCapacitySignature + ") VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,?,?,?,?,?,?,?,?),", len(args)/capacitySampleBindings), ",") + " ON CONFLICT DO NOTHING"
+		if err := tx.Exec(q, args...).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListTrafficHourly reads the same 90-day authority as the per-host breakdown.
@@ -90,77 +177,6 @@ func (s *gormLogStore) ListTrafficHourly(ctx context.Context, nodeID string, sin
 }
 func (s *gormLogStore) ListAccessLogHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.AccessLogHourly, error) {
 	return persistedAccessHours(ctx, s, nodeID, since)
-}
-
-// ListMetricHourly 按小时从 of_node_metric_snapshots 实时聚合，口径对齐 CH raw 兜底
-// listNodeMetricHourlyFromRaw：avg cpu/memory 用量、每节点相邻采样计数器增量
-// （LAG 按 captured_at,id 排序；负增量按 0 丢弃）、reported_nodes=distinct node_id。
-func (s *gormLogStore) ListMetricHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.NodeMetricHourly, error) {
-	expr := timeBucketSQL(s.db, "captured_at", hourBucketSeconds)
-	where := "1 = 1"
-	var args []any
-	if trimmed := strings.TrimSpace(nodeID); trimmed != "" {
-		where += " AND node_id = ?"
-		args = append(args, trimmed)
-	}
-	if !since.IsZero() {
-		where += " AND captured_at >= ?"
-		args = append(args, since.UTC())
-	}
-	counterDelta := func(col string) string {
-		lag := "LAG(" + col + ", 1, " + col + ") OVER (PARTITION BY node_id ORDER BY captured_at, id)"
-		return "CASE WHEN " + col + " - " + lag + " < 0 THEN 0 ELSE " + col + " - " + lag + " END"
-	}
-	sql := `
-SELECT hour_epoch,
-	AVG(cpu_usage_percent) AS average_cpu_usage_percent,
-	COALESCE(AVG(memory_usage_percent), 0) AS average_memory_usage_percent,
-	SUM(rx_delta) AS network_rx_bytes,
-	SUM(tx_delta) AS network_tx_bytes,
-	SUM(read_delta) AS disk_read_bytes,
-	SUM(write_delta) AS disk_write_bytes,
-	COUNT(DISTINCT node_id) AS reported_nodes
-FROM (
-	SELECT node_id, ` + expr + ` AS hour_epoch,
-		cpu AS cpu_usage_percent,
-		CASE WHEN ram_total > 0 THEN (ram * 100.0) / ram_total END AS memory_usage_percent,
-		` + counterDelta("net_total_down") + ` AS rx_delta,
-		` + counterDelta("net_total_up") + ` AS tx_delta,
-		` + counterDelta("disk_read_bytes") + ` AS read_delta,
-		` + counterDelta("disk_write_bytes") + ` AS write_delta
-	FROM of_node_metric_snapshots
-	WHERE ` + where + `
-) AS deltas
-GROUP BY hour_epoch
-ORDER BY hour_epoch ASC`
-	type row struct {
-		HourEpoch                 int64
-		AverageCPUUsagePercent    float64
-		AverageMemoryUsagePercent float64
-		NetworkRxBytes            int64
-		NetworkTxBytes            int64
-		DiskReadBytes             int64
-		DiskWriteBytes            int64
-		ReportedNodes             int64
-	}
-	var rows []row
-	if err := s.db.WithContext(ctx).Raw(sql, args...).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]analyticsmodel.NodeMetricHourly, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.NodeMetricHourly{
-			Hour:                      time.Unix(r.HourEpoch, 0).UTC(),
-			AverageCPUUsagePercent:    r.AverageCPUUsagePercent,
-			AverageMemoryUsagePercent: r.AverageMemoryUsagePercent,
-			NetworkRxBytes:            r.NetworkRxBytes,
-			NetworkTxBytes:            r.NetworkTxBytes,
-			DiskReadBytes:             r.DiskReadBytes,
-			DiskWriteBytes:            r.DiskWriteBytes,
-			ReportedNodes:             int(r.ReportedNodes),
-		}
-	}
-	return out, nil
 }
 
 // ListMetricSnapshotsForMigration 按 id 升序分页读取（迁移复制用）。

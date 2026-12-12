@@ -487,17 +487,23 @@ func SetupLogStoresForTest(t *testing.T) {
 	t.Helper()
 
 	gdb := db.DB(context.Background())
-	require.NoError(t, gdb.AutoMigrate(
-		&analyticsmodel.NodeAccessLog{},
-		&analyticsmodel.UserAccessLog{},
-		&analyticsmodel.NodeMetricSnapshot{},
-		&analyticsmodel.NetworkQualitySample{},
-		&analyticsmodel.DNSMetricSnapshot{},
-	))
-
-	if !gdb.Migrator().HasTable("of_access_hour_store") {
-		logschema.InstallHourSchema(t, gdb)
+	// SQLite AutoMigrate can rebuild an existing table underneath its
+	// projection view. Keep production Goose tables and only create missing fixtures.
+	for _, table := range []any{
+		&analyticsmodel.NodeAccessLog{}, &analyticsmodel.UserAccessLog{}, &analyticsmodel.NodeMetricSnapshot{},
+		&analyticsmodel.NetworkQualitySample{}, &analyticsmodel.DNSMetricSnapshot{},
+	} {
+		if !gdb.Migrator().HasTable(table) {
+			require.NoError(t, gdb.Migrator().CreateTable(table))
+		}
 	}
+	logschema.InstallHourSchema(t, gdb)
+	SetupMigratedLogStoreHooks(t)
+}
+
+// SetupMigratedLogStoreHooks installs synchronous ingest hooks on a real Goose schema.
+func SetupMigratedLogStoreHooks(t *testing.T) {
+	t.Helper()
 	logstore.ResetForTest()
 	logstore.SetConfigReader(func(_ context.Context, key string) (string, error) {
 		if key == model.ConfigKeyLogDatabase {

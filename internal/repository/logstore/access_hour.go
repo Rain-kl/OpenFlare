@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -43,10 +44,9 @@ type hourBackend interface {
 }
 
 const hourFields = "request_count,error_count,bytes_sent,request_length,owned_request_count,owned_error_count,owned_bytes_sent,owned_request_length"
-const chHourSettings = " SETTINGS read_overflow_mode='throw',group_by_overflow_mode='throw',result_overflow_mode='throw',sort_overflow_mode='throw',timeout_overflow_mode='throw',distinct_overflow_mode='throw'"
 
 func (*gormLogStore) hourSettings() string       { return "" }
-func (*clickhouseLogStore) hourSettings() string { return chHourSettings }
+func (*clickhouseLogStore) hourSettings() string { return chExactReadSettings }
 func (s *gormLogStore) hourQuery(ctx context.Context, q string, args ...any) (hourRows, error) {
 	// If the freeze guard opened a transaction on this same application database, participate in it.
 	if tx, ok := ctx.Value(hourTxKey{}).(*gorm.DB); ok {
@@ -329,6 +329,7 @@ func CleanupAccessHours(ctx context.Context, s *Store, now time.Time) (int64, er
 // avoids deadlocks between PostgreSQL writers touching overlapping buckets.
 func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) error {
 	floor := retainedHour(now)
+	const bindings = 11
 	totals := make(map[hourKey][4]int64)
 	for _, row := range rows {
 		k := hourKey{row.LoggedAt.UTC().Truncate(time.Hour).Unix(), row.NodeID, row.Host}
@@ -336,11 +337,11 @@ func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) e
 			continue
 		}
 		c := totals[k]
-		if row.BytesSent > uint64(math.MaxInt64-c[2]) || row.RequestLength > uint64(math.MaxInt64-c[3]) {
+		if row.BytesSent > math.MaxInt64 || row.RequestLength > math.MaxInt64 || c[2] > math.MaxInt64-int64(row.BytesSent) || c[3] > math.MaxInt64-int64(row.RequestLength) {
 			return errors.New("access-hour byte count exceeds signed range")
 		}
 		c[0]++
-		if row.StatusCode >= 500 {
+		if row.StatusCode >= http.StatusInternalServerError {
 			c[1]++
 		}
 		c[2] += int64(row.BytesSent)
@@ -354,8 +355,8 @@ func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) e
 	for i, col := range updates {
 		updates[i] = col + "=of_access_log_hourly." + col + "+excluded." + col
 	}
-	for keys := range slices.Chunk(slices.SortedFunc(maps.Keys(totals), cmpKey), 90) {
-		args := make([]any, 0, len(keys)*11)
+	for keys := range slices.Chunk(slices.SortedFunc(maps.Keys(totals), cmpKey), portableBindLimit/bindings) {
+		args := make([]any, 0, len(keys)*bindings)
 		for _, k := range keys {
 			var hour any = k.Sec
 			if isPostgresDialect(tx) {

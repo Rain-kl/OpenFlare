@@ -698,9 +698,12 @@ func TestSQLiteLogTimeMigrationPreservesOffsetsAndPrecision(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, g.Exec("INSERT INTO of_node_access_logs(id,node_id,logged_at) VALUES(1,'edge','2026-12-12 05:44:59.999999999+05:45')").Error)
 	require.NoError(t, g.Exec("INSERT INTO w_user_access_logs(id,created_at) VALUES(2,'2026-12-11T19:00:00-05:00')").Error)
+	require.NoError(t, g.Exec("INSERT INTO of_node_metric_snapshots(id,node_id,captured_at) VALUES(3,'edge','2026-12-12 05:45:00+05:45')").Error)
 	_, err = runRelationalMigrations(g, "SQLite", dialectSqlite, "goose/sqlite")
 	require.NoError(t, err)
-	var edge, audit string
+	var edge, audit, metric string
+	require.NoError(t, g.Raw("SELECT CAST(captured_at AS TEXT) FROM of_node_metric_snapshots").Row().Scan(&metric))
+	require.Equal(t, "2026-12-12 00:00:00+00:00", metric)
 	require.NoError(t, g.Raw("SELECT CAST(logged_at AS TEXT) FROM of_node_access_logs").Row().Scan(&edge))
 	require.NoError(t, g.Raw("SELECT CAST(created_at AS TEXT) FROM w_user_access_logs").Row().Scan(&audit))
 	require.Equal(t, "2026-12-11 23:59:59.999999999+00:00", edge)

@@ -107,62 +107,96 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *ta
 		return nil, err
 	}
 	task.AppendLog(ctx, "Starting log database migration: %s -> %s", source, p.Target)
-	src, err := logstore.Build(ctx, source)
+	// A relational destination can roll back the entire copy and the active
+	// marker together. ClickHouse is retried from the unchanged source instead.
+	migrate := func(ctx context.Context) error {
+		if err := copyFrozenLogs(ctx, source, p.Target); err != nil {
+			return err
+		}
+		return logstore.FinishMigration(ctx, p.Target)
+	}
+	if p.Target == targetClickHouse {
+		err = migrate(ctx)
+	} else {
+		err = db.WithinTx(ctx, migrate)
+	}
 	if err != nil {
 		return nil, err
 	}
-	dst, err := logstore.BuildForMigration(ctx, p.Target)
+	refreshAfterMigration(ctx, p.Target)
+	completed = true
+	task.AppendLog(ctx, "Log database switched to %s; writes resumed", p.Target)
+	return &task.TaskResult{Message: fmt.Sprintf("Log database switched from %s to %s", source, p.Target)}, nil
+}
+
+func copyFrozenLogs(ctx context.Context, source, target string) error {
+	ctx = db.WithPrimaryReads(ctx)
+	src, err := logstore.Build(ctx, source)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	dst, err := logstore.BuildForMigration(ctx, target)
+	if err != nil {
+		return err
 	}
 	now := time.Now().UTC()
 	if err := src.AccessLogs.CheckAccessLogExport(ctx, now); err != nil {
-		return nil, fmt.Errorf("validate source access logs: %w", err)
+		return fmt.Errorf("validate source access logs: %w", err)
 	}
 	if err := src.UserAccessLogs.ValidateForExport(ctx); err != nil {
-		return nil, fmt.Errorf("validate source user audit logs: %w", err)
+		return fmt.Errorf("validate source user audit logs: %w", err)
 	}
 
+	if err := src.Observability.CheckObservabilityExport(ctx); err != nil {
+		return fmt.Errorf("validate source observability: %w", err)
+	}
 	hours, err := logstore.PrepareAccessHourTransfer(ctx, src, dst, now)
 	if err != nil {
-		return nil, fmt.Errorf("validate access hours: %w", err)
+		return fmt.Errorf("validate access hours: %w", err)
+	}
+
+	capacity, err := logstore.PrepareFrozenCapacityTransfer(ctx, src, dst, now)
+	if err != nil {
+		return fmt.Errorf("validate capacity hours: %w", err)
+	}
+	defer func() {
+		if err := capacity.Close(); err != nil {
+			logger.WarnF(ctx, "Closing capacity migration index: %v", err)
+		}
+	}()
+
+	// PG 目标：按源库时间范围预建分区，避免历史数据复制报 "no partition of relation found"。
+	if err := ensureTargetPartitions(ctx, src, dst, target); err != nil {
+		return err
 	}
 
 	// Clear only raw detail. Retained hours can outlive their source rows.
 	if err := clearTargetLogTables(ctx, dst); err != nil {
-		return nil, err
+		return err
 	}
 
-	// PG 目标：按源库时间范围预建分区，避免历史数据复制报 "no partition of relation found"。
-	if err := ensureTargetPartitions(ctx, src, dst, p.Target); err != nil {
-		return nil, err
-	}
-
-	// 逐表复制（6 张日志表）。
+	// 逐表复制明细，独立转移仍在保留期内的小时统计。
 	if err := copyAccessLogs(ctx, src, dst); err != nil {
-		return nil, err
+		return err
 	}
 	if err := copyUserAccessLogs(ctx, src, dst); err != nil {
-		return nil, err
+		return err
 	}
 	if err := copyObservability(ctx, src, dst); err != nil {
-		return nil, err
+		return err
 	}
 
+	if err := capacity.ApplyAndVerify(ctx); err != nil {
+		return fmt.Errorf("transfer capacity hours: %w", err)
+	}
 	if err := hours.Apply(ctx); err != nil {
-		return nil, fmt.Errorf("transfer access hours: %w", err)
+		return fmt.Errorf("transfer access hours: %w", err)
 	}
 	if err := hours.Verify(ctx); err != nil {
-		return nil, fmt.Errorf("verify access hours: %w", err)
+		return fmt.Errorf("verify access hours: %w", err)
 	}
 
-	// 翻转主库标记。
-	if err := finishMigration(ctx, p.Target); err != nil {
-		return nil, err
-	}
-	completed = true
-	task.AppendLog(ctx, "Log database switched to %s; writes resumed", p.Target)
-	return &task.TaskResult{Message: fmt.Sprintf("Log database switched from %s to %s", source, p.Target)}, nil
+	return nil
 }
 
 func validateSwitch(ctx context.Context, target string) error {
@@ -208,6 +242,11 @@ func finishMigration(ctx context.Context, target string) error {
 	if err := logstore.FinishMigration(ctx, target); err != nil {
 		return err
 	}
+	refreshAfterMigration(ctx, target)
+	return nil
+}
+
+func refreshAfterMigration(ctx context.Context, target string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logSwitchCleanupTimeout)
 	defer cancel()
 	refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDBMigration)
@@ -215,7 +254,6 @@ func finishMigration(ctx context.Context, target string) error {
 		refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDatabase)
 		logstore.InvalidateCache()
 	}
-	return nil
 }
 
 func refreshLogDatabaseConfig(ctx context.Context, key string) {
@@ -225,7 +263,7 @@ func refreshLogDatabaseConfig(ctx context.Context, key string) {
 }
 
 func clearTargetLogTables(ctx context.Context, dst *logstore.Store) error {
-	// 依次清空 4 张表：AccessLogs.DeleteAll、UserAccessLogs.DeleteAll、Observability.DeleteAll*
+	// 依次清空明细表：AccessLogs.DeleteAll、UserAccessLogs.DeleteAll、Observability.DeleteAll*
 	// （SQLite/PG 用 DeleteAll；CH 用 TRUNCATE 语义）。
 	if _, err := dst.AccessLogs.DeleteAll(ctx); err != nil {
 		return fmt.Errorf("failed to clear target access logs: %w", err)
@@ -311,7 +349,7 @@ func copyUserAccessLogs(ctx context.Context, src, dst *logstore.Store) error {
 		func(row analyticsmodel.UserAccessLog) uint64 { return row.ID })
 }
 
-// copyObservability 复制 4 张可观测表，每张表按 id 升序分批复制，
+// copyObservability 复制 5 张可观测表，每张表按 id 升序分批复制，
 // 以每批最后一条 id 作为下一批游标（不使用 len 近似）。
 func copyObservability(ctx context.Context, src, dst *logstore.Store) error {
 	if err := copyAnalyticsTable(ctx, "metric_snapshots",

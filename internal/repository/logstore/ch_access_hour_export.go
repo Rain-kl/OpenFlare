@@ -12,9 +12,7 @@ import (
 
 // Query profiles may truncate ordinary analytics at read, group or time limits.
 // A migration proof must fail on these limits. Do not increase the limits.
-const chAccessPreflightSettings = ` SETTINGS max_bytes_before_external_group_by = 67108864,
-read_overflow_mode = 'throw', group_by_overflow_mode = 'throw', timeout_overflow_mode = 'throw',
-result_overflow_mode = 'throw'`
+const chAccessPreflightSettings = chExactReadSettings + ", max_bytes_before_external_group_by = 67108864"
 
 // The switch pages all raw rows with id > last, starting at zero. Check the
 // complete source, not only retained hours, before touching the destination.
@@ -44,4 +42,8 @@ func chCheckLogExportKeys(ctx context.Context, table string) error {
 
 func (*clickhouseLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) error {
 	return chCheckLogExportKeys(ctx, "of_node_access_logs")
+}
+
+func (*clickhouseLogStore) CheckObservabilityExport(ctx context.Context) error {
+	return checkObservabilityKeys(ctx, chCheckLogExportKeys)
 }

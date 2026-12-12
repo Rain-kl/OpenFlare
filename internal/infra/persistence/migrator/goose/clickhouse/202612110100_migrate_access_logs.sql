@@ -9,6 +9,23 @@ SELECT throwIf(
 );
 SELECT throwIf(count() > 0, 'Pending access-log mutations; retry after completion')
 FROM system.mutations WHERE database = currentDatabase() AND table IN ('of_node_access_logs','w_user_access_logs') AND NOT is_done;
+-- A filtered session can see matching subsets in the clones and originals.
+-- Physical part counts include lightweight deletes, so inspect policies directly.
+SELECT throwIf(count()>0, 'Access log migration requires unfiltered history')
+FROM system.row_policies WHERE database IN ('','*',currentDatabase())
+ AND (table IN ('','*') OR arrayExists(n -> startsWith(n,trim(TRAILING '*' FROM table)),
+ ['of_node_access_logs','w_user_access_logs','of_node_access_logs__before_202612110100','w_user_access_logs__before_202612110100']))
+SETTINGS read_overflow_mode='throw', timeout_overflow_mode='throw', use_query_cache=0;
+-- On resume the view may already have been detached. Never overwrite a
+-- custom pipeline or discard unrecognized source columns.
+SELECT throwIf(count()>0, 'Unsupported access-hour materialized view')
+FROM system.tables WHERE database=currentDatabase() AND name='of_access_log_hourly_mv'
+AND (engine!='MaterializedView' OR position(create_table_query,concat(' TO ',database,'.of_access_log_hourly ('))=0
+     OR replaceAll(as_select,concat(database,'.of_node_access_logs'),'SOURCE_TABLE')!='SELECT node_id, toStartOfHour(logged_at) AS hour, host, toUInt64(count()) AS request_count, toUInt64(countIf(status_code >= 500)) AS error_count, sum(bytes_sent) AS bytes_sent, sum(request_length) AS request_length FROM SOURCE_TABLE GROUP BY node_id, hour, host');
+SELECT throwIf(count()>0, 'Unrecognized access log columns; preserve custom schema before upgrading')
+FROM system.columns WHERE database=currentDatabase() AND (
+ (table='of_node_access_logs' AND name NOT IN ('id','node_id','logged_at','remote_addr','region','host','path','user_agent','cache_status','status_code','bytes_sent','request_length','request_time_ms','created_at','waf_action','waf_audit','client_asn','tcp_rtt_us'))
+ OR (table='w_user_access_logs' AND name NOT IN ('id','user_id','path','method','ip','user_agent','headers','status','latency','created_at')));
 DROP VIEW IF EXISTS of_access_log_hourly_mv SYNC;
 
 REPLACE TABLE of_node_access_logs (

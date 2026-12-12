@@ -18,7 +18,7 @@ import (
 )
 
 func (s *gormLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) error {
-	return s.checkLogExportKeys(ctx, analyticsmodel.NodeAccessLog{}.TableName())
+	return s.checkAccessExport(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "access", "logged_at", "created_at")
 }
 
 // InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），与现状一致。

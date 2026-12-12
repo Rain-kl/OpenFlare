@@ -50,6 +50,8 @@ func TestSQLiteAccessLogTimeWindows(t *testing.T) {
 	}}))
 	require.NoError(t, audit.BatchInsert(ctx, []analyticsmodel.UserAccessLog{{ID: 2, UserID: 20, CreatedAt: utc.In(shanghai)}}))
 
+	require.ErrorContains(t, store.CheckAccessLogExport(ctx, utc), "access time for id 1 cannot be copied")
+	require.ErrorContains(t, audit.ValidateForExport(ctx), "audit time for id 1 cannot be copied")
 	for _, zone := range []*time.Location{time.UTC, shanghai} {
 		t.Run(zone.String(), func(t *testing.T) {
 			start, end := utc.In(zone), utc.Add(time.Nanosecond).In(zone)
@@ -386,9 +388,7 @@ func newTestGormStoreWithModels(t *testing.T, models ...any) *gormLogStore {
 	if err := db.AutoMigrate(models...); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
-	if db.Migrator().HasTable(&analyticsmodel.NodeAccessLog{}) {
-		logschema.InstallHourSchema(t, db)
-	}
+	logschema.InstallHourSchema(t, db)
 	return newGormStore(db)
 }
 
@@ -1215,73 +1215,6 @@ func TestGormListAccessLogHourly(t *testing.T) {
 	}
 	if len(none) != 0 {
 		t.Fatalf("none = %d rows, want 0", len(none))
-	}
-}
-
-// TestGormListMetricHourly 验证 ListMetricHourly 从 of_node_metric_snapshots 实时聚合，
-// 对齐 CH raw 兜底口径：avg cpu/memory、每节点相邻采样计数器增量（负增量按 0）、reported_nodes。
-func TestGormListMetricHourly(t *testing.T) {
-	ResetForTest()
-	SetConfigReader(func(_ context.Context, _ string) (string, error) { return "", nil })
-	s := newTestGormStoreWithModels(t, &analyticsmodel.NodeMetricSnapshot{})
-	ctx := context.Background()
-	base := time.Now().UTC().Truncate(time.Hour)
-	snapshots := []analyticsmodel.NodeMetricSnapshot{
-		{ID: 1, NodeID: "n1", CapturedAt: base, CPUUsagePercent: 10, MemoryUsedBytes: 100, MemoryTotalBytes: 200, NetworkRxBytes: 1000},
-		{ID: 2, NodeID: "n1", CapturedAt: base.Add(30 * time.Minute), CPUUsagePercent: 20, MemoryUsedBytes: 100, MemoryTotalBytes: 200, NetworkRxBytes: 1050},
-		{ID: 3, NodeID: "n1", CapturedAt: base.Add(90 * time.Minute), CPUUsagePercent: 30, MemoryUsedBytes: 50, MemoryTotalBytes: 100, NetworkRxBytes: 1100},
-		{ID: 4, NodeID: "n2", CapturedAt: base, CPUUsagePercent: 40, MemoryUsedBytes: 0, MemoryTotalBytes: 0, NetworkRxBytes: 2000},
-		{ID: 5, NodeID: "n2", CapturedAt: base.Add(30 * time.Minute), CPUUsagePercent: 60, MemoryUsedBytes: 80, MemoryTotalBytes: 100, NetworkRxBytes: 1900},
-	}
-	if err := s.BatchInsertNodeMetricSnapshots(ctx, snapshots); err != nil {
-		t.Fatalf("insert snapshots: %v", err)
-	}
-
-	got, err := s.ListMetricHourly(ctx, "", base)
-	if err != nil {
-		t.Fatalf("list metric hourly: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %d hours, want 2: %+v", len(got), got)
-	}
-	h0, h1 := got[0], got[1]
-	if !h0.Hour.Equal(base) || !h1.Hour.Equal(base.Add(time.Hour)) {
-		t.Fatalf("hours = %v / %v, want base / base+1h", h0.Hour, h1.Hour)
-	}
-	// h0: cpu avg=(10+20+40+60)/4=32.5；mem avg=(50+50+80)/3=60；
-	// rx 增量：n1 首条 0 + 50；n2 首条 0 + 负增量 0 → 50；reported_nodes=2。
-	assertFloat(t, "h0 cpu", h0.AverageCPUUsagePercent, 32.5)
-	assertFloat(t, "h0 mem", h0.AverageMemoryUsagePercent, 60)
-	if h0.NetworkRxBytes != 50 || h0.ReportedNodes != 2 {
-		t.Errorf("h0 = rx %d nodes %d, want 50/2", h0.NetworkRxBytes, h0.ReportedNodes)
-	}
-	// h1: n1 单节点 cpu=30 mem=50，rx 增量 1100-1050=50。
-	assertFloat(t, "h1 cpu", h1.AverageCPUUsagePercent, 30)
-	assertFloat(t, "h1 mem", h1.AverageMemoryUsagePercent, 50)
-	if h1.NetworkRxBytes != 50 || h1.ReportedNodes != 1 {
-		t.Errorf("h1 = rx %d nodes %d, want 50/1", h1.NetworkRxBytes, h1.ReportedNodes)
-	}
-
-	// nodeID 过滤：仅 n1 → h0 avg cpu=15、mem=50、rx=50、nodes=1。
-	n1, err := s.ListMetricHourly(ctx, "n1", base)
-	if err != nil {
-		t.Fatalf("list metric hourly n1: %v", err)
-	}
-	if len(n1) != 2 {
-		t.Fatalf("n1 got %d hours, want 2", len(n1))
-	}
-	assertFloat(t, "n1 h0 cpu", n1[0].AverageCPUUsagePercent, 15)
-	assertFloat(t, "n1 h0 mem", n1[0].AverageMemoryUsagePercent, 50)
-	if n1[0].NetworkRxBytes != 50 || n1[0].ReportedNodes != 1 {
-		t.Errorf("n1 h0 = rx %d nodes %d, want 50/1", n1[0].NetworkRxBytes, n1[0].ReportedNodes)
-	}
-}
-
-func assertFloat(t *testing.T, name string, got, want float64) {
-	t.Helper()
-	eps := 1e-6
-	if got < want-eps || got > want+eps {
-		t.Errorf("%s = %v, want %v", name, got, want)
 	}
 }
 

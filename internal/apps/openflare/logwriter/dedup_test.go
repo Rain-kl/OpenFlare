@@ -184,3 +184,23 @@ func TestFlushErrorHandlerUnmarksKeys(t *testing.T) {
 		t.Fatal("key still marked after flush error unmark; want available for retry")
 	}
 }
+
+func TestCapacityWireReplayAndSameTickIdentities(t *testing.T) {
+	a := analyticsmodel.NodeMetricSnapshot{NodeID: "r2", CapturedAt: time.Unix(100, 0), ID: 10, CapacityNaturalIdentity: true}
+	b := a
+	b.ID = 11
+	b.CreatedAt = time.Now()
+	if metricSnapshotKey(a) != metricSnapshotKey(b) {
+		t.Fatal("a replay with a new transport ID must keep its source key")
+	}
+	b.NetworkRxBytes++
+	if metricSnapshotKey(a) == metricSnapshotKey(b) {
+		t.Fatal("differing observations must reach storage")
+	}
+	a.CapacityNaturalIdentity = false
+	b = a
+	b.ID++
+	if metricSnapshotKey(a) == metricSnapshotKey(b) {
+		t.Fatal("two real source IDs at the same time are distinct")
+	}
+}

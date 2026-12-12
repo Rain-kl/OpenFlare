@@ -70,6 +70,7 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnShutdown("live edge snapshot", publication.StartRefreshLoop(ctx))
 	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
+	lifecycle.OnShutdown("node capacity hours", logwriter.StartCapacityHours(ctx))
 	lifecycle.OnShutdownPhase("netquality passive collector", lifecycle.PhaseFlush, netquality.StopPassiveCollector)
 	lifecycle.OnShutdown("openflare analytics", logwriter.Stop)
 	if settings.IsNetworkQualityEnabled(ctx) {

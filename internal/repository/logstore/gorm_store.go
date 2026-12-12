@@ -212,3 +212,66 @@ func gormMigrationRange[T any](
 	}
 	return timeOf(&first).UTC(), timeOf(&last).UTC(), nil
 }
+
+func (s *gormLogStore) CheckObservabilityExport(ctx context.Context) error {
+	return checkObservabilityKeys(ctx, s.checkLogExportKeys)
+}
+
+func checkObservabilityKeys(ctx context.Context, check func(context.Context, string) error) error {
+	for _, table := range []string{
+		analyticsmodel.NodeMetricSnapshot{}.TableName(), analyticsmodel.NodePingRecord{}.TableName(),
+		analyticsmodel.NetworkQualitySample{}.TableName(), analyticsmodel.DNSMetricSnapshot{}.TableName(), analyticsmodel.ComputeMetricSnapshot{}.TableName(),
+	} {
+		if err := check(ctx, table); err != nil {
+			return fmt.Errorf("%s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// SQLite can retain nanosecond timestamps. Stream both node timestamps in
+// one pass so a switch never rounds a legacy event across a query boundary.
+func (s *gormLogStore) checkAccessExport(ctx context.Context, table, kind string, columns ...string) error {
+	if err := s.checkLogExportKeys(ctx, table); err != nil {
+		return err
+	}
+	first := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	last := time.Unix(0, math.MaxInt64).Truncate(time.Microsecond).UTC()
+	query := s.db.WithContext(ctx).Table(table)
+	if isPostgresDialect(s.db) {
+		for _, col := range columns {
+			query = query.Or(col+" < ? OR "+col+" > ?", first, last)
+		}
+		var id uint64
+		result := query.Select("id").Limit(1).Scan(&id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 0 {
+			return fmt.Errorf("%s time for id %d outside the ClickHouse range", kind, id)
+		}
+		return nil
+	}
+	rows, err := query.Select(append([]string{"id"}, columns...)).Rows()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var id uint64
+	stamps := make([]time.Time, len(columns))
+	dest := []any{&id}
+	for i := range stamps {
+		dest = append(dest, &stamps[i])
+	}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+		for _, t := range stamps {
+			if t.Before(first) || t.After(last) || t.Nanosecond()%1000 != 0 {
+				return fmt.Errorf("%s time for id %d cannot be copied to ClickHouse without loss", kind, id)
+			}
+		}
+	}
+	return rows.Err()
+}
