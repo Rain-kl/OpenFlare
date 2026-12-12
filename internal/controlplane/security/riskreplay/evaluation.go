@@ -4,8 +4,12 @@
 package riskreplay
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 )
 
 // Study is intentionally separate from the request input. Label adjudicators
@@ -16,6 +20,7 @@ type Study struct {
 	Horizon      int64   `json:"horizon_us"`
 	ReviewBudget int     `json:"review_budget"`
 	ReviewedAt   int64   `json:"reviewed_at_us"`
+	Snapshot     string  `json:"snapshot_sha256,omitempty"`
 	Labels       []Label `json:"labels"`
 }
 
@@ -50,16 +55,114 @@ func ratio(n, d int) *float64 {
 	return &f
 }
 
-func (m *Evaluation) record(l Label, selected, mature bool, start, end int64) {
-	observed := l.Independent && l.Visible && mature
+// Bind the reviewed cohort and protocol to the actual as-of inputs. Later
+// arrivals not yet visible at the cutoff must not invalidate historical sheets.
+func (r Report) binding(s Study) (string, error) {
+	if s.Deployment != r.Plan.Deployment || s.AsOf != r.Plan.AsOf || s.Horizon <= 0 || s.AsOf+s.Horizon <= s.AsOf || s.ReviewBudget < 1 {
+		return "", errors.New("review protocol does not match the snapshot")
+	}
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(struct {
+		Report  Report
+		Horizon int64
+		Budget  int
+	}{r, s.Horizon, s.ReviewBudget}); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// BlindSheet includes every eligible source, in address order rather than
+// detection order. No ranking, counts, links or detector outcome is exposed.
+func (r Report) BlindSheet(s Study) (Study, error) {
+	if s.ReviewedAt != 0 || s.Snapshot != "" || len(s.Labels) != 0 {
+		return Study{}, errors.New("blind review requires an unfilled protocol")
+	}
+	digest, err := r.binding(s)
+	if err != nil {
+		return Study{}, err
+	}
+	s.Snapshot = digest
+	s.Labels = make([]Label, len(r.Ranking))
+	for i, c := range r.Ranking {
+		s.Labels[i] = Label{IP: c.IP, Outcome: "unknown"}
+	}
+	slices.SortFunc(s.Labels, func(a, b Label) int { return a.IP.Compare(b.IP) })
+	return s, nil
+}
+
+type outcome int
+
+const (
+	unknown outcome = iota
+	positive
+	negative
+)
+
+func (s Study) classify(l Label) (outcome, error) {
+	end := s.AsOf + s.Horizon
+	if l.Outcome != "new_episode" && l.NewEpisodeStart != 0 {
+		return unknown, errors.New("only a new episode can have a start time")
+	}
+	var y outcome
+	switch l.Outcome {
+	case "new_episode":
+		if l.NewEpisodeStart > s.AsOf && l.NewEpisodeStart <= end {
+			y = positive
+		}
+	case "verified_normal":
+		y = negative
+	case "unknown", "disputed", "":
+		return unknown, nil
+	default:
+		return unknown, errors.New("unrecognized review outcome")
+	}
+	if !l.Independent || !l.Visible || s.ReviewedAt < end {
+		return unknown, nil
+	}
+	return y, nil
+}
+
+func (r Report) reviewed(s Study) (map[netip.Addr]outcome, error) {
+	digest, err := r.binding(s)
+	if err != nil {
+		return nil, err
+	}
+	if s.Snapshot != "" && s.Snapshot != digest {
+		return nil, errors.New("review snapshot or protocol changed")
+	}
+	labels := make(map[netip.Addr]outcome, len(s.Labels))
+	for _, l := range s.Labels {
+		ip := l.IP.Unmap()
+		if _, duplicate := labels[ip]; duplicate || !ip.IsValid() {
+			return nil, errors.New("invalid or duplicate review address")
+		}
+		labels[ip], err = s.classify(l)
+		if err != nil {
+			return nil, err
+		}
+	}
+	matched := 0
+	for _, c := range r.Ranking {
+		if _, ok := labels[c.IP]; ok {
+			matched++
+		}
+	}
+	if matched != len(labels) {
+		return nil, errors.New("review address outside the snapshot cohort")
+	}
+	return labels, nil
+}
+
+func (m *Evaluation) record(y outcome, selected bool) {
 	switch {
-	case observed && l.Outcome == "new_episode" && l.NewEpisodeStart > start && l.NewEpisodeStart <= end:
+	case y == positive:
 		if selected {
 			m.TP++
 		} else {
 			m.FN++
 		}
-	case observed && l.Outcome == "verified_normal" && l.NewEpisodeStart == 0:
+	case y == negative:
 		if selected {
 			m.FP++
 		} else {
@@ -72,32 +175,23 @@ func (m *Evaluation) record(l Label, selected, mature bool, start, end int64) {
 	}
 }
 
-// Evaluate requires an explicit prediction horizon and top-K budget.
-// A continuation, censored period or immature label cannot earn credit.
-func (r Report) Evaluate(study Study) (Evaluation, error) {
-	end := r.Plan.AsOf + study.Horizon
-	if study.Deployment != r.Plan.Deployment || study.AsOf != r.Plan.AsOf || end <= r.Plan.AsOf || study.Horizon <= 0 || study.ReviewBudget < 1 {
-		return Evaluation{}, errors.New("review protocol does not match the snapshot")
-	}
-	labels := make(map[netip.Addr]Label)
-	for _, l := range study.Labels {
-		ip := l.IP.Unmap()
-		if _, duplicate := labels[ip]; duplicate || !ip.IsValid() {
-			return Evaluation{}, errors.New("invalid or duplicate review address")
-		}
-		labels[ip] = l
-	}
-	var m Evaluation
-	for i, c := range r.Ranking {
-		l := labels[c.IP]
-		delete(labels, c.IP)
-		m.record(l, i < study.ReviewBudget, study.ReviewedAt >= end, r.Plan.AsOf, end)
-	}
-	if len(labels) > 0 {
-		return Evaluation{}, errors.New("review address outside the snapshot cohort")
-	}
+func (m *Evaluation) rates() {
 	m.Precision = ratio(m.TP, m.TP+m.FP)
 	m.Recall = ratio(m.TP, m.TP+m.FN)
 	m.FalsePositiveRate = ratio(m.FP, m.FP+m.TN)
+}
+
+// Evaluate requires an explicit prediction horizon and top-K budget.
+// A continuation, censored period or immature label cannot earn credit.
+func (r Report) Evaluate(study Study) (Evaluation, error) {
+	labels, err := r.reviewed(study)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	var m Evaluation
+	for i, c := range r.Ranking {
+		m.record(labels[c.IP], i < study.ReviewBudget)
+	}
+	m.rates()
 	return m, nil
 }

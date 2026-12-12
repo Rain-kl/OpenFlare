@@ -52,45 +52,68 @@ func checkpoint(deployment string, rows []riskreplay.Fact) (position, error) {
 	return position{Rows: len(rows), Digest: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
-func run(src io.Reader) (output, error) {
+func readJSON(src io.Reader, dst any) error {
 	const maxSnapshot = 64 << 20
 	limited := &io.LimitedReader{R: src, N: maxSnapshot + 1}
 	d := json.NewDecoder(limited)
 	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil || d.Decode(new(any)) != io.EOF || limited.N <= 0 {
+		return errors.New("expected one compact JSON snapshot of at most 64 MiB")
+	}
+	return nil
+}
+
+func replay(src io.Reader) (output, *riskreplay.Study, error) {
 	var in input
-	if err := d.Decode(&in); err != nil || d.Decode(new(any)) != io.EOF || limited.N <= 0 {
-		return output{}, errors.New("expected one compact JSON snapshot of at most 64 MiB")
+	if err := readJSON(src, &in); err != nil {
+		return output{}, nil, err
 	}
 	if prev := in.Previous; prev != nil {
 		if prev.Rows < 0 || prev.Rows > len(in.Facts) {
-			return output{}, errors.New("missing input prefix")
+			return output{}, nil, errors.New("missing input prefix")
 		}
 		prefix, err := checkpoint(in.Plan.Deployment, in.Facts[:prev.Rows])
 		if err != nil || prefix != *prev {
-			return output{}, errors.New("input prefix changed")
+			return output{}, nil, errors.New("input prefix changed")
 		}
 	}
 	report, err := riskreplay.Build(in.Plan, in.Facts)
 	if err != nil {
-		return output{}, err
+		return output{}, nil, err
 	}
 	cursor, err := checkpoint(in.Plan.Deployment, in.Facts)
 	if err != nil {
+		return output{}, nil, err
+	}
+	return output{Cursor: cursor, Report: report}, in.Study, nil
+}
+
+func run(src io.Reader) (output, error) {
+	out, study, err := replay(src)
+	if err != nil || study == nil {
+		return out, err
+	}
+	metrics, err := out.Report.Evaluate(*study)
+	if err != nil {
 		return output{}, err
 	}
-	out := output{Cursor: cursor, Report: report}
-	if in.Study != nil {
-		metrics, err := report.Evaluate(*in.Study)
-		if err != nil {
-			return output{}, err
-		}
-		out.Reviewed = &metrics
-		out.Horizon, out.Budget, out.ReviewedAt = in.Study.Horizon, in.Study.ReviewBudget, in.Study.ReviewedAt
-	}
+	out.Reviewed = &metrics
+	out.Horizon, out.Budget, out.ReviewedAt = study.Horizon, study.ReviewBudget, study.ReviewedAt
 	return out, nil
 }
 
-func save(root *os.Root, name string, result output) error {
+func blind(src io.Reader) (riskreplay.Study, error) {
+	out, study, err := replay(src)
+	if err != nil {
+		return riskreplay.Study{}, err
+	}
+	if study == nil {
+		return riskreplay.Study{}, errors.New("missing review protocol")
+	}
+	return out.Report.BlindSheet(*study)
+}
+
+func save(root *os.Root, name string, result any) error {
 	const privateMode = 0o600
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateMode)
 	if err != nil {
@@ -100,11 +123,20 @@ func save(root *os.Root, name string, result output) error {
 }
 
 func execute() error {
-	const argsWithOutputPath = 2
-	if len(os.Args) != argsWithOutputPath {
-		return errors.New("usage: risk-replay result.json < snapshot.json")
+	const (
+		argsWithOutputPath = 2
+		argsWithSubcommand = 3
+	)
+	var result any
+	var err error
+	switch {
+	case len(os.Args) == argsWithOutputPath:
+		result, err = run(os.Stdin)
+	case len(os.Args) == argsWithSubcommand && os.Args[1] == "blind":
+		result, err = blind(os.Stdin)
+	default:
+		return errors.New("usage: risk-replay [blind] result.json < snapshot.json")
 	}
-	result, err := run(os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -112,7 +144,7 @@ func execute() error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(save(root, os.Args[1], result), root.Close())
+	return errors.Join(save(root, os.Args[len(os.Args)-1], result), root.Close())
 }
 func main() {
 	if err := execute(); err != nil {
