@@ -853,6 +853,71 @@ export interface AccessLogList {
   total_ip: number;
 }
 
+export interface RequestFilters
+  extends Omit<AccessLogFilters, 'sort_by' | 'sort_order'> {
+  request_id?: string;
+  event_id?: string;
+  http_method?: string;
+  waf_action?: 'all' | 'none' | 'blocked' | 'observed';
+  detail_state?:
+    | 'available'
+    | 'collected'
+    | 'disabled'
+    | 'not_observed'
+    | 'over_limit';
+  rule_id?: number;
+  trend?: boolean;
+}
+
+export interface RequestSummary extends AccessLogItem {
+  request_id?: string;
+  http_method?: string;
+  started_at_unix_us?: number;
+  client_ip_source?: string;
+  peer_addr?: string;
+  site_route_id?: string;
+  waf_action?: string;
+  detail_state?: Exclude<RequestFilters['detail_state'], 'available'>;
+  detection_count: number;
+  detections_truncated: boolean;
+  detections?: {
+    event_id: string;
+    ordinal: number;
+    flow_id: string;
+    flow_node_id: string;
+    reason: string;
+    attack_group_id?: string;
+    rule_id?: number;
+    rule_level?: string;
+  }[];
+  decision?: {
+    actual_action?: string;
+    display_score?: number;
+    score_complete?: boolean;
+    raw_units?: number;
+    raw_block_boundary?: number;
+    family_contributions?: { family_id: string; units: number }[];
+  };
+}
+
+export interface RequestPage extends Omit<AccessLogList, 'items'> {
+  items: RequestSummary[];
+  trend?: { at: string; requests: number; security_hits: number }[];
+  bucket_seconds?: number;
+}
+
+export interface RequestDetail {
+  headers: { name: string; value: string | null }[] | null;
+  headers_truncated: boolean;
+  body_state:
+    | 'absent'
+    | 'not_observed'
+    | 'over_limit'
+    | 'withheld'
+    | 'projected';
+  body: string | null;
+}
+
 export interface FoldedAccessLogFilters extends AccessLogFilters {
   fold_minutes: 3 | 5;
 }

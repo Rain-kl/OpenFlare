@@ -10,6 +10,9 @@ import type {
   AccessLogIPTrend,
   AccessLogIPTrendFilters,
   AccessLogList,
+  RequestDetail,
+  RequestFilters,
+  RequestPage,
   AccessLogOverview,
   AccessLogOverviewFilters,
   FoldedAccessLogFilters,
@@ -37,6 +40,16 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
+
+  static searchRequests(filters: RequestFilters = {}): Promise<RequestPage> {
+    return this.get<RequestPage>('/requests', buildSearchParams(filters));
+  }
+
+  static inspectDetail(requestId: string): Promise<RequestDetail> {
+    return this.get<RequestDetail>(
+      '/' + encodeURIComponent(requestId) + '/detail',
+    );
+  }
 
   static list(filters: AccessLogFilters = {}): Promise<AccessLogList> {
     return this.get<AccessLogList>('/', buildSearchParams(filters));

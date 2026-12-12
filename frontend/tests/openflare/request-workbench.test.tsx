@@ -1,0 +1,247 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MotionConfig } from 'motion/react';
+import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  expression,
+  initialRequestSearch,
+  parseSearch,
+  requestQuery,
+} from '@/app/(main)/access-logs/components/request-filters';
+import { RequestWorkbench } from '@/app/(main)/access-logs/components/request-workbench';
+import { getRuntimeTranslator } from '@/i18n/runtime';
+import {
+  AccessLogService,
+  type RequestSummary,
+  type RequestPage,
+} from '@/lib/services/openflare';
+import messages from '@/messages/zh-CN.json';
+
+vi.mock('@/components/data/trend-chart', () => ({
+  TrendChart: ({ series }: { series: { values: number[] }[] }) => (
+    <output>{JSON.stringify(series.map((s) => s.values))}</output>
+  ),
+}));
+const t = messages.requestDesk;
+const id = '1'.repeat(32);
+const other = '2'.repeat(32);
+const event = '3'.repeat(32);
+const sample: RequestSummary = {
+  id: '1',
+  request_id: id,
+  http_method: 'GET',
+  path: '/demo',
+  remote_addr: '192.0.2.1',
+  host: 'example.org',
+  status_code: 200,
+  node_id: 'n1',
+  node_name: 'edge-a',
+  logged_at: '2026-12-10T15:00:00Z',
+  created_at: '2026-12-10T15:00:05Z',
+  cache_status: '',
+  region: '',
+  user_agent: '',
+  bytes_sent: 100,
+  request_length: 45,
+  request_time_ms: 123,
+  detail_state: 'collected',
+  detection_count: 1,
+  detections_truncated: false,
+  waf_action: 'observed',
+};
+const page: RequestPage = {
+  items: [
+    sample,
+    {
+      ...sample,
+      id: '2',
+      request_id: other,
+      path: '/two',
+      detail_state: 'disabled',
+    },
+  ],
+  total_record: 100,
+  total_ip: 2,
+  page: 0,
+  page_size: 12,
+  has_more: true,
+  trend: [{ at: sample.logged_at, requests: 100, security_hits: 80 }],
+};
+function mount(initial = '') {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const client = new QueryClient();
+  render(
+    <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
+      <MotionConfig reducedMotion='always'>
+        <QueryClientProvider client={client}>
+          <RequestWorkbench initial={initial} />
+        </QueryClientProvider>
+      </MotionConfig>
+    </NextIntlClientProvider>,
+  );
+  return client;
+}
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('round-trips literal field values, rejects ambiguous input, and honors a fixed drill-down window', () => {
+  const clauses = {
+    path: '/demo AND a "b"',
+    remote_addr: '2001:db8::2',
+    status_code: '200',
+  };
+  expect(parseSearch(expression(clauses))).toEqual(clauses);
+  for (const value of [
+    'host:x AND host:y',
+    'path:/demo?secret',
+    'rule_id:0',
+    'request_id:' + '0'.repeat(32),
+    'event_id:bad',
+    'waf_action:unknown',
+    'host:demo AND',
+    'wrong:v',
+    'path:"unterminated',
+  ])
+    expect(parseSearch(value)).toBeNull();
+  const init = initialRequestSearch('event_id=' + event);
+  expect(requestQuery(init.clauses, init.window, 0)).not.toHaveProperty(
+    'since',
+  );
+  const fixed = initialRequestSearch(
+    'since=2026-12-10T15:00:00Z&until=2026-12-10T15:00:05Z&remote_addr=192.0.2.1&waf_action=all',
+  );
+  expect(requestQuery(fixed.clauses, fixed.window, 0)).toMatchObject({
+    since: '2026-12-10T15:00:00Z',
+    until: '2026-12-10T15:00:05Z',
+    remote_addr: '192.0.2.1',
+    waf_action: 'all',
+  });
+  expect(initialRequestSearch('request_id=a').valid).toBe(false);
+  expect(initialRequestSearch('since=2026-12-10T15:00:00Z').valid).toBe(false);
+});
+
+it('reads the full-window trend and exact event list without fetching protected details until the tab is selected', async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockImplementation(async (q) =>
+      q?.request_id
+        ? {
+            ...page,
+            items: [
+              {
+                ...sample,
+                request_id: q.request_id,
+                detail_state: q.request_id === id ? 'collected' : 'disabled',
+                detections: [
+                  {
+                    event_id: event,
+                    ordinal: 0,
+                    flow_id: '4',
+                    flow_node_id: 'n',
+                    reason: 'observed',
+                    rule_id: 25,
+                  },
+                ],
+              },
+            ],
+          }
+        : page,
+    );
+  const read = vi.spyOn(AccessLogService, 'inspectDetail').mockResolvedValue({
+    headers: [
+      { name: 'accept', value: 'application/json' },
+      { name: 'accept', value: null },
+    ],
+    headers_truncated: true,
+    body_state: 'projected',
+    body: '{"page":3}',
+  });
+  const client = mount();
+  expect(await screen.findByText('[[100],[80]]')).toBeVisible();
+  expect(await screen.findByText(id)).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: t.evidence }));
+  expect(await screen.findByText(event)).toBeVisible();
+  expect(search).toHaveBeenCalledWith({ request_id: id });
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('tab', { name: t.headers }));
+  expect(await screen.findAllByText('accept')).toHaveLength(2);
+  expect(screen.getByText(t.withheld)).toBeVisible();
+  expect(screen.getByText(t.truncated)).toBeVisible();
+  expect(read).toHaveBeenCalledWith(id);
+  await user.click(screen.getByRole('tab', { name: t.body }));
+  expect(await screen.findByText('{"page":3}')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'GET /two' }));
+  expect(await screen.findByText(other)).toBeVisible();
+  expect(screen.queryByText('{"page":3}')).toBeNull();
+  await user.click(screen.getByRole('tab', { name: t.headers }));
+  expect(screen.getByText(t.disabled)).toBeVisible();
+  expect(read).not.toHaveBeenCalledWith(other);
+  await waitFor(() =>
+    expect(
+      client.getQueryData(['openflare', 'request-detail', id]),
+    ).toBeUndefined(),
+  );
+});
+
+it('resets pagination on a filtered search and never silently clears malformed input', async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockResolvedValue({ ...page, items: [] });
+  mount();
+  await user.click(await screen.findByText(t.next));
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ p: 1 })),
+  );
+  await user.click(screen.getByRole('tab', { name: t.hits }));
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ waf_action: 'all', p: 0 }),
+    ),
+  );
+  const input = screen.getByLabelText(t.query);
+  await user.clear(input);
+  await user.type(input, 'rule_id:1 AND status_code:200{Enter}');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ rule_id: 1, status_code: 200, p: 0 }),
+    ),
+  );
+  const count = search.mock.calls.length;
+  await user.clear(screen.getByLabelText(t.query));
+  await user.type(screen.getByLabelText(t.query), 'rule_id:0{Enter}');
+  expect(await screen.findByText(t.invalid)).toBeVisible();
+  expect(search).toHaveBeenCalledTimes(count);
+});
+
+it('keeps protected data hidden on expiry and retries only on an explicit action', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(AccessLogService, 'searchRequests').mockResolvedValue(page);
+  const read = vi
+    .spyOn(AccessLogService, 'inspectDetail')
+    .mockRejectedValueOnce(
+      Object.assign(new Error('ignored'), { statusCode: 410 }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error('ignored'), { statusCode: 404 }),
+    );
+  mount();
+  await user.click(await screen.findByRole('tab', { name: t.body }));
+  expect(await screen.findByText(t.expired)).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
+  await user.click(
+    screen.getByText(getRuntimeTranslator('zh-CN')('retry_b8784c8d')),
+  );
+  expect(await screen.findByText(t.missing)).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
