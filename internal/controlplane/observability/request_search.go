@@ -62,10 +62,7 @@ func SearchRequests(ctx context.Context, q model.OpenFlareAccessLogQuery, eventI
 		return RequestPage{}, err
 	}
 	if withTrend {
-		const resolution = 60
-		const bucketUnit = resolution * time.Minute
-		units := max(1, (q.Until.Sub(q.Since)+bucketUnit-1)/bucketUnit)
-		result.StepSeconds = int64(units) * secondsPerMinute
+		result.StepSeconds = requestTrendStep(q)
 		result.Trend, err = st.AccessLogs.IPTrend(ctx, q, result.StepSeconds)
 		if err != nil {
 			return RequestPage{}, err
@@ -73,6 +70,13 @@ func SearchRequests(ctx context.Context, q model.OpenFlareAccessLogQuery, eventI
 	}
 	result.Rows = rows
 	return result, nil
+}
+
+func requestTrendStep(q model.OpenFlareAccessLogQuery) int64 {
+	const resolution = 60
+	const bucketUnit = resolution * time.Minute
+	units := max(1, (q.Until.Sub(q.Since)+bucketUnit-1)/bucketUnit)
+	return int64(units) * secondsPerMinute
 }
 
 func exactRequestPage(rows []*model.OpenFlareAccessLog, eventID string) (RequestPage, error) {

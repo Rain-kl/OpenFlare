@@ -54,6 +54,18 @@ func TestRequestSearch(t *testing.T) {
 		router.GET("/incidents", SecurityIncidentsHandler)
 		router.GET("/site-posture", SitePostureHandler)
 		router.GET("/ip-profiles", IPProfilesHandler)
+		router.GET("/ip-profiles/stats", IPProfileStatsHandler)
+		stats := func(q string, status int) profileStats {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ip-profiles/stats?"+q, nil))
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "PRIVATE")
+			var out response.Response[profileStats]
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			return out.Data
+		}
 		profiles := func(q string, status int) ipProfilePage {
 			t.Helper()
 			rec := httptest.NewRecorder()
@@ -70,6 +82,22 @@ func TestRequestSearch(t *testing.T) {
 			return out.Data
 		}
 		pg := profiles("", http.StatusOK)
+		report := stats("remote_addr=192.0.2.1&until="+pg.Until.Format(time.RFC3339Nano), http.StatusOK)
+		require.Equal(t, pg.Since, report.Since)
+		require.Equal(t, pg.Until, report.Until)
+		require.EqualValues(t, 1, report.Requests)
+		require.EqualValues(t, 1, report.UniquePaths)
+		require.EqualValues(t, 1, report.UniqueHosts)
+		require.Equal(t, []profileRank{{Value: "/one", Requests: 1}}, report.TopPaths)
+		require.Equal(t, []profileRank{{Value: "example.test", Requests: 1}}, report.TopHosts)
+		var tally int64
+		for _, sample := range report.Trend {
+			tally += sample.Requests
+		}
+		require.EqualValues(t, 1, tally)
+		require.Zero(t, stats("remote_addr=192.0.2.1&waf_action=blocked", http.StatusOK).Requests)
+		stats("remote_addr=192.0.2.1/32", http.StatusBadRequest)
+		stats("", http.StatusBadRequest)
 		require.EqualValues(t, 2, pg.TotalIP)
 		require.Len(t, pg.Items, 2)
 		for _, ip := range pg.Items {
@@ -195,6 +223,7 @@ func TestRequestSearch(t *testing.T) {
 		incidents("", http.StatusNotFound)
 		posture("", http.StatusNotFound)
 		profiles("", http.StatusNotFound)
+		stats("remote_addr=192.0.2.1", http.StatusNotFound)
 	})
 }
 

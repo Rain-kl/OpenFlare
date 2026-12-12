@@ -101,7 +101,7 @@ func TestRequestDetailRejectsAdminToken(t *testing.T) {
 	registerOpenFlareConsoleRoutes(engine.Group("/api/v1"))
 	account := seedUser(t, conn, "detail-admin", true)
 	token := seedAccessToken(t, conn, account, true)
-	for _, path := range []string{"/api/v1/d/access-logs/0123456789abcdef0123456789abcdef/detail", "/api/v1/d/access-logs/requests"} {
+	for _, path := range []string{"/api/v1/d/access-logs/0123456789abcdef0123456789abcdef/detail", "/api/v1/d/access-logs/requests", "/api/v1/d/access-logs/ip-profiles", "/api/v1/d/access-logs/ip-profiles/stats"} {
 		for _, c := range []struct {
 			token  string
 			status int

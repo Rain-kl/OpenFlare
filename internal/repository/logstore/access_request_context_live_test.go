@@ -281,6 +281,13 @@ func TestRequestDetailsLiveCH(t *testing.T) {
 	})
 }
 
+func TestIPProfileStatsLiveCH(t *testing.T) {
+	newRequestCH(t)
+	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
+	require.NoError(t, err)
+	exerciseIPProfileStats(t, store.AccessLogs)
+}
+
 func TestIPProfileRangesLiveCH(t *testing.T) {
 	newRequestCH(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
