@@ -4,6 +4,8 @@ Command-line flags, subcommands, build targets, and quality gate commands for `o
 
 > All commands run at the **repository root** unless noted otherwise.
 
+To build the server and CLI, use the Go version specified in `go.mod` or a newer version. CI and Docker read that version automatically and may need to download the toolchain on the first build.
+
 ---
 
 ## Control Plane Service (`openflare-server`)

@@ -68,6 +68,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 主控和 CLI 的最低构建版本升级至 Go 1.27.3，CI 和 Docker 构建继续从 `go.mod` 读取版本。使用预编译程序无需安装 Go。
 - Edge 为 WAF 审计日志预留独立队列和磁盘缓存空间，降低普通访问日志在流量高峰时挤掉审计记录的概率。
 - 彻底移除残留的 OpenResty 兼容层（节点线缆状态/健康消息/连接数/重启标记与接口字段统一重构为 `edge_status`、`edge_message`、`edge_connections` 与 `restart_edge_requested`，删除旧引擎在线迁移、旧版 Agent 更新分支、`openresty_config` 快照别名、legacy 配置版本渲染字段、历史兼容迁移逻辑与无效配置数据）。
 - 精简收敛自动化契约与 CLI 命令体系：将原 242 个全量操作合并收敛为 **94** 个高内聚强类型操作并同步开放给 `openflare` CLI 与 MCP（保证 MCP 工具数永远 `<=` CLI 契约数，移除 `tools/list` 冗余 `outputSchema`，并严格将返回一次性安装命令/密钥的接口归还 Web 控制台），兼顾命令行完备性与 Agent 上下文效率。
