@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns test-components build-all
+.PHONY: swagger license license-check third-party-licenses third-party-licenses-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns test-components build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -13,6 +13,13 @@ license:
 
 license-check:
 	tools/lint/update_go_license.sh --check
+
+# 重新生成 THIRD_PARTY_LICENSES.md（需要本地 go / cargo / pnpm 依赖缓存）
+third-party-licenses:
+	node tools/license/gen-third-party-licenses.mjs
+
+third-party-licenses-check:
+	node tools/license/gen-third-party-licenses.mjs --check
 
 format:
 	@echo "==> Formatting backend Go source and removing unused imports..."
