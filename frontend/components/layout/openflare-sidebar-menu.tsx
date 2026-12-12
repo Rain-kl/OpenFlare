@@ -25,7 +25,9 @@ import {
   matchesNavPath,
   openflareSidebarNav,
   parseMenuDisplayConfig,
+  visibleGroupItems,
 } from '@/lib/navigation/openflare-nav';
+import { useUser } from '@/contexts/user-context';
 import { usePublicConfig } from '@/hooks/use-public-config';
 
 function SidebarNavGroupMenuItem({
@@ -99,7 +101,9 @@ export function OpenFlareSidebarMenu({
 }) {
   const pathname = usePathname();
   const t = useTranslations('layout');
-  const { config } = usePublicConfig();
+  const { config, loading } = usePublicConfig();
+  const { user } = useUser();
+  const admin = !loading && !!user?.is_admin && config?.demo_mode !== 'true';
   const displayConfig = useMemo(
     () => parseMenuDisplayConfig(config?.menu_display_config),
     [config],
@@ -109,9 +113,7 @@ export function OpenFlareSidebarMenu({
     <SidebarMenu className='gap-1'>
       {openflareSidebarNav.map((entry) => {
         if (entry.kind === 'group') {
-          const filteredItems = entry.items.filter(
-            (item) => displayConfig[item.url] !== false,
-          );
+          const filteredItems = visibleGroupItems(entry, displayConfig, admin);
           if (filteredItems.length === 0) return null;
 
           return (

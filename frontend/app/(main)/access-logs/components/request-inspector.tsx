@@ -1,4 +1,6 @@
 'use client';
+import Link from 'next/link';
+import { ipProfileHref } from '@/lib/utils/ip-profile';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
@@ -49,6 +51,8 @@ function Identifier({ value }: { value: string }) {
 }
 
 function RequestOverview({ item }: { item: RequestSummary }) {
+  const profile = ipProfileHref(item.remote_addr, item.logged_at);
+  const tip = useTranslations('ipProfiles');
   const t = useTranslations('requestDesk');
   const d = item.decision;
   return (
@@ -98,7 +102,17 @@ function RequestOverview({ item }: { item: RequestSummary }) {
           { label: t('site'), value: item.site_route_id || '—', mono: true },
           {
             label: t('remote_addr'),
-            value: item.remote_addr || '—',
+            value: profile ? (
+              <Link
+                className='text-primary hover:underline'
+                aria-label={tip('open', { ip: item.remote_addr })}
+                href={profile}
+              >
+                {item.remote_addr}
+              </Link>
+            ) : (
+              item.remote_addr || '—'
+            ),
             mono: true,
           },
           { label: t('source'), value: item.client_ip_source || '—' },

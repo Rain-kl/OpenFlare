@@ -2,7 +2,8 @@
 import { requestMicros } from '@/lib/utils/request-time';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, RefreshCw, ShieldAlert } from 'lucide-react';
+import { ipProfileHref } from '@/lib/utils/ip-profile';
+import { ArrowRight, Fingerprint, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import {
   DataTableFrame,
@@ -194,6 +195,7 @@ function SitePosture({
 }
 
 function IncidentTable({ rows }: { rows: SecurityIncident[] }) {
+  const tip = useTranslations('ipProfiles');
   const t = useTranslations('incidents');
   return (
     <Table className='text-xs'>
@@ -216,6 +218,7 @@ function IncidentTable({ rows }: { rows: SecurityIncident[] }) {
       <TableBody>
         {rows.map((row) => {
           const href = incidentLink(row);
+          const profile = ipProfileHref(row.remote_addr, row.last);
           const seconds = Math.floor(
             (requestMicros(row.last) - requestMicros(row.first)) / 1000000,
           );
@@ -263,6 +266,13 @@ function IncidentTable({ rows }: { rows: SecurityIncident[] }) {
                     icon={ArrowRight}
                     href={href}
                   />
+                  {profile && (
+                    <ListActionButton
+                      icon={Fingerprint}
+                      label={tip('open', { ip: row.remote_addr })}
+                      href={profile}
+                    />
+                  )}
                 </ListActions>
               </TableCell>
             </TableRow>

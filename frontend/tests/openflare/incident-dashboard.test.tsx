@@ -112,9 +112,14 @@ it('uses backend states and preserves a fixed time window when paging', async ()
   mount();
   expect(await screen.findByText(t.noRecent)).toBeVisible();
   expect(await screen.findByText(t.ongoing)).toBeVisible();
-  expect(await screen.findByRole('link')).toHaveAttribute(
-    'href',
-    incidentLink(row),
+  const hrefs = screen.getAllByRole('link').map((x) => x.getAttribute('href'));
+  expect(hrefs).toContain(incidentLink(row));
+  expect(hrefs).toContain(
+    '/ip-profiles?' +
+      new URLSearchParams({
+        remote_addr: row.remote_addr,
+        until: row.until,
+      }).toString(),
   );
   expect(screen.getByText('0 / 1', { selector: 'td' })).toBeVisible();
   await user.click(screen.getAllByText(messages.requestDesk.next)[1]);

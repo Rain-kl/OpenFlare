@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ipProfileHref } from '@/lib/utils/ip-profile';
 import IPProfilesPage from '@/app/(main)/ip-profiles/page';
 import {
   requestHref,
@@ -271,4 +272,13 @@ it('opens and closes a mobile detail sheet without losing a filtered page', asyn
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.getByDisplayValue('192.0.2.0/24')).toBeTruthy();
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it('anchors a historical profile link across a microsecond rollover without turning invalid observations into a broad query', () => {
+  expect(ipProfileHref('192.0.2.1', '2026-12-01T23:59:59.999999Z')).toBe(
+    '/ip-profiles?remote_addr=192.0.2.1&until=2026-12-02T00%3A00%3A00.000000Z',
+  );
+  expect(ipProfileHref('192.0.2.1/24', row.last_seen_at)).toBeNull();
+  expect(ipProfileHref('', row.last_seen_at)).toBeNull();
+  expect(ipProfileHref('192.0.2.1', 'invalid')).toBeNull();
 });

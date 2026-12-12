@@ -39,8 +39,9 @@ import {
 import { ProfileList } from './components/profile-list';
 import { RiskTab } from './components/risk-tab';
 import { TrafficTab } from './components/traffic-tab';
+import { addressBits } from '@/lib/utils/ip-profile';
+import { formatDateTime } from '@/lib/utils';
 import {
-  addressBits,
   validProfileSearch,
   exportProfilePage,
   requestHref,
@@ -85,13 +86,14 @@ function ProfileDetail({ scope }: { scope: ProfileScope }) {
   );
 }
 
-function Profiles({ initial }: { initial: string }) {
+function Profiles({ initial, cutoff }: { initial: string; cutoff?: string }) {
   const t = useTranslations('ipProfiles');
   const td = useTranslations('requestDesk');
   const mobile = useIsMobile();
   const [draft, setDraft] = useState(initial);
   const [params, setParams] = useState<IPProfileFilters>({
     remote_addr: initial || undefined,
+    until: cutoff,
     hours: 24,
     p: 0,
     page_size: 10,
@@ -110,7 +112,10 @@ function Profiles({ initial }: { initial: string }) {
   const data = result.data;
   const current =
     data?.items.find((row) => row.remote_addr === selected) ??
-    (!mobile ? data?.items[0] : undefined);
+    (!mobile
+      ? (data?.items.find((row) => row.remote_addr === params.remote_addr) ??
+        data?.items[0])
+      : undefined);
   const active =
     current && data ? (
       <ProfileDetail
@@ -219,6 +224,17 @@ function Profiles({ initial }: { initial: string }) {
           </SelectContent>
         </Select>
       </div>
+      {data && !result.error && (
+        <p className='text-xs text-muted-foreground tabular-nums'>
+          <time dateTime={data.since} title={data.since}>
+            {formatDateTime(data.since)}
+          </time>{' '}
+          –{' '}
+          <time dateTime={data.until} title={data.until}>
+            {formatDateTime(data.until)}
+          </time>
+        </p>
+      )}
       {!valid ? (
         <ErrorInline message={t('invalid')} />
       ) : result.isPending ? (
@@ -274,8 +290,15 @@ function Profiles({ initial }: { initial: string }) {
   );
 }
 function FromSearch() {
-  const ip = useSearchParams().get('remote_addr') ?? '';
-  return <Profiles initial={ip} key={ip} />;
+  const query = useSearchParams();
+  const ip = query.get('remote_addr') ?? '';
+  return (
+    <Profiles
+      initial={ip}
+      cutoff={query.get('until') || undefined}
+      key={query.toString()}
+    />
+  );
 }
 export default function IPProfilesPage() {
   const t = useTranslations('requestDesk');

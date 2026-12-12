@@ -3,7 +3,7 @@ import type {
   IPProfile,
   IPProfilePage,
 } from '@/lib/services/openflare';
-import { z } from 'zod';
+import { addressBits } from '@/lib/utils/ip-profile';
 
 export type ProfileScope = {
   row: IPProfile;
@@ -13,19 +13,6 @@ export type ProfileScope = {
   action: IPProfileFilters['waf_action'];
 };
 
-const ipv4 = z.ipv4();
-// Preserve the address spelling used by storage. The server still validates
-// ranges and IPv4 mappings; a bad filter must never become a global search.
-export function addressBits(raw: string) {
-  if (ipv4.safeParse(raw).success) return 32;
-  if (!raw.includes(':') || !/^[0-9a-fA-F:.]+$/.test(raw)) return 0;
-  try {
-    new URL('http://[' + raw + ']/');
-    return 128;
-  } catch {
-    return 0;
-  }
-}
 export function validProfileSearch(raw: string) {
   if (!raw) return true;
   const [ip, mask, ...rest] = raw.split('/');
