@@ -23,7 +23,7 @@ trap 'exit 143' TERM
 export CGO_ENABLED=0 GOMAXPROCS=2 PYTHONDONTWRITEBYTECODE=1
 (
     cd "$source_dir"
-    go build -p 2 -ldflags='-s -w' -o "$out/openflare-server" ./cmd/server
+    go build -tags sqlite_modernc -p 2 -ldflags='-s -w' -o "$out/openflare-server" ./cmd/server
 )
 "${NATIVE_TEST_CC:-cc}" -shared -fPIC -Wall -Wextra -Werror -O2 \
     "$tests/inject_aof_enospc.c" -o "$out/inject_aof_enospc.so"

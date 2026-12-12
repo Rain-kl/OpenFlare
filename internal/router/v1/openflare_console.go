@@ -92,6 +92,7 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 		accessLogRoute.GET("/:request_id/detail", oauth.DisallowTokenAuth(), observability.GetRequestDetailHandler)
 		accessLogRoute.GET("/ip-profiles", oauth.DisallowTokenAuth(), observability.IPProfilesHandler)
 		accessLogRoute.GET("/ip-profiles/stats", oauth.DisallowTokenAuth(), observability.IPProfileStatsHandler)
+		accessLogRoute.GET("/temporal-evidence", oauth.DisallowTokenAuth(), observability.TemporalEvidenceHandler)
 		accessLogRoute.GET("/site-posture", oauth.DisallowTokenAuth(), observability.SitePostureHandler)
 		accessLogRoute.GET("/incidents", oauth.DisallowTokenAuth(), observability.SecurityIncidentsHandler)
 		accessLogRoute.GET("/requests", oauth.DisallowTokenAuth(), observability.SearchRequestsHandler)

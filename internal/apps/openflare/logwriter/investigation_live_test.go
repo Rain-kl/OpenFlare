@@ -16,3 +16,9 @@ func TestInvestigationHandoffLiveCH(t *testing.T) {
 	testdb.OpenMigratedClickHouse(t)
 	exerciseInvestigationHandoff(t, "clickhouse", conn)
 }
+
+func TestTemporalWorkerLiveCH(t *testing.T) {
+	testdb.OpenMigratedSQLite(t)
+	testdb.OpenMigratedClickHouse(t)
+	exerciseTemporalWorker(t, "clickhouse")
+}

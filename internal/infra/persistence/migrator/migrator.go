@@ -121,6 +121,12 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 		}
 	}
 
+	if dialect == dialectPostgres {
+		if err := prepareIPGroupSeeds(sqlDB, previousVersion); err != nil {
+			return Report{}, fmt.Errorf("prepare built-in IP group IDs: %w", err)
+		}
+	}
+
 	// 3) Apply the remaining SQL migrations.
 	if err := goose.Up(sqlDB, dir); err != nil {
 		return Report{}, fmt.Errorf("goose migrate failed: %w", err)
@@ -206,6 +212,32 @@ func resyncGooseVersionSequence(sqlDB *sql.DB, dialect string) error {
 		return fmt.Errorf("setval goose_db_version sequence failed: %w", err)
 	}
 	return nil
+}
+
+// Explicit IDs imported into older installations do not advance BIGSERIAL.
+// Check both the initial upgrade and retries between the two seed migrations.
+func prepareIPGroupSeeds(sqlDB *sql.DB, version int64) error {
+	const groupsCreated, subscriptionsSeeded = 202606190006, 202612120042
+	if version < groupsCreated || version >= subscriptionsSeeded {
+		return nil
+	}
+	// Read is_called as well: pg_sequences hides a high, uncalled next value.
+	// Serialize against regular inserts and never move the sequence backwards.
+	_, err := sqlDB.ExecContext(context.Background(), `DO $$
+	DECLARE
+		seq regclass := pg_get_serial_sequence('of_waf_ip_groups', 'id');
+		max_id bigint;
+		current_id bigint;
+		called boolean;
+	BEGIN
+		LOCK TABLE of_waf_ip_groups IN SHARE ROW EXCLUSIVE MODE;
+		SELECT MAX(id) INTO max_id FROM of_waf_ip_groups;
+		EXECUTE format('SELECT last_value, is_called FROM %s', seq) INTO current_id, called;
+		IF max_id > current_id OR (max_id = current_id AND NOT called) THEN
+			PERFORM setval(seq, max_id, true);
+		END IF;
+	END $$`)
+	return err
 }
 
 func clearSystemConfigCache(backend string) {

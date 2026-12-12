@@ -6500,6 +6500,45 @@ definitions:
         example: "0"
         type: string
     type: object
+  apps_openflare_observability.temporalPage:
+    properties:
+      has_more:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/apps_openflare_observability.temporalView'
+        type: array
+      since:
+        type: string
+      until:
+        type: string
+    type: object
+  apps_openflare_observability.temporalView:
+    properties:
+      available_at:
+        type: string
+      end:
+        type: string
+      event_count:
+        type: integer
+      evidence_id:
+        type: string
+      host:
+        type: string
+      request_ids:
+        items:
+          type: string
+        type: array
+      scenario:
+        type: string
+      scenario_version:
+        type: string
+      site_route_id:
+        example: "0"
+        type: string
+      start:
+        type: string
+    type: object
   apps_openflare_option.geoIPLookupRequest:
     properties:
       ip:
@@ -24789,6 +24828,75 @@ paths:
       security:
       - SessionCookie: []
       summary: 查询启用站点近一小时的安全命中和当前事件
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/temporal-evidence:
+    get:
+      parameters:
+      - description: 单个来源 IP
+        in: query
+        name: remote_addr
+        required: true
+        type: string
+      - description: 触发时间下界，默认截止前 31 天
+        in: query
+        name: since
+        type: string
+      - description: 触发时间和首次可用时间的截止时刻，默认当前
+        in: query
+        name: until
+        type: string
+      - description: 站点 ID，与 exact_host 一起使用
+        in: query
+        name: site_route_id
+        type: string
+      - description: 站点主机名
+        in: query
+        name: exact_host
+        type: string
+      - description: 关联请求 ID，需要同时指定站点和主机名
+        in: query
+        name: request_id
+        type: string
+      - description: 上一页最后一条记录的 end
+        in: query
+        name: before
+        type: string
+      - description: 上一页最后一条记录的 evidence_id
+        in: query
+        name: before_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.temporalPage'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查询单个来源的时序检测线索
       tags:
       - openflare-observability
   /api/v1/d/acme-accounts/default:

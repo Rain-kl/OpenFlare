@@ -23,6 +23,11 @@ var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation
 
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	// Temporal evidence has its own identity and cannot change request totals or dispositions.
+	BatchInsertTemporal(context.Context, []analyticsmodel.TemporalEvidence) error
+	TemporalEvidence(context.Context, analyticsmodel.TemporalQuery) ([]analyticsmodel.TemporalEvidence, error)
+	TemporalRange(context.Context) (time.Time, time.Time, error)
+
 	// The caller must authorize a unique request before opening its attachment.
 	OpenRequestDetail(ctx context.Context, parent *model.OpenFlareAccessLog) (*analyticsmodel.RequestProjection, error)
 	BatchInsertRequestDetails(ctx context.Context, rows []analyticsmodel.RequestDetail) error

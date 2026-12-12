@@ -295,7 +295,11 @@ export function RequestWorkbench({ initial }: { initial: string }) {
         ? 'hits'
         : 'allRequests';
   const inspector = current && (
-    <RequestInspector key={rowKey(current)} row={current} />
+    <RequestInspector
+      key={rowKey(current)}
+      row={current}
+      until={filters.until}
+    />
   );
   return (
     <PageContainer>

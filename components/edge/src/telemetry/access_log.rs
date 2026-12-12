@@ -492,13 +492,13 @@ impl AccessLogSpool {
     #[cfg(test)]
     fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
         Ok(self
-            .selected(limit)?
+            .selected(limit, &HashSet::new())?
             .into_iter()
             .map(|(entry, _)| entry)
             .collect())
     }
 
-    fn selected(&self, limit: usize) -> Result<Vec<(LogEntry, usize)>> {
+    fn selected(&self, limit: usize, frozen: &HashSet<u128>) -> Result<Vec<(LogEntry, usize)>> {
         let bytes = self.read()?;
         let mut security = Vec::new();
         let mut routine = Vec::new();
@@ -506,6 +506,9 @@ impl AccessLogSpool {
             let Ok(entry) = serde_json::from_slice::<LogEntry>(line) else {
                 continue;
             };
+            if frozen.contains(&entry.id) {
+                continue;
+            }
             if entry.log.waf.is_some() {
                 security.push((entry, line.len()));
                 if security.len() == limit {
@@ -522,10 +525,10 @@ impl AccessLogSpool {
         self.state_dir.join("access-logs.inflight.json")
     }
 
-    fn pending(&self) -> Result<Vec<AccessBatch>> {
+    fn pending(&self) -> Result<(Vec<AccessBatch>, usize)> {
         let bytes = match std::fs::read(self.inflight()) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((Vec::new(), 0)),
             Err(error) => return Err(error.into()),
         };
         let batches: Vec<AccessBatch> =
@@ -539,16 +542,36 @@ impl AccessLogSpool {
                     && batch.entries.len() <= BATCH_SIZE),
             "invalid frozen access log batches"
         );
-        Ok(batches)
+        Ok((batches, bytes.len()))
     }
 
     pub fn deliveries(&self, limit: usize) -> Result<Vec<AccessBatch>> {
         let _lock = self.lock()?;
-        let mut pending = self.pending()?;
-        if !pending.is_empty() {
+        let (mut pending, snapshot_bytes) = self.pending()?;
+        // A missing receipt holds its own batch, not every later log. Disk
+        // compaction may have evicted frozen entries from the main spool.
+        let frozen: HashSet<_> = pending
+            .iter()
+            .flat_map(|b| b.entries.iter().map(|e| e.id))
+            .collect();
+        let mut room = (MAX_BYTES as usize).saturating_sub(snapshot_bytes);
+        if frozen.len() >= limit || pending.len() == HEARTBEAT_BATCHES || room == 0 {
             return Ok(pending);
         }
-        let mut selected = self.selected(limit)?.into_iter().peekable();
+        let mut selected = self
+            .selected(limit - frozen.len(), &frozen)?
+            .into_iter()
+            .filter(|(_, size)| {
+                if *size >= room {
+                    return false;
+                }
+                room -= *size + 1;
+                true
+            })
+            .peekable();
+        if selected.peek().is_none() {
+            return Ok(pending);
+        }
         let issued_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         while pending.len() < HEARTBEAT_BATCHES && selected.peek().is_some() {
             let mut entries = Vec::new();
@@ -567,9 +590,7 @@ impl AccessLogSpool {
                 entries,
             });
         }
-        if !pending.is_empty() {
-            crate::config::persist_private_json(&self.inflight(), &pending)?;
-        }
+        crate::config::persist_private_json(&self.inflight(), &pending)?;
         Ok(pending)
     }
 
@@ -579,7 +600,7 @@ impl AccessLogSpool {
             id: u128,
         }
         let _lock = self.lock()?;
-        let mut pending = self.pending()?;
+        let (mut pending, _) = self.pending()?;
         let mut acknowledged = HashSet::new();
         pending.retain(|batch| {
             if !batch_ids.contains(&batch.batch_id) {
@@ -744,6 +765,38 @@ mod tests {
     }
 
     #[test]
+    fn unconfirmed_batch_does_not_hold_back_new_logs_or_take_their_receipts() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        spool.write_batch([&log("/pending")]).unwrap();
+        let first = spool.deliveries(2).unwrap();
+        let frozen = serde_json::to_vec(&first[0]).unwrap();
+        spool
+            .write_batch([&log("/later"), &blocked("/priority")])
+            .unwrap();
+
+        let retry = spool.deliveries(2).unwrap();
+        assert_eq!(retry.len(), 2);
+        assert_eq!(serde_json::to_vec(&retry[0]).unwrap(), frozen);
+        assert_eq!(retry[1].entries.len(), 1);
+        assert_eq!(retry[1].entries[0].log.path, "/priority");
+        let reopened = AccessLogSpool::persistent(dir.path());
+        assert_eq!(
+            serde_json::to_vec(&reopened.deliveries(2).unwrap()).unwrap(),
+            serde_json::to_vec(&retry).unwrap()
+        );
+        reopened.commit(vec![retry[1].batch_id.clone()]).unwrap();
+        let next = reopened.deliveries(2).unwrap();
+        assert_eq!(serde_json::to_vec(&next[0]).unwrap(), frozen);
+        assert_eq!(next[1].entries[0].log.path, "/later");
+        reopened.commit(vec![next[1].batch_id.clone()]).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&reopened.deliveries(2).unwrap()).unwrap(),
+            serde_json::to_vec(&first).unwrap()
+        );
+    }
+
+    #[test]
     fn frozen_batches_survive_restart_partial_receipts_and_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let spool = AccessLogSpool::persistent(dir.path());
@@ -767,15 +820,16 @@ mod tests {
         let retry = reopened.deliveries(MAX_ENTRIES).unwrap();
         assert_eq!(
             serde_json::to_vec(&sent).unwrap(),
-            serde_json::to_vec(&retry).unwrap()
+            serde_json::to_vec(&retry[..sent.len()]).unwrap()
         );
+        assert_eq!(retry[sent.len()].entries[0].log.path, "/new");
         let ack = sent[0].batch_id.clone();
         reopened.commit(vec![ack.clone(), ack.clone()]).unwrap();
         reopened.commit(vec![ack, "other".into()]).unwrap();
         let remaining = reopened.deliveries(MAX_ENTRIES).unwrap();
         assert_eq!(
             serde_json::to_vec(&sent[1..]).unwrap(),
-            serde_json::to_vec(&remaining).unwrap()
+            serde_json::to_vec(&remaining[..1]).unwrap()
         );
         reopened.commit(vec![sent[1].batch_id.clone()]).unwrap();
         let next = reopened.deliveries(MAX_ENTRIES).unwrap();

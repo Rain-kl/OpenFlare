@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"testing"
 
-	"gorm.io/driver/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"

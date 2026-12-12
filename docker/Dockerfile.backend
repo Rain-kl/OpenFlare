@@ -19,7 +19,7 @@ RUN --mount=type=bind,source=docker/go-toolchain.sh,target=/tmp/go-toolchain.sh 
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build \
+RUN CGO_ENABLED=0 GOOS=linux go build -tags sqlite_modernc \
     -trimpath \
     -ldflags="-s -w -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=${VERSION} -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=${BUILD_DATE}" \
     -o /out/openflare-server \

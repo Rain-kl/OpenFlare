@@ -12,7 +12,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"gorm.io/gorm"
 )
 

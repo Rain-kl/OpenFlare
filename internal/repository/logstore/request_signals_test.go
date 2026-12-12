@@ -1,0 +1,60 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package logstore
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/stretchr/testify/require"
+)
+
+func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
+	rule := uint32(100)
+	now := time.Now().UTC()
+	r := m.NodeAccessLog{
+		NodeID: "edge-1", StartedAtUnixUs: now.UnixMicro(), LoggedAt: now, RequestID: strings.Repeat("b", 32),
+		Host: "Test.Example.", SiteRouteID: 8, SiteReleaseSequence: 1, SitePayloadChecksum: strings.Repeat("a", 64),
+		ClientIPSource: "trusted_proxy", RemoteAddr: "::ffff:192.0.2.4", StatusCode: 403,
+		WAFAction: "blocked", DetectionCount: 1, SecurityEvents: []m.RequestSecurityEvent{
+			{Reason: "attack_protection", RuleID: &rule, RuleLevel: "hard_block"},
+		},
+	}
+	s, ok := projectRequest(&r)
+	require.True(t, ok)
+	require.Equal(t, RequestSignal{NodeID: r.NodeID, Host: "test.example", SiteRouteID: 8, IP: netip.MustParseAddr("192.0.2.4"), RequestID: r.RequestID, StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: 403, AttackRule: true}, s)
+	for _, mutate := range []func(*m.NodeAccessLog){
+		func(x *m.NodeAccessLog) { x.NodeID = "" },
+		func(x *m.NodeAccessLog) { x.SiteRouteID = 0 },
+		func(x *m.NodeAccessLog) { x.SitePayloadChecksum = "" },
+		func(x *m.NodeAccessLog) { x.ClientIPSource = "" },
+		func(x *m.NodeAccessLog) { x.RequestID = strings.Repeat("0", 32) },
+		func(x *m.NodeAccessLog) { x.StartedAtUnixUs++ },
+		func(x *m.NodeAccessLog) { x.RemoteAddr = "::ffff:10.0.0.1" },
+		func(x *m.NodeAccessLog) { x.RemoteAddr = "invalid" },
+	} {
+		x := r
+		mutate(&x)
+		_, ok := projectRequest(&x)
+		require.False(t, ok)
+	}
+	for _, mutate := range []func(*m.NodeAccessLog){
+		func(x *m.NodeAccessLog) { x.WAFAction = "observed" },
+		func(x *m.NodeAccessLog) { x.DetectionsTruncated = 1 },
+		func(x *m.NodeAccessLog) { x.SecurityEvents = nil },
+		func(x *m.NodeAccessLog) {
+			x.SecurityEvents = append([]m.RequestSecurityEvent{{Reason: "ip_match"}}, x.SecurityEvents...)
+			x.DetectionCount++
+		},
+	} {
+		x := r
+		mutate(&x)
+		s, ok := projectRequest(&x)
+		require.True(t, ok)
+		require.False(t, s.AttackRule)
+	}
+}

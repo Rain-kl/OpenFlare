@@ -23,6 +23,9 @@ func InstallHourSchema(t *testing.T, db *gorm.DB) {
 	require.True(t, ok)
 	dir := filepath.Join(filepath.Dir(file), "../../../infra/persistence/migrator/goose", db.Name())
 	var files []string
+	if db.Migrator().HasTable("of_node_access_logs") && !db.Migrator().HasTable("of_temporal_evidence") {
+		files = append(files, "202612120043_temporal_evidence.sql")
+	}
 	if db.Migrator().HasTable("of_node_access_logs") && !db.Migrator().HasTable("of_access_hour_store") {
 		files = append(files, "202612120010_align_access_hour_storage.sql", "202612120011_initialize_access_hour_source.sql")
 	}

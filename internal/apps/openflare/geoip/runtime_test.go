@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 

@@ -6,6 +6,7 @@ package upgrade
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -77,4 +78,24 @@ func TestMigratedDatabaseEndToEndUpgradeWorkflow(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, pendingConfirmed.Notices)
 	})
+}
+
+// The fixture also uses a one-connection pool. A lock borrowed from that pool
+// would leave no connection for Goose or version reconciliation.
+func TestPostgresUpgradeLockLeavesPoolUsable(t *testing.T) {
+	database := testdb.OpenMigratedPostgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	held := func() bool {
+		var available bool
+		require.NoError(t, database.WithContext(ctx).Raw("SELECT pg_try_advisory_xact_lock(?)", postgresUpgradeAdvisoryLockID).Row().Scan(&available))
+		return !available
+	}
+	func() {
+		unlock, err := AcquireStartupLock(ctx, database)
+		require.NoError(t, err)
+		defer unlock()
+		require.True(t, held())
+	}()
+	require.False(t, held())
 }

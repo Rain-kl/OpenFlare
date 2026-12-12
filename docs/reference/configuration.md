@@ -88,7 +88,7 @@ CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 | `database.slow_threshold` | `DB_SLOW_THRESHOLD` | 慢查询阈值，带时间单位，如 `200ms` | `200ms` |
 | `database.replicas` | `DB_REPLICAS` | 只读副本列表，环境变量使用 JSON 数组，元素可包含 `host`、`port`、`username`、`password` | 空 |
 
-SQLite 文件库启动时自动开启 WAL 模式（内存库保留 `memory` 模式），请确保目录可写以创建 `-wal`/`-shm`；在线备份请使用管理端导出而非直接拷贝运行中 `.db` 文件。
+主控通过 GORM 的 SQLite 方言使用 `modernc.org/sqlite`，保持原有带时区的时间戳编码，旧数据库无需导出重建。SQLite 文件库启动时自动开启 WAL 模式（内存库保留 `memory` 模式），请确保目录可写以创建 `-wal`/`-shm`；在线备份请使用管理端导出而非直接拷贝运行中 `.db` 文件。
 
 ### 3. Redis 配置 (`redis:`)
 | 配置文件 YAML 路径 | 对应覆盖环境变量 | 作用说明 | 默认值 |

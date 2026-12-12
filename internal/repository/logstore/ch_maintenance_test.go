@@ -57,12 +57,16 @@ func TestClickHouseUsesRequestedRetentionCutoff(t *testing.T) {
 	_, err = s.DeleteBefore(ctx, now)
 	require.NoError(t, err)
 
-	require.Len(t, mock.queries, 2)
+	require.Len(t, mock.queries, 5)
+	require.Len(t, mock.execs, 5)
+	require.Len(t, mock.execArgs, 5)
 	assert.Equal(t, "SELECT count() FROM of_node_ping_records WHERE recorded_at < ?", mock.queries[0])
-	assert.Equal(t, "SELECT count() FROM of_node_access_logs WHERE logged_at < fromUnixTimestamp64Micro(?, 'UTC')", mock.queries[1])
-	require.Equal(t, []string{
-		"DELETE FROM of_node_ping_records WHERE recorded_at < ? SETTINGS lightweight_deletes_sync = 1",
-		"DELETE FROM of_node_access_logs WHERE logged_at < fromUnixTimestamp64Micro(?, 'UTC') SETTINGS lightweight_deletes_sync = 1",
-	}, mock.execs)
-	require.Equal(t, [][]any{{now}, {now.UnixMicro()}}, mock.execArgs)
+	assert.Equal(t, "DELETE FROM of_node_ping_records WHERE recorded_at < ? SETTINGS lightweight_deletes_sync = 1", mock.execs[0])
+	require.Equal(t, []any{now}, mock.execArgs[0])
+	for i, table := range []string{"of_temporal_evidence", "of_request_details", "of_node_access_logs", "of_request_security_events"} {
+		where := table + " WHERE logged_at < fromUnixTimestamp64Micro(?, 'UTC')"
+		assert.Equal(t, "SELECT count() FROM "+where, mock.queries[i+1])
+		assert.Equal(t, "DELETE FROM "+where+" SETTINGS lightweight_deletes_sync = 1", mock.execs[i+1])
+		require.Equal(t, []any{now.UnixMicro()}, mock.execArgs[i+1])
+	}
 }

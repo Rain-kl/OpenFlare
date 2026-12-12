@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

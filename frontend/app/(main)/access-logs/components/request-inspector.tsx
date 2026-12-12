@@ -12,6 +12,7 @@ import {
   LoadingState,
   KeyValueGrid,
   StatusBadge,
+  TemporalEvidence,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -135,7 +136,7 @@ function RequestOverview({ item }: { item: RequestSummary }) {
   );
 }
 
-function Evidence({ item }: { item: RequestSummary }) {
+function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
   const t = useTranslations('requestDesk');
   return (
     <div className='flex flex-col gap-2 text-sm'>
@@ -146,6 +147,21 @@ function Evidence({ item }: { item: RequestSummary }) {
         <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
       )}
       {!item.detections?.length && <EmptyInline message={t('noEvidence')} />}
+      {item.request_id &&
+        item.site_route_id &&
+        item.site_route_id !== '0' &&
+        item.host &&
+        item.remote_addr && (
+          <TemporalEvidence
+            filters={{
+              remote_addr: item.remote_addr,
+              site_route_id: item.site_route_id,
+              exact_host: item.host,
+              request_id: item.request_id,
+              until,
+            }}
+          />
+        )}
       {item.detections?.map((event) => (
         <div
           className='flex flex-col gap-1 rounded-lg border border-dashed p-2'
@@ -270,7 +286,13 @@ function ProtectedView({
   );
 }
 
-export function RequestInspector({ row }: { row: RequestSummary }) {
+export function RequestInspector({
+  row,
+  until,
+}: {
+  row: RequestSummary;
+  until?: string;
+}) {
   const t = useTranslations('requestDesk');
   const [tab, setTab] = useState('summary');
   const fmt = useFormatter();
@@ -339,7 +361,7 @@ export function RequestInspector({ row }: { row: RequestSummary }) {
           {exact.isFetching ? (
             <LoadingState title={t('loading')} />
           ) : (
-            <Evidence item={item} />
+            <Evidence item={item} until={until} />
           )}
         </TabsContent>
       </Tabs>

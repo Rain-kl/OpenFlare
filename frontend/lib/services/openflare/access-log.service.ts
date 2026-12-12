@@ -11,6 +11,8 @@ import type {
   AccessLogIPTrendFilters,
   AccessLogList,
   IPProfileFilters,
+  TemporalFilters,
+  TemporalPage,
   IPProfilePage,
   IPProfileStats,
   IncidentFilters,
@@ -47,6 +49,12 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
 
+  static temporal(filters: TemporalFilters): Promise<TemporalPage> {
+    return this.get<TemporalPage>(
+      '/temporal-evidence',
+      buildSearchParams(filters),
+    );
+  }
   static ipProfiles(filters: IPProfileFilters): Promise<IPProfilePage> {
     return this.get<IPProfilePage>('/ip-profiles', buildSearchParams(filters));
   }

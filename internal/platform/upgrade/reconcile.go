@@ -44,7 +44,7 @@ func Reconcile(ctx context.Context, opts Options) (ReconcileReport, error) {
 		return ReconcileReport{}, db.ErrDatabaseNotInitialized
 	}
 
-	unlock, err := acquireUpgradeLock(ctx, gormDB)
+	unlock, err := AcquireStartupLock(ctx, gormDB)
 	if err != nil {
 		return ReconcileReport{}, err
 	}

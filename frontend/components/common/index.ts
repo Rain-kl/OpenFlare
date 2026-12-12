@@ -1,3 +1,4 @@
+export { TemporalEvidence } from './temporal-evidence';
 export { BrandMark } from './brand/brand-mark';
 export {
   ConfirmDialog,

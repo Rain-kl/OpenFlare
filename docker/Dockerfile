@@ -84,7 +84,7 @@ ARG BUILD_DATE=""
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-      -tags embed_frontend \
+      -tags embed_frontend,sqlite_modernc \
       -trimpath \
       -ldflags="-s -w -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=${VERSION} -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=${BUILD_DATE}" \
       -o /out/${TARGETARCH}/openflare-server \

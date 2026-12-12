@@ -913,6 +913,34 @@ export interface IPProfileStats {
   trend: NonNullable<RequestPage['trend']>;
   bucket_seconds: number;
 }
+export interface TemporalFilters {
+  remote_addr: string;
+  site_route_id?: string;
+  exact_host?: string;
+  request_id?: string;
+  since?: string;
+  until?: string;
+  before?: string;
+  before_id?: string;
+}
+export interface TemporalObservation {
+  evidence_id: string;
+  scenario: string;
+  scenario_version: string;
+  host: string;
+  site_route_id: string;
+  start: string;
+  end: string;
+  available_at: string;
+  event_count: number;
+  request_ids: string[];
+}
+export interface TemporalPage {
+  since: string;
+  until: string;
+  items: TemporalObservation[];
+  has_more: boolean;
+}
 export interface IncidentFilters {
   state?: 'ongoing' | 'ended';
   hours?: number;

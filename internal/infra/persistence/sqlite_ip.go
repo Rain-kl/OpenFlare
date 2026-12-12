@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
-	sqlite "github.com/glebarez/go-sqlite"
+	"modernc.org/sqlite"
 )
 
 // RegisterSQLiteAddressKey installs the address codec before opening any
