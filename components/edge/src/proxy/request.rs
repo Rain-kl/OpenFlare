@@ -77,14 +77,13 @@ impl ProxyService {
         ] {
             session.req_header_mut().remove_header(private);
         }
-        if let Some(host) = request_host(session) {
-            *ctx = RequestLogContext::new(session, &host);
-        }
+        let host = request_host(session);
+        *ctx = RequestLogContext::new(session, host.as_deref());
         let Some(config) = self.state.current() else {
             let _ = session.respond_error(503).await;
             return Ok(true);
         };
-        let Some(host) = request_host(session) else {
+        let Some(host) = host else {
             let _ = session.respond_error(400).await;
             return Ok(true);
         };
@@ -1063,6 +1062,30 @@ mod tests {
         let mut session = Session::new_h1(Box::new(server));
         assert!(session.read_request().await.unwrap());
         (session, client)
+    }
+
+    #[tokio::test]
+    async fn request_id_belongs_to_the_external_request_not_the_headers() {
+        use pingora::protocols::http::{
+            server::Session as Downstream, subrequest::server::HttpSession,
+        };
+        let supplied = "0123456789abcdef0123456789abcdef";
+        let raw =
+            format!("GET / HTTP/1.1\r\nHost: example.test\r\nX-Request-ID: {supplied}\r\n\r\n");
+        let (mut session, _client) = test_h1_session(raw.as_bytes()).await;
+        let first = super::RequestLogContext::new(&session, Some("example.test"));
+        assert_eq!(first.request_id.len(), 32);
+        assert_ne!(u128::from_str_radix(&first.request_id, 16).unwrap(), 0);
+        assert_ne!(first.request_id, supplied);
+        assert_eq!(session.req_header().headers["x-request-id"], supplied);
+        let (another, _other_client) = test_h1_session(raw.as_bytes()).await;
+        let second = super::RequestLogContext::new(&another, Some("example.test"));
+        assert_ne!(first.request_id, second.request_id);
+        let (child, _handle) = HttpSession::new_from_session(session.as_downstream());
+        *session.as_downstream_mut() = Downstream::new_subrequest(child);
+        assert!(session.read_request().await.unwrap());
+        let background = super::RequestLogContext::new(&session, Some("example.test"));
+        assert!(background.request_id.is_empty());
     }
 
     fn test_waf_snapshot(rule_groups: Vec<serde_json::Value>) -> Arc<AppliedConfig> {

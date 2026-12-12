@@ -36,6 +36,8 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAccessLog {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request_id: String,
     pub logged_at_unix: i64,
     pub remote_addr: String,
     pub host: String,
@@ -64,7 +66,8 @@ pub struct NodeAccessLog {
 
 impl NodeAccessLog {
     fn heap_bytes(&self) -> usize {
-        self.remote_addr.capacity()
+        self.request_id.capacity()
+            + self.remote_addr.capacity()
             + self.host.capacity()
             + self.path.capacity()
             + self.user_agent.capacity()
@@ -477,6 +480,7 @@ mod tests {
 
     fn log(path: &str) -> NodeAccessLog {
         NodeAccessLog {
+            request_id: String::new(),
             logged_at_unix: 100,
             remote_addr: "192.0.2.1".into(),
             host: "example.com".into(),
@@ -495,6 +499,32 @@ mod tests {
             tls_handshake_ms: None,
             waf: None,
         }
+    }
+
+    #[test]
+    fn request_id_survives_retry_and_coexists_with_legacy_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let mut identified = log("/current");
+        identified.request_id = "000000000000000000000000000000ab".into();
+        spool.write_batch([&log("/legacy"), &identified]).unwrap();
+        let batch = spool.peek(2).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(serde_json::to_value(&batch[0].log)
+            .unwrap()
+            .get("request_id")
+            .is_none());
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let retry = reopened.peek(2).unwrap();
+        assert_eq!(retry[1].id, batch[1].id);
+        assert_eq!(
+            serde_json::to_value(&retry[1].log).unwrap()["request_id"],
+            identified.request_id
+        );
+        reopened.commit(vec![batch[1].id]).unwrap();
+        let remaining = reopened.peek(2).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].log.path, "/legacy");
     }
 
     #[test]

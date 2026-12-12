@@ -35,6 +35,7 @@ use std::{
 
 #[derive(Debug)]
 pub struct RequestLogContext {
+    request_id: String,
     started_at: Instant,
     host: String,
     path: String,
@@ -71,6 +72,7 @@ pub struct RequestLogContext {
 impl Default for RequestLogContext {
     fn default() -> Self {
         Self {
+            request_id: String::new(),
             started_at: Instant::now(),
             host: String::new(),
             path: String::new(),
@@ -107,7 +109,20 @@ impl Default for RequestLogContext {
 }
 
 impl RequestLogContext {
-    fn new(session: &Session, host: &str) -> Self {
+    fn new(session: &Session, host: Option<&str>) -> Self {
+        // Only the external request owns a log record. Never adopt a client header
+        // as its identity, including one copied into a cache revalidation request.
+        let initial = Self {
+            request_id: if session.as_downstream().is_subrequest() {
+                String::new()
+            } else {
+                format!("{:032x}", rand::random::<std::num::NonZeroU128>())
+            },
+            ..Self::default()
+        };
+        let Some(host) = host else {
+            return initial;
+        };
         let req = session.req_header();
         let path = req.uri.path_and_query().map_or("", |value| value.as_str());
         let header_bytes = req
@@ -135,7 +150,7 @@ impl RequestLogContext {
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default()
                 .to_owned(),
-            ..Self::default()
+            ..initial
         }
     }
 }
@@ -623,6 +638,7 @@ impl ProxyHttp for ProxyService {
             (None, None, None, None, None, None)
         };
         let log = NodeAccessLog {
+            request_id: std::mem::take(&mut ctx.request_id),
             logged_at_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|value| value.as_secs() as i64)

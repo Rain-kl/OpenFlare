@@ -85,6 +85,34 @@ func TestAgentProtocolJSONTags(t *testing.T) {
 	}
 }
 
+func TestNodePayloadRequestIDCompatibility(t *testing.T) {
+	t.Parallel()
+	const current = "000000000000000000000000000000ab"
+	const wire = `{"access_logs":[{"request_id":"000000000000000000000000000000ab"}],"buffered":[{"access_logs":[{"path":"/old"}]}]}`
+	var payload NodePayload
+	if err := json.Unmarshal([]byte(wire), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.AccessLogs) != 1 || payload.AccessLogs[0].RequestID != current {
+		t.Fatalf("lost request identity: %+v", payload.AccessLogs)
+	}
+	if len(payload.Buffered) != 1 || len(payload.Buffered[0].AccessLogs) != 1 {
+		t.Fatalf("lost legacy access log: %+v", payload.Buffered)
+	}
+	legacy := payload.Buffered[0].AccessLogs[0]
+	encoded, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["request_id"]; ok || legacy.Path != "/old" {
+		t.Fatalf("unexpected legacy replay: %s", encoded)
+	}
+}
+
 func TestNodePayloadJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 

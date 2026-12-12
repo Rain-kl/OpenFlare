@@ -52246,6 +52246,10 @@ const docTemplate = `{
                 "remote_addr": {
                     "type": "string"
                 },
+                "request_id": {
+                    "description": "32 lowercase hex digits, absent on legacy entries.",
+                    "type": "string"
+                },
                 "request_length": {
                     "description": "接收数据",
                     "type": "integer"

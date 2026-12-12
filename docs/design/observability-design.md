@@ -61,6 +61,10 @@ flowchart TB
 | **离线补传** | `buffered[]` 按采集时间窗暂存断网期间的 `host_metrics`、`edge_health` 与 `access_logs` 事实批次 | 默认保留窗口约 `60` 分钟（`observability_replay_minutes`），恢复连接后沿同一入库逻辑回放 |
 | **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | WebSocket 连接正常时复用同一 `NodePayload` 结构上报 `status` 消息，不重复发起 HTTP 心跳 |
 
+Edge 为进入代理处理的每个外部请求生成独立的 128 位随机标识。磁盘记录的 `log.request_id` 和心跳的 `access_logs[].request_id` 使用相同的 32 位小写十六进制字符串。上游重试、未确认日志重传和进程重启后的重读沿用该标识。客户端的 `X-Request-ID` 不参与生成。后台缓存刷新不另记访问日志。
+
+旧节点和旧磁盘记录可以省略此字段。磁盘外层 `id` 仍只用于确认和移除记录。当前主控在心跳协议中接收请求标识，尚未将它写入日志库或用于去重。
+
 ### 2.2 按需实时运行日志（Runtime Logs）
 
 * **零闲置开销**：`components/edge/src/telemetry/runtime_logs.rs` 注册动态 `tracing` 过滤层，仅当存在活跃订阅者（`has_subscribers() == true`）时才捕获日志行；内部广播缓冲区容量 `128` 行、单行上限 `4096` 字节。

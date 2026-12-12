@@ -387,6 +387,7 @@ type NodeMetricSnapshot struct {
 
 // NodeAccessLog is an access log entry from agent (L1 business fact).
 type NodeAccessLog struct {
+	RequestID      string    `json:"request_id,omitempty"` // 32 lowercase hex digits, absent on legacy entries.
 	LoggedAtUnix   int64     `json:"logged_at_unix"`
 	RemoteAddr     string    `json:"remote_addr"`
 	Host           string    `json:"host"`
