@@ -857,6 +857,8 @@ export interface RequestFilters
   extends Omit<AccessLogFilters, 'sort_by' | 'sort_order'> {
   request_id?: string;
   event_id?: string;
+  site_route_id?: string;
+  exact_host?: string;
   http_method?: string;
   waf_action?: 'all' | 'none' | 'blocked' | 'observed';
   detail_state?:
@@ -867,6 +869,56 @@ export interface RequestFilters
     | 'over_limit';
   rule_id?: number;
   trend?: boolean;
+}
+
+export interface IncidentFilters {
+  state?: 'ongoing' | 'ended';
+  hours?: number;
+  until?: string;
+  p?: number;
+  page_size?: number;
+}
+export interface SecurityIncident {
+  site_route_id: string;
+  host: string;
+  remote_addr: string;
+  region: string;
+  first: string;
+  last: string;
+  until: string;
+  ongoing: boolean;
+  requests: number;
+  blocked: number;
+  detection_count: number;
+  detections_truncated: boolean;
+}
+interface SecurityPage {
+  as_of: string;
+  gap_seconds: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+}
+export interface IncidentPage extends SecurityPage {
+  items: SecurityIncident[];
+  since: string;
+  until: string;
+}
+export interface SitePosturePage extends SecurityPage {
+  sites: number;
+  active_sites: number;
+  quiet_sites: number;
+  ongoing: number;
+  blocked: number;
+  outside_roster: number;
+  items: {
+    site_route_id: string;
+    name: string;
+    ongoing: number;
+    blocked: number;
+    requests: number;
+    last?: string;
+  }[];
 }
 
 export interface RequestSummary extends AccessLogItem {

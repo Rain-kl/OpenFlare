@@ -12,6 +12,8 @@
     "copied": "Copied",
     "fields": "Filter fields",
     "find": "Find a field",
+    "exact_host": "Exact host",
+    "site_route_id": "Site route ID",
     "domain": "Host",
     "host": "Host prefix",
     "http_method": "HTTP method",

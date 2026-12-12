@@ -1,3 +1,4 @@
+import { requestMicros as micros } from '@/lib/utils/request-time';
 import type { RequestFilters } from '@/lib/services/openflare';
 
 export const fields = [
@@ -12,6 +13,8 @@ export const fields = [
   'detail_state',
   'request_id',
   'event_id',
+  'exact_host',
+  'site_route_id',
 ] as const;
 export type Field = (typeof fields)[number];
 export type Clauses = Partial<Record<Field, string>>;
@@ -63,7 +66,7 @@ export function parseSearch(text: string): Clauses | null {
       rest = rest.slice(sep[0].length);
     }
   }
-  return out;
+  return out.host && out.exact_host ? null : out;
 }
 
 export function validField(key: Field, value: string) {
@@ -74,6 +77,11 @@ export function validField(key: Field, value: string) {
     /[\r\n\t]/.test(value)
   )
     return false;
+  if (key === 'site_route_id')
+    return (
+      /^(0|[1-9]\d{0,18})$/.test(value) &&
+      (value.length < 19 || value <= '9223372036854775807')
+    );
   if (options[key]) return options[key]?.includes(value);
   if (key === 'request_id' || key === 'event_id')
     return /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value);
@@ -97,6 +105,8 @@ export function expression(clauses: Clauses) {
 
 export function assignClause(clauses: Clauses, key: Field, value: string) {
   const out = { ...clauses };
+  if (value && key === 'host') delete out.exact_host;
+  if (value && key === 'exact_host') delete out.host;
   if (value) out[key] = value;
   else delete out[key];
   return out;
@@ -120,12 +130,13 @@ export function initialRequestSearch(input: string) {
   const window =
     since || until ? { since, until, hours: 0 } : openRequestWindow(1);
   const valid =
+    !(clauses.host && clauses.exact_host) &&
     !fields.some(
       (key) => key in clauses && !validField(key, clauses[key] ?? ''),
     ) &&
     (window.hours !== 0 ||
-      (Date.parse(until) > Date.parse(since) &&
-        Date.parse(until) - Date.parse(since) <= 31 * 86400000));
+      (micros(until) > micros(since) &&
+        micros(until) - micros(since) <= 31 * 86400000000));
   return { clauses, window, valid };
 }
 export function requestQuery(

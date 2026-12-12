@@ -12,6 +12,8 @@
     "copied": "已复制",
     "fields": "筛选字段",
     "find": "搜索字段",
+    "exact_host": "精确域名",
+    "site_route_id": "站点路由 ID",
     "domain": "站点域名",
     "host": "站点 / 域名前缀",
     "http_method": "HTTP 方法",
