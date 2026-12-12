@@ -306,17 +306,25 @@ impl ProxyService {
                     Ok(res) => res,
                     Err(error) => return respond_waf_error(session, route, &error).await,
                 };
-                (Some((decision, audit, !context.body.is_empty())), false)
+                (
+                    Some((decision, audit, login || !context.body.is_empty())),
+                    false,
+                )
             };
         if let Some((decision, audit, preview_has_body)) = waf_result {
             if let Some(audit) = audit {
-                ctx.waf = Some(attach_waf_audit(
-                    audit,
-                    session.req_header(),
-                    &context.body,
-                    preview_has_body,
-                    body_truncated,
-                ));
+                if matches!(audit.action.as_str(), "blocked" | "observed") {
+                    ctx.detail_state =
+                        Some(self.access_logs.details.capture(&ctx.request_id, || {
+                            super::request_preview::capture(
+                                session.req_header(),
+                                &context.body,
+                                preview_has_body,
+                                body_truncated,
+                            )
+                        }));
+                }
+                ctx.waf = Some(audit);
             }
             match decision {
                 policy::WafDecision::Allow => {
@@ -831,19 +839,6 @@ async fn respond_waf_error(
     tracing::error!(site = %route.site_name, error, "WAF graph execution failed");
     session.respond_error(500).await?;
     Ok(true)
-}
-
-fn attach_waf_audit(
-    mut audit: policy::WafAudit,
-    req: &pingora_http::RequestHeader,
-    body: &[u8],
-    has_body: bool,
-    body_truncated: bool,
-) -> policy::WafAudit {
-    let mut preview = super::request_preview::capture(req, body, has_body);
-    preview.truncated |= body_truncated;
-    audit.request = Some(preview);
-    audit
 }
 
 fn request_content_length(headers: &http::HeaderMap) -> Option<u64> {

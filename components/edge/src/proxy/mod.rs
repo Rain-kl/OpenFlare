@@ -69,6 +69,7 @@ pub struct RequestLogContext {
     permit: Option<policy::RequestPermit>,
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
+    detail_state: Option<crate::telemetry::detail::DetailState>,
     waf_responded: bool,
 }
 
@@ -109,6 +110,7 @@ impl Default for RequestLogContext {
             permit: None,
             pow_cookie: None,
             waf: None,
+            detail_state: None,
             waf_responded: false,
         }
     }
@@ -151,7 +153,7 @@ impl RequestLogContext {
             .sum::<usize>();
         Self {
             host: host.to_owned(),
-            path: path.to_owned(),
+            path: req.uri.path().to_owned(),
             request_header_bytes: header_bytes + req.method.as_str().len() + path.len() + 14,
             https: session
                 .as_downstream()
@@ -632,12 +634,6 @@ impl ProxyHttp for ProxyService {
             .unwrap_or_default();
         let downstream = session.as_downstream();
         let mut waf = ctx.waf.take();
-        let mut path = std::mem::take(&mut ctx.path);
-        if waf.is_some() {
-            if let Some(query_start) = path.find('?') {
-                path.truncate(query_start);
-            }
-        }
         let (
             tcp_rtt_us,
             tcp_min_rtt_us,
@@ -663,7 +659,11 @@ impl ProxyHttp for ProxyService {
             peer_addr: ctx.peer_addr,
             forwarded_client_ip: ctx.forwarded_client_ip,
             host: std::mem::take(&mut ctx.host),
-            path,
+            path: std::mem::take(&mut ctx.path),
+            detail_state: Some(
+                ctx.detail_state
+                    .unwrap_or_else(|| self.access_logs.details.inactive_state()),
+            ),
             user_agent: std::mem::take(&mut ctx.user_agent),
             cache_status: ctx
                 .pages_cache_status

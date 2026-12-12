@@ -171,6 +171,8 @@ struct NodePayload<'a> {
     tunnel_ingress: Option<tunnel_ingress::Report>,
     // An empty array advertises receipt support even when the spool is idle.
     access_log_batches: Vec<ReportedBatch>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    access_log_details: Vec<crate::telemetry::detail::Attachment>,
     #[serde(skip_serializing_if = "str::is_empty")]
     last_error: &'a str,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -194,6 +196,7 @@ struct PersistedIdentity {
 struct Heartbeat {
     config: Manifest,
     access_log_receipts: Option<Vec<String>>,
+    access_detail_scope: Option<serde_json::Value>,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
@@ -939,6 +942,7 @@ impl Runtime {
             ofc_peer: None,
             tunnel_ingress: None,
             access_log_batches: Vec::new(),
+            access_log_details: Vec::new(),
             last_error: "",
             telemetry: None,
         });
@@ -982,6 +986,7 @@ impl Runtime {
                     vec![]
                 }
             };
+        let access_log_details = self.access_logs.details.take(&logs);
         let access_log_batches = logs
             .into_iter()
             .map(|batch| ReportedBatch {
@@ -1033,6 +1038,7 @@ impl Runtime {
             }),
             tunnel_ingress: Some(self.tunnel_ingress.report().await),
             access_log_batches,
+            access_log_details,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
         };
@@ -1051,7 +1057,7 @@ impl Runtime {
                 return Err(error.into());
             }
         };
-        self.clear_keys_if_revoked(&response);
+        let revoked = self.clear_keys_if_revoked(&response);
         let decoded: Heartbeat = match decode_response(response).await {
             Ok(decoded) => decoded,
             Err(error) => {
@@ -1060,6 +1066,11 @@ impl Runtime {
                 return Err(error);
             }
         };
+        if !revoked {
+            self.access_logs.details.refresh(
+                decoded.access_detail_scope.as_ref().and_then(serde_json::Value::as_str),
+            );
+        }
         let acknowledged = decoded.acknowledged(&payload.access_log_batches);
         if !acknowledged.is_empty() {
             let spool = self.access_logs.clone();
@@ -1114,6 +1125,7 @@ impl Runtime {
                 .and_then(|value| value.to_str().ok())
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("invalid_token"));
         if quarantined || invalid_token {
+            self.access_logs.details.refresh(None);
             tracing::warn!(
                 status = %response.status(),
                 quarantined,

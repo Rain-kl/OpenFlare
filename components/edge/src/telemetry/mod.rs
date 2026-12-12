@@ -1,4 +1,5 @@
 mod access_log;
+pub(crate) mod detail;
 mod host;
 pub(crate) mod runtime_logs;
 
