@@ -17224,6 +17224,117 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/temporal-evidence": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询单个来源的时序检测线索",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "单个来源 IP",
+                        "name": "remote_addr",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "触发时间下界，默认截止前 31 天",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "触发时间和首次可用时间的截止时刻，默认当前",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "站点 ID，与 exact_host 一起使用",
+                        "name": "site_route_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "站点主机名",
+                        "name": "exact_host",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "关联请求 ID，需要同时指定站点和主机名",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页最后一条记录的 end",
+                        "name": "before",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页最后一条记录的 evidence_id",
+                        "name": "before_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.temporalPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/{request_id}/detail": {
             "get": {
                 "security": [
@@ -45327,6 +45438,65 @@ const docTemplate = `{
                 "site_route_id": {
                     "type": "string",
                     "example": "0"
+                }
+            }
+        },
+        "apps_openflare_observability.temporalPage": {
+            "type": "object",
+            "properties": {
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.temporalView"
+                    }
+                },
+                "since": {
+                    "type": "string"
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.temporalView": {
+            "type": "object",
+            "properties": {
+                "available_at": {
+                    "type": "string"
+                },
+                "end": {
+                    "type": "string"
+                },
+                "event_count": {
+                    "type": "integer"
+                },
+                "evidence_id": {
+                    "type": "string"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "request_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "scenario": {
+                    "type": "string"
+                },
+                "scenario_version": {
+                    "type": "string"
+                },
+                "site_route_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "start": {
+                    "type": "string"
                 }
             }
         },

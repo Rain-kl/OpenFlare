@@ -95,6 +95,8 @@ SQLite 和 PostgreSQL 在同一事务内写入请求、事件和小时汇总。C
 
 源码构建主控时使用 `-tags sqlite_modernc`，嵌入前端时使用 `-tags embed_frontend,sqlite_modernc`。只沿用上游所需的 `golang.org/x/time` 替换项，不覆盖 Coraza。预编译程序不需要安装 CrowdSec 或其他数据库。
 
+管理员会话可通过 `GET /api/v1/d/access-logs/temporal-evidence` 查询单个 IP 的线索。令牌和演示模式不能读取。检索指定请求时还要提供其站点 ID 和主机名。触发时间范围为左闭右开，最长 31 天，线索生成时刻不得晚于截止时刻。翻页沿用响应中的起止时刻，并传入上一页最后一条的触发时间与线索 ID。返回的有限请求链接用于查看原记录，不能推断完整请求总量；详情仍须单独审计。
+
 #### 离线复核基线
 
 独立工具 `tools/risk-replay` 从标准输入读取一份经授权的最小摘要快照，重算当时可知的独立行为段。结果是复核次序，不是概率，也不写回线上画像和 IP 组。输入要求、历史重放及复核分母见[离线复核说明](./risk-replay.md)。
