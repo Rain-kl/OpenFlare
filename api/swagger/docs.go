@@ -36539,6 +36539,10 @@ const docTemplate = `{
         "apps_openflare_agent.HeartbeatResponse": {
             "type": "object",
             "properties": {
+                "access_detail_scope": {
+                    "description": "security_v1 permits filtered security attachments for at most 30 seconds; absent revokes.",
+                    "type": "string"
+                },
                 "access_log_receipts": {
                     "type": "array",
                     "items": {

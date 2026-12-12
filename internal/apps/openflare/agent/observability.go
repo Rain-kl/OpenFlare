@@ -69,12 +69,15 @@ const accessReceiptBudget = 200 * time.Millisecond
 
 // An empty receipt list on an otherwise healthy heartbeat means "retain".
 // Never derive a node identity from the logs, or acknowledge a failed sibling.
-func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batches []protocol.AccessLogBatch, reportedAt time.Time) []string {
-	if len(batches) == 0 || node == nil || node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
-		return nil
+func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) ([]string, string) {
+	batches := payload.AccessLogBatches
+	if batches == nil || node == nil || node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
+		return nil, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, accessReceiptBudget)
 	defer cancel()
+	// An empty batch array explicitly advertises receipt support on an idle Edge.
+	policy := readDetailPolicy(ctx, reportedAt)
 	var receipts []string
 	scope := requestSiteScope(ctx, node)
 	quality := sync.OnceValue(func() bool { return settings.IsNetworkQualityEnabled(ctx) })
@@ -89,7 +92,11 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batche
 			if readback {
 				content = verifySummary
 			}
-			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), content)
+			records, err := buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), content)
+			if err == nil && !readback {
+				policy.attach(payload.AccessLogDetails, b, records)
+			}
+			return records, err
 		})
 		if err != nil {
 			zap.L().Warn("access delivery retained at edge", zap.String("node_id", node.NodeID), zap.String("batch_id", b.BatchID), zap.String("error_type", fmt.Sprintf("%T", err)))
@@ -97,7 +104,7 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batche
 			receipts = append(receipts, b.BatchID)
 		}
 	}
-	return receipts
+	return receipts, policy.scope
 }
 
 // persistHeartbeatObservability stores profile, host metrics, and access logs.

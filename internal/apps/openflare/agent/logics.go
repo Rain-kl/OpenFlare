@@ -276,8 +276,10 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 			return nil, err
 		}
 	}
+	receipts, detailScope := submitAccessBatches(ctx, authNode, payload, reportedAt)
 	result := &HeartbeatResponse{
-		AccessLogReceipts: submitAccessBatches(ctx, authNode, payload.AccessLogBatches, reportedAt),
+		AccessDetailScope: detailScope,
+		AccessLogReceipts: receipts,
 		Config:            configManifest(ctx, authNode, payload.LatestConfigVersion),
 		Node:              authNode,
 		AgentSettings:     settings,
