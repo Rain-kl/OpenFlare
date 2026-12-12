@@ -27,6 +27,28 @@ func TestRequestDetails(t *testing.T) {
 	})
 }
 
+func TestSQLiteRequestIDLookupUsesIndex(t *testing.T) {
+	db := testdb.OpenMigratedSQLite(t)
+	store, err := logstore.BuildForMigration(t.Context(), "sqlite")
+	require.NoError(t, err)
+
+	// Explain the actual lookup with its bound parameters, not interpolated SQL.
+	var query string
+	var args []any
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:request-id", func(tx *gorm.DB) {
+		if tx.Statement.Table == "of_node_access_logs" {
+			query, args = tx.Statement.SQL.String(), tx.Statement.Vars
+		}
+	}))
+	_, err = store.AccessLogs.List(t.Context(), model.OpenFlareAccessLogQuery{RequestID: strings.Repeat("a", 32), PageSize: 2})
+	require.NoError(t, err)
+	require.NotEmpty(t, query)
+	var plan []struct{ Detail string }
+	require.NoError(t, db.Raw("EXPLAIN QUERY PLAN "+query, args...).Scan(&plan).Error)
+	require.NotEmpty(t, plan)
+	require.Contains(t, plan[0].Detail, "SEARCH of_node_access_logs USING INDEX idx_node_access_request_id")
+}
+
 func exerciseDetails(t *testing.T, store logstore.AccessLogStore, seedExpired func(m.RequestDetail)) {
 	t.Helper()
 	ctx := t.Context()

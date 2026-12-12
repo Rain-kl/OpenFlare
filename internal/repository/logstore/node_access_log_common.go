@@ -124,6 +124,7 @@ func normalizeNodeAccessLogHosts(hosts []string) []string {
 
 type nodeAccessLogFilterDialect struct {
 	database      string
+	requestIDExpr string
 	lowerHostExpr string
 	likeOp        string
 	inSliceArg    bool
@@ -194,7 +195,7 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		args = append(args, f.ID)
 	}
 	if f.RequestID != "" {
-		parts = append(parts, "request_id = ?")
+		parts = append(parts, d.requestIDExpr)
 		args = append(args, f.RequestID)
 	}
 	if nodeID := strings.TrimSpace(f.NodeID); nodeID != "" {

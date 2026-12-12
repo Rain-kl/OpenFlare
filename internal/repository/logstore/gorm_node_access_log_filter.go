@@ -13,6 +13,8 @@ import (
 )
 
 var gormNodeAccessLogFilterDialect = nodeAccessLogFilterDialect{
+	// SQLite 和 PostgreSQL 通用计划无法从绑定参数推断非空，需显式匹配部分索引条件。
+	requestIDExpr: "request_id <> '' AND request_id = ?",
 	lowerHostExpr: "lower(trim(host))",
 	likeOp:        `LIKE ? ESCAPE '\'`,
 	inSliceArg:    true,
