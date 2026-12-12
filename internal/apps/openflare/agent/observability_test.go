@@ -39,18 +39,20 @@ func TestAccessBatchValidation(t *testing.T) {
 }
 
 func TestAccessBatchHeartbeat(t *testing.T) {
-	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
-		node := &cpnode.OpenFlareNode{NodeID: "receipt-edge", Name: "edge", NodeType: nodeTypeEdge, Engine: enginePingora, AccessToken: "test-edge-token"}
+		// No external geolocation provider belongs in a delivery test.
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyGeoIPProvider, "disabled"))
+		node := &cpnode.OpenFlareNode{NodeID: "receipt-edge", GeoManualOverride: true, Name: "edge", NodeType: nodeTypeEdge, Engine: enginePingora, AccessToken: "test-edge-token"}
 		require.NoError(t, cpnode.CreateNode(ctx, node))
 		const first = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		const second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		now := time.Now().UTC()
 		payload := protocol.NodePayload{NodeID: "other-claim", Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
 		decode := func(path string) {
-			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"path":"%s","host":"site.example","logged_at_unix":%d}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
+			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"path":"%s?private=sample","host":"site.example","logged_at_unix":%d,"waf":{"action":"observed","request":{"message":"SYNTHETIC-DETAIL"}}}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
 			require.NoError(t, json.Unmarshal([]byte(raw), &payload.AccessLogBatches))
 		}
 		// Check the actual persisted capability, including a downgrade.
@@ -76,13 +78,45 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 			return nil
 		}})
 		t.Cleanup(func() { logstore.SetAccessLogHooks(logstore.AccessLogHooks{}) })
+		// A blocked primary receipt lookup shares one budget across siblings.
+		const callback = "test:slow_access_receipt"
+		var delayed int
+		q := conn.Callback().Query()
+		require.NoError(t, q.Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+			if tx.Statement.Table != "w_access_delivery_receipts" {
+				return
+			}
+			delayed++
+			select {
+			case <-tx.Statement.Context.Done():
+				_ = tx.AddError(tx.Statement.Context.Err())
+			case <-time.After(2 * time.Second):
+				_ = tx.AddError(context.DeadlineExceeded)
+			}
+		}))
+		started := time.Now()
 		result, err := HeartbeatNode(ctx, node, payload)
+		elapsed := time.Since(started)
+		require.NoError(t, q.Remove(callback))
+		require.NoError(t, err)
+		require.Equal(t, 1, delayed)
+		require.Less(t, elapsed, time.Second)
+		require.Empty(t, result.AccessLogReceipts)
+		require.Nil(t, rows)
+		t.Logf("two groups, blocked receipt lookup: %s; no release", elapsed)
+		// Same payload is eligible on the very next healthy heartbeat.
+		result, err = HeartbeatNode(ctx, node, payload)
 		require.NoError(t, err)
 		require.Empty(t, result.AccessLogReceipts)
 		require.Equal(t, node.NodeID, delivery.NodeID)
 		require.NotEqual(t, "client-claim", delivery.Digest)
 		require.Len(t, rows, 1)
 		require.Equal(t, node.NodeID, rows[0].NodeID)
+		require.Equal(t, "/first", rows[0].Path)
+		require.Equal(t, "observed", rows[0].WAFAction)
+		require.NotContains(t, rows[0].WAFAudit, "SYNTHETIC-DETAIL")
+		require.NotContains(t, rows[0].WAFAudit, `"request"`)
+		require.Equal(t, "SYNTHETIC-DETAIL", payload.AccessLogBatches[0].Logs[0].WAF.Request.Message)
 		store, err := logstore.BuildForMigration(ctx, dialect)
 		require.NoError(t, err)
 		require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, now, now))

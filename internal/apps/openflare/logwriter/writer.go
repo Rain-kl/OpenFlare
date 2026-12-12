@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -114,7 +112,7 @@ func Init(ctx context.Context) {
 		computeMetricSnapshotWriter.Start(ctx)
 		nodeAccessLogWriter.Start(ctx)
 
-		deliveryWriter = startAccessWorker(ctx, db.Redis, config.Config.App.SessionSecret)
+		deliveryWriter = startAccessWorker(ctx, accessFlushEvery, logstore.CommitAccessDelivery)
 		wireModelInsertHooks()
 	})
 }
@@ -153,6 +151,7 @@ func WriterStats() []batchwriter.Stats {
 		dnsMetricSnapshotWriter,
 		computeMetricSnapshotWriter,
 		nodeAccessLogWriter,
+		deliveryWriter,
 	}
 	out := make([]batchwriter.Stats, 0, len(writers))
 	for _, w := range writers {
@@ -321,8 +320,9 @@ func wireModelInsertHooks() {
 		},
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
-		QueueNodeAccessLogs: QueueNodeAccessLogs,
-		QueueAccessDelivery: deliveryWriter.publish,
+		QueueNodeAccessLogs:   QueueNodeAccessLogs,
+		QueueAccessDelivery:   deliveryWriter.publish,
+		PendingAccessDelivery: deliveryWriter.pending,
 	})
 }
 

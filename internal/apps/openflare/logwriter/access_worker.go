@@ -6,115 +6,191 @@ package logwriter
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"reflect"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/redis/go-redis/v9"
 )
 
 const (
-	accessIdlePoll     = 250 * time.Millisecond
-	accessRetryDelay   = time.Second
-	accessCommitBudget = 30 * time.Second
+	accessMaxGroups      = 512
+	accessMaxBytes       = 32 << 20
+	accessGroupBytes     = 8 << 20
+	accessGroupsPerFlush = 4
+	accessFlushEvery     = 150 * time.Millisecond
+	accessCommitBudget   = 5 * time.Second
 )
 
-type accessWorker struct {
-	active atomic.Pointer[AccessStream]
-	cancel context.CancelFunc
-	done   chan struct{}
-	recent *dedupSet
+var errAccessBufferFull = errors.New("access delivery buffer at capacity")
+
+type deliveryKey struct{ node, batch string }
+
+type stagedDelivery struct {
+	delivery logstore.AccessDelivery
+	rows     []m.NodeAccessLog
+	size     int
+	since    time.Time
 }
 
-func startAccessWorker(ctx context.Context, client redis.UniversalClient, secret string) *accessWorker {
-	if client == nil {
-		return nil
+type accessCommit func(context.Context, logstore.AccessDelivery, []m.NodeAccessLog) error
+
+// The Edge keeps the original batch until it sees a database receipt. This
+// bounded, volatile buffer owns only the projected rows, including in-flight
+// writes. The writer channel holds keys so a reused slice cannot pin a batch.
+type accessWorker struct {
+	writer      *batchwriter.Writer[deliveryKey]
+	commit      accessCommit
+	mu          sync.Mutex
+	active      map[deliveryKey]*stagedDelivery
+	rows, bytes int
+	rejected    int64
+	closed      bool
+}
+
+func startAccessWorker(ctx context.Context, interval time.Duration, commit accessCommit) *accessWorker {
+	w := &accessWorker{active: make(map[deliveryKey]*stagedDelivery), commit: commit}
+	cfg := batchwriter.Config{Name: "access_deliveries", QueueSize: accessMaxGroups, MaxBatchSize: accessGroupsPerFlush, FlushInterval: interval}
+	writer, err := batchwriter.New(cfg, w.flush)
+	if err != nil {
+		panic(err)
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	w := &accessWorker{cancel: cancel, done: make(chan struct{}), recent: newDedupSet()}
-	go w.run(ctx, client, secret)
+	w.writer = writer
+	writer.Start(ctx)
 	return w
+}
+
+func (w *accessWorker) pending(d logstore.AccessDelivery) (bool, error) {
+	if w == nil {
+		return false, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.matchLocked(d)
+}
+
+func (w *accessWorker) matchLocked(d logstore.AccessDelivery) (bool, error) {
+	item := w.active[deliveryKey{d.NodeID, d.BatchID}]
+	if item == nil {
+		return false, nil
+	}
+	if item.delivery != d {
+		return false, logstore.ErrDeliveryConflict
+	}
+	return true, nil
 }
 
 func (w *accessWorker) publish(ctx context.Context, d logstore.AccessDelivery, rows []m.NodeAccessLog) error {
 	if w == nil {
 		return logstore.ErrDeliveryUnavailable
 	}
-	q := w.active.Load()
-	if q == nil {
-		return logstore.ErrDeliveryUnavailable
+	if len(rows) == 0 || len(rows) != d.ItemCount || len(rows) > logstore.MaxAccessBatchItems {
+		return logstore.ErrDeliveryConflict
 	}
-	// Local suppression only saves repeated queue writes. It never returns a
-	// receipt, and its loss on restart cannot change the database outcome.
-	key := d.NodeID + ":" + d.BatchID + ":" + d.Digest
-	if !w.recent.markIfNew(key) {
-		return nil
-	}
-	if err := q.Publish(ctx, d, rows); err != nil {
-		w.recent.unmark(key)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// accessRows transfers a fresh projection; detach normalized strings
+	// outside the admission lock so a short path cannot retain a long query.
+	size := deliverySize(rows)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return logstore.ErrDeliveryUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if pending, err := w.matchLocked(d); pending || err != nil {
+		return err
+	}
+	if size > accessGroupBytes || w.bytes+size > accessMaxBytes || w.rows+len(rows) > nodeAccessLogQueueSize || len(w.active) >= accessMaxGroups {
+		w.rejected++
+		return errAccessBufferFull
+	}
+	key := deliveryKey{d.NodeID, d.BatchID}
+	if !w.writer.TryEnqueue(key) {
+		return logstore.ErrDeliveryUnavailable
+	}
+	w.active[key] = &stagedDelivery{d, rows, size, time.Now()}
+	w.rows += len(rows)
+	w.bytes += size
 	return nil
 }
 
-func (w *accessWorker) run(ctx context.Context, client redis.UniversalClient, secret string) {
-	defer close(w.done)
-	defer w.active.Store(nil)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
+func deliverySize(rows []m.NodeAccessLog) int {
+	// Charge backing capacities, variable data and optional event scalars.
+	// Group metadata is independently bounded by accessMaxGroups.
+	size := cap(rows) * int(reflect.TypeFor[m.NodeAccessLog]().Size())
+	for i := range rows {
+		r := &rows[i]
+		size += len(r.NodeID) + len(r.RequestID) + len(r.SitePayloadChecksum) + len(r.ClientIPSource) + len(r.WAFAction) + len(r.WAFAudit) + len(r.Region)
+		for _, field := range []*string{&r.PeerAddr, &r.RemoteAddr, &r.Host, &r.Path, &r.UserAgent, &r.CacheStatus} {
+			size += len(*field)
+			*field = strings.Clone(*field)
 		}
-		delay, err := w.step(ctx, client, secret)
-		if err != nil && ctx.Err() == nil && !errors.Is(err, logstore.ErrMigrating) {
-			// Database errors can contain the failing request. Do not log arguments.
-			logger.WarnF(ctx, "[OpenFlare] access log delivery paused (%T)", err)
+		const optionalEventBytes = 12
+		size += cap(r.SecurityEvents) * (int(reflect.TypeFor[m.RequestSecurityEvent]().Size()) + optionalEventBytes)
+		for j := range r.SecurityEvents {
+			e := &r.SecurityEvents[j]
+			size += len(e.EventID) + len(e.RequestID) + len(e.NodeID) + len(e.FlowNodeID) + len(e.Reason) + len(e.RuleLevel)
 		}
-		timer.Reset(delay)
 	}
+	return size
 }
 
-func (w *accessWorker) step(ctx context.Context, client redis.UniversalClient, secret string) (time.Duration, error) {
-	q := w.active.Load()
-	if q == nil {
-		var err error
-		q, err = NewAccessStream(ctx, client, secret)
-		if err != nil {
-			return accessRetryDelay, err
+// Each immutable Edge group is a database bulk insert and the unit of
+// atomic receipt. Never merge ownership or replay ambiguous external writes.
+func (w *accessWorker) flush(ctx context.Context, keys []deliveryKey) error {
+	var first error
+	for _, key := range keys {
+		w.mu.Lock()
+		item := w.active[key]
+		w.mu.Unlock()
+		work, cancel := context.WithTimeout(ctx, accessCommitBudget)
+		err := w.commit(work, item.delivery, item.rows)
+		cancel()
+		w.mu.Lock()
+		delete(w.active, key)
+		w.rows -= len(item.rows)
+		w.bytes -= item.size
+		w.mu.Unlock()
+		if err != nil && first == nil {
+			first = err
+			// Database errors may include request data. Never log arguments.
+			logger.WarnF(ctx, "[OpenFlare] access batch retained at edge (%T)", err)
 		}
-		w.active.Store(q)
 	}
-	// Do not cancel an in-flight external write during normal shutdown.
-	// A fixed budget shorter than the claim lease still bounds shutdown.
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), accessCommitBudget)
-	defer cancel()
-	progress, err := q.ConsumeOne(work, "controller-v1")
-	if err != nil {
-		if redis.HasErrorPrefix(err, "NOGROUP") {
-			w.active.Store(nil)
-		}
-		return accessRetryDelay, err
+	return first
+}
+
+func (w *accessWorker) Stats() batchwriter.Stats {
+	if w == nil {
+		return batchwriter.Stats{}
 	}
-	if !progress {
-		return accessIdlePoll, nil
+	stats := w.writer.Stats()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	stats.Depth = len(w.active)
+	stats.Drops += w.rejected
+	stats.MeasuresBacklog = true
+	stats.BufferedBytes = w.bytes
+	for _, item := range w.active {
+		stats.OldestMS = max(stats.OldestMS, time.Since(item.since).Milliseconds())
 	}
-	return 0, nil
+	return stats
 }
 
 func (w *accessWorker) stop(ctx context.Context) error {
 	if w == nil {
 		return nil
 	}
-	w.cancel()
-	select {
-	case <-w.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	return w.writer.Stop(ctx)
 }

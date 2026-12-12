@@ -15,15 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAccessBatchTracingExcludesScriptArguments(t *testing.T) {
-	ctx := t.Context()
-	for _, command := range []string{"eval", "evalsha"} {
-		require.True(t, omitStreamStatement(redis.NewCmd(ctx, command, "body", 1, AccessStreamKey(), "payload")))
-		require.False(t, omitStreamStatement(redis.NewCmd(ctx, command, "body", 1, "another-key", "data")))
-	}
-	require.True(t, omitStreamStatement(redis.NewCmd(ctx, "auth", "secret")))
-}
-
 func TestRedisMaintNotificationsConfig(t *testing.T) {
 	for _, test := range []struct {
 		name    string

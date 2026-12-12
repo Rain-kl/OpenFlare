@@ -64,20 +64,28 @@ func validAccessBatches(payload protocol.NodePayload) bool {
 	return total <= maxHeartbeatItems
 }
 
+// Limit receipt reads and enrichment across the entire heartbeat, not per batch.
+const accessReceiptBudget = 200 * time.Millisecond
+
 // An empty receipt list on an otherwise healthy heartbeat means "retain".
 // Never derive a node identity from the logs, or acknowledge a failed sibling.
 func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batches []protocol.AccessLogBatch, reportedAt time.Time) []string {
 	if len(batches) == 0 || node == nil || node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, accessReceiptBudget)
+	defer cancel()
 	var receipts []string
 	scope := requestSiteScope(ctx, node)
 	quality := sync.OnceValue(func() bool { return settings.IsNetworkQualityEnabled(ctx) })
 	for i := range batches {
+		if ctx.Err() != nil {
+			break
+		}
 		b := &batches[i]
 		d := logstore.AccessDelivery{NodeID: node.NodeID, BatchID: b.BatchID, IssuedAt: b.IssuedAt, Digest: b.Digest, ItemCount: len(b.Logs)}
 		committed, err := logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
-			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality())
+			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), summaryOnly)
 		})
 		if err != nil {
 			zap.L().Warn("access delivery retained at edge", zap.String("node_id", node.NodeID), zap.String("batch_id", b.BatchID), zap.String("error_type", fmt.Sprintf("%T", err)))
@@ -153,11 +161,30 @@ func buildNodeAccessLogRecords(ctx context.Context, node *cpnode.OpenFlareNode, 
 	if len(direct) == 0 && len(buffered) == 0 {
 		return nil, nil
 	}
-	return buildAccessRecords(ctx, node.NodeID, direct, buffered, reportedAt, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx))
+	return buildAccessRecords(ctx, node.NodeID, direct, buffered, reportedAt, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx), legacyPreview)
+}
+
+type accessContent uint8
+
+const (
+	summaryOnly accessContent = iota
+	legacyPreview
+)
+
+// Request previews and query strings have a different lifetime and access
+// policy. Keep them out of the summary at the producer, before admission.
+func requestSummary(item protocol.NodeAccessLog) protocol.NodeAccessLog {
+	if end := strings.IndexAny(item.Path, "?#"); end >= 0 {
+		item.Path = item.Path[:end]
+	}
+	if item.WAF != nil {
+		item.WAF = &protocol.WAFAudit{WAFAuditSummary: item.WAF.WAFAuditSummary}
+	}
+	return item
 }
 
 // Reuse the same publication and quality setting across all batches in one heartbeat.
-func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time, scope func() *publication.SiteScope, qualityEnabled bool) ([]*model.OpenFlareAccessLog, error) {
+func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time, scope func() *publication.SiteScope, qualityEnabled bool, content accessContent) ([]*model.OpenFlareAccessLog, error) {
 	total := len(direct)
 	for _, record := range buffered {
 		total += len(record.AccessLogs)
@@ -169,6 +196,9 @@ func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.No
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
 		for _, item := range logs {
+			if content == summaryOnly {
+				item = requestSummary(item)
+			}
 			wafAction, wafAudit, err := serializeWAFAudit(item.WAF)
 			if err != nil {
 				return err

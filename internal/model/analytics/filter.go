@@ -106,12 +106,16 @@ type NodeAccessLogNodeAggregate struct {
 
 // BatchWriterStats is a point-in-time snapshot of a batch writer queue and failure counters.
 type BatchWriterStats struct {
-	Name        string `json:"name"`
-	Depth       int    `json:"depth"`
-	Cap         int    `json:"cap"`
-	Drops       int64  `json:"drops"`
-	FlushErrors int64  `json:"flush_errors"`
-	Running     bool   `json:"running"`
+	// These optional gauges are exported by the metrics endpoint only.
+	BufferedBytes   int    `json:"-"`
+	OldestMS        int64  `json:"-"`
+	MeasuresBacklog bool   `json:"-"`
+	Name            string `json:"name"`
+	Depth           int    `json:"depth"`
+	Cap             int    `json:"cap"`
+	Drops           int64  `json:"drops"`
+	FlushErrors     int64  `json:"flush_errors"`
+	Running         bool   `json:"running"`
 }
 
 // ClickHouseOperationalStats summarizes ClickHouse merge/mutation pressure

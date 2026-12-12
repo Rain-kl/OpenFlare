@@ -32,7 +32,7 @@ const WAF_QUEUE_CAPACITY: usize = 256;
 const WAF_QUEUE_BYTES: usize = 2 * 1024 * 1024;
 const BATCH_SIZE: usize = 256;
 const HEARTBEAT_BATCHES: usize = 64;
-// Reserve space for enrichment before the controller's encrypted 256 KiB limit.
+// Leave room for the controller to add site and region fields.
 const BATCH_TARGET_BYTES: usize = 128 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,8 +87,6 @@ func init() {
 	// OpenTelemetry 追踪（UniversalClient 兼容）
 	if err := redisotel.InstrumentTracing(
 		Redis,
-		redisotel.WithCommandFilter(omitStreamStatement),
-		redisotel.WithCommandsFilter(func(commands []redis.Cmder) bool { return slices.ContainsFunc(commands, omitStreamStatement) }),
 		redisotel.WithAttributes(
 			attribute.String("db.instance", strconv.Itoa(cfg.DB)),
 			attribute.String("db.ip", strings.Join(cfg.Addrs, ",")),
@@ -116,23 +113,6 @@ func redisMaintNotificationsConfig(enabled bool) *maintnotifications.Config {
 		mode = maintnotifications.ModeAuto
 	}
 	return &maintnotifications.Config{Mode: mode}
-}
-
-// AccessStreamKey puts the stream and its recovery set in one cluster slot.
-func AccessStreamKey() string { return PrefixedKey("{openflare:access:v1}:requests") }
-
-// Do not copy opaque access batches into traces, including EVALSHA cache misses.
-func omitStreamStatement(cmd redis.Cmder) bool {
-	if redisotel.DefaultCommandFilter(cmd) {
-		return true
-	}
-	switch cmd.Name() {
-	case "eval", "evalsha":
-		const firstScriptKey = 3
-		args := cmd.Args()
-		return len(args) > firstScriptKey && args[firstScriptKey] == AccessStreamKey()
-	}
-	return false
 }
 
 // PrefixedKey 返回带前缀的 Key

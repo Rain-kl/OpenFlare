@@ -34,7 +34,7 @@ var (
 	// ErrDeliveryExpired prevents late replay after receipt cleanup.
 	ErrDeliveryExpired = errors.New("access batch outside allowed replay window")
 	// ErrDeliveryUnavailable keeps a producer from treating a missing writer as success.
-	ErrDeliveryUnavailable = errors.New("access delivery stream unavailable")
+	ErrDeliveryUnavailable = errors.New("access delivery worker unavailable")
 )
 
 // AccessDelivery identifies the original, pre-enrichment Edge payload. The
@@ -135,10 +135,16 @@ func pruneAccessReceipts(ctx context.Context, now time.Time) error {
 // Run enrichment after that check: a lost ACK must not reclassify an old site
 // against today's configuration or emit a second network quality sample.
 func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func() ([]*model.OpenFlareAccessLog, error)) (bool, error) {
+	hooks := currentAccessLogHooks()
+	if hooks.PendingAccessDelivery != nil {
+		if pending, err := hooks.PendingAccessDelivery(d); pending || err != nil {
+			return false, err
+		}
+	}
 	if committed, err := AccessDeliveryCommitted(ctx, d); committed || err != nil {
 		return committed, err
 	}
-	publish := currentAccessLogHooks().QueueAccessDelivery
+	publish := hooks.QueueAccessDelivery
 	if publish == nil {
 		return false, ErrDeliveryUnavailable
 	}
