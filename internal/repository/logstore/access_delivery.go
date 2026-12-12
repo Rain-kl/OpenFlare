@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	accessReceiptKey = "node_id=? AND batch_id=?"
 	// MaxAccessBatchItems matches one immutable batch in the Edge spool.
 	MaxAccessBatchItems = 256
 	accessReplayWindow  = 7 * 24 * time.Hour
@@ -114,7 +115,7 @@ func AccessDeliveryCommitted(ctx context.Context, d AccessDelivery) (bool, error
 
 func deliveryStatus(ctx context.Context, d AccessDelivery) (bool, error) {
 	var receipt accessReceipt
-	lookup := db.DB(ctx).Where("node_id=? AND batch_id=?", d.NodeID, d.BatchID).Limit(1).Find(&receipt)
+	lookup := db.DB(ctx).Where(accessReceiptKey, d.NodeID, d.BatchID).Limit(1).Find(&receipt)
 	if lookup.Error != nil {
 		return false, lookup.Error
 	}
@@ -316,7 +317,7 @@ func resolveAccessReceipt(ctx context.Context, d AccessDelivery, manifest string
 func withAccessReservation(ctx context.Context, d AccessDelivery, finish func(string) error) error {
 	conn := db.DB(ctx)
 	var reserved accessReceipt
-	if err := conn.Clauses(clause.Locking{Strength: "UPDATE"}).Where("node_id=? AND batch_id=?", d.NodeID, d.BatchID).Take(&reserved).Error; err != nil {
+	if err := conn.Clauses(clause.Locking{Strength: "UPDATE"}).Where(accessReceiptKey, d.NodeID, d.BatchID).Take(&reserved).Error; err != nil {
 		return err
 	}
 	if reserved.AccessDelivery != d {

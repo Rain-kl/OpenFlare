@@ -137,6 +137,7 @@ func init() {
 		schedulerCmd,
 		newResetPasswdCommand(),
 		newRotateCredentialsCommand(),
+		newRepairAccessCommand(),
 	)
 }
 

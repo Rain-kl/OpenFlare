@@ -7,7 +7,10 @@ package logstore_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
@@ -28,6 +32,7 @@ func TestAccessDeliveryLiveCH(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		checkDeliveryReplay(t, "clickhouse", "confirmed-"+dialect)
+		checkOfflineRepair(t, ch, conn, dialect)
 		checkUncertainAccess(t, ch, conn, dialect)
 		d, rows := deliveryFixture("partial-" + dialect)
 		rows[0].DetectionCount = 1
@@ -61,6 +66,64 @@ func TestAccessDeliveryLiveCH(t *testing.T) {
 		require.NoError(t, conn.Take(&current, "key=?", model.ConfigKeyLogDatabase).Error)
 		require.Equal(t, "clickhouse", current.Value)
 	})
+}
+
+func checkOfflineRepair(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, dialect string) {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogRetentionDaysClickHouse, "3"))
+	target, err := logstore.BuildForMigration(ctx, "clickhouse")
+	require.NoError(t, err)
+	var origin string
+	require.NoError(t, ch.QueryRow(ctx, "SELECT origin FROM of_access_hour_store").Scan(&origin))
+	for i := range 2 {
+		d, rows := deliveryFixture(fmt.Sprintf("repair-%d-%s", i, dialect))
+		base := uint64(8000 + 10*i)
+		if dialect == "postgres" {
+			base += 100
+		}
+		rows[0].ID, rows[1].ID = base+1, base+2
+		rows[1].DetectionCount = 1
+		rows[1].SecurityEvents = []m.RequestSecurityEvent{{EventID: fmt.Sprintf("%032x", base), Reason: "policy"}}
+		hash := sha256.New()
+		projection := json.NewEncoder(hash)
+		projection.SetEscapeHTML(false)
+		records := make([]*model.OpenFlareAccessLog, len(rows))
+		for j, row := range rows {
+			require.NoError(t, projection.Encode(row))
+			records[j] = &model.OpenFlareAccessLog{NodeID: row.NodeID, RequestID: row.RequestID, Host: row.Host, Path: row.Path, LoggedAt: row.LoggedAt, StatusCode: int(row.StatusCode), DetectionCount: row.DetectionCount, SecurityEvents: row.SecurityEvents}
+		}
+		manifest := fmt.Sprintf(`{"origin":"%s","ids":[%d,%d],"projection":"%x"}`, origin, rows[0].ID, rows[1].ID, hash.Sum(nil))
+		require.NoError(t, conn.Exec("INSERT INTO w_access_delivery_receipts(node_id,batch_id,digest,issued_at,item_count,pending_ids) VALUES(?,?,?,?,?,?)", d.NodeID, d.BatchID, d.Digest, d.IssuedAt, d.ItemCount, manifest).Error)
+		require.NoError(t, target.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows[:i]))
+		records[1].Region = "other"
+		_, err = logstore.RepairAccessDelivery(ctx, d, records, [32]byte{1}, "")
+		require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
+		records[1].Region = ""
+		preview, err := logstore.RepairAccessDelivery(ctx, d, records, [32]byte{1}, "")
+		require.NoError(t, err)
+		require.Equal(t, 2-i, preview.MissingRequests)
+		require.Equal(t, 1, preview.MissingEvents)
+		require.Equal(t, 1, preview.Events)
+		_, err = logstore.RepairAccessDelivery(ctx, d, records, [32]byte{2}, preview.Fingerprint)
+		require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
+		_, err = logstore.AccessDeliveryCommitted(ctx, d)
+		require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
+		var n uint64
+		require.NoError(t, ch.QueryRow(ctx, "SELECT count() FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
+		require.EqualValues(t, i, n)
+		_, err = logstore.RepairAccessDelivery(ctx, d, records, [32]byte{1}, preview.Fingerprint)
+		require.NoError(t, err)
+		_, err = logstore.RepairAccessDelivery(ctx, d, records, [32]byte{1}, preview.Fingerprint)
+		require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
+		require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+		require.NoError(t, ch.QueryRow(ctx, "SELECT count() FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
+		require.EqualValues(t, 2, n)
+		require.NoError(t, ch.QueryRow(ctx, "SELECT count() FROM of_request_security_events WHERE node_id=?", d.NodeID).Scan(&n))
+		require.EqualValues(t, 1, n)
+		require.NoError(t, ch.QueryRow(ctx, "SELECT accurateCast(sum(request_count),'UInt64') FROM of_access_log_hourly WHERE node_id=?", d.NodeID).Scan(&n))
+		require.EqualValues(t, 2, n)
+	}
 }
 
 func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, dialect string) {

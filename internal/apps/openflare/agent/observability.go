@@ -29,14 +29,14 @@ import (
 )
 
 const (
+	maxHeartbeatItems             = 1024
+	maxHeartbeatBatches           = 64
 	accessLogPathMaxLength        = 100
 	accessLogUserAgentMaxLength   = 512
 	accessLogCacheStatusMaxLength = 32
 )
 
 func validAccessBatches(payload protocol.NodePayload) bool {
-	const maxHeartbeatItems = 1024
-	const maxHeartbeatBatches = 64
 	if payload.AccessLogBatches == nil {
 		return true
 	}
