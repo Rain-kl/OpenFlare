@@ -290,6 +290,8 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `log_retention_days_postgres` | `int` | PostgreSQL access log retention (days) | `30` |
 | `log_retention_days_sqlite` | `int` | SQLite access log retention (days) | `30` |
 | `log_retention_days_clickhouse` | `int` | ClickHouse access log retention (days) | `30` |
+| `request_detail_capture_enabled` | `bool` | Save filtered security-hit details (administrator session required) | `false` |
+| `request_detail_retention_days` | `int` | Retention for new request details, 1–30 days. Existing deadlines stay fixed. | `3` |
 | `metric_retention_days` | `int` | Node telemetry retention across all backends (days) | `3` |
 
 ---

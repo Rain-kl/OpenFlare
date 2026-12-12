@@ -2,6 +2,8 @@
   "builtinMetadata": {
     "configDescriptions": {
       "edge_trusted_proxy_cidrs": "Trusted proxy IPv4/IPv6 CIDRs (JSON array)",
+      "request_detail_capture_enabled": "Save filtered details for security matches (off by default)",
+      "request_detail_retention_days": "Retention for new request details (1–30 days)",
       "metric_retention_days": "Retention period for CPU, memory, disk and network metrics (days, shared across all log databases)",
       "log_retention_days_sqlite": "SQLite log retention period (days)",
       "log_retention_days_clickhouse": "ClickHouse log retention period (days)",

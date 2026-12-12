@@ -7,6 +7,10 @@ package system_config
 import (
 	"net/http"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -85,6 +89,16 @@ func GetSystemConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(config))
 }
 
+func canConfigureRequestDetails(c *gin.Context) bool {
+	token, _ := oauth.GetFromContext[bool](c, oauth.TokenAuthKey)
+	id, ok := oauth.CurrentUserID(c)
+	if token || !ok || (config.Config != nil && config.Config.DemoMode) {
+		return false
+	}
+	user, err := identity.GetActiveUserByID(db.WithPrimaryReads(c.Request.Context()), id)
+	return err == nil && user.IsAdmin
+}
+
 // UpdateSystemConfig 更新系统配置
 // @Summary 更新系统配置
 // @Description 根据配置键更新对应的配置内容，同时将更新同步到 Redis，需要管理员权限
@@ -102,6 +116,10 @@ func GetSystemConfig(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/system-configs/{key} [put]
 func UpdateSystemConfig(c *gin.Context) {
+	if isDetailPolicy(c.Param("key")) && !canConfigureRequestDetails(c) {
+		response.AbortForbidden(c, "Request detail configuration requires an administrator session")
+		return
+	}
 	var req UpdateSystemConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.AbortBadRequest(c, errSystemConfigInvalidParams)
