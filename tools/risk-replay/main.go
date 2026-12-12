@@ -122,6 +122,14 @@ func save(root *os.Root, name string, result any) error {
 	return errors.Join(json.NewEncoder(f).Encode(result), f.Sync(), f.Close())
 }
 
+func freeze(src io.Reader) (riskreplay.Freeze, error) {
+	var trial riskreplay.Trial
+	if err := readJSON(src, &trial); err != nil {
+		return riskreplay.Freeze{}, err
+	}
+	return trial.Freeze()
+}
+
 func execute() error {
 	const (
 		argsWithOutputPath = 2
@@ -134,8 +142,10 @@ func execute() error {
 		result, err = run(os.Stdin)
 	case len(os.Args) == argsWithSubcommand && os.Args[1] == "blind":
 		result, err = blind(os.Stdin)
+	case len(os.Args) == argsWithSubcommand && os.Args[1] == "freeze":
+		result, err = freeze(os.Stdin)
 	default:
-		return errors.New("usage: risk-replay [blind] result.json < snapshot.json")
+		return errors.New("usage: risk-replay [blind|freeze] result.json < snapshot.json")
 	}
 	if err != nil {
 		return err
