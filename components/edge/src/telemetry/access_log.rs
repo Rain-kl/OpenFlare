@@ -31,6 +31,9 @@ const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 const WAF_QUEUE_CAPACITY: usize = 256;
 const WAF_QUEUE_BYTES: usize = 2 * 1024 * 1024;
 const BATCH_SIZE: usize = 256;
+const HEARTBEAT_BATCHES: usize = 64;
+// Reserve space for enrichment before the controller's encrypted 256 KiB limit.
+const BATCH_TARGET_BYTES: usize = 128 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -463,16 +466,30 @@ impl AccessLogSpool {
         Ok(())
     }
 
+    #[cfg(test)]
     fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
+        Ok(self
+            .selected(limit)?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect())
+    }
+
+    fn selected(&self, limit: usize) -> Result<Vec<(LogEntry, usize)>> {
         let bytes = self.read()?;
         let mut security = Vec::new();
         let mut routine = Vec::new();
-        for entry in lines(&bytes).filter_map(|line| serde_json::from_slice::<LogEntry>(line).ok())
-        {
+        for line in lines(&bytes) {
+            let Ok(entry) = serde_json::from_slice::<LogEntry>(line) else {
+                continue;
+            };
             if entry.log.waf.is_some() {
-                security.push(entry);
+                security.push((entry, line.len()));
+                if security.len() == limit {
+                    break;
+                }
             } else if routine.len() < limit {
-                routine.push(entry);
+                routine.push((entry, line.len()));
             }
         }
         Ok(security.into_iter().chain(routine).take(limit).collect())
@@ -492,10 +509,11 @@ impl AccessLogSpool {
             serde_json::from_slice(&bytes).context("decode frozen access log batches")?;
         let mut ids = HashSet::new();
         anyhow::ensure!(
-            batches.iter().all(|batch| !batch.batch_id.is_empty()
-                && ids.insert(&batch.batch_id)
-                && !batch.entries.is_empty()
-                && batch.entries.len() <= BATCH_SIZE),
+            batches.len() <= HEARTBEAT_BATCHES
+                && batches.iter().all(|batch| !batch.batch_id.is_empty()
+                    && ids.insert(&batch.batch_id)
+                    && !batch.entries.is_empty()
+                    && batch.entries.len() <= BATCH_SIZE),
             "invalid frozen access log batches"
         );
         Ok(batches)
@@ -507,13 +525,23 @@ impl AccessLogSpool {
         if !pending.is_empty() {
             return Ok(pending);
         }
-        let mut entries = self.peek(limit)?.into_iter();
+        let mut selected = self.selected(limit)?.into_iter().peekable();
         let issued_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        while !entries.as_slice().is_empty() {
+        while pending.len() < HEARTBEAT_BATCHES && selected.peek().is_some() {
+            let mut entries = Vec::new();
+            let mut bytes = 0;
+            // A single long record travels alone. Splitting it would break
+            // request identity; an unsuccessful delivery stays in the spool.
+            while let Some((entry, size)) = selected.next_if(|(_, size)| {
+                entries.len() < BATCH_SIZE && (bytes == 0 || bytes + size <= BATCH_TARGET_BYTES)
+            }) {
+                entries.push(entry);
+                bytes += size;
+            }
             pending.push(AccessBatch {
                 batch_id: crate::telemetry::new_log_id(),
                 issued_at,
-                entries: entries.by_ref().take(BATCH_SIZE).collect(),
+                entries,
             });
         }
         if !pending.is_empty() {
@@ -724,6 +752,27 @@ mod tests {
             .iter()
             .flat_map(|b| &b.entries)
             .all(|e| e.log.path != "/pending"));
+    }
+
+    #[test]
+    fn spool_sizes_batches_before_freezing_without_dropping_long_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let normal = log(&"a".repeat(BATCH_TARGET_BYTES / 3));
+        let long = log(&"b".repeat(BATCH_TARGET_BYTES));
+        spool
+            .write_batch([&normal, &normal, &normal, &long, &normal])
+            .unwrap();
+        let groups = spool.deliveries(5).unwrap();
+        assert_eq!(
+            groups.iter().map(|b| b.entries.len()).collect::<Vec<_>>(),
+            [2, 1, 1, 1]
+        );
+        assert_eq!(groups[2].entries[0].log.path, long.path);
+        spool
+            .commit(groups.into_iter().map(|b| b.batch_id).collect())
+            .unwrap();
+        assert!(spool.peek(5).unwrap().is_empty());
     }
 
     #[test]
