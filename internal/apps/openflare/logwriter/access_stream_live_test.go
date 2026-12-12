@@ -8,15 +8,16 @@ package logwriter
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
@@ -66,68 +67,107 @@ func streamRow() []m.NodeAccessLog {
 		Path: "/benign", StatusCode: 200, LoggedAt: time.Now().UTC().Truncate(time.Microsecond)}}
 }
 
-var errBeforeDelete = errors.New("interruption before removing payload")
+func streamDelivery() logstore.AccessDelivery {
+	return logstore.AccessDelivery{NodeID: "stream-test", BatchID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), IssuedAt: time.Now().Unix(), ItemCount: 1}
+}
 
-type beforeDelete struct{ armed atomic.Bool }
+var errInterrupted = errors.New("interruption after committing request")
 
-func (*beforeDelete) DialHook(next redis.DialHook) redis.DialHook { return next }
-func (*beforeDelete) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+type interruptCommit struct{ beforeACK, committed bool }
+
+func (*interruptCommit) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (*interruptCommit) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return next
 }
-func (b *beforeDelete) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+func (b *interruptCommit) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
-		if b.armed.Load() && cmd.Name() == "evalsha" && cmd.Args()[1] == cleanAccessBatches.Hash() {
-			return errBeforeDelete
+		if cmd.Name() == "evalsha" {
+			switch cmd.Args()[1] {
+			case acknowledgeAccessBatch.Hash():
+				if b.beforeACK {
+					return errInterrupted
+				}
+				b.committed = true
+			case cleanAccessBatches.Hash():
+				if b.committed {
+					return errInterrupted
+				}
+			}
 		}
 		return next(ctx, cmd)
 	}
 }
 
 func TestAccessStreamRecovery(t *testing.T) {
-	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
-		ctx, dir := t.Context(), t.TempDir()
-		store, err := logstore.BuildForMigration(ctx, dialect)
-		require.NoError(t, err)
-		rows := streamRow()
-		row := rows[0]
-		require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, row.LoggedAt, row.LoggedAt))
-		c, stop := startTestValkey(t, dir)
-		hook := &beforeDelete{}
-		c.AddHook(hook)
-		q, err := NewAccessStream(ctx, c, syntheticKey)
-		require.NoError(t, err)
-		require.NoError(t, q.Publish(ctx, rows))
-		progress, err := q.ConsumeOne(ctx, "first", func(ctx context.Context, batch []m.NodeAccessLog) error {
-			err := store.AccessLogs.BatchInsertNodeAccessLogs(ctx, batch)
-			hook.armed.Store(err == nil)
-			return err
+	for _, beforeACK := range []bool{true, false} {
+		phase := "after-ack"
+		if beforeACK {
+			phase = "before-ack"
+		}
+		t.Run(phase, func(t *testing.T) {
+			testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+				ctx := t.Context()
+				require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+				require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
+				store, err := logstore.BuildForMigration(ctx, dialect)
+				require.NoError(t, err)
+				exerciseCommittedRestart(t, store, beforeACK)
+			})
 		})
-		require.ErrorIs(t, err, errBeforeDelete)
-		require.True(t, progress)
-		pending, err := c.XPending(ctx, q.key, accessGroup).Result()
-		require.NoError(t, err)
-		require.Zero(t, pending.Count)
-		require.EqualValues(t, 1, c.XLen(ctx, q.key).Val())
-		require.EqualValues(t, 1, c.SCard(ctx, q.keys()[1]).Val())
-		stop()
+	}
+}
 
-		c, _ = startTestValkey(t, dir)
-		require.EqualValues(t, 1, c.XLen(ctx, q.key).Val())
-		q, err = NewAccessStream(ctx, c, syntheticKey)
-		require.NoError(t, err)
-		progress, err = q.ConsumeOne(ctx, "second", store.AccessLogs.BatchInsertNodeAccessLogs)
-		require.NoError(t, err)
-		require.False(t, progress)
-		require.Zero(t, c.XLen(ctx, q.key).Val())
-		require.Zero(t, c.SCard(ctx, q.keys()[1]).Val())
-		total, _, _, err := store.AccessLogs.Count(ctx, model.OpenFlareAccessLogQuery{RequestID: row.RequestID})
-		require.NoError(t, err)
-		require.EqualValues(t, 1, total)
-		hours, err := store.Observability.ListAccessLogHourly(ctx, row.NodeID, row.LoggedAt.Add(-time.Hour))
-		require.NoError(t, err)
-		require.Len(t, hours, 1)
-		require.EqualValues(t, 1, hours[0].RequestCount)
-	})
+func exerciseCommittedRestart(t *testing.T, store *logstore.Store, beforeACK bool) {
+	t.Helper()
+	ctx, dir := t.Context(), t.TempDir()
+	d, rows := streamDelivery(), streamRow()
+	row := rows[0]
+	require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, row.LoggedAt, row.LoggedAt))
+	c, stop := startTestValkey(t, dir)
+	c.AddHook(&interruptCommit{beforeACK: beforeACK})
+	q, err := NewAccessStream(ctx, c, syntheticKey)
+	require.NoError(t, err)
+	require.NoError(t, q.Publish(ctx, d, rows))
+	require.NoError(t, logstore.BeginMigration(ctx))
+	progress, err := q.ConsumeOne(ctx, "frozen")
+	require.ErrorIs(t, err, logstore.ErrMigrating)
+	require.False(t, progress)
+	require.EqualValues(t, 1, c.XLen(ctx, q.key).Val())
+	require.NoError(t, logstore.FinishMigration(ctx, ""))
+	q.minIdle = 0
+	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.False(t, committed, "AOF is not a database receipt")
+	progress, err = q.ConsumeOne(ctx, "first")
+	require.ErrorIs(t, err, errInterrupted)
+	require.True(t, progress)
+	committed, err = logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, committed)
+	pending, err := c.XPending(ctx, q.key, accessGroup).Result()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, c.XLen(ctx, q.key).Val())
+	require.Equal(t, beforeACK, pending.Count == 1)
+	require.Equal(t, !beforeACK, c.SCard(ctx, q.keys()[1]).Val() == 1)
+	stop()
+
+	c, _ = startTestValkey(t, dir)
+	require.EqualValues(t, 1, c.XLen(ctx, q.key).Val())
+	q, err = NewAccessStream(ctx, c, syntheticKey)
+	require.NoError(t, err)
+	q.minIdle = 0
+	progress, err = q.ConsumeOne(ctx, "second")
+	require.NoError(t, err)
+	require.Equal(t, beforeACK, progress)
+	require.Zero(t, c.XLen(ctx, q.key).Val())
+	require.Zero(t, c.SCard(ctx, q.keys()[1]).Val())
+	total, _, _, err := store.AccessLogs.Count(ctx, model.OpenFlareAccessLogQuery{RequestID: row.RequestID})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	hours, err := store.Observability.ListAccessLogHourly(ctx, row.NodeID, row.LoggedAt.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, hours, 1)
+	require.EqualValues(t, 1, hours[0].RequestCount)
 }
 
 func TestAccessStreamCapacity(t *testing.T) {
@@ -136,20 +176,23 @@ func TestAccessStreamCapacity(t *testing.T) {
 	q, err := NewAccessStream(ctx, c, syntheticKey)
 	require.NoError(t, err)
 	q.capacity = 3
-	rows := streamRow()
-	require.NoError(t, q.Publish(ctx, rows))
-	stalled := errors.New("waiting for log storage")
-	progress, err := q.ConsumeOne(ctx, "slow", func(context.Context, []m.NodeAccessLog) error { return stalled })
-	require.ErrorIs(t, err, stalled)
-	require.False(t, progress)
+	d, rows := streamDelivery(), streamRow()
+	require.NoError(t, q.Publish(ctx, d, rows))
+	// The first receiver stalls after reading the payload, before DB commit.
+	first, err := q.next(ctx, "slow")
+	require.NoError(t, err)
+	require.NotNil(t, first)
 	for range q.capacity - 1 {
-		require.NoError(t, q.Publish(ctx, streamRow()))
+		require.NoError(t, q.Publish(ctx, d, streamRow()))
 	}
-	require.ErrorIs(t, q.Publish(ctx, streamRow()), ErrAccessStreamFull)
+	require.ErrorIs(t, q.Publish(ctx, d, streamRow()), ErrAccessStreamFull)
 	large := streamRow()
-	large[0].Path = strings.Repeat("x", accessBatchBytes)
-	require.ErrorIs(t, q.Publish(ctx, large), ErrAccessBatchSize)
-	require.ErrorIs(t, q.Publish(ctx, make([]m.NodeAccessLog, accessBatchLimit+1)), ErrAccessBatchSize)
+	random := make([]byte, accessBatchBytes)
+	_, err = rand.Read(random)
+	require.NoError(t, err)
+	large[0].Path = hex.EncodeToString(random)
+	require.ErrorIs(t, q.Publish(ctx, d, large), ErrAccessBatchSize)
+	require.ErrorIs(t, q.Publish(ctx, d, make([]m.NodeAccessLog, accessBatchLimit+1)), ErrAccessBatchSize)
 	pending, err := c.XPending(ctx, q.key, accessGroup).Result()
 	require.NoError(t, err)
 	require.EqualValues(t, 1, pending.Count)
@@ -158,24 +201,22 @@ func TestAccessStreamCapacity(t *testing.T) {
 	require.Len(t, items, q.capacity)
 	require.NotContains(t, items[0].Values["v1"], rows[0].Path)
 	require.NotContains(t, items[0].Values["v1"], rows[0].RequestID)
-
 	other, err := NewAccessStream(ctx, c, "other synthetic key")
 	require.NoError(t, err)
 	other.minIdle = 0
-	accept := func(_ context.Context, batch []m.NodeAccessLog) error {
-		require.Equal(t, rows, batch)
-		return nil
-	}
-	progress, err = other.ConsumeOne(ctx, "wrong-key", accept)
+	progress, err := other.ConsumeOne(ctx, "wrong-key")
 	require.Error(t, err)
 	require.False(t, progress)
 	require.EqualValues(t, q.capacity, c.XLen(ctx, q.key).Val())
 	q.minIdle = 0
-	progress, err = q.ConsumeOne(ctx, "recovered", accept)
+	recovered, err := q.next(ctx, "recovered")
 	require.NoError(t, err)
-	require.True(t, progress)
-	require.NoError(t, q.Publish(ctx, streamRow()))
-	require.EqualValues(t, q.capacity, c.XLen(ctx, q.key).Val())
+	require.NotNil(t, recovered)
+	require.Equal(t, first.ID, recovered.ID)
+	item, err := q.decode(recovered)
+	require.NoError(t, err)
+	require.Equal(t, rows, item.Rows)
+	require.Equal(t, d, item.Delivery)
 }
 
 func TestAccessStreamMissingPayload(t *testing.T) {
@@ -183,7 +224,7 @@ func TestAccessStreamMissingPayload(t *testing.T) {
 	c, _ := startTestValkey(t, t.TempDir())
 	q, err := NewAccessStream(ctx, c, syntheticKey)
 	require.NoError(t, err)
-	require.NoError(t, q.Publish(ctx, streamRow()))
+	require.NoError(t, q.Publish(ctx, streamDelivery(), streamRow()))
 	msg, err := q.next(ctx, "slow")
 	require.NoError(t, err)
 	require.NotNil(t, msg)

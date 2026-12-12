@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/klauspost/compress/s2"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -25,6 +26,7 @@ const (
 	accessGroup          = "request-writers-v1"
 	accessBatchLimit     = logstore.MaxAccessBatchItems
 	accessBatchBytes     = 256 << 10
+	accessDecodedBytes   = 8 << 20
 	accessStreamCapacity = 512 // at most 128 MiB of payload, excluding stream overhead
 	accessClaimDelay     = time.Minute
 	accessCleanupPage    = 64
@@ -102,10 +104,15 @@ func NewAccessStream(ctx context.Context, client redis.UniversalClient, secret s
 	return q, nil
 }
 
+type accessMessage struct {
+	Delivery logstore.AccessDelivery
+	Rows     []m.NodeAccessLog
+}
+
 // Publish appends one complete batch. No oversized record, unread message or
 // slow consumer is ever evicted by admission control.
-func (q *AccessStream) Publish(ctx context.Context, rows []m.NodeAccessLog) error {
-	if len(rows) == 0 || len(rows) > accessBatchLimit {
+func (q *AccessStream) Publish(ctx context.Context, d logstore.AccessDelivery, rows []m.NodeAccessLog) error {
+	if len(rows) == 0 || len(rows) > accessBatchLimit || d.ItemCount != len(rows) {
 		return ErrAccessBatchSize
 	}
 	for i := range rows {
@@ -113,10 +120,14 @@ func (q *AccessStream) Publish(ctx context.Context, rows []m.NodeAccessLog) erro
 			rows[i].ID = idgen.NextUint64ID()
 		}
 	}
-	payload, err := json.Marshal(rows)
+	payload, err := json.Marshal(accessMessage{Delivery: d, Rows: rows})
 	if err != nil {
 		return err
 	}
+	if len(payload) > accessDecodedBytes {
+		return ErrAccessBatchSize
+	}
+	payload = s2.Encode(nil, payload)
 	if len(payload)+q.seal.Overhead() > accessBatchBytes {
 		return ErrAccessBatchSize
 	}
@@ -177,9 +188,36 @@ func (q *AccessStream) next(ctx context.Context, consumer string) (*redis.XMessa
 	return &streams[0].Messages[0], nil
 }
 
-// ConsumeOne makes progress on a pending or new batch. The callback must
-// durably commit all rows and return nil only after their commit is known.
-func (q *AccessStream) ConsumeOne(ctx context.Context, consumer string, commit func(context.Context, []m.NodeAccessLog) error) (bool, error) {
+func (q *AccessStream) decode(msg *redis.XMessage) (accessMessage, error) {
+	var out accessMessage
+	raw, ok := msg.Values["v1"].(string)
+	if !ok || len(raw) > accessBatchBytes {
+		return out, ErrAccessBatchSize
+	}
+	compressed, err := q.seal.Open(nil, nil, []byte(raw), nil)
+	if err != nil {
+		return out, err
+	}
+	size, err := s2.DecodedLen(compressed)
+	if err != nil || size > accessDecodedBytes {
+		return out, ErrAccessBatchSize
+	}
+	data, err := s2.Decode(nil, compressed)
+	if err != nil {
+		return out, err
+	}
+	if err = json.Unmarshal(data, &out); err != nil {
+		return out, err
+	}
+	if len(out.Rows) == 0 || len(out.Rows) > accessBatchLimit || len(out.Rows) != out.Delivery.ItemCount {
+		return out, ErrAccessBatchSize
+	}
+	return out, nil
+}
+
+// ConsumeOne acknowledges only a committed database receipt. A crash after
+// commit and before XACK leaves a claimable duplicate, not a second write.
+func (q *AccessStream) ConsumeOne(ctx context.Context, consumer string) (bool, error) {
 	if err := q.Recover(ctx); err != nil {
 		return false, err
 	}
@@ -187,22 +225,11 @@ func (q *AccessStream) ConsumeOne(ctx context.Context, consumer string, commit f
 	if err != nil || msg == nil {
 		return false, err
 	}
-	raw, ok := msg.Values["v1"].(string)
-	if !ok || len(raw) > accessBatchBytes {
-		return false, ErrAccessBatchSize
-	}
-	data, err := q.seal.Open(nil, nil, []byte(raw), nil)
+	item, err := q.decode(msg)
 	if err != nil {
 		return false, err
 	}
-	var rows []m.NodeAccessLog
-	if err = json.Unmarshal(data, &rows); err != nil {
-		return false, err
-	}
-	if len(rows) == 0 || len(rows) > accessBatchLimit {
-		return false, ErrAccessBatchSize
-	}
-	if err := commit(ctx, rows); err != nil {
+	if err := logstore.CommitAccessDelivery(ctx, item.Delivery, item.Rows); err != nil {
 		return false, err
 	}
 	if err := acknowledgeAccessBatch.Run(ctx, q.client, q.keys(), accessGroup, msg.ID).Err(); err != nil {
