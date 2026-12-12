@@ -63,8 +63,7 @@ func (s *gormLogStore) ImportNodeAccessLogs(ctx context.Context, rows []analytic
 		if rows[i].ID == 0 {
 			return fmt.Errorf("access log import requires a stored ID")
 		}
-		rows[i].LoggedAt = rows[i].LoggedAt.UTC()
-		rows[i].CreatedAt = rows[i].CreatedAt.UTC()
+		normalizeAccessLogTime(&rows[i])
 	}
 	return withHourMigration(ctx, func(ctx context.Context) error {
 		tx := db.DB(ctx)
@@ -242,7 +241,11 @@ func (s *gormLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, be
 
 // ListForMigration 按 id 升序分页读取（迁移复制用）。
 func (s *gormLogStore) ListForMigration(ctx context.Context, afterID uint64, limit int) ([]analyticsmodel.NodeAccessLog, error) {
-	return gormListForMigration[analyticsmodel.NodeAccessLog](ctx, s.db, afterID, limit)
+	rows, err := gormListForMigration[analyticsmodel.NodeAccessLog](ctx, s.db, afterID, limit)
+	for i := range rows {
+		normalizeAccessLogTime(&rows[i])
+	}
+	return rows, err
 }
 
 // MigrationRange 返回 of_node_access_logs.logged_at 的最小/最大值（空表返回零值）。

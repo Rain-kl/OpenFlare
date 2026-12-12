@@ -10,6 +10,8 @@ Status: implemented
 
 ClickHouse 的排序键不能直接改时间类型。停止写入后克隆备份，断开增量视图，用 REPLACE TABLE AS SELECT 逐表转换和发布，核对行数后重接。新版本独立迁移[访问小时](2026-12-11-access-hour-authority.md)。SQLite 在首次汇总前按主键分页，把旧时区偏移转换成 UTC，保留原始小数秒。新记录统一截到微秒。
 
+日志库 202612120030 原地增列，保留已发布的访问日志、原主键与小时汇总。`request_id` 是请求标识，`id` 继续用于分页和迁移。已存数据使用空串或零表示未知；不按域名、IP 或耗时反推。写入、查询及切库导出的 ClickHouse 列序由 `NodeAccessLog.InsertColumns` 统一指定，接收方不对来自历史库的标识重新生成。
+
 ## Alternatives considered
 
 逐条触发器让关系库重复实现分桶和错误判定。Go 对每批访问按键合并，排序后在明细事务里批量累加。ClickHouse 仍需依赖增量视图关联写入，避免明细成功而第二次写入失败。

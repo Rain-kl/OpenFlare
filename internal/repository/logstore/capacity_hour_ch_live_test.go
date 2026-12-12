@@ -64,7 +64,8 @@ func exerciseLimitedCapacityFold(t *testing.T, s logstore.ObservabilityStore) {
 
 // The fixture creates its own database on an explicitly supplied test server.
 // Never use the application's configured database for destructive test cleanup.
-func TestCapacityFactsLiveCH(t *testing.T) {
+func configureLiveClickHouse(t *testing.T) {
+	t.Helper()
 	addr := os.Getenv("OPENFLARE_TEST_CLICKHOUSE_ADDR")
 	if addr == "" {
 		t.Skip("no dedicated ClickHouse test server")
@@ -73,7 +74,7 @@ func TestCapacityFactsLiveCH(t *testing.T) {
 	conn, err := clickhouse.Open(&clickhouse.Options{Addr: []string{addr}, Auth: clickhouse.Auth{Database: "default", Username: "default"}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	name := fmt.Sprintf("test_capacity_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("test_logstore_%d", time.Now().UnixNano())
 	require.NoError(t, conn.Exec(ctx, "CREATE DATABASE "+name))
 	t.Cleanup(func() { require.NoError(t, conn.Exec(ctx, "DROP DATABASE "+name+" SYNC")) })
 	prev := config.Config.ClickHouse
@@ -84,6 +85,11 @@ func TestCapacityFactsLiveCH(t *testing.T) {
 	config.Config.ClickHouse.Password = ""
 	config.Config.ClickHouse.DialTimeout = 5
 	t.Cleanup(func() { config.Config.ClickHouse = prev })
+}
+
+func TestCapacityFactsLiveCH(t *testing.T) {
+	configureLiveClickHouse(t)
+	ctx := t.Context()
 	// Exercise the real last pre-parity schema, including history with no source raw rows.
 	prior := clickhouse.OpenDB(db.NewClickHouseOptions(false))
 	t.Cleanup(func() { require.NoError(t, prior.Close()) })

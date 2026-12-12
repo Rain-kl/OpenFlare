@@ -69,11 +69,15 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 			&item.WAFAudit,
 			&item.ClientASN,
 			&item.TCPRTTUs,
+			&item.RequestID,
+			&item.StartedAtUnixUs,
+			&item.PeerAddr,
+			&item.ClientIPSource,
 		); err != nil {
 			return nil, fmt.Errorf("scan node access log row: %w", err)
 		}
-		item.LoggedAt = item.LoggedAt.UTC()
-		item.CreatedAt = item.CreatedAt.UTC()
+		// Raw exports also use this scanner and bypass the business conversion.
+		normalizeAccessLogTime(&item)
 		result = append(result, item)
 	}
 	return result, nil

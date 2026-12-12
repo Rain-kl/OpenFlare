@@ -75,6 +75,7 @@ func enqueueObservability[M any, A any](
 func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.NodeAccessLogFilter {
 	return analyticsmodel.NodeAccessLogFilter{
 		ID:              query.ID,
+		RequestID:       query.RequestID,
 		NodeID:          query.NodeID,
 		RemoteAddr:      query.RemoteAddr,
 		ExactRemoteAddr: query.ExactRemoteAddr,
@@ -128,6 +129,10 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 	if f.ID != 0 {
 		parts = append(parts, "id = ?")
 		args = append(args, f.ID)
+	}
+	if f.RequestID != "" {
+		parts = append(parts, "request_id = ?")
+		args = append(args, f.RequestID)
 	}
 	if nodeID := strings.TrimSpace(f.NodeID); nodeID != "" {
 		parts = append(parts, "node_id = ?")
@@ -238,6 +243,11 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		statusCode = math.MinInt32
 	}
 	return analyticsmodel.NodeAccessLog{
+		RequestID:       record.RequestID,
+		StartedAtUnixUs: record.StartedAtUnixUs,
+		PeerAddr:        record.PeerAddr,
+		ClientIPSource:  record.ClientIPSource,
+
 		ID:            record.ID,
 		NodeID:        record.NodeID,
 		LoggedAt:      record.LoggedAt,
@@ -263,6 +273,7 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.OpenFlareAccessLog {
 	result := make([]*model.OpenFlareAccessLog, len(rows))
 	for index, row := range rows {
+		normalizeAccessLogTime(&row)
 		var bytesSent int64
 		if row.BytesSent <= math.MaxInt64 {
 			bytesSent = int64(row.BytesSent)
@@ -276,6 +287,11 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			requestLength = math.MaxInt64
 		}
 		result[index] = &model.OpenFlareAccessLog{
+			RequestID:       row.RequestID,
+			StartedAtUnixUs: row.StartedAtUnixUs,
+			PeerAddr:        row.PeerAddr,
+			ClientIPSource:  row.ClientIPSource,
+
 			ID:            row.ID,
 			NodeID:        row.NodeID,
 			LoggedAt:      row.LoggedAt,
@@ -297,6 +313,13 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 		}
 	}
 	return result
+}
+
+// Drivers can return the same instant in the process time zone. Preserve
+// sub-microsecond history for export validation; only new writes truncate.
+func normalizeAccessLogTime(row *analyticsmodel.NodeAccessLog) {
+	row.LoggedAt = row.LoggedAt.UTC()
+	row.CreatedAt = row.CreatedAt.UTC()
 }
 
 // New access and audit events share the precision of PostgreSQL and ClickHouse.

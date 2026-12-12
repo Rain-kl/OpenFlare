@@ -31,6 +31,41 @@ func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
 	}
 }
 
+func TestBuildNodeAccessLogRecordsKeepsOnlySupportedRequestContext(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const id = "0123456789abcdef0123456789abcdef"
+	base := protocol.NodeAccessLog{
+		RequestID: id, StartedAtUnixUs: now.UnixMicro() - 1, LoggedAtUnixUs: now.UnixMicro(),
+		RemoteAddr: "192.0.2.1", PeerAddr: "::ffff:192.0.2.1",
+	}
+	forwarded := base
+	forwarded.PeerAddr = "2001:db8::7"
+	forwarded.ForwardedClientIP = true
+	invalid := base
+	invalid.StartedAtUnixUs = now.UnixMicro() + 1
+	invalid.PeerAddr = "192.0.2.2"
+	invalid.RequestID = strings.ToUpper(id)
+	legacy := protocol.NodeAccessLog{RemoteAddr: "192.0.2.1", RequestTimeMs: 80}
+	zero := protocol.NodeAccessLog{RequestID: strings.Repeat("0", 32)}
+	records, err := buildNodeAccessLogRecords(t.Context(), "edge", []protocol.NodeAccessLog{base, invalid, legacy, zero},
+		[]protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{forwarded}}}, now)
+	require.NoError(t, err)
+	require.Len(t, records, 5)
+	require.Equal(t, id, records[0].RequestID)
+	require.Equal(t, base.StartedAtUnixUs, records[0].StartedAtUnixUs)
+	require.Equal(t, "peer", records[0].ClientIPSource)
+	require.Equal(t, "192.0.2.1", records[0].PeerAddr)
+	for _, r := range records[1:4] {
+		require.Empty(t, r.RequestID)
+		require.Zero(t, r.StartedAtUnixUs)
+		require.Empty(t, r.PeerAddr)
+		require.Empty(t, r.ClientIPSource)
+	}
+	require.Equal(t, id, records[4].RequestID)
+	require.Equal(t, "trusted_proxy", records[4].ClientIPSource)
+	require.Equal(t, forwarded.PeerAddr, records[4].PeerAddr)
+}
+
 func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 	reportedAt := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
 

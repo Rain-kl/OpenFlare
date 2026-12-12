@@ -66,6 +66,10 @@ func (s *clickhouseLogStore) insertNodeAccessLogs(ctx context.Context, logs []an
 				logItem.WAFAudit,
 				logItem.ClientASN,
 				logItem.TCPRTTUs,
+				logItem.RequestID,
+				logItem.StartedAtUnixUs,
+				logItem.PeerAddr,
+				logItem.ClientIPSource,
 			}
 			if imported {
 				v = append(v, uint8(0))

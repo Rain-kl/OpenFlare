@@ -133,6 +133,7 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 				ClientASN:     clientASN,
 				TCPRTTUs:      item.TCPRTTUs,
 			}
+			attachRequestContext(record, &item, normalizedIP)
 			if qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
 					NodeID:        nodeID,
@@ -172,6 +173,39 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 		return nil
 	}
 	return observability.InsertAccessLogsBatch(ctx, records)
+}
+
+// A partial or old report can still contribute to traffic totals. Never invent
+// identifiers, attribute a direct connection, or derive a start from its duration.
+func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string) {
+	if validLogID(item.RequestID) {
+		record.RequestID = item.RequestID
+	}
+	if item.StartedAtUnixUs > 0 && item.StartedAtUnixUs <= record.LoggedAt.UnixMicro() {
+		record.StartedAtUnixUs = item.StartedAtUnixUs
+	}
+	peer := normalizeAccessLogIP(item.PeerAddr)
+	if peer == "" || clientIP == "" || (!item.ForwardedClientIP && peer != clientIP) {
+		return
+	}
+	record.PeerAddr = peer
+	record.ClientIPSource = "peer"
+	if item.ForwardedClientIP {
+		record.ClientIPSource = "trusted_proxy"
+	}
+}
+
+func validLogID(id string) bool {
+	const encodedLength = 32
+	if len(id) != encodedLength || id == "00000000000000000000000000000000" {
+		return false
+	}
+	for _, ch := range id {
+		if ch < '0' || (ch > '9' && ch < 'a') || ch > 'f' {
+			return false
+		}
+	}
+	return true
 }
 
 func accessLogTime(item *protocol.NodeAccessLog, reportedAt time.Time) time.Time {
