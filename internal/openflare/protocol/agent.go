@@ -259,6 +259,7 @@ type NodePayload struct {
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
 	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
 	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches,omitempty"`
+	AccessLogDetails         *AccessLogDetails                  `json:"access_log_details,omitempty"`
 	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
 	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
 	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
