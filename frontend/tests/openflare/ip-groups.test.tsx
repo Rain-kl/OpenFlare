@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
+import { splitMembers } from '@/app/(main)/ip-groups/editor/members';
+import IPGroupEditor from '@/app/(main)/ip-groups/editor/page';
 import IPGroupsPage from '@/app/(main)/ip-groups/page';
 import IPGroupDetail from '@/app/(main)/ip-groups/detail/page';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -15,10 +17,11 @@ const route = vi.hoisted(() => ({
   demo: false,
   search: 'id=3',
   replace: vi.fn(),
+  push: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(route.search),
-  useRouter: () => ({ replace: route.replace }),
+  useRouter: () => ({ replace: route.replace, push: route.push }),
 }));
 vi.mock('@/contexts/user-context', () => ({
   useUser: () => ({ user: { is_admin: route.admin }, loading: false }),
@@ -91,6 +94,7 @@ afterEach(() => {
   route.demo = false;
   route.search = 'id=3';
   route.replace.mockReset();
+  route.push.mockReset();
 });
 
 it('previews the risk group first and filters the selection by address without changing names', async () => {
@@ -312,6 +316,8 @@ it.each(['admin', 'demo'])(
       <>
         <IPGroupsPage />
         <IPGroupDetail />
+        <IPGroupEditor />
+        <IPGroupEditor />
       </>,
     );
     expect(list).not.toHaveBeenCalled();
@@ -330,4 +336,249 @@ it('shows the custom feed origin without exposing subscription details in the pr
   mount(<IPGroupsPage />);
   expect(await screen.findByText('https://example.test')).toBeInTheDocument();
   expect(screen.queryByText(/private\/list/)).not.toBeInTheDocument();
+});
+
+it('creates one manual group with unique pasted entries and counts overlapping IPv4 ranges once', async () => {
+  route.search = '';
+  const user = userEvent.setup();
+  const save = vi.spyOn(WafService, 'createIPGroup').mockResolvedValue(group);
+  const read = vi.spyOn(WafService, 'getIPGroup');
+  mount(<IPGroupEditor />);
+  expect(read).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: t('intel.back') })).toHaveAttribute(
+    'href',
+    '/ip-groups',
+  );
+  await user.type(
+    screen.getByRole('textbox', { name: t('dialog.name') }),
+    'Office',
+  );
+  await user.click(screen.getByRole('switch', { name: t('dialog.enable') }));
+  const input = screen.getByRole('textbox', { name: t('dialog.ipList') });
+  await user.click(input);
+  await user.paste(
+    '192.0.2.0/24\n192.0.2.1\n192.0.2.1\n2001:db8::1\n192.0.2.1/33',
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('192.0.2.1/33');
+  expect(screen.getByRole('button', { name: t('create') })).toBeDisabled();
+  const bulk = screen.getByRole('textbox', { name: t('intel.paste') });
+  await user.clear(bulk);
+  await user.paste('192.0.2.0/24\n192.0.2.1\n192.0.2.1\n2001:db8::1');
+  await user.click(screen.getByRole('button', { name: t('intel.add') }));
+  expect(
+    screen.getByText(t('intel.ipCounts', { v4: '256', v6: '1' })),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: t('create') }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Office',
+        type: 'manual',
+        enabled: false,
+        ip_list: ['192.0.2.0/24', '192.0.2.1', '2001:db8::1'],
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(route.replace).toHaveBeenCalledWith('/ip-groups/detail?id=3'),
+  );
+});
+
+it('posts only fields of the selected custom subscription', async () => {
+  route.search = '';
+  const user = userEvent.setup();
+  const save = vi.spyOn(WafService, 'createIPGroup').mockResolvedValue(group);
+  mount(<IPGroupEditor />);
+  await user.type(
+    screen.getByRole('textbox', { name: t('dialog.name') }),
+    'Feeds',
+  );
+  await user.type(
+    screen.getByRole('textbox', { name: t('dialog.ipList') }),
+    '192.0.2.1',
+  );
+  await user.click(
+    screen.getByRole('radio', { name: t('types.subscription') }),
+  );
+  await user.type(
+    screen.getByRole('textbox', { name: t('dialog.subscriptionUrl') }),
+    'https://example.test/list',
+  );
+  const interval = screen.getByRole('spinbutton');
+  await user.clear(interval);
+  await user.type(interval, '60');
+  await user.click(screen.getByRole('radio', { name: t('types.manual') }));
+  await user.click(
+    screen.getByRole('radio', { name: t('types.subscription') }),
+  );
+  expect(
+    screen.getByRole('textbox', { name: t('dialog.subscriptionUrl') }),
+  ).toHaveValue('https://example.test/list');
+  await user.click(screen.getByRole('button', { name: t('create') }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sync_interval_minutes: 60,
+        name: 'Feeds',
+        type: 'subscription',
+        subscription_url: 'https://example.test/list',
+        ip_list: [],
+        auto_config: {},
+      }),
+    ),
+  );
+});
+
+it('previews the draft Expr preset once without writing or adding it twice', async () => {
+  route.search = '';
+  const user = userEvent.setup();
+  const save = vi.spyOn(WafService, 'createIPGroup');
+  const test = vi.spyOn(WafService, 'testIPGroup').mockResolvedValue({
+    lookback: '1h',
+    rule_count: 1,
+    matched_ips: [],
+    matched_count: 0,
+    tested_at: group.created_at,
+  });
+  mount(<IPGroupEditor />);
+  await user.click(screen.getByRole('radio', { name: t('types.automatic') }));
+  const preset = screen.getByRole('button', { name: t('presets.scan404') });
+  await user.click(preset);
+  await user.click(preset);
+  await user.click(screen.getByRole('button', { name: t('actions.test') }));
+  expect(await screen.findByText(t('testDialog.noMatch'))).toBeInTheDocument();
+  expect(test).toHaveBeenCalledWith({
+    auto_config: {
+      lookback: '1h',
+      ttl: -1,
+      rules: [
+        {
+          name: expect.any(String),
+          expr: 'request_count > 100 && StatusRatio(404) >= 0.8',
+        },
+      ],
+    },
+  });
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('protects built-in groups even when the editor is opened by URL', async () => {
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({ ...risk, id: 3 });
+  mount(<IPGroupEditor />);
+  expect(await screen.findByText(t('intel.readOnly'))).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: t('dialog.save') }),
+  ).not.toBeInTheDocument();
+});
+
+it('keeps existing group members and returns to the edited detail', async () => {
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue(group);
+  const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(group);
+  const user = userEvent.setup();
+  mount(<IPGroupEditor />);
+  await user.type(
+    await screen.findByRole('textbox', { name: t('dialog.name') }),
+    ' West',
+  );
+  await user.click(screen.getByRole('button', { name: t('dialog.save') }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      group.id,
+      expect.objectContaining({ name: 'Office West', ip_list: group.ip_list }),
+    ),
+  );
+  expect(route.replace).toHaveBeenCalledWith('/ip-groups/detail?id=3');
+});
+
+it('opens the editor from a custom group and preserves members when switching to a manual list', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...group,
+    type: 'subscription',
+    subscription_url: 'https://example.test/list',
+  });
+  const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(group);
+  const detail = mount(<IPGroupDetail />);
+  await user.click(
+    await screen.findByRole('button', { name: t('actions.edit') }),
+  );
+  expect(route.push).toHaveBeenCalledWith('/ip-groups/editor?id=3');
+  detail.unmount();
+  mount(<IPGroupEditor />);
+  await user.click(
+    await screen.findByRole('radio', { name: t('types.manual') }),
+  );
+  await user.type(
+    screen.getByRole('textbox', { name: t('viewDialog.searchPlaceholder') }),
+    '2001{Enter}',
+  );
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: t('dialog.save') }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      group.id,
+      expect.objectContaining({
+        type: 'manual',
+        ip_list: group.ip_list,
+        subscription_url: '',
+      }),
+    ),
+  );
+});
+
+it('deduplicates masked networks and equivalent address forms before counting members', () => {
+  const result = splitMembers(
+    '192.0.2.1/25 192.0.2.64/25 192.0.2.1 2001:0DB8::2/64 2001:db8::/64 2001:db8::0001 2001:DB8::1 ::ffff:192.0.2.10 ::ffff:c000:20a',
+  );
+  expect(result.invalid).toEqual([]);
+  expect(result.rows).toEqual([
+    '192.0.2.0/25',
+    '192.0.2.1',
+    '2001:db8::/64',
+    '2001:db8::1',
+    '::ffff:192.0.2.10',
+  ]);
+});
+
+it('does not publish the previous draft preview or rewrite unrelated Expr fields when adding a preset', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...group,
+    type: 'automatic',
+    auto_config: { lookback_minutes: '15', ttl: 120, rules: [] },
+  });
+  const pending =
+    Promise.withResolvers<Awaited<ReturnType<typeof WafService.testIPGroup>>>();
+  vi.spyOn(WafService, 'testIPGroup').mockReturnValue(pending.promise);
+  const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(group);
+  mount(<IPGroupEditor />);
+  await user.click(
+    await screen.findByRole('button', { name: t('actions.test') }),
+  );
+  await user.click(screen.getByRole('button', { name: t('presets.scan404') }));
+  await act(async () => {
+    pending.resolve({
+      matched_count: 0,
+      matched_ips: [],
+      lookback: '15m',
+      rule_count: 0,
+      tested_at: group.created_at,
+    });
+    await pending.promise;
+  });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: t('dialog.save') }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      group.id,
+      expect.objectContaining({
+        ip_list: group.ip_list,
+        auto_config: {
+          lookback_minutes: '15',
+          ttl: 120,
+          rules: [expect.objectContaining({ expr: expect.any(String) })],
+        },
+      }),
+    ),
+  );
 });

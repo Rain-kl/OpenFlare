@@ -42,7 +42,6 @@ import { buildIPGroupPayloadFromGroup } from '@/lib/utils/ip-group';
 import { groupKey, useSaveGroup } from './components/group-actions';
 import { GroupSettings, GroupStatus } from './components/group-settings';
 import { MemberTable } from './components/member-table';
-import { IPGroupDialog } from './components/ip-group-dialog';
 
 const detailHref = (group: WAFIPGroup) => '/ip-groups/detail?id=' + group.id;
 
@@ -257,8 +256,6 @@ function Groups() {
     queryKey: groupKey,
     queryFn: () => WafService.listIPGroups(),
   });
-  const [creating, setCreating] = useState(false);
-  const save = useSaveGroup();
   return (
     <PageContainer>
       <PageHeader
@@ -276,9 +273,11 @@ function Groups() {
               <RefreshCw className='size-3.5' />
               {t('refresh')}
             </Button>
-            <Button size='sm' onClick={() => setCreating(true)}>
-              <Plus className='size-3.5' />
-              {t('create')}
+            <Button size='sm' asChild>
+              <Link href='/ip-groups/editor'>
+                <Plus className='size-3.5' />
+                {t('create')}
+              </Link>
             </Button>
           </>
         }
@@ -295,15 +294,6 @@ function Groups() {
       ) : (
         <EmptyStateWithBorder icon={Network} description={t('empty')} />
       )}
-      <IPGroupDialog
-        open={creating}
-        group={null}
-        onOpenChange={setCreating}
-        submitting={save.isPending}
-        onSubmit={async (payload) => {
-          await save.mutateAsync({ payload });
-        }}
-      />
     </PageContainer>
   );
 }

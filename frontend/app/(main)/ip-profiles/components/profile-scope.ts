@@ -3,7 +3,7 @@ import type {
   IPProfile,
   IPProfilePage,
 } from '@/lib/services/openflare';
-import { addressBits } from '@/lib/utils/ip-profile';
+import { isAddressOrCIDR } from '@/lib/utils/ip-profile';
 
 export type ProfileScope = {
   row: IPProfile;
@@ -14,15 +14,7 @@ export type ProfileScope = {
 };
 
 export function validProfileSearch(raw: string) {
-  if (!raw) return true;
-  const [ip, mask, ...rest] = raw.split('/');
-  const bits = addressBits(ip);
-  return (
-    !!bits &&
-    rest.length === 0 &&
-    (mask === undefined ||
-      (/^(0|[1-9]\d{0,2})$/.test(mask) && Number(mask) <= bits))
-  );
+  return !raw || isAddressOrCIDR(raw);
 }
 export function requestHref(scope: ProfileScope, id?: string) {
   const params = new URLSearchParams({

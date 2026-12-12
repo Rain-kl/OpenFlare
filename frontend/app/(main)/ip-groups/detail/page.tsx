@@ -28,7 +28,6 @@ import {
   useSaveGroup,
 } from '../components/group-actions';
 import { MemberTable } from '../components/member-table';
-import { IPGroupDialog } from '../components/ip-group-dialog';
 import { IPGroupTestDialog } from '../components/ip-group-test-dialog';
 
 function exportMembers(group: WAFIPGroup) {
@@ -54,7 +53,6 @@ function Detail({
 }) {
   const t = useTranslations('ipGroups');
   const router = useRouter();
-  const [editing, setEditing] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [remove, setRemove] = useState<string[]>([]);
@@ -134,7 +132,7 @@ function Detail({
                 size='sm'
                 variant='outline'
                 disabled={busy}
-                onClick={() => setEditing(true)}
+                onClick={() => router.push('/ip-groups/editor?id=' + group.id)}
               >
                 {t('actions.edit')}
               </Button>
@@ -184,15 +182,6 @@ function Detail({
         />
         <GroupSettings group={group} save={save} />
       </div>
-      <IPGroupDialog
-        open={editing}
-        group={group}
-        onOpenChange={setEditing}
-        submitting={save.isPending}
-        onSubmit={async (payload) => {
-          await save.mutateAsync({ id: group.id, payload });
-        }}
-      />
       <IPGroupTestDialog
         open={testOpen}
         loading={test.isPending}

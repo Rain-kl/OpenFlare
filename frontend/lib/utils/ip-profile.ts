@@ -15,6 +15,17 @@ export function addressBits(raw: string) {
   }
 }
 
+export function isAddressOrCIDR(raw: string) {
+  const [ip, mask, ...rest] = raw.split('/');
+  const bits = addressBits(ip);
+  return (
+    !!bits &&
+    rest.length === 0 &&
+    (mask === undefined ||
+      (/^(0|[1-9]\d{0,2})$/.test(mask) && Number(mask) <= bits))
+  );
+}
+
 // Anchor a historical observation at the last included microsecond, so an
 // older incident does not open a rolling 24-hour view with unrelated data.
 export function ipProfileHref(ip: string, observedAt: string) {

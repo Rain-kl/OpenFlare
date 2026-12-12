@@ -81,6 +81,9 @@ export function MemberTable({
               containerClassName='sm:w-48'
               placeholder={t('viewDialog.searchPlaceholder')}
               aria-label={t('viewDialog.searchPlaceholder')}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault();
+              }}
               onValueChange={(value) => {
                 setSearch(value);
                 changePage(0);

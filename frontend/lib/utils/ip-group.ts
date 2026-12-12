@@ -1,15 +1,5 @@
 import { runtimeText } from '@/i18n/runtime';
 import type { WAFIPGroup, WAFIPGroupPayload } from '@/lib/services/openflare';
-export function listToText(items: string[] | undefined) {
-  return (items ?? []).join('\n');
-}
-
-export function parseTextareaList(text: string) {
-  return text
-    .split(/\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
 
 export function parseAutomaticConfig(
   text: string,
@@ -17,7 +7,7 @@ export function parseAutomaticConfig(
     'automatic_configuration_must_be_a_json_object_90ba17a4',
   ),
 ): Record<string, unknown> {
-  const parsed = JSON.parse(text || '{}') as unknown;
+  const parsed = JSON.parse(text) as unknown;
   if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
     throw new Error(invalidMessage);
   }
