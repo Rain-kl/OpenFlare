@@ -879,6 +879,10 @@ definitions:
     type: object
   apps_openflare_agent.HeartbeatResponse:
     properties:
+      access_log_receipts:
+        items:
+          type: string
+        type: array
       agent_settings:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings'
       compute_probes:
@@ -10781,6 +10785,17 @@ definitions:
   github_com_Rain-kl_OpenFlare_internal_openflare_performance.Settings:
     additionalProperties: {}
     type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch:
+    properties:
+      batch_id:
+        type: string
+      issued_at:
+        type: integer
+      logs:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
+        type: array
+    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings:
     properties:
       edge_update:
@@ -11608,6 +11623,10 @@ definitions:
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodePayload:
     properties:
+      access_log_batches:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch'
+        type: array
       access_logs:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
@@ -11871,6 +11890,10 @@ definitions:
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeRequest:
     properties:
+      access_log_batches:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch'
+        type: array
       access_logs:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
@@ -16951,7 +16974,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: 上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息
+      description: |-
+        上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。
+        新版 access_log_batches 与旧版 access_logs 互斥。只可移除 access_log_receipts 中已确认的批次，HTTP 成功不代表请求日志已入库。
       parameters:
       - description: 心跳数据
         in: body

@@ -5830,7 +5830,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\n新版 access_log_batches 与旧版 access_logs 互斥。只可移除 access_log_receipts 中已确认的批次，HTTP 成功不代表请求日志已入库。",
                 "consumes": [
                     "application/json"
                 ],
@@ -36458,6 +36458,12 @@ const docTemplate = `{
         "apps_openflare_agent.HeartbeatResponse": {
             "type": "object",
             "properties": {
+                "access_log_receipts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings"
                 },
@@ -51206,6 +51212,23 @@ const docTemplate = `{
             "type": "object",
             "additionalProperties": {}
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch": {
+            "type": "object",
+            "properties": {
+                "batch_id": {
+                    "type": "string"
+                },
+                "issued_at": {
+                    "type": "integer"
+                },
+                "logs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
+                    }
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings": {
             "type": "object",
             "properties": {
@@ -52462,6 +52485,12 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodePayload": {
             "type": "object",
             "properties": {
+                "access_log_batches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
                 "access_logs": {
                     "type": "array",
                     "items": {
@@ -52862,6 +52891,12 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeRequest": {
             "type": "object",
             "properties": {
+                "access_log_batches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
                 "access_logs": {
                     "type": "array",
                     "items": {

@@ -277,9 +277,10 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 		}
 	}
 	result := &HeartbeatResponse{
-		Config:        configManifest(ctx, authNode, payload.LatestConfigVersion),
-		Node:          authNode,
-		AgentSettings: settings,
+		AccessLogReceipts: submitAccessBatches(ctx, authNode, payload.AccessLogBatches, reportedAt),
+		Config:            configManifest(ctx, authNode, payload.LatestConfigVersion),
+		Node:              authNode,
+		AgentSettings:     settings,
 	}
 	if payload.ComputeRoutingSupported {
 		populateEdgeComputeRouting(ctx, authNode, result, payload.ComputeRollingSupported)

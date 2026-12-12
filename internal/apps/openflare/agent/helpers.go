@@ -87,6 +87,9 @@ func normalizeEngine(engine string) string {
 }
 
 func validateNodePayload(payload protocol.NodePayload) error {
+	if !validAccessBatches(payload) {
+		return errPayload(errAccessBatchInvalid)
+	}
 	if payload.IP == "" {
 		return errPayload(errIPRequired)
 	}

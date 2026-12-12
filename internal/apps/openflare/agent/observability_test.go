@@ -13,13 +13,76 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestAccessBatchValidation(t *testing.T) {
+	logs := []protocol.NodeAccessLog{{Path: "/example"}}
+	batch := protocol.AccessLogBatch{BatchID: strings.Repeat("a", 32), IssuedAt: 1, Logs: logs}
+	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogs: logs}))
+	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
+	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch, batch}}))
+	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}, AccessLogs: logs}))
+	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}, Buffered: []protocol.BufferedObservabilityRecord{{AccessLogs: logs}}}))
+	batch.Logs = make([]protocol.NodeAccessLog, logstore.MaxAccessBatchItems+1)
+	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
+}
+
+func TestAccessBatchHeartbeat(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
+		node := &cpnode.OpenFlareNode{NodeID: "receipt-edge", Name: "edge", NodeType: nodeTypeEdge, Engine: enginePingora, AccessToken: "test-edge-token"}
+		require.NoError(t, cpnode.CreateNode(ctx, node))
+		const first = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		const second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		now := time.Now().UTC()
+		payload := protocol.NodePayload{NodeID: "other-claim", Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
+		decode := func(path string) {
+			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"path":"%s","host":"site.example","logged_at_unix":%d}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
+			require.NoError(t, json.Unmarshal([]byte(raw), &payload.AccessLogBatches))
+		}
+		decode("/first")
+		var delivery logstore.AccessDelivery
+		var rows []m.NodeAccessLog
+		logstore.SetAccessLogHooks(logstore.AccessLogHooks{QueueAccessDelivery: func(_ context.Context, d logstore.AccessDelivery, batch []m.NodeAccessLog) error {
+			if d.BatchID == second {
+				return logstore.ErrDeliveryUnavailable
+			}
+			delivery, rows = d, batch
+			return nil
+		}})
+		t.Cleanup(func() { logstore.SetAccessLogHooks(logstore.AccessLogHooks{}) })
+		result, err := HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		require.Empty(t, result.AccessLogReceipts)
+		require.Equal(t, node.NodeID, delivery.NodeID)
+		require.NotEqual(t, "client-claim", delivery.Digest)
+		require.Len(t, rows, 1)
+		require.Equal(t, node.NodeID, rows[0].NodeID)
+		store, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, now, now))
+		require.NoError(t, logstore.CommitAccessDelivery(ctx, delivery, rows))
+		result, err = HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		require.Equal(t, []string{first}, result.AccessLogReceipts)
+		decode("/changed")
+		result, err = HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		require.Empty(t, result.AccessLogReceipts)
+	})
+}
 
 func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
 	reported := time.Date(2026, 7, 12, 8, 1, 0, 123456789, time.FixedZone("local", 8*60*60))

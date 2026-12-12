@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 
@@ -31,6 +33,60 @@ const (
 	accessLogUserAgentMaxLength   = 512
 	accessLogCacheStatusMaxLength = 32
 )
+
+func validAccessBatches(payload protocol.NodePayload) bool {
+	const maxHeartbeatItems = 1024
+	const maxHeartbeatBatches = 64
+	if len(payload.AccessLogBatches) == 0 {
+		return true
+	}
+	if len(payload.AccessLogBatches) > maxHeartbeatBatches || len(payload.AccessLogs) > 0 {
+		return false
+	}
+	for _, record := range payload.Buffered {
+		if len(record.AccessLogs) > 0 {
+			return false
+		}
+	}
+	seen := make(map[string]struct{}, len(payload.AccessLogBatches))
+	total := 0
+	for i := range payload.AccessLogBatches {
+		batch := &payload.AccessLogBatches[i]
+		if !validLogID(batch.BatchID) || batch.IssuedAt <= 0 || len(batch.Logs) == 0 || len(batch.Logs) > logstore.MaxAccessBatchItems {
+			return false
+		}
+		if _, ok := seen[batch.BatchID]; ok {
+			return false
+		}
+		seen[batch.BatchID] = struct{}{}
+		total += len(batch.Logs)
+	}
+	return total <= maxHeartbeatItems
+}
+
+// An empty receipt list on an otherwise healthy heartbeat means "retain".
+// Never derive a node identity from the logs, or acknowledge a failed sibling.
+func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batches []protocol.AccessLogBatch, reportedAt time.Time) []string {
+	if len(batches) == 0 || node == nil || node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
+		return nil
+	}
+	var receipts []string
+	scope := requestSiteScope(ctx, node)
+	quality := sync.OnceValue(func() bool { return settings.IsNetworkQualityEnabled(ctx) })
+	for i := range batches {
+		b := &batches[i]
+		d := logstore.AccessDelivery{NodeID: node.NodeID, BatchID: b.BatchID, IssuedAt: b.IssuedAt, Digest: b.Digest, ItemCount: len(b.Logs)}
+		committed, err := logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
+			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality())
+		})
+		if err != nil {
+			zap.L().Warn("access delivery retained at edge", zap.String("node_id", node.NodeID), zap.String("batch_id", b.BatchID), zap.String("error_type", fmt.Sprintf("%T", err)))
+		} else if committed {
+			receipts = append(receipts, b.BatchID)
+		}
+	}
+	return receipts
+}
 
 // persistHeartbeatObservability stores profile, host metrics, and access logs.
 func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) {
@@ -94,6 +150,14 @@ func requestSiteScope(ctx context.Context, node *cpnode.OpenFlareNode) func() *p
 }
 
 func buildNodeAccessLogRecords(ctx context.Context, node *cpnode.OpenFlareNode, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
+	if len(direct) == 0 && len(buffered) == 0 {
+		return nil, nil
+	}
+	return buildAccessRecords(ctx, node.NodeID, direct, buffered, reportedAt, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx))
+}
+
+// Reuse the same publication and quality setting across all batches in one heartbeat.
+func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time, scope func() *publication.SiteScope, qualityEnabled bool) ([]*model.OpenFlareAccessLog, error) {
 	total := len(direct)
 	for _, record := range buffered {
 		total += len(record.AccessLogs)
@@ -102,9 +166,6 @@ func buildNodeAccessLogRecords(ctx context.Context, node *cpnode.OpenFlareNode, 
 		return nil, nil
 	}
 
-	nodeID := node.NodeID
-	scope := requestSiteScope(ctx, node)
-	qualityEnabled := settings.IsNetworkQualityEnabled(ctx)
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
 		for _, item := range logs {

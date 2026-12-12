@@ -5,6 +5,8 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -256,6 +258,7 @@ type NodePayload struct {
 	Profile                  *NodeSystemProfile                 `json:"profile,omitempty"`
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
 	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
+	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches,omitempty"`
 	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
 	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
 	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
@@ -391,6 +394,29 @@ type SiteMatch struct {
 	RouteID         uint64 `json:"route_id"`
 	ReleaseSequence int64  `json:"release_sequence"`
 	PayloadChecksum string `json:"payload_checksum"`
+}
+
+// AccessLogBatch is an immutable set of Edge log records. Digest is always
+// derived locally from the received object, before enrichment and redaction.
+type AccessLogBatch struct {
+	BatchID  string          `json:"batch_id"`
+	IssuedAt int64           `json:"issued_at"`
+	Logs     []NodeAccessLog `json:"logs"`
+	Digest   string          `json:"-"`
+}
+
+// UnmarshalJSON includes unknown fields in the fingerprint across rolling
+// upgrades. A peer cannot submit its own fingerprint in place of the payload.
+func (b *AccessLogBatch) UnmarshalJSON(data []byte) error {
+	type wire AccessLogBatch
+	var value wire
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	digest := sha256.Sum256(data)
+	value.Digest = hex.EncodeToString(digest[:])
+	*b = AccessLogBatch(value)
+	return nil
 }
 
 // NodeAccessLog is an access log entry from agent (L1 business fact).
