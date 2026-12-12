@@ -31,7 +31,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot, Notify, Semaphore},
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 use tokio_rustls::{server::TlsStream, TlsAcceptor, TlsConnector};
 use tokio_stream::wrappers::ReceiverStream;
@@ -451,9 +451,11 @@ impl MeshTransport for GrpcTransport {
         let mut client = tonic::client::Grpc::new(chan)
             .max_decoding_message_size(MAX_RPC_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_RPC_MESSAGE_BYTES);
-        client
-            .ready()
+        // Acquiring a slot in Tonic's send buffer consumes the same RPC budget.
+        let deadline = tokio::time::Instant::now() + op_timeout;
+        timeout_at(deadline, client.ready())
             .await
+            .map_err(|_| MeshError::Timeout)?
             .map_err(|err| MeshError::PeerDisconnected(err.to_string()))?;
         let wire = WireRpcRequest {
             service: request.service,
@@ -466,7 +468,7 @@ impl MeshTransport for GrpcTransport {
         req.set_timeout(op_timeout);
         let path = PathAndQuery::from_static("/openflare.mesh.v1.MeshService/Invoke");
         let codec = ProstCodec::<WireRpcRequest, WireRpcResponse>::default();
-        let resp = match timeout(op_timeout, client.unary(req, path, codec)).await {
+        let resp = match timeout_at(deadline, client.unary(req, path, codec)).await {
             Ok(Ok(resp)) => resp.into_inner(),
             Ok(Err(status)) => {
                 return Err(match status.code() {
@@ -870,4 +872,52 @@ fn try_bind_tcp(address: SocketAddr, dual_stack: bool) -> io::Result<TcpListener
     socket.listen(1024)?;
     let std_listener: std::net::TcpListener = socket.into();
     TcpListener::from_std(std_listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{peer_entry_for_test, Mesh, MeshConfig};
+
+    #[tokio::test]
+    async fn rpc_deadline_covers_waiting_for_channel_capacity() {
+        let config = MeshConfig {
+            bind_quic: false,
+            ..MeshConfig::default()
+        };
+        let a = Mesh::bind("a", 0, config.clone()).unwrap();
+        let b = Mesh::bind("b", 0, config).unwrap();
+        a.reconcile_peers(vec![peer_entry_for_test(&b).unwrap()])
+            .await
+            .unwrap();
+        let transport = a.grpc.as_ref().unwrap();
+        let kind = ChannelKind::CacheRpc;
+        // Hold the only buffer slot without opening a connection.
+        let channel = Endpoint::from_shared(format!("http://127.0.0.1:{}", b.grpc_port()))
+            .unwrap()
+            .buffer_size(1)
+            .connect_lazy();
+        let mut held = tonic::client::Grpc::new(channel.clone());
+        held.ready().await.unwrap();
+        let permits = {
+            let mut clients = transport.clients.lock().unwrap();
+            let entry = clients.get_mut(&("b".to_string(), kind)).unwrap();
+            entry.channel = channel;
+            entry.permits.clone()
+        };
+        let request = RpcRequest {
+            service: "test".into(),
+            method: "test".into(),
+            payload: Default::default(),
+            metadata: Default::default(),
+        };
+        let result = timeout(
+            Duration::from_millis(500),
+            transport.invoke_rpc("b", kind, request, Duration::from_millis(15)),
+        )
+        .await
+        .expect("channel readiness exceeded RPC deadline");
+        assert!(matches!(result, Err(MeshError::Timeout)));
+        assert_eq!(permits.available_permits(), kind.per_peer_limit());
+    }
 }
