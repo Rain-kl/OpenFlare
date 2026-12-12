@@ -14,7 +14,6 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -64,31 +63,8 @@ func exerciseLimitedCapacityFold(t *testing.T, s logstore.ObservabilityStore) {
 
 // The fixture creates its own database on an explicitly supplied test server.
 // Never use the application's configured database for destructive test cleanup.
-func configureLiveClickHouse(t *testing.T) {
-	t.Helper()
-	addr := os.Getenv("OPENFLARE_TEST_CLICKHOUSE_ADDR")
-	if addr == "" {
-		t.Skip("no dedicated ClickHouse test server")
-	}
-	ctx := context.Background()
-	conn, err := clickhouse.Open(&clickhouse.Options{Addr: []string{addr}, Auth: clickhouse.Auth{Database: "default", Username: "default"}})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	name := fmt.Sprintf("test_logstore_%d", time.Now().UnixNano())
-	require.NoError(t, conn.Exec(ctx, "CREATE DATABASE "+name))
-	t.Cleanup(func() { require.NoError(t, conn.Exec(ctx, "DROP DATABASE "+name+" SYNC")) })
-	prev := config.Config.ClickHouse
-	config.Config.ClickHouse.Enabled = true
-	config.Config.ClickHouse.Hosts = []string{addr}
-	config.Config.ClickHouse.Database = name
-	config.Config.ClickHouse.Username = "default"
-	config.Config.ClickHouse.Password = ""
-	config.Config.ClickHouse.DialTimeout = 5
-	t.Cleanup(func() { config.Config.ClickHouse = prev })
-}
-
 func TestCapacityFactsLiveCH(t *testing.T) {
-	configureLiveClickHouse(t)
+	testdb.ConfigureClickHouse(t)
 	ctx := t.Context()
 	// Exercise the real last pre-parity schema, including history with no source raw rows.
 	prior := clickhouse.OpenDB(db.NewClickHouseOptions(false))

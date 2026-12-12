@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -28,7 +26,7 @@ import (
 )
 
 func TestAccessDeliveryLiveCH(t *testing.T) {
-	ch := newRequestCH(t)
+	ch := testdb.OpenMigratedClickHouse(t)
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		checkDeliveryReplay(t, "clickhouse", "confirmed-"+dialect)
@@ -256,21 +254,8 @@ func checkRebuiltReadback(t *testing.T, d logstore.AccessDelivery, original []m.
 	require.True(t, ack)
 }
 
-func newRequestCH(t *testing.T) clickhouse.Conn {
-	t.Helper()
-	configureLiveClickHouse(t)
-	require.True(t, migrator.MigrateClickHouse().Applied)
-	require.False(t, migrator.MigrateClickHouse().Applied)
-	ch, err := clickhouse.Open(db.NewClickHouseOptions(false))
-	require.NoError(t, err)
-	old := db.ChConn
-	db.SetChConnForTest(ch)
-	t.Cleanup(func() { db.SetChConnForTest(old); require.NoError(t, ch.Close()) })
-	return ch
-}
-
 func TestRequestDetailsLiveCH(t *testing.T) {
-	ch := newRequestCH(t)
+	ch := testdb.OpenMigratedClickHouse(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseDetails(t, store.AccessLogs, func(d m.RequestDetail) {
@@ -282,28 +267,28 @@ func TestRequestDetailsLiveCH(t *testing.T) {
 }
 
 func TestIPProfileStatsLiveCH(t *testing.T) {
-	newRequestCH(t)
+	testdb.OpenMigratedClickHouse(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseIPProfileStats(t, store.AccessLogs)
 }
 
 func TestIPProfileRangesLiveCH(t *testing.T) {
-	newRequestCH(t)
+	testdb.OpenMigratedClickHouse(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseRequestRange(t, store.AccessLogs)
 }
 
 func TestSecurityIncidentsLiveCH(t *testing.T) {
-	newRequestCH(t)
+	testdb.OpenMigratedClickHouse(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseSecurityIncidents(t, store.AccessLogs)
 }
 
 func TestAccessRequestContextLiveCH(t *testing.T) {
-	ch := newRequestCH(t)
+	ch := testdb.OpenMigratedClickHouse(t)
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseRequestContext(t, store.AccessLogs)

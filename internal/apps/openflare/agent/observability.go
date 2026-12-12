@@ -257,18 +257,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.No
 				ClientASN:     clientASN,
 				TCPRTTUs:      item.TCPRTTUs,
 			}
-			attachRequestContext(record, &item, normalizedIP)
-			if record.RequestID != "" && content != legacyPreview {
-				record.HTTPMethod = string(item.HTTPMethod)
-			}
-			if content != legacyPreview && record.RequestID != "" && (item.DetailState != protocol.DetailCollected || wafAction != "") {
-				record.DetailState = string(item.DetailState)
-			}
-			if match := item.SiteMatch; record.RequestID != "" && match != nil && scope().Confirms(record.Host, match) {
-				record.SiteRouteID = match.RouteID
-				record.SiteReleaseSequence = match.ReleaseSequence
-				record.SitePayloadChecksum = match.PayloadChecksum
-			}
+			attachRequestContext(record, &item, normalizedIP, content, scope)
 			if content != verifySummary && qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
 					NodeID:        nodeID,
@@ -312,10 +301,23 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 
 // A partial or old report can still contribute to traffic totals. Never invent
 // identifiers, attribute a direct connection, or derive a start from its duration.
-func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string) {
+func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string, content accessContent, scope func() *publication.SiteScope) {
 	if protocol.ValidLogID(item.RequestID) {
 		record.RequestID = item.RequestID
 		attachDetectionEvents(record, item.Detections)
+		// New optional metadata must not alter a legacy projection or grant an
+		// attachment to a request without a recorded security action.
+		if content != legacyPreview {
+			record.HTTPMethod = string(item.HTTPMethod)
+			if item.DetailState != protocol.DetailCollected || record.WAFAction != "" {
+				record.DetailState = string(item.DetailState)
+			}
+		}
+		if match := item.SiteMatch; match != nil && scope().Confirms(record.Host, match) {
+			record.SiteRouteID = match.RouteID
+			record.SiteReleaseSequence = match.ReleaseSequence
+			record.SitePayloadChecksum = match.PayloadChecksum
+		}
 	}
 	if item.StartedAtUnixUs > 0 && item.StartedAtUnixUs <= record.LoggedAt.UnixMicro() {
 		record.StartedAtUnixUs = item.StartedAtUnixUs

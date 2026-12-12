@@ -236,6 +236,16 @@ openflare-server repair-access-batch --node-id "$node" --batch-id "$batch" --sna
 
 ---
 
+### 2.3 从心跳到调查页面的集成验收
+
+用隔离测试数据库运行以下回归。`OPENFLARE_TEST_POSTGRES_DSN` 指向专用 PostgreSQL 测试实例，`OPENFLARE_TEST_CLICKHOUSE_ADDR` 指向可新建并删除临时库的本机 ClickHouse 测试实例。缺少对应实例时，相关用例会跳过；检查输出需覆盖 SQLite、PostgreSQL 和 ClickHouse 三种后端。
+
+```sh
+go test -p 1 -tags live_ch -count=1 -v ./internal/apps/openflare/logwriter -run '^TestInvestigationHandoff(LiveCH)?$'
+```
+
+用例从已鉴权节点的心跳载荷开始，向实际内存写入器提交带两次命中的同一请求。写入前保持无回执、查不到事件；重试时移除一次性附件，排空批次后再模拟回执丢失。按第二个事件定位原请求，核对一条请求、两个事件、一次攻击聚合和一条待评分 IP 画像。访问统计只计该请求一次；独立读取详情后在当前日志后端检查访问审计。此用例不依赖真实网络监听、检测模型或用户流量，不衡量生产吞吐。
+
 ## 3. 聚合口径与多库统一
 
 所有业务流量统计（全局概览看板、Zone 统计与单节点详情）均以 `of_node_access_logs` 为唯一数据源执行统一查询：

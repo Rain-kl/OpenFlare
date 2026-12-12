@@ -1008,40 +1008,43 @@ impl Runtime {
             None => (None, Vec::new()),
         };
         let pending_observations = self.compute_observations.take_batch();
-        let payload = NodePayload {
-            schema_version: 2,
-            node_id,
-            name: "openflare-edge",
-            ip: &node_ip,
-            version: EDGE_VERSION,
-            ext_version: "pingora",
-            current_version: current.map_or("", |config| config.version.as_str()),
-            latest_config_version: latest_version,
-            edge_status: status,
-            edge_message: message,
-            engine: "pingora",
-            contract_version: config::CONTRACT_VERSION as u8,
-            config_sync_version: config_sync::VERSION,
-            edge_update_supported: update::supported(),
-            edge_update_ready: self.ready.load(Ordering::Acquire),
-            host_fingerprint: &self.host_fingerprint,
-            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
-            compute_executor_supported: self.compute_executor.is_some(),
-            compute_routing_supported: true,
-            compute_rolling_supported: true,
-            compute_capacity,
-            compute_metrics,
-            compute_path_observations: pending_observations.clone(),
-            ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(|mut report| {
-                report.compute_supported = true;
-                report
-            }),
-            tunnel_ingress: Some(self.tunnel_ingress.report().await),
-            access_log_batches,
-            access_log_details,
-            last_error,
-            telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
-        };
+        let payload =
+            NodePayload {
+                schema_version: 2,
+                node_id,
+                name: "openflare-edge",
+                ip: &node_ip,
+                version: EDGE_VERSION,
+                ext_version: "pingora",
+                current_version: current.map_or("", |config| config.version.as_str()),
+                latest_config_version: latest_version,
+                edge_status: status,
+                edge_message: message,
+                engine: "pingora",
+                contract_version: config::CONTRACT_VERSION as u8,
+                config_sync_version: config_sync::VERSION,
+                edge_update_supported: update::supported(),
+                edge_update_ready: self.ready.load(Ordering::Acquire),
+                host_fingerprint: &self.host_fingerprint,
+                compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
+                compute_executor_supported: self.compute_executor.is_some(),
+                compute_routing_supported: true,
+                compute_rolling_supported: true,
+                compute_capacity,
+                compute_metrics,
+                compute_path_observations: pending_observations.clone(),
+                ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(
+                    |mut report| {
+                        report.compute_supported = true;
+                        report
+                    },
+                ),
+                tunnel_ingress: Some(self.tunnel_ingress.report().await),
+                access_log_batches,
+                access_log_details,
+                last_error,
+                telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
+            };
         let response = match self
             .client
             .post(format!("{}/api/v1/agent/nodes/heartbeat", self.base_url))
@@ -1068,7 +1071,10 @@ impl Runtime {
         };
         if !revoked {
             self.access_logs.details.refresh(
-                decoded.access_detail_scope.as_ref().and_then(serde_json::Value::as_str),
+                decoded
+                    .access_detail_scope
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str),
             );
         }
         let acknowledged = decoded.acknowledged(&payload.access_log_batches);
