@@ -113,6 +113,24 @@ func TestNodePayloadRequestIDCompatibility(t *testing.T) {
 	}
 }
 
+func TestNodePayloadSiteMatchFollowsTheRequest(t *testing.T) {
+	t.Parallel()
+	const wire = `{"access_logs":[{"host":"same.test","site_match":{"route_id":4,"release_sequence":11,"payload_checksum":"new"}}],"buffered":[{"access_logs":[{"host":"same.test","site_match":{"route_id":3,"release_sequence":10,"payload_checksum":"old"}},{"host":"same.test"}]}]}`
+	var payload NodePayload
+	if err := json.Unmarshal([]byte(wire), &payload); err != nil {
+		t.Fatal(err)
+	}
+	current := payload.AccessLogs[0].SiteMatch
+	buffered := payload.Buffered[0].AccessLogs
+	if current == nil || current.RouteID != 4 || current.ReleaseSequence != 11 || current.PayloadChecksum != "new" {
+		t.Fatalf("lost current site match: %+v", current)
+	}
+	older := buffered[0].SiteMatch
+	if older == nil || older.RouteID != 3 || older.ReleaseSequence != 10 || older.PayloadChecksum != "old" || buffered[1].SiteMatch != nil {
+		t.Fatalf("mixed releases for the same host: %+v", buffered)
+	}
+}
+
 func TestNodePayloadDetectionEvents(t *testing.T) {
 	t.Parallel()
 	const wire = `{"access_logs":[{"request_id":"123456789abcdef0123456789abcdef0","waf":{"action":"blocked"},"detections":{"events":[{"event_id":"00000000000000000000000000000001","flow_id":7,"reason":"block"},{"event_id":"00000000000000000000000000000002","flow_id":8,"rule_id":9,"rule_level":"observe"}],"truncated":true}},{"path":"/legacy"}]}`

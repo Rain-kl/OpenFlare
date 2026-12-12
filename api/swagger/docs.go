@@ -52301,6 +52301,9 @@ const docTemplate = `{
                     "description": "optional",
                     "type": "integer"
                 },
+                "site_match": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch"
+                },
                 "status_code": {
                     "type": "integer"
                 },
@@ -52994,6 +52997,20 @@ const docTemplate = `{
                 },
                 "task_id": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch": {
+            "type": "object",
+            "properties": {
+                "payload_checksum": {
+                    "type": "string"
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "route_id": {
+                    "type": "integer"
                 }
             }
         },

@@ -95,6 +95,15 @@ impl ProxyService {
             session.respond_error(status).await?;
             return Ok(true);
         };
+        // A release can change while the response is in flight or the log is spooled.
+        // Use the actual route choice, never the release active at heartbeat time.
+        if !session.as_downstream().is_subrequest() {
+            ctx.site_match = Some(super::SiteMatch {
+                route_id: route.id,
+                release_sequence: config.release_sequence,
+                payload_checksum: config.payload_checksum.clone(),
+            });
+        }
         // A resumed TLS session or an existing HTTP/2 connection must not
         // bypass expiry just because no certificate callback runs again.
         if ctx.https

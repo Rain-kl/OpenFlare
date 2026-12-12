@@ -2,7 +2,7 @@ mod access_log;
 mod host;
 pub(crate) mod runtime_logs;
 
-pub(crate) use access_log::{AccessLogBuffer, AccessLogSpool, NodeAccessLog};
+pub(crate) use access_log::{AccessLogBuffer, AccessLogSpool, NodeAccessLog, SiteMatch};
 pub(crate) use host::{tcp_sockets, HostCollector, HostTelemetry};
 
 pub(crate) fn new_log_id() -> String {

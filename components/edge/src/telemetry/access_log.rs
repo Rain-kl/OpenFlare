@@ -35,9 +35,18 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteMatch {
+    pub route_id: u64,
+    pub release_sequence: i64,
+    pub payload_checksum: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAccessLog {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_match: Option<SiteMatch>,
     pub logged_at_unix: i64,
     pub remote_addr: String,
     pub host: String,
@@ -69,6 +78,10 @@ pub struct NodeAccessLog {
 impl NodeAccessLog {
     fn heap_bytes(&self) -> usize {
         self.request_id.capacity()
+            + self
+                .site_match
+                .as_ref()
+                .map_or(0, |site| site.payload_checksum.capacity())
             + self.remote_addr.capacity()
             + self.host.capacity()
             + self.path.capacity()
@@ -487,6 +500,7 @@ mod tests {
     fn log(path: &str) -> NodeAccessLog {
         NodeAccessLog {
             request_id: String::new(),
+            site_match: None,
             logged_at_unix: 100,
             remote_addr: "192.0.2.1".into(),
             host: "example.com".into(),
@@ -514,6 +528,13 @@ mod tests {
         let spool = AccessLogSpool::persistent(dir.path());
         let mut identified = log("/current");
         identified.request_id = "000000000000000000000000000000ab".into();
+        let original_bytes = identified.heap_bytes();
+        identified.site_match = Some(SiteMatch {
+            route_id: 51,
+            release_sequence: 101,
+            payload_checksum: "af".repeat(32),
+        });
+        assert_eq!(identified.heap_bytes(), original_bytes + 64);
         spool.write_batch([&log("/legacy"), &identified]).unwrap();
         let batch = spool.peek(2).unwrap();
         assert_eq!(batch.len(), 2);
@@ -524,6 +545,10 @@ mod tests {
         let reopened = AccessLogSpool::persistent(dir.path());
         let retry = reopened.peek(2).unwrap();
         assert_eq!(retry[1].id, batch[1].id);
+        assert!(retry[0].log.site_match.is_none());
+        let site = retry[1].log.site_match.as_ref().unwrap();
+        assert_eq!((site.route_id, site.release_sequence), (51, 101));
+        assert_eq!(site.payload_checksum, "af".repeat(32));
         assert_eq!(
             serde_json::to_value(&retry[1].log).unwrap()["request_id"],
             identified.request_id

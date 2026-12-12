@@ -385,6 +385,14 @@ type NodeMetricSnapshot struct {
 	UptimeSeconds     int64   `json:"uptime_seconds,omitempty"`
 }
 
+// SiteMatch identifies the route selected by the reporting edge, not its owner.
+// The control plane must verify it against that release before attributing a log.
+type SiteMatch struct {
+	RouteID         uint64 `json:"route_id"`
+	ReleaseSequence int64  `json:"release_sequence"`
+	PayloadChecksum string `json:"payload_checksum"`
+}
+
 // NodeAccessLog is an access log entry from agent (L1 business fact).
 type NodeAccessLog struct {
 	RequestID      string    `json:"request_id,omitempty"` // 32 lowercase hex digits, absent on legacy entries.
@@ -406,6 +414,7 @@ type NodeAccessLog struct {
 	TLSHandshakeMs uint32    `json:"tls_handshake_ms,omitempty"`
 	WAF            *WAFAudit `json:"waf,omitempty"`
 
+	SiteMatch  *SiteMatch      `json:"site_match,omitempty"`
 	Detections *DetectionBatch `json:"detections,omitempty"`
 }
 

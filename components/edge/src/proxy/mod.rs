@@ -16,7 +16,7 @@ use crate::{
     policy::{self, RateLimiter},
     protocol::config::TunnelEdgeRelayEndpoint,
     runtime::{performance::LivePolicy, tunnel_routing::LiveTunnelRouting},
-    telemetry::{AccessLogBuffer, NodeAccessLog},
+    telemetry::{AccessLogBuffer, NodeAccessLog, SiteMatch},
 };
 use async_trait::async_trait;
 use pingora::{
@@ -36,6 +36,7 @@ use std::{
 #[derive(Debug)]
 pub struct RequestLogContext {
     request_id: String,
+    site_match: Option<SiteMatch>,
     started_at: Instant,
     host: String,
     path: String,
@@ -73,6 +74,7 @@ impl Default for RequestLogContext {
     fn default() -> Self {
         Self {
             request_id: String::new(),
+            site_match: None,
             started_at: Instant::now(),
             host: String::new(),
             path: String::new(),
@@ -639,6 +641,7 @@ impl ProxyHttp for ProxyService {
         };
         let log = NodeAccessLog {
             request_id: std::mem::take(&mut ctx.request_id),
+            site_match: ctx.site_match.take(),
             logged_at_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|value| value.as_secs() as i64)
