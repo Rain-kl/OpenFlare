@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,43 @@ func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {
 		valid.SiteMatch = &protocol.SiteMatch{RouteID: 2, ReleaseSequence: release.ReleaseSequence, PayloadChecksum: release.PayloadChecksum}
 		checkUnknown(edge)
 	})
+}
+
+func TestBuildNodeAccessLogRecordsBoundsDetections(t *testing.T) {
+	now := time.Now().UTC()
+	edge := &cpnode.OpenFlareNode{NodeID: "edge", NodeType: nodeTypeEdge, Engine: enginePingora}
+	const id = "0123456789abcdef0123456789abcdef"
+	event := protocol.DetectionEvent{EventID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", FlowID: 7, Reason: "policy"}
+	another := protocol.DetectionEvent{EventID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", FlowID: 8}
+	overloaded := make([]protocol.DetectionEvent, 33)
+	for i := range overloaded {
+		overloaded[i].EventID = fmt.Sprintf("%032x", i+1)
+	}
+	log := protocol.NodeAccessLog{RequestID: id, WAF: &protocol.WAFAudit{WAFAuditSummary: protocol.WAFAuditSummary{Action: "observed"}},
+		Detections: &protocol.DetectionBatch{Events: []protocol.DetectionEvent{event, another}}}
+	malformed := log
+	malformed.Detections = &protocol.DetectionBatch{Events: []protocol.DetectionEvent{event, event, {EventID: id}, {EventID: "bad"},
+		{EventID: "cccccccccccccccccccccccccccccccc", Reason: strings.Repeat("c", 49)}, another}}
+	tooMany := log
+	tooMany.Detections = &protocol.DetectionBatch{Events: overloaded}
+	legacy := log
+	legacy.RequestID = ""
+	missing := log
+	missing.WAF = nil
+	rows, err := buildNodeAccessLogRecords(t.Context(), edge, []protocol.NodeAccessLog{log, legacy, missing},
+		[]protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{malformed, tooMany}}}, now)
+	require.NoError(t, err)
+	require.Len(t, rows, 5)
+	require.Equal(t, "observed", rows[0].WAFAction)
+	require.Len(t, rows[0].SecurityEvents, 2)
+	require.Zero(t, rows[0].DetectionsTruncated)
+	require.Empty(t, rows[1].SecurityEvents)
+	require.Empty(t, rows[2].SecurityEvents)
+	require.Equal(t, rows[0].SecurityEvents, rows[3].SecurityEvents)
+	require.EqualValues(t, 1, rows[3].DetectionsTruncated)
+	require.Len(t, rows[4].SecurityEvents, 32)
+	require.EqualValues(t, 32, rows[4].DetectionCount)
+	require.EqualValues(t, 1, rows[4].DetectionsTruncated)
 }
 
 func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {

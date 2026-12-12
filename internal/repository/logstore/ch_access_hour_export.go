@@ -41,7 +41,16 @@ func chCheckLogExportKeys(ctx context.Context, table string) error {
 }
 
 func (*clickhouseLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) error {
-	return chCheckLogExportKeys(ctx, "of_node_access_logs")
+	if err := chCheckLogExportKeys(ctx, "of_node_access_logs"); err != nil {
+		return err
+	}
+	conn, err := chConn()
+	if err != nil {
+		return err
+	}
+	return validateEventExport(func(q string) (int64, error) {
+		return countClickHouseRows(ctx, conn, q+chAccessPreflightSettings+",count_distinct_implementation='uniqExact'", nil)
+	})
 }
 
 func (*clickhouseLogStore) CheckObservabilityExport(ctx context.Context) error {

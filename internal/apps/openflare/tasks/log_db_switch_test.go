@@ -37,6 +37,7 @@ func newLogDBSwitchDB(t *testing.T) *gorm.DB {
 	require.NoError(t, gdb.AutoMigrate(
 		&model.SystemConfig{},
 		&analyticsmodel.NodeAccessLog{},
+		&analyticsmodel.RequestSecurityEvent{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},

@@ -6,11 +6,14 @@
 package logstore_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/require"
@@ -29,6 +32,18 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 	store, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	exerciseRequestContext(t, store.AccessLogs)
+	plan, err := ch.Query(t.Context(), "EXPLAIN indexes=1 "+eventPlanSQL, secondaryEvent)
+	require.NoError(t, err)
+	var lines []string
+	for plan.Next() {
+		var line string
+		require.NoError(t, plan.Scan(&line))
+		lines = append(lines, line)
+	}
+	require.NoError(t, plan.Err())
+	require.NoError(t, plan.Close())
+	require.Contains(t, strings.Join(lines, " "), "PrimaryKey")
+	require.Contains(t, strings.Join(lines, " "), "event_id")
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
 		ctx := t.Context()
 		target, err := logstore.BuildForMigration(ctx, dialect)
@@ -42,19 +57,37 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 		exported, err := target.AccessLogs.ListForMigration(ctx, 100, 2)
 		require.NoError(t, err)
 		require.Equal(t, original, exported)
-		// Use distinct raw paging keys in the isolated destination to avoid
-		// altering source rows when checking the reverse import.
-		offset := uint64(100)
-		if dialect == "postgres" {
-			offset = 200
-		}
-		for i := range exported {
-			exported[i].ID += offset
-		}
+		// This isolated test database becomes the empty destination for the
+		// reverse transfer. Keep all identities unchanged in both directions.
+		removed, err := store.AccessLogs.DeleteAll(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, removed)
+		event, err := store.AccessLogs.RequestIDByEvent(ctx, primaryEvent)
+		require.NoError(t, err)
+		require.Empty(t, event)
 		require.NoError(t, store.AccessLogs.ImportNodeAccessLogs(ctx, exported))
-		restored, err := store.AccessLogs.ListForMigration(ctx, offset+100, 2)
+		restored, err := store.AccessLogs.ListForMigration(ctx, 100, 2)
 		require.NoError(t, err)
 		require.Equal(t, exported, restored)
 		require.NoError(t, logstore.FinishMigration(ctx, ""))
 	})
+	require.NoError(t, ch.Exec(t.Context(), "DELETE FROM of_request_security_events WHERE event_id = ? SETTINGS lightweight_deletes_sync=1", secondaryEvent))
+	require.ErrorContains(t, store.AccessLogs.CheckAccessLogExport(t.Context(), time.Now()), "inconsistent request security events")
+	_, err = store.AccessLogs.ListForMigration(t.Context(), 100, 2)
+	require.ErrorContains(t, err, "inconsistent request security events")
+	checkEventExpiry(t, store.AccessLogs)
+
+	// The evidence can commit even when a later bad parent value fails a
+	// database constraint. No access hour can be added by this failed write.
+	interrupted := m.NodeAccessLog{ID: 200, RequestID: "cccccccccccccccccccccccccccccccc", NodeID: "interrupted",
+		LoggedAt: time.Now().UTC(), ClientIPSource: "invalid", DetectionCount: 1,
+		SecurityEvents: []m.RequestSecurityEvent{{EventID: primaryEvent, Reason: "policy"}}}
+	err = store.AccessLogs.BatchInsertNodeAccessLogs(t.Context(), []m.NodeAccessLog{interrupted})
+	require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
+	require.ErrorContains(t, store.AccessLogs.CheckAccessLogExport(t.Context(), time.Now()), "inconsistent request security events")
+	var n uint64
+	require.NoError(t, ch.QueryRow(t.Context(), "SELECT count(*) FROM of_node_access_logs WHERE node_id='interrupted'").Scan(&n))
+	require.Zero(t, n)
+	require.NoError(t, ch.QueryRow(t.Context(), "SELECT count(*) FROM of_access_log_hourly WHERE node_id='interrupted'").Scan(&n))
+	require.Zero(t, n)
 }

@@ -17,8 +17,15 @@ import (
 // ErrMigrating 表示日志数据库正在迁移，当前禁止写入。
 var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 
+// ErrRequestCommitUnknown means that some evidence or request rows may already
+// have committed. Reconcile identities before replaying, never retry blindly.
+var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation")
+
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	// RequestIDByEvent returns a lookup key only. Callers must reapply all
+	// request filters and permissions; an event ID never confers access.
+	RequestIDByEvent(ctx context.Context, eventID string) (string, error)
 	// CheckAccessLogExport verifies raw paging keys before the separate hourly transfer.
 	CheckAccessLogExport(ctx context.Context, now time.Time) error
 	// InsertBatch 为写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。

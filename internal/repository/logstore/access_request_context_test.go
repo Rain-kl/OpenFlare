@@ -4,6 +4,7 @@
 package logstore_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,11 +16,32 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	primaryEvent   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	secondaryEvent = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	eventPlanSQL   = "SELECT request_id FROM of_request_security_events WHERE event_id = ? LIMIT 2"
+)
+
 func TestAccessRequestContext(t *testing.T) {
-	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		store, err := logstore.BuildForMigration(t.Context(), dialect)
 		require.NoError(t, err)
 		exerciseRequestContext(t, store.AccessLogs)
+		if dialect == "postgres" {
+			var lines []string
+			require.NoError(t, conn.Raw("EXPLAIN "+eventPlanSQL, secondaryEvent).Scan(&lines).Error)
+			require.Contains(t, strings.Join(lines, " "), "Index Cond:")
+		} else {
+			var lines []struct{ Detail string }
+			require.NoError(t, conn.Raw("EXPLAIN QUERY PLAN "+eventPlanSQL, secondaryEvent).Scan(&lines).Error)
+			require.NotEmpty(t, lines)
+			require.Contains(t, lines[0].Detail, "SEARCH of_request_security_events USING INDEX")
+		}
+		require.NoError(t, conn.Where("event_id = ?", secondaryEvent).Delete(&m.RequestSecurityEvent{}).Error)
+		require.ErrorContains(t, store.AccessLogs.CheckAccessLogExport(t.Context(), time.Now()), "inconsistent request security events")
+		_, err = store.AccessLogs.ListForMigration(t.Context(), 100, 2)
+		require.ErrorContains(t, err, "inconsistent request security events")
+		checkEventExpiry(t, store.AccessLogs)
 	})
 }
 
@@ -29,10 +51,17 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, s.EnsurePartitions(ctx, now, now))
 	const id = "0123456789abcdef0123456789abcdef"
+	var primaryRule uint32 = 4294967295
+	var groupID int64 = 19
 	input := &model.OpenFlareAccessLog{
 		ID: 101, NodeID: "edge-a", LoggedAt: now, RemoteAddr: "192.0.2.1", Host: "test.example", Path: "/one",
 		RequestID: id, StartedAtUnixUs: now.UnixMicro() - 100, PeerAddr: "2001:db8::1", ClientIPSource: "trusted_proxy",
 		SiteRouteID: 91, SiteReleaseSequence: 77, SitePayloadChecksum: id + id,
+		WAFAction: "observed", DetectionCount: 2, DetectionsTruncated: 1,
+		SecurityEvents: []m.RequestSecurityEvent{
+			{EventID: primaryEvent, FlowID: 7, FlowNodeID: "first", Reason: "rule", RuleID: &primaryRule, RuleLevel: "observe", AttackGroupID: &groupID},
+			{EventID: secondaryEvent, FlowID: 8, FlowNodeID: "second", Reason: "policy"},
+		},
 	}
 	var rows []m.NodeAccessLog
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{QueueNodeAccessLogs: func(batch []m.NodeAccessLog) { rows = batch }})
@@ -40,7 +69,14 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.NoError(t, s.InsertBatch(ctx, []*model.OpenFlareAccessLog{input, {ID: 102, NodeID: input.NodeID, LoggedAt: now, RemoteAddr: input.RemoteAddr, Host: input.Host, Path: "/legacy"}}))
 	require.Len(t, rows, 2)
 	require.NoError(t, s.BatchInsertNodeAccessLogs(ctx, rows))
-	query := model.OpenFlareAccessLogQuery{RequestID: id, NodeID: input.NodeID}
+	got, err := s.RequestIDByEvent(ctx, secondaryEvent)
+	require.NoError(t, err)
+	require.Equal(t, id, got)
+	none, err := s.RequestIDByEvent(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	require.NoError(t, s.CheckAccessLogExport(ctx, now))
+	query := model.OpenFlareAccessLogQuery{RequestID: got, NodeID: input.NodeID}
 	count, _, _, err := s.Count(ctx, query)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
@@ -55,6 +91,24 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.Equal(t, input.SiteRouteID, found[0].SiteRouteID)
 	require.Equal(t, input.SiteReleaseSequence, found[0].SiteReleaseSequence)
 	require.Equal(t, input.SitePayloadChecksum, found[0].SitePayloadChecksum)
+	require.EqualValues(t, 2, found[0].DetectionCount)
+	require.EqualValues(t, 1, found[0].DetectionsTruncated)
+	require.Len(t, found[0].SecurityEvents, 2)
+	for i, event := range found[0].SecurityEvents {
+		want := input.SecurityEvents[i]
+		want.RequestID = id
+		want.NodeID = input.NodeID
+		want.AccessLogID = input.ID
+		want.LoggedAt = now
+		want.Ordinal = int16(i + 1)
+		require.Equal(t, want, event)
+	}
+	all, err := s.List(ctx, model.OpenFlareAccessLogQuery{NodeID: input.NodeID})
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, row := range all {
+		require.Empty(t, row.SecurityEvents)
+	}
 	query.NodeID = "other"
 	found, err = s.List(ctx, query)
 	require.NoError(t, err)
@@ -79,6 +133,10 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 
 	invalid := rows[0]
 	invalid.ID = 103
+	invalid.SecurityEvents = nil
+	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
+	invalid.DetectionCount = 0
+	invalid.DetectionsTruncated = 0
 	invalid.RequestID = "00000000000000000000000000000000"
 	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
 	invalid.RequestID = id
@@ -93,4 +151,22 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	invalid.RequestID = id
 	invalid.ClientIPSource = "other"
 	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
+}
+
+func checkEventExpiry(t *testing.T, s logstore.AccessLogStore) {
+	t.Helper()
+	ctx := t.Context()
+	cutoff := time.Now().UTC().Add(time.Minute)
+	n, err := s.DeleteByNodeBefore(ctx, "other", cutoff)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	id, err := s.RequestIDByEvent(ctx, primaryEvent)
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	n, err = s.DeleteByNodeBefore(ctx, "edge-a", cutoff)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	id, err = s.RequestIDByEvent(ctx, primaryEvent)
+	require.NoError(t, err)
+	require.Empty(t, id)
 }

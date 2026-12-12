@@ -385,6 +385,12 @@ func newTestGormStoreWithModels(t *testing.T, models ...any) *gormLogStore {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	for _, table := range models {
+		if _, ok := table.(*analyticsmodel.NodeAccessLog); ok {
+			models = append(models, &analyticsmodel.RequestSecurityEvent{})
+			break
+		}
+	}
 	if err := db.AutoMigrate(models...); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}

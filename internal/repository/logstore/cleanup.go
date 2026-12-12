@@ -42,6 +42,7 @@ const partitionLeadMonths = 2
 // accessLogPartitionTables 按月分区的访问日志表（分区预建/空分区清理共用）。
 var accessLogPartitionTables = []string{
 	analyticsmodel.NodeAccessLog{}.TableName(),
+	analyticsmodel.RequestSecurityEvent{}.TableName(),
 	analyticsmodel.UserAccessLog{}.TableName(),
 }
 

@@ -42,6 +42,11 @@ ORDER BY %s`, (analyticsmodel.NodeAccessLog{}).InsertColumns(), analyticsmodel.N
 	if err != nil {
 		return nil, err
 	}
+	if filter.RequestID != "" {
+		if err := hydrateRequestEvents(ctx, s, scanned); err != nil {
+			return nil, err
+		}
+	}
 	return fromAnalyticsNodeAccessLogs(scanned), nil
 }
 
@@ -76,6 +81,8 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 			&item.SiteRouteID,
 			&item.SiteReleaseSequence,
 			&item.SitePayloadChecksum,
+			&item.DetectionCount,
+			&item.DetectionsTruncated,
 		); err != nil {
 			return nil, fmt.Errorf("scan node access log row: %w", err)
 		}
@@ -83,7 +90,7 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 		normalizeAccessLogTime(&item)
 		result = append(result, item)
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func (s *clickhouseLogStore) Count(ctx context.Context, query model.OpenFlareAccessLogQuery) (int64, int64, int64, error) {

@@ -206,6 +206,7 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string) {
 	if validLogID(item.RequestID) {
 		record.RequestID = item.RequestID
+		attachDetectionEvents(record, item.Detections)
 	}
 	if item.StartedAtUnixUs > 0 && item.StartedAtUnixUs <= record.LoggedAt.UnixMicro() {
 		record.StartedAtUnixUs = item.StartedAtUnixUs

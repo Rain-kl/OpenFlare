@@ -63,7 +63,7 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 	})
 
 	// 与 goose/postgres/202608080001_create_log_tables.sql 保持一致的分区父表 DDL。
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -269,7 +269,7 @@ func TestDropEmptyPartitionsPostgres(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -522,7 +522,7 @@ func TestDropExpiredPartitionsPostgres(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -630,7 +630,7 @@ func TestDropExpiredPartitionsTimezoneSafety(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL} {
+	for _, ddl := range []string{postgresNodeAccessLogsDDL, postgresUserAccessLogsDDL, postgresRequestEventsDDL} {
 		if err := gdb.Exec(ddl).Error; err != nil {
 			t.Fatalf("create partitioned table: %v", err)
 		}
@@ -741,6 +741,7 @@ func TestBatchInsertGeneratesIDsPostgres(t *testing.T) {
 	for _, ddl := range []string{
 		postgresNodeAccessLogsDDL,
 		postgresUserAccessLogsDDL,
+		postgresRequestEventsDDL,
 		postgresMetricSnapshotsDDL,
 	} {
 		if err := gdb.Exec(ddl).Error; err != nil {
@@ -838,12 +839,24 @@ CREATE TABLE IF NOT EXISTS of_node_access_logs (
     site_route_id BIGINT NOT NULL DEFAULT 0,
     site_release_sequence BIGINT NOT NULL DEFAULT 0,
     site_payload_checksum TEXT NOT NULL DEFAULT '',
+    detection_count SMALLINT NOT NULL DEFAULT 0,
+    detections_truncated SMALLINT NOT NULL DEFAULT 0,
     status_code     INTEGER NOT NULL DEFAULT 0,
     bytes_sent      BIGINT NOT NULL DEFAULT 0,
     request_length  BIGINT NOT NULL DEFAULT 0,
     request_time_ms INTEGER NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id, logged_at)
+) PARTITION BY RANGE (logged_at)`
+
+// Minimal partition fixture including the columns checked during a frozen export.
+const postgresRequestEventsDDL = `CREATE TABLE IF NOT EXISTS of_request_security_events (
+    event_id TEXT NOT NULL,
+    access_log_id BIGINT NOT NULL,
+    request_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    ordinal SMALLINT NOT NULL,
+    logged_at TIMESTAMPTZ NOT NULL
 ) PARTITION BY RANGE (logged_at)`
 
 // postgresUserAccessLogsDDL 与 goose/postgres/202608080001_create_log_tables.sql 对齐。

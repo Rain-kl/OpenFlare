@@ -5,6 +5,7 @@ package logstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -30,25 +31,47 @@ func (s *clickhouseLogStore) ImportNodeAccessLogs(ctx context.Context, logs []an
 }
 
 func (s *clickhouseLogStore) insertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog, imported bool) error {
+	for i := range logs {
+		if logs[i].ID == 0 {
+			if imported {
+				return fmt.Errorf("access log import requires a stored ID")
+			}
+			logs[i].ID = idgen.NextUint64ID()
+		}
+	}
+	events, err := bindRequestEvents(logs)
+	if err != nil {
+		return err
+	}
+	// Write children first. A failed child write cannot create an apparently
+	// complete request or feed the hourly counter. An uncertain result still
+	// requires reconciliation before retry; the tables are not transactional.
+	if err := s.insertRequestEvents(ctx, events); err != nil {
+		if errors.Is(err, ErrMigrating) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrRequestCommitUnknown, err)
+	}
+	err = s.insertRequestRows(ctx, logs, imported)
+	if err != nil && len(events) > 0 {
+		return fmt.Errorf("%w: %w", ErrRequestCommitUnknown, err)
+	}
+	return err
+}
+
+func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analyticsmodel.NodeAccessLog, imported bool) error {
 	query := analyticsmodel.NodeAccessLog{}.BatchInsertSQL()
 	if imported {
 		query = strings.TrimSuffix(query, ")") + ",rollup_input)"
 	}
 	return chBatchInsert(ctx, s, query, len(logs), func(batch driver.Batch, now time.Time) error {
 		for _, logItem := range logs {
-			id := logItem.ID
-			if imported && id == 0 {
-				return fmt.Errorf("access log import requires a stored ID")
-			}
-			if id == 0 {
-				id = idgen.NextUint64ID()
-			}
 			createdAt := logItem.CreatedAt
 			if createdAt.IsZero() {
 				createdAt = now
 			}
 			v := []any{
-				id,
+				logItem.ID,
 				logItem.NodeID,
 				logTimestamp(logItem.LoggedAt),
 				strings.TrimSpace(logItem.RemoteAddr),
@@ -73,6 +96,8 @@ func (s *clickhouseLogStore) insertNodeAccessLogs(ctx context.Context, logs []an
 				logItem.SiteRouteID,
 				logItem.SiteReleaseSequence,
 				logItem.SitePayloadChecksum,
+				logItem.DetectionCount,
+				logItem.DetectionsTruncated,
 			}
 			if imported {
 				v = append(v, uint8(0))

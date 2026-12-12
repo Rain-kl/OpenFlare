@@ -11,13 +11,27 @@ import (
 )
 
 func (s *clickhouseLogStore) DeleteAll(ctx context.Context) (int64, error) {
-	return s.chTruncateTable(ctx, analyticsmodel.NodeAccessLog{}.TableName())
+	count, err := s.chTruncateTable(ctx, analyticsmodel.NodeAccessLog{}.TableName())
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.chTruncateTable(ctx, analyticsmodel.RequestSecurityEvent{}.TableName())
+	return count, err
 }
 
 func (s *clickhouseLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "logged_at < "+chLogTimeParam, chLogTimeBoundary(cutoff))
+	return s.deleteRequestFacts(ctx, "logged_at < "+chLogTimeParam, chLogTimeBoundary(cutoff))
 }
 
 func (s *clickhouseLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, cutoff time.Time) (int64, error) {
-	return s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "node_id = ? AND logged_at < "+chLogTimeParam, nodeID, chLogTimeBoundary(cutoff))
+	return s.deleteRequestFacts(ctx, "node_id = ? AND logged_at < "+chLogTimeParam, nodeID, chLogTimeBoundary(cutoff))
+}
+
+func (s *clickhouseLogStore) deleteRequestFacts(ctx context.Context, condition string, args ...any) (int64, error) {
+	count, err := s.chDeleteMatching(ctx, analyticsmodel.NodeAccessLog{}.TableName(), condition, args...)
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.chDeleteMatching(ctx, analyticsmodel.RequestSecurityEvent{}.TableName(), condition, args...)
+	return count, err
 }

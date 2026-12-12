@@ -250,6 +250,9 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		SiteRouteID:         record.SiteRouteID,
 		SiteReleaseSequence: record.SiteReleaseSequence,
 		SitePayloadChecksum: record.SitePayloadChecksum,
+		DetectionCount:      record.DetectionCount,
+		DetectionsTruncated: record.DetectionsTruncated,
+		SecurityEvents:      record.SecurityEvents,
 
 		ID:            record.ID,
 		NodeID:        record.NodeID,
@@ -297,6 +300,9 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			SiteRouteID:         row.SiteRouteID,
 			SiteReleaseSequence: row.SiteReleaseSequence,
 			SitePayloadChecksum: row.SitePayloadChecksum,
+			DetectionCount:      row.DetectionCount,
+			DetectionsTruncated: row.DetectionsTruncated,
+			SecurityEvents:      row.SecurityEvents,
 
 			ID:            row.ID,
 			NodeID:        row.NodeID,
