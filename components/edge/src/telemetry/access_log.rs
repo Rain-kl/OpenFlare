@@ -48,6 +48,10 @@ pub struct NodeAccessLog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site_match: Option<SiteMatch>,
     pub logged_at_unix: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged_at_unix_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_us: Option<i64>,
     pub remote_addr: String,
     pub host: String,
     pub path: String,
@@ -502,6 +506,8 @@ mod tests {
             request_id: String::new(),
             site_match: None,
             logged_at_unix: 100,
+            logged_at_unix_us: None,
+            started_at_unix_us: None,
             remote_addr: "192.0.2.1".into(),
             host: "example.com".into(),
             path: path.into(),
@@ -528,6 +534,8 @@ mod tests {
         let spool = AccessLogSpool::persistent(dir.path());
         let mut identified = log("/current");
         identified.request_id = "000000000000000000000000000000ab".into();
+        identified.started_at_unix_us = Some(99_999_999);
+        identified.logged_at_unix_us = Some(100_000_123);
         let original_bytes = identified.heap_bytes();
         identified.site_match = Some(SiteMatch {
             route_id: 51,
@@ -546,6 +554,10 @@ mod tests {
         let retry = reopened.peek(2).unwrap();
         assert_eq!(retry[1].id, batch[1].id);
         assert!(retry[0].log.site_match.is_none());
+        assert_eq!(retry[0].log.logged_at_unix_us, None);
+        assert_eq!(retry[0].log.started_at_unix_us, None);
+        assert_eq!(retry[1].log.started_at_unix_us, Some(99_999_999));
+        assert_eq!(retry[1].log.logged_at_unix_us, Some(100_000_123));
         let site = retry[1].log.site_match.as_ref().unwrap();
         assert_eq!((site.route_id, site.release_sequence), (51, 101));
         assert_eq!(site.payload_checksum, "af".repeat(32));

@@ -11489,6 +11489,8 @@ definitions:
         type: string
       logged_at_unix:
         type: integer
+      logged_at_unix_us:
+        type: integer
       path:
         type: string
       remote_addr:
@@ -11504,6 +11506,8 @@ definitions:
         type: integer
       site_match:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch'
+      started_at_unix_us:
+        type: integer
       status_code:
         type: integer
       tcp_min_rtt_us:

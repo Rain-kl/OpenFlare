@@ -52283,6 +52283,9 @@ const docTemplate = `{
                 "logged_at_unix": {
                     "type": "integer"
                 },
+                "logged_at_unix_us": {
+                    "type": "integer"
+                },
                 "path": {
                     "type": "string"
                 },
@@ -52303,6 +52306,9 @@ const docTemplate = `{
                 },
                 "site_match": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch"
+                },
+                "started_at_unix_us": {
+                    "type": "integer"
                 },
                 "status_code": {
                     "type": "integer"

@@ -414,8 +414,10 @@ type NodeAccessLog struct {
 	TLSHandshakeMs uint32    `json:"tls_handshake_ms,omitempty"`
 	WAF            *WAFAudit `json:"waf,omitempty"`
 
-	SiteMatch  *SiteMatch      `json:"site_match,omitempty"`
-	Detections *DetectionBatch `json:"detections,omitempty"`
+	StartedAtUnixUs int64           `json:"started_at_unix_us,omitempty"`
+	LoggedAtUnixUs  int64           `json:"logged_at_unix_us,omitempty"`
+	SiteMatch       *SiteMatch      `json:"site_match,omitempty"`
+	Detections      *DetectionBatch `json:"detections,omitempty"`
 }
 
 // BufferedObservabilityRecord is a buffered observability record (facts only).

@@ -38,6 +38,7 @@ pub struct RequestLogContext {
     request_id: String,
     site_match: Option<SiteMatch>,
     started_at: Instant,
+    started_at_unix_us: Option<i64>,
     host: String,
     path: String,
     remote_addr: String,
@@ -76,6 +77,7 @@ impl Default for RequestLogContext {
             request_id: String::new(),
             site_match: None,
             started_at: Instant::now(),
+            started_at_unix_us: None,
             host: String::new(),
             path: String::new(),
             remote_addr: String::new(),
@@ -110,11 +112,17 @@ impl Default for RequestLogContext {
     }
 }
 
+fn unix_micros_now() -> Option<i64> {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(elapsed.as_micros()).ok()
+}
+
 impl RequestLogContext {
     fn new(session: &Session, host: Option<&str>) -> Self {
         // Only the external request owns a log record. Never adopt a client header
         // as its identity, including one copied into a cache revalidation request.
         let initial = Self {
+            started_at_unix_us: unix_micros_now(),
             request_id: if session.as_downstream().is_subrequest() {
                 String::new()
             } else {
@@ -639,13 +647,15 @@ impl ProxyHttp for ProxyService {
         } else {
             (None, None, None, None, None, None)
         };
+        // Derive legacy seconds and precise UTC time from the same clock read.
+        // Keep using the monotonic clock for elapsed request time.
+        let logged_at_unix_us = unix_micros_now();
         let log = NodeAccessLog {
             request_id: std::mem::take(&mut ctx.request_id),
             site_match: ctx.site_match.take(),
-            logged_at_unix: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|value| value.as_secs() as i64)
-                .unwrap_or_default(),
+            logged_at_unix: logged_at_unix_us.unwrap_or_default() / 1_000_000,
+            logged_at_unix_us,
+            started_at_unix_us: ctx.started_at_unix_us,
             remote_addr: std::mem::take(&mut ctx.remote_addr),
             host: std::mem::take(&mut ctx.host),
             path,

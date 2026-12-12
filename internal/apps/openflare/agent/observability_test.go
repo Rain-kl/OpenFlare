@@ -14,6 +14,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
+	reported := time.Date(2026, 7, 12, 8, 1, 0, 123456789, time.FixedZone("local", 8*60*60))
+	const wire = `{"access_logs":[{"logged_at_unix":1783814399,"logged_at_unix_us":1783814399999999,"started_at_unix_us":1783814399000001}],"buffered":[{"access_logs":[{"logged_at_unix":1783814400},{"logged_at_unix":1783814400,"logged_at_unix_us":1783814399999999},{"logged_at_unix_us":1783814400000001},{"logged_at_unix_us":9223372036854775807},{"logged_at_unix":9223372036854775807}]}]}`
+	var payload protocol.NodePayload
+	require.NoError(t, json.Unmarshal([]byte(wire), &payload))
+	require.Equal(t, int64(1783814399000001), payload.AccessLogs[0].StartedAtUnixUs)
+	records, err := buildNodeAccessLogRecords(context.Background(), "edge-a", payload.AccessLogs, payload.Buffered, reported)
+	require.NoError(t, err)
+	midnight := time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC)
+	fallback := reported.UTC().Truncate(time.Microsecond)
+	expected := []time.Time{midnight.Add(-time.Microsecond), midnight, midnight, midnight.Add(time.Microsecond), fallback, fallback}
+	require.Len(t, records, len(expected))
+	for i, want := range expected {
+		require.Equal(t, want, records[i].LoggedAt, "record %d", i)
+	}
+}
+
 func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 	reportedAt := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
 

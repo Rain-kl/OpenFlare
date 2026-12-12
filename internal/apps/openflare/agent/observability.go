@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -116,7 +117,7 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 			}
 			record := &model.OpenFlareAccessLog{
 				NodeID:        nodeID,
-				LoggedAt:      timeFromUnix(item.LoggedAtUnix, reportedAt),
+				LoggedAt:      accessLogTime(&item, reportedAt),
 				RemoteAddr:    strings.TrimSpace(item.RemoteAddr),
 				Region:        resolveAccessLogRegion(ctx, item.RemoteAddr),
 				Host:          strings.TrimSpace(item.Host),
@@ -173,11 +174,19 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 	return observability.InsertAccessLogsBatch(ctx, records)
 }
 
-func timeFromUnix(unixSeconds int64, fallback time.Time) time.Time {
-	if unixSeconds <= 0 {
-		return fallback
+func accessLogTime(item *protocol.NodeAccessLog, reportedAt time.Time) time.Time {
+	// Preserve the same second (and date partition) during rolling upgrades.
+	// The three stores share the signed nanosecond range at microsecond precision.
+	const maxMicros = math.MaxInt64 / int64(time.Microsecond)
+	const microsPerSecond = int64(time.Second / time.Microsecond)
+	seconds, micros := item.LoggedAtUnix, item.LoggedAtUnixUs
+	if micros > 0 && micros <= maxMicros && (seconds == 0 || micros/microsPerSecond == seconds) {
+		return time.UnixMicro(micros).UTC()
 	}
-	return time.Unix(unixSeconds, 0).UTC()
+	if seconds > 0 && seconds <= maxMicros/microsPerSecond {
+		return time.Unix(seconds, 0).UTC()
+	}
+	return reportedAt.UTC().Truncate(time.Microsecond)
 }
 
 // MarshalJSON serializes a value for database JSON columns.
