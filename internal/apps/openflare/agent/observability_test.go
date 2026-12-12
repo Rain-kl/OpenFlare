@@ -28,14 +28,12 @@ import (
 func TestAccessBatchValidation(t *testing.T) {
 	logs := []protocol.NodeAccessLog{{Path: "/example"}}
 	batch := protocol.AccessLogBatch{BatchID: strings.Repeat("a", 32), IssuedAt: 1, Logs: logs}
-	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogs: logs}))
-	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogs: logs, AccessLogBatches: []protocol.AccessLogBatch{}}))
-	require.True(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
-	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch, batch}}))
-	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}, AccessLogs: logs}))
-	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}, Buffered: []protocol.BufferedObservabilityRecord{{AccessLogs: logs}}}))
+	require.False(t, validAccessBatches(nil))
+	require.True(t, validAccessBatches([]protocol.AccessLogBatch{}))
+	require.True(t, validAccessBatches([]protocol.AccessLogBatch{batch}))
+	require.False(t, validAccessBatches([]protocol.AccessLogBatch{batch, batch}))
 	batch.Logs = make([]protocol.NodeAccessLog, logstore.MaxAccessBatchItems+1)
-	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
+	require.False(t, validAccessBatches([]protocol.AccessLogBatch{batch}))
 }
 
 func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
@@ -55,15 +53,11 @@ func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
 	} {
 		var item protocol.NodeAccessLog
 		require.NoError(t, json.Unmarshal([]byte(c.input), &item))
-		for _, content := range []accessContent{summaryOnly, verifySummary, legacyPreview} {
-			rows, err := buildAccessRecords(t.Context(), "node", []protocol.NodeAccessLog{item}, nil, time.Now(), nil, false, content)
+		for _, readback := range []bool{false, true} {
+			rows, err := buildAccessRecords(t.Context(), "node", []protocol.NodeAccessLog{item}, time.Now(), nil, false, readback)
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
-			if content == legacyPreview {
-				require.Empty(t, rows[0].DetailState)
-			} else {
-				require.Equal(t, c.want, rows[0].DetailState)
-			}
+			require.Equal(t, c.want, rows[0].DetailState)
 		}
 	}
 	// Empty markers must not change pre-upgrade ClickHouse reservation hashes.
@@ -79,14 +73,10 @@ func TestAccessMethodMetadata(t *testing.T) {
 	} {
 		var log protocol.NodeAccessLog
 		require.NoError(t, json.Unmarshal([]byte(`{"request_id":"`+id+`","http_method":`+tc.raw+"}"), &log))
-		for _, mode := range []accessContent{summaryOnly, verifySummary, legacyPreview} {
-			rows, err := buildAccessRecords(t.Context(), "edge", []protocol.NodeAccessLog{log}, nil, time.Now(), nil, false, mode)
+		for _, readback := range []bool{false, true} {
+			rows, err := buildAccessRecords(t.Context(), "edge", []protocol.NodeAccessLog{log}, time.Now(), nil, false, readback)
 			require.NoError(t, err)
-			if mode == legacyPreview {
-				require.Empty(t, rows[0].HTTPMethod)
-			} else {
-				require.Equal(t, tc.want, rows[0].HTTPMethod)
-			}
+			require.Equal(t, tc.want, rows[0].HTTPMethod)
 		}
 	}
 	b, err := json.Marshal(m.NodeAccessLog{})
@@ -106,23 +96,21 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		const first = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		const second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		now := time.Now().UTC()
-		payload := protocol.NodePayload{NodeID: "other-claim", Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
+		payload := protocol.NodePayload{SchemaVersion: protocol.EdgeSchemaVersion, Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
 		decode := func(path string) {
 			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"request_id":"12345678901234567890123456789012","detail_state":"collected","path":"%s?private=sample","host":"site.example","logged_at_unix":%d,"waf":{"action":"observed","request":{"message":"SYNTHETIC-DETAIL"}}}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
 			require.NoError(t, json.Unmarshal([]byte(raw), &payload.AccessLogBatches))
 		}
-		// Check the actual persisted capability, including a downgrade.
-		for _, stage := range []struct {
-			wire    string
-			capable bool
-		}{{"[]", true}, {"null", false}} {
-			require.NoError(t, json.Unmarshal([]byte(stage.wire), &payload.AccessLogBatches))
-			_, err := HeartbeatNode(ctx, node, payload)
-			require.NoError(t, err)
-			stored, err := cpnode.GetNodeByNodeID(ctx, node.NodeID)
-			require.NoError(t, err)
-			require.Equal(t, stage.capable, stored.HasCapability(accessReceiptCapability))
-		}
+		// An idle Edge must send []; an omitted array must not withdraw a capability.
+		payload.AccessLogBatches = []protocol.AccessLogBatch{}
+		_, err := HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		payload.AccessLogBatches = nil
+		_, err = HeartbeatNode(ctx, node, payload)
+		require.ErrorContains(t, err, errAccessBatchInvalid)
+		stored, err := cpnode.GetNodeByNodeID(ctx, node.NodeID)
+		require.NoError(t, err)
+		require.True(t, stored.HasCapability(accessReceiptCapability))
 		decode("/first")
 		var delivery logstore.AccessDelivery
 		var rows []m.NodeAccessLog
@@ -188,13 +176,17 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 	})
 }
 
+func projectTestLogs(ctx context.Context, node *cpnode.OpenFlareNode, logs []protocol.NodeAccessLog, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
+	return buildAccessRecords(ctx, node.NodeID, logs, reportedAt, requestSiteScope(ctx, node), false, false)
+}
+
 func TestBuildNodeAccessLogRecordsUTCMicroseconds(t *testing.T) {
 	reported := time.Date(2026, 7, 12, 8, 1, 0, 123456789, time.FixedZone("local", 8*60*60))
-	const wire = `{"access_logs":[{"logged_at_unix":1783814399,"logged_at_unix_us":1783814399999999,"started_at_unix_us":1783814399000001}],"buffered":[{"access_logs":[{"logged_at_unix":1783814400},{"logged_at_unix":1783814400,"logged_at_unix_us":1783814399999999},{"logged_at_unix_us":1783814400000001},{"logged_at_unix_us":9223372036854775807},{"logged_at_unix":9223372036854775807}]}]}`
-	var payload protocol.NodePayload
+	const wire = `{"logs":[{"logged_at_unix":1783814399,"logged_at_unix_us":1783814399999999,"started_at_unix_us":1783814399000001},{"logged_at_unix":1783814400},{"logged_at_unix":1783814400,"logged_at_unix_us":1783814399999999},{"logged_at_unix_us":1783814400000001},{"logged_at_unix_us":9223372036854775807},{"logged_at_unix":9223372036854775807}]}`
+	var payload protocol.AccessLogBatch
 	require.NoError(t, json.Unmarshal([]byte(wire), &payload))
-	require.Equal(t, int64(1783814399000001), payload.AccessLogs[0].StartedAtUnixUs)
-	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, payload.AccessLogs, payload.Buffered, reported)
+	require.Equal(t, int64(1783814399000001), payload.Logs[0].StartedAtUnixUs)
+	records, err := projectTestLogs(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, payload.Logs, reported)
 	require.NoError(t, err)
 	midnight := time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC)
 	fallback := reported.UTC().Truncate(time.Microsecond)
@@ -221,8 +213,7 @@ func TestBuildNodeAccessLogRecordsKeepsOnlySupportedRequestContext(t *testing.T)
 	invalid.RequestID = strings.ToUpper(id)
 	legacy := protocol.NodeAccessLog{RemoteAddr: "192.0.2.1", RequestTimeMs: 80}
 	zero := protocol.NodeAccessLog{RequestID: strings.Repeat("0", 32)}
-	records, err := buildNodeAccessLogRecords(t.Context(), &cpnode.OpenFlareNode{NodeID: "edge"}, []protocol.NodeAccessLog{base, invalid, legacy, zero},
-		[]protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{forwarded}}}, now)
+	records, err := projectTestLogs(t.Context(), &cpnode.OpenFlareNode{NodeID: "edge"}, []protocol.NodeAccessLog{base, invalid, legacy, zero, forwarded}, now)
 	require.NoError(t, err)
 	require.Len(t, records, 5)
 	require.Equal(t, id, records[0].RequestID)
@@ -268,10 +259,11 @@ func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {
 		badDigest.SiteMatch.PayloadChecksum = strings.Repeat("d", 64)
 		stale := match(valid.Host, 2)
 		stale.SiteMatch.ReleaseSequence--
-		records, err := buildNodeAccessLogRecords(ctx, edge, []protocol.NodeAccessLog{
+		records, err := projectTestLogs(ctx, edge, []protocol.NodeAccessLog{
 			valid, noID, badDigest, stale, {}, match(valid.Host, 1), match("b.c.example.test", 1),
 			match("duplicate.example.test", 1), match("duplicate.example.test", 2), match("disabled.test", 4),
-		}, []protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{match("b.example.test", 1)}}}, now)
+			match("b.example.test", 1),
+		}, now)
 		require.NoError(t, err)
 		require.Len(t, records, 11)
 		require.EqualValues(t, 2, records[0].SiteRouteID)
@@ -291,7 +283,7 @@ func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {
 
 		checkUnknown := func(node *cpnode.OpenFlareNode) {
 			t.Helper()
-			logs, err := buildNodeAccessLogRecords(ctx, node, []protocol.NodeAccessLog{valid}, nil, now)
+			logs, err := projectTestLogs(ctx, node, []protocol.NodeAccessLog{valid}, now)
 			require.NoError(t, err)
 			require.Len(t, logs, 1)
 			require.Equal(t, valid.RequestID, logs[0].RequestID)
@@ -314,7 +306,7 @@ func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {
 		require.NoError(t, conn.Create(&release).Error)
 		checkUnknown(edge)
 		valid.SiteMatch = &protocol.SiteMatch{RouteID: 5, ReleaseSequence: release.ReleaseSequence, PayloadChecksum: release.PayloadChecksum}
-		updated, err := buildNodeAccessLogRecords(ctx, edge, []protocol.NodeAccessLog{valid}, nil, now)
+		updated, err := projectTestLogs(ctx, edge, []protocol.NodeAccessLog{valid}, now)
 		require.NoError(t, err)
 		require.Len(t, updated, 1)
 		require.EqualValues(t, 5, updated[0].SiteRouteID)
@@ -353,8 +345,7 @@ func TestBuildNodeAccessLogRecordsBoundsDetections(t *testing.T) {
 	legacy.RequestID = ""
 	missing := log
 	missing.WAF = nil
-	rows, err := buildNodeAccessLogRecords(t.Context(), edge, []protocol.NodeAccessLog{log, legacy, missing},
-		[]protocol.BufferedObservabilityRecord{{AccessLogs: []protocol.NodeAccessLog{malformed, tooMany}}}, now)
+	rows, err := projectTestLogs(t.Context(), edge, []protocol.NodeAccessLog{log, legacy, missing, malformed, tooMany}, now)
 	require.NoError(t, err)
 	require.Len(t, rows, 5)
 	require.Equal(t, "observed", rows[0].WAFAction)
@@ -372,7 +363,7 @@ func TestBuildNodeAccessLogRecordsBoundsDetections(t *testing.T) {
 func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 	reportedAt := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
 
-	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "node-a"}, []protocol.NodeAccessLog{
+	records, err := projectTestLogs(context.Background(), &cpnode.OpenFlareNode{NodeID: "node-a"}, []protocol.NodeAccessLog{
 		{
 			LoggedAtUnix: reportedAt.Unix(),
 			RemoteAddr:   "203.0.113.10",
@@ -381,9 +372,9 @@ func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 			StatusCode:   200,
 			BytesSent:    4096,
 		},
-	}, nil, reportedAt)
+	}, reportedAt)
 	if err != nil {
-		t.Fatalf("buildNodeAccessLogRecords() error = %v", err)
+		t.Fatalf("projectTestLogs() error = %v", err)
 	}
 	if len(records) != 1 {
 		t.Fatalf("expected one access log record, got %d", len(records))
@@ -401,23 +392,16 @@ func TestBuildNodeAccessLogRecordsPreservesWAFDecisionAndStripsQuery(t *testing.
 		},
 		Request: &protocol.WAFRequestPreview{Message: "GET /search?q=term HTTP/1.1\r\nhost: example.test\r\n\r\n"},
 	}
-	records, err := buildNodeAccessLogRecords(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, []protocol.NodeAccessLog{
+	records, err := projectTestLogs(context.Background(), &cpnode.OpenFlareNode{NodeID: "edge-a"}, []protocol.NodeAccessLog{
 		{Path: "/search?q=private", WAF: audit, StatusCode: 403},
-	}, nil, time.Now())
+	}, time.Now())
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.Equal(t, "blocked", records[0].WAFAction)
 	require.Equal(t, "/search", records[0].Path)
 	var decoded protocol.WAFAudit
 	require.NoError(t, json.Unmarshal([]byte(records[0].WAFAudit), &decoded))
-	require.Equal(t, audit, &decoded)
-
-	message := strings.Repeat("x", wafRequestPreviewBytes-1) + "文"
-	audit.Request.Message = message
-	_, encoded, err := serializeWAFAudit(audit)
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal([]byte(encoded), &decoded))
-	require.Equal(t, message[:wafRequestPreviewBytes-1], decoded.Request.Message)
-	require.True(t, decoded.Request.Truncated)
-	require.Equal(t, message, audit.Request.Message)
+	require.Equal(t, audit.WAFAuditSummary, decoded.WAFAuditSummary)
+	require.Nil(t, decoded.Request)
+	require.NotEmpty(t, audit.Request.Message, "projecting a summary must not mutate the incoming batch")
 }

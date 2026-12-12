@@ -1091,9 +1091,6 @@ func TestGormWriteMethodsFreezeDuringMigration(t *testing.T) {
 		name string
 		fn   func() error
 	}{
-		{"InsertBatch", func() error {
-			return s.InsertBatch(ctx, []*model.OpenFlareAccessLog{{NodeID: "n1", LoggedAt: now}})
-		}},
 		{"BatchInsertNodeAccessLogs", func() error {
 			return s.BatchInsertNodeAccessLogs(ctx, []analyticsmodel.NodeAccessLog{{NodeID: "n1", LoggedAt: now}})
 		}},

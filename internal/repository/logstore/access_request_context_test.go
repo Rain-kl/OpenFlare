@@ -63,10 +63,7 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 			{EventID: secondaryEvent, FlowID: 8, FlowNodeID: "second", Reason: "policy"},
 		},
 	}
-	var rows []m.NodeAccessLog
-	logstore.SetAccessLogHooks(logstore.AccessLogHooks{QueueNodeAccessLogs: func(batch []m.NodeAccessLog) { rows = batch }})
-	t.Cleanup(func() { logstore.SetAccessLogHooks(logstore.AccessLogHooks{}) })
-	require.NoError(t, s.InsertBatch(ctx, []*model.OpenFlareAccessLog{input, {ID: 102, NodeID: input.NodeID, LoggedAt: now, RemoteAddr: input.RemoteAddr, Host: input.Host, Path: "/legacy"}}))
+	rows := logstore.AccessRows([]*model.OpenFlareAccessLog{input, {ID: 102, NodeID: input.NodeID, LoggedAt: now, RemoteAddr: input.RemoteAddr, Host: input.Host, Path: "/legacy"}})
 	require.Len(t, rows, 2)
 	require.NoError(t, s.BatchInsertNodeAccessLogs(ctx, rows))
 	got, err := s.RequestIDByEvent(ctx, secondaryEvent)

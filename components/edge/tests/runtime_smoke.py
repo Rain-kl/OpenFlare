@@ -403,7 +403,7 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
             h.get("current_version") == server.active["version"]
             and "profile" in h
             and "host_metrics" in h
-            and "edge_health" in h
+            and "edge_connections" in h
             for h in server.heartbeats
         )
     )

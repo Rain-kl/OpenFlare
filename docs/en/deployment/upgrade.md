@@ -2,6 +2,15 @@
 
 Back up the primary relational database and verify site configuration sync before upgrading components.
 
+## Edge report schema v3
+
+The controller and Edge must use the same report schema. **Stage the entire release before switching.** The new controller rejects older registration and heartbeat requests (HTTP 400). Older clients may log only the status code. The new Edge ignores receipts and update instructions from older responses. A node that can no longer send heartbeats cannot rely on the console to upgrade itself.
+
+1. Inventory all roles, including offline nodes. Stage matching release artifacts and rollback packages on each host or through an independent deployment channel. Do not let an old image rejoin automatically. The `access-log-receipts-v1` capability alone does not establish schema v3.
+2. Drain traffic in a maintenance window. While the old stack is still running, drain all unreceipted legacy queues and reconcile uncertain database writes. If any such queue cannot be verified, postpone the upgrade. Stop writers and cleanup jobs. Back up both databases and the private Edge state directory, including `identity.json`, `access-logs.jsonl` and `access-logs.inflight.json` when present. Keep the original node identity, permissions and frozen batch bytes.
+3. With old processes stopped, start one new controller to finish migrations and verify the log writer. Start all other roles and Edge nodes from the same release before restoring traffic. Check registration, heartbeat, configuration sync and a test request through to its matching database receipt. HTTP 200 alone is not a receipt. The seven-day receipt window and local buffer limits still apply.
+4. On failure, keep traffic drained, stop the new writers and preserve current state. Reconcile writes and receipts before reverting the controller, all Edge nodes and other roles together. Restore a consistent database and spool checkpoint only after accounting for any later writes. Never clear the spool, regenerate batch IDs or revert just one side.
+
 ## Upgrading to configuration contract v4 (in-memory TLS keys)
 
 Contract v4 (`tls-memory-keys-v1`) removes TLS private keys from edge disk snapshots:
@@ -37,6 +46,8 @@ On startup, the Server applies pending goose migrations and recompiles site snap
 
 ## OpenFlare Edge updates
 
+Console updates require a working heartbeat on the same protocol.
+
 - **Console remote update**: Open **Nodes** > node details and click **Update Edge Node** for a stable or Canary tag, or enable **Auto-update Node** (checks stable tags every 6 hours).
 - **Host script update**: Preserves tokens, snapshots, and GeoIP databases, and adds `CAP_NET_RAW` if missing:
 
@@ -49,6 +60,8 @@ On startup, the Server applies pending goose migrations and recompiles site snap
 
 ## OpenFlare DNS updates
 
+Console updates require a working heartbeat on the same protocol.
+
 - **Console remote update**: Linux systemd hosts with `openflare-dns-update.path` enabled support single or batch updates (with automatic rollback on failed readiness) under **DNS** > **SmartDNS** > **Authoritative Instances**.
 - **Host script update**: Preserves `identity.json`, `last-snapshot.bin`, and GeoIP files:
 
@@ -60,6 +73,8 @@ On startup, the Server applies pending goose migrations and recompiles site snap
 - **Docker update**: Pull `:latest` (or `:canary`) and recreate the container keeping the `openflare_dns_data` volume.
 
 ## OpenFlared connector updates
+
+Console updates require a working heartbeat on the same protocol.
 
 - **Console remote update**: On non-root Linux systemd hosts, trigger staged updates or enable 6-hour stable checks (`next -> trial -> active`) from Tunnel details under **Tunnels**.
 - **Host script update**:
@@ -81,4 +96,4 @@ sudo journalctl -u openflare-dns -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 
-Each updater preserves existing healthy state or restores the previous binary automatically on startup failure. To pin or roll back manually, rerun the component updater with `--version <TAG>`; existing tokens and state directories stay intact.
+To roll back across protocol versions, follow the coordinated rollback procedure above. To pin or roll back manually, rerun the component updater with `--version <TAG>`; existing tokens and state directories stay intact.

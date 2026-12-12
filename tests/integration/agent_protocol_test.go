@@ -66,6 +66,8 @@ func TestAgentFlaredProtocol(t *testing.T) {
 			"engine":              "pingora",
 			"contract_version":    edgeconfig.ContractVersion,
 			"config_sync_version": protocol.EdgeConfigSyncVersion,
+			"schema_version":      protocol.EdgeSchemaVersion,
+			"access_log_batches":  []any{},
 		}, map[string]string{
 			"X-Agent-Token": edge.AccessToken,
 		})
@@ -73,8 +75,49 @@ func TestAgentFlaredProtocol(t *testing.T) {
 
 		resp := requireAPIOK(t, rec)
 		data := unmarshalAPIMap(t, resp.Data)
+		assert.NotContains(t, data, "node")
+		assert.EqualValues(t, protocol.EdgeSchemaVersion, data["schema_version"])
 		assert.NotNil(t, data["agent_settings"])
 		assert.NotNil(t, data["config"])
+	})
+
+	t.Run("retired reports and mixed uploads never renew the node", func(t *testing.T) {
+		edge, err := ofnode.CreateNode(ctx, ofnode.Input{Name: "schema-edge", IP: "192.0.2.12"})
+		require.NoError(t, err)
+		before, err := cpnode.GetNodeByNodeID(ctx, edge.NodeID)
+		require.NoError(t, err)
+		headers := map[string]string{"X-Agent-Token": edge.AccessToken}
+		for _, endpoint := range []string{"register", "heartbeat"} {
+			for _, invalid := range []map[string]any{
+				{"schema_version": 2}, {"schema_version": 4}, {"schema_version": nil},
+				{"access_log_batches": nil},
+				{"access_logs": []any{map[string]any{"path": "/one"}}},
+				{"buffered": []any{map[string]any{"access_logs": []any{}}}},
+			} {
+				body := map[string]any{
+					"schema_version": protocol.EdgeSchemaVersion, "access_log_batches": []any{},
+					"version": "unaccepted", "engine": "pingora", "ip": "192.0.2.12",
+					"contract_version": edgeconfig.ContractVersion, "config_sync_version": protocol.EdgeConfigSyncVersion,
+				}
+				for k, v := range invalid {
+					if v == nil {
+						delete(body, k)
+					} else {
+						body[k] = v
+					}
+				}
+				rec := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/"+endpoint, body, headers)
+				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				require.NotContains(t, rec.Body.String(), "access_log_receipts")
+				if _, versionMismatch := invalid["schema_version"]; versionMismatch {
+					require.Contains(t, rec.Body.String(), "upgrade controller and Edge together")
+				}
+			}
+		}
+		stored, err := cpnode.GetNodeByNodeID(ctx, edge.NodeID)
+		require.NoError(t, err)
+		require.Equal(t, before.LastSeenAt, stored.LastSeenAt)
+		require.Equal(t, before.Version, stored.Version)
 	})
 
 	t.Run("standalone Relay APIs were retired", func(t *testing.T) {
@@ -96,6 +139,8 @@ func TestAgentFlaredProtocol(t *testing.T) {
 			"engine":              "pingora",
 			"contract_version":    edgeconfig.ContractVersion,
 			"config_sync_version": protocol.EdgeConfigSyncVersion,
+			"schema_version":      protocol.EdgeSchemaVersion,
+			"access_log_batches":  []any{},
 		}, map[string]string{
 			"X-Agent-Token": bootstrap.DiscoveryToken,
 		})
@@ -104,6 +149,8 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		resp := requireAPIOK(t, rec)
 		var registration protocol.RegisterNodeResponse
 		unmarshalAPIData(t, resp.Data, &registration)
+		assert.Equal(t, protocol.EdgeSchemaVersion, registration.SchemaVersion)
+		assert.NotContains(t, unmarshalAPIMap(t, resp.Data), "access_token")
 		assert.NotEmpty(t, registration.NodeID)
 		assert.NotEmpty(t, registration.AccessToken)
 		assert.Equal(t, "discovered-edge", registration.Name)
@@ -177,6 +224,8 @@ func TestAgentFlaredProtocol(t *testing.T) {
 			"engine":              "pingora",
 			"contract_version":    edgeconfig.ContractVersion,
 			"config_sync_version": protocol.EdgeConfigSyncVersion,
+			"schema_version":      protocol.EdgeSchemaVersion,
+			"access_log_batches":  []any{},
 		})
 		require.NoError(t, err)
 

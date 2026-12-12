@@ -26,7 +26,7 @@ Compute 的发布最初把"现役版本"存在应用行上（`pending_deployment
 
 迁移 `202612020013_retire_legacy_compute_release_columns.sql` + `verifyComputeTakeover`：校验不存在未接管的 `active_deployment_id IS NOT NULL` 后删除旧发布列与 `idx_of_compute_deployments_executor`，并把 `of_compute_replicas.region_id` 收紧为 `NOT NULL DEFAULT 0`。
 
-`ListComputeRouting(ctx, ownerID, now, rolling)` 由同一套 `of_compute_targets + of_compute_replicas` 推导路由视图；`rolling = false` 时只返回主区域中已加载目标版本的副本及对应 `target.Revision`，供未升级到区域滚动协议的旧 Edge 使用。
+`ListComputeRouting(ctx, ownerID, now, rolling)` 由同一套 `of_compute_targets + of_compute_replicas` 推导路由视图；[Edge 心跳](../simplification/2026-12-12-edge-heartbeat-protocol.md)仅下发区域滚动视图。`rolling = false` 的主区域视图只用作迁移和对照测试，不再作为心跳协议选项。
 
 ### 滚动、排空与回收
 

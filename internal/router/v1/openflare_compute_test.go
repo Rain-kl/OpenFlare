@@ -169,8 +169,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 		embeddedClient := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: embedded.AccessToken}
 		outsider := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: outsiderNode.AccessToken}
 
-		embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
-			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
+		embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"schema_version":%d,"access_log_batches":[],"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
+			protocol.EdgeSchemaVersion, edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
 		embeddedClient.expectAssignments(embedded, first.ID)
 		outsider.expectAssignments(outsiderNode)
 

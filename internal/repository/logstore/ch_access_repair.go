@@ -99,7 +99,7 @@ func RepairAccessDelivery(ctx context.Context, d AccessDelivery, records []*mode
 	if err := d.validate(); err != nil {
 		return report, err
 	}
-	rows := accessRows(records)
+	rows := AccessRows(records)
 	if err := d.checkRows(rows); err != nil {
 		return report, err
 	}

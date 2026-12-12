@@ -12,14 +12,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
-
-// InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），不直接落库。
-func (s *clickhouseLogStore) InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error {
-	return enqueueNodeAccessLogs(ctx, s.ensureWritable, records)
-}
 
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：CH 原生批量写入。
 func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {

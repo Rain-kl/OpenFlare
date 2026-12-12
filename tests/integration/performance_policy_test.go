@@ -68,6 +68,7 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	heartbeat := func(token string) protocol.ConfigResource {
 		t.Helper()
 		record := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+			SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 			Engine: "pingora", ContractVersion: edgeconfig.ContractVersion,
 			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.1", Version: "test",
 		}, map[string]string{"X-Agent-Token": token})
@@ -120,6 +121,7 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	bootstrap, err := ofnode.GetBootstrapToken(ctx)
 	require.NoError(t, err)
 	registered := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/register", protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 		Name: "new-edge", Engine: "pingora", ContractVersion: edgeconfig.ContractVersion,
 		ConfigSyncVersion: protocol.EdgeConfigSyncVersion, Version: "test",
 	}, map[string]string{"X-Agent-Token": bootstrap.DiscoveryToken})

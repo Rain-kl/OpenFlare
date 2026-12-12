@@ -18,13 +18,7 @@ impl HostCollector {
         }
     }
 
-    pub fn sample(
-        &mut self,
-        status: &'static str,
-        message: &'static str,
-        last_error: &str,
-        node_ip: &str,
-    ) -> HostTelemetry {
+    pub fn sample(&mut self, last_error: &str, node_ip: &str) -> HostTelemetry {
         let ipv4 = if node_ip.contains('.') && node_ip != "0.0.0.0" {
             Some(node_ip.to_owned())
         } else {
@@ -43,15 +37,10 @@ impl HostCollector {
 
         let host = HostSample::new(basic, &metrics);
 
-        let health = EdgeHealth {
-            captured_at_unix: metrics.captured_at_unix,
-            status,
-            message,
-            connections: tcp_sockets()
-                .into_iter()
-                .filter(|socket| socket.connected)
-                .count(),
-        };
+        let edge_connections = tcp_sockets()
+            .into_iter()
+            .filter(|socket| socket.connected)
+            .count();
 
         let health_events = if last_error.is_empty() {
             vec![]
@@ -66,7 +55,7 @@ impl HostCollector {
 
         HostTelemetry {
             host,
-            edge_health: health,
+            edge_connections,
             health_events,
         }
     }
@@ -76,16 +65,8 @@ impl HostCollector {
 pub(crate) struct HostTelemetry {
     #[serde(flatten)]
     host: HostSample,
-    edge_health: EdgeHealth,
+    edge_connections: usize,
     health_events: Vec<HealthEvent>,
-}
-
-#[derive(Serialize)]
-struct EdgeHealth {
-    captured_at_unix: u64,
-    status: &'static str,
-    message: &'static str,
-    connections: usize,
 }
 
 #[derive(Serialize)]

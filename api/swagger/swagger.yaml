@@ -903,19 +903,8 @@ definitions:
         type: array
       config:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest'
-      node:
-        $ref: '#/definitions/model.OpenFlareNode'
-    type: object
-  apps_openflare_agent.RegistrationResponseDocs:
-    properties:
-      access_token:
-        type: string
-      agent_token:
-        type: string
-      name:
-        type: string
-      node_id:
-        type: string
+      schema_version:
+        type: integer
     type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:
@@ -11255,19 +11244,6 @@ definitions:
       version:
         type: string
     type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord:
-    properties:
-      access_logs:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
-        type: array
-      captured_at_unix:
-        type: integer
-      edge_health:
-        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth'
-      host_metrics:
-        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeMetricSnapshot'
-    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.CompactNodePrior:
     properties:
       asn:
@@ -11987,17 +11963,6 @@ definitions:
       waf:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFAudit'
     type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth:
-    properties:
-      captured_at_unix:
-        type: integer
-      connections:
-        type: integer
-      message:
-        type: string
-      status:
-        type: string
-    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeHealthEvent:
     properties:
       event_type:
@@ -12074,14 +12039,6 @@ definitions:
         items:
           type: object
         type: array
-      access_logs:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
-        type: array
-      buffered:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord'
-        type: array
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
@@ -12096,8 +12053,6 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport'
         type: array
-      compute_rolling_supported:
-        type: boolean
       compute_routing_supported:
         type: boolean
       config_sync_version:
@@ -12106,8 +12061,8 @@ definitions:
         type: integer
       current_version:
         type: string
-      edge_health:
-        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth'
+      edge_connections:
+        type: integer
       edge_message:
         type: string
       edge_status:
@@ -12117,8 +12072,6 @@ definitions:
       edge_update_supported:
         type: boolean
       engine:
-        type: string
-      ext_version:
         type: string
       health_events:
         items:
@@ -12135,8 +12088,6 @@ definitions:
       latest_config_version:
         type: string
       name:
-        type: string
-      node_id:
         type: string
       ofc_peer:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement'
@@ -12347,14 +12298,6 @@ definitions:
         items:
           type: object
         type: array
-      access_logs:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog'
-        type: array
-      buffered:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord'
-        type: array
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
@@ -12369,8 +12312,6 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport'
         type: array
-      compute_rolling_supported:
-        type: boolean
       compute_routing_supported:
         type: boolean
       config_sync_version:
@@ -12379,8 +12320,8 @@ definitions:
         type: integer
       current_version:
         type: string
-      edge_health:
-        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth'
+      edge_connections:
+        type: integer
       edge_message:
         type: string
       edge_status:
@@ -12390,8 +12331,6 @@ definitions:
       edge_update_supported:
         type: boolean
       engine:
-        type: string
-      ext_version:
         type: string
       health_events:
         items:
@@ -12409,8 +12348,6 @@ definitions:
         type: string
       name:
         type: string
-      node_id:
-        type: string
       ofc_peer:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement'
       profile:
@@ -12423,6 +12360,17 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.TunnelIngressReport'
       version:
         type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeResponse:
+    properties:
+      agent_token:
+        type: string
+      name:
+        type: string
+      node_id:
+        type: string
+      schema_version:
+        type: integer
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment:
     properties:
@@ -13183,96 +13131,6 @@ definitions:
       status:
         type: string
       updated_at:
-        type: string
-    type: object
-  model.OpenFlareNode:
-    properties:
-      asn:
-        type: integer
-      asn_org:
-        type: string
-      auto_update_enabled:
-        type: boolean
-      capabilities_json:
-        type: string
-      capacity_bandwidth_mbps:
-        type: integer
-      capacity_connections:
-        type: integer
-      capacity_weight:
-        type: integer
-      compute_invoke_socket:
-        type: string
-      contract_version:
-        type: integer
-      created_at:
-        type: string
-      current_version:
-        type: string
-      edge_connections:
-        type: integer
-      edge_message:
-        type: string
-      edge_status:
-        type: string
-      engine:
-        type: string
-      ext_version:
-        type: string
-      geo_latitude:
-        type: number
-      geo_longitude:
-        type: number
-      geo_manual_override:
-        type: boolean
-      geo_name:
-        type: string
-      geo_source:
-        type: string
-      host_fingerprint:
-        type: string
-      id:
-        type: integer
-      ip:
-        type: string
-      ip_manual_override:
-        type: boolean
-      last_error:
-        type: string
-      last_seen_at:
-        type: string
-      name:
-        type: string
-      node_id:
-        type: string
-      node_type:
-        type: string
-      ofc_peer_listen_port:
-        type: integer
-      owner_user_id:
-        example: "0"
-        type: string
-      quarantine_reason:
-        type: string
-      quarantined_at:
-        type: string
-      restart_edge_requested:
-        type: boolean
-      status:
-        type: string
-      tunnel_ingress_live_port:
-        type: integer
-      tunnel_ingress_port:
-        type: integer
-      update_channel:
-        type: string
-      update_requested:
-        type: boolean
-      update_tag:
-        type: string
-      updated_at:
-        type: string
-      version:
         type: string
     type: object
   model.OpenFlareNodeSystemProfile:
@@ -17429,7 +17287,7 @@ paths:
       - application/json
       description: |-
         上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。
-        新版 access_log_batches 与旧版 access_logs 互斥。只可移除 access_log_receipts 中已确认的批次，HTTP 成功不代表请求日志已入库。
+        schema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。
       parameters:
       - description: 心跳数据
         in: body
@@ -17476,7 +17334,7 @@ paths:
       - application/json
       description: 使用节点 access token 重新注册，或使用全局 discovery token 发现新节点；请求头需携带 X-Agent-Token。
       parameters:
-      - description: 节点上报数据；registration_key 为首次注册重试凭证
+      - description: schema_version=3，access_log_batches 为 []；registration_key 为首次注册重试凭证
         in: body
         name: body
         required: true
@@ -17492,7 +17350,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_agent.RegistrationResponseDocs'
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeResponse'
               type: object
         "400":
           description: 参数错误

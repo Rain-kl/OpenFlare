@@ -181,7 +181,7 @@ func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func(read
 	if err != nil {
 		return false, err
 	}
-	rows := accessRows(records)
+	rows := AccessRows(records)
 	if err := d.checkRows(rows); err != nil {
 		return false, err
 	}

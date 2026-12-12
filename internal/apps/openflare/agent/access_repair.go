@@ -99,7 +99,7 @@ func RepairAccessBatch(ctx context.Context, nodeID, batchID string, snapshot []b
 			return empty, logstore.ErrDeliveryConflict
 		}
 	}
-	rows, err := buildAccessRecords(ctx, nodeID, batch.Logs, nil, time.Time{}, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx), verifySummary)
+	rows, err := buildAccessRecords(ctx, nodeID, batch.Logs, time.Time{}, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx), true)
 	if err != nil {
 		return empty, err
 	}

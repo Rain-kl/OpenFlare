@@ -36,7 +36,10 @@ func detailInput(t *testing.T, now time.Time, checksum string) protocol.NodePayl
         ]}],
         "access_log_details":[{"batch_id":"%s","request_id":"%s","headers":[{"name":"cookie","value":null}],"body_state":"absent"}]
     }`
-	p := protocol.NodePayload{Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
+	p := protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
+		Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0",
+	}
 	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(wire, batch, now.Unix(), scopedRequestID, now.Add(-time.Minute).Unix(), checksum, batch, scopedRequestID)), &p))
 	return p
 }
@@ -98,8 +101,10 @@ func TestRequestDetailHeartbeat(t *testing.T) {
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyRequestDetailCaptureEnabled, "true"))
 		idle := data
 		idle.AccessLogBatches = nil
-		require.Empty(t, beat(idle, ""))
+		_, err = HeartbeatNode(ctx, node, idle)
+		require.ErrorContains(t, err, errAccessBatchInvalid)
 		idle.AccessLogBatches = []protocol.AccessLogBatch{}
+		idle.AccessLogDetails = nil
 		require.Empty(t, beat(idle, "security_v1"))
 		require.Empty(t, beat(detailInput(t, now, strings.Repeat("e", 64)), "security_v1"))
 		require.Len(t, rows, 1)

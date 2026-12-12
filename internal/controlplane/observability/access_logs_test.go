@@ -13,8 +13,8 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,16 +33,7 @@ func setupAccessLogTestEnvironment(t *testing.T) (context.Context, func()) {
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
 	logstore.SetObservabilityHooks(logstore.ObservabilityHooks{})
 
-	ctx := context.Background()
-	store, err := logstore.Active(ctx)
-	require.NoError(t, err)
-	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
-		QueueNodeAccessLogs: func(logs []analyticsmodel.NodeAccessLog) {
-			require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(context.Background(), logs))
-		},
-	})
-	return ctx, func() {
-		logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
+	return context.Background(), func() {
 		logstore.ResetForTest()
 		db.SetDB(nil)
 	}
@@ -57,7 +48,7 @@ func seedAccessLogs(t *testing.T, ctx context.Context, now time.Time) {
 		{NodeID: "node-b", LoggedAt: now.Add(-2 * time.Minute), RemoteAddr: "3.3.3.3", Region: "EU", Host: "b.example.com", Path: "/delta", StatusCode: 200},
 		{NodeID: "node-b", LoggedAt: now.Add(-1 * time.Minute), RemoteAddr: "", Region: "", Host: "b.example.com", Path: "/empty-ip", StatusCode: 200},
 	}
-	require.NoError(t, InsertAccessLogsBatch(ctx, records))
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, records))
 }
 
 func TestListAccessLogsPaginated(t *testing.T) {
@@ -74,7 +65,7 @@ func TestListAccessLogsPaginated(t *testing.T) {
 			Path:       fmt.Sprintf("/path-%02d", index),
 			StatusCode: 200,
 		}
-		require.NoError(t, InsertAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{record}))
+		require.NoError(t, testhelper.SeedAccessLogs(ctx, []*model.OpenFlareAccessLog{record}))
 	}
 
 	query := model.OpenFlareAccessLogQuery{

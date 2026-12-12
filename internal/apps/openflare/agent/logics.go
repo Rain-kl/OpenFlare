@@ -39,7 +39,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *cpnode.OpenFlareNode
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
-	if err := validateNodePayload(payload); err != nil {
+	if err := validateEdgeReport(payload); err != nil {
 		return nil, err
 	}
 	record, err := cpnode.GetNodeByAccessToken(ctx, authNode.AccessToken)
@@ -61,9 +61,10 @@ func RegisterWithAccessToken(ctx context.Context, authNode *cpnode.OpenFlareNode
 		return nil, err
 	}
 	return &protocol.RegisterNodeResponse{
-		NodeID:      record.NodeID,
-		AccessToken: record.AccessToken,
-		Name:        record.Name,
+		SchemaVersion: protocol.EdgeSchemaVersion,
+		NodeID:        record.NodeID,
+		AccessToken:   record.AccessToken,
+		Name:          record.Name,
 	}, nil
 }
 
@@ -128,7 +129,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	payload.ComputeCapacity = nil
 	payload = normalizeNodePayload(payload)
-	if err := validateNodePayload(payload); err != nil {
+	if err := validateEdgeReport(payload); err != nil {
 		return nil, err
 	}
 
@@ -189,9 +190,10 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 		listener.EmitNodeConnectionChanged(ctx, cpnode.StatusRef(record), "pending", record.Status, *record.LastSeenAt)
 	}
 	return &protocol.RegisterNodeResponse{
-		NodeID:      record.NodeID,
-		AccessToken: record.AccessToken,
-		Name:        record.Name,
+		SchemaVersion: protocol.EdgeSchemaVersion,
+		NodeID:        record.NodeID,
+		AccessToken:   record.AccessToken,
+		Name:          record.Name,
 	}, nil
 }
 
@@ -217,9 +219,8 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
-	payload.NodeID = authNode.NodeID
 	payload = normalizeNodePayload(payload)
-	if err := validateNodePayload(payload); err != nil {
+	if err := validateEdgeReport(payload); err != nil {
 		return nil, err
 	}
 
@@ -281,11 +282,11 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 		AccessDetailScope: detailScope,
 		AccessLogReceipts: receipts,
 		Config:            configManifest(ctx, authNode, payload.LatestConfigVersion),
-		Node:              authNode,
+		SchemaVersion:     protocol.EdgeSchemaVersion,
 		AgentSettings:     settings,
 	}
 	if payload.ComputeRoutingSupported {
-		populateEdgeComputeRouting(ctx, authNode, result, payload.ComputeRollingSupported)
+		populateEdgeComputeRouting(ctx, authNode, result)
 	}
 	return result, nil
 }
@@ -305,12 +306,8 @@ func edgeRoutingContextFromNode(n *cpnode.OpenFlareNode) cpnode.EdgeRoutingConte
 	}
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *cpnode.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
-	build := publication.BuildComputeRouting
-	if rolling {
-		build = publication.BuildRollingComputeRouting
-	}
-	releases, routes, probes, err := build(ctx, edgeRoutingContextFromNode(authNode))
+func populateEdgeComputeRouting(ctx context.Context, authNode *cpnode.OpenFlareNode, result *HeartbeatResponse) {
+	releases, routes, probes, err := publication.BuildRollingComputeRouting(ctx, edgeRoutingContextFromNode(authNode))
 	if err != nil {
 		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
 		return

@@ -134,14 +134,24 @@ struct ReportedBatch {
     logs: Vec<NodeAccessLog>,
 }
 
+// The controller and Edge ship as a coordinated upgrade. A response from
+// another schema cannot authorize spool deletion or detail capture.
+const EDGE_SCHEMA_VERSION: u8 = 3;
+
+fn require_edge_schema(version: u8) -> Result<()> {
+    anyhow::ensure!(
+        version == EDGE_SCHEMA_VERSION,
+        "unsupported Edge report schema; upgrade controller and Edge together"
+    );
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct NodePayload<'a> {
     schema_version: u8,
-    node_id: &'a str,
     name: &'a str,
     ip: &'a str,
     version: &'a str,
-    ext_version: &'a str,
     current_version: &'a str,
     latest_config_version: &'a str,
     edge_status: &'a str,
@@ -158,7 +168,6 @@ struct NodePayload<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     compute_executor_supported: bool,
     compute_routing_supported: bool,
-    compute_rolling_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_capacity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -169,7 +178,7 @@ struct NodePayload<'a> {
     ofc_peer: Option<Advertisement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_ingress: Option<tunnel_ingress::Report>,
-    // An empty array advertises receipt support even when the spool is idle.
+    // Always send an array, even when there are no pending batches.
     access_log_batches: Vec<ReportedBatch>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     access_log_details: Vec<crate::telemetry::detail::Attachment>,
@@ -181,6 +190,8 @@ struct NodePayload<'a> {
 
 #[derive(Debug, Deserialize)]
 struct Registration {
+    #[serde(default)]
+    schema_version: u8,
     node_id: String,
     agent_token: String,
 }
@@ -194,6 +205,8 @@ struct PersistedIdentity {
 
 #[derive(Deserialize)]
 struct Heartbeat {
+    #[serde(default)]
+    schema_version: u8,
     config: Manifest,
     access_log_receipts: Option<Vec<String>>,
     access_detail_scope: Option<serde_json::Value>,
@@ -598,7 +611,6 @@ impl Runtime {
             let mesh_active = self.mesh.get().is_some();
             let response = self
                 .heartbeat(
-                    node_id,
                     current.as_deref(),
                     site.latest_version(),
                     &last_error,
@@ -899,10 +911,7 @@ impl Runtime {
             registration_key,
         };
         save_identity(&self.state_dir, &identity)?;
-        Ok(Registration {
-            node_id: identity.node_id,
-            agent_token: identity.agent_token,
-        })
+        Ok(registration)
     }
 
     async fn register(
@@ -912,12 +921,10 @@ impl Runtime {
     ) -> Result<Registration> {
         let node_ip = self.node_ip.current();
         let mut payload = json!(NodePayload {
-            schema_version: 2,
-            node_id: "",
+            schema_version: EDGE_SCHEMA_VERSION,
             name: "openflare-edge",
             ip: &node_ip,
             version: EDGE_VERSION,
-            ext_version: "pingora",
             current_version: self
                 .state
                 .current()
@@ -935,7 +942,6 @@ impl Runtime {
             compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
-            compute_rolling_supported: true,
             compute_capacity: None,
             compute_metrics: Vec::new(),
             compute_path_observations: Vec::new(),
@@ -958,6 +964,7 @@ impl Runtime {
             .await?;
         self.clear_keys_if_revoked(&response);
         let registration: Registration = decode_response(response).await?;
+        require_edge_schema(registration.schema_version)?;
         if registration.node_id.trim().is_empty() || registration.agent_token.trim().is_empty() {
             anyhow::bail!("registration response is missing node identity");
         }
@@ -966,7 +973,6 @@ impl Runtime {
 
     async fn heartbeat(
         &self,
-        node_id: &str,
         current: Option<&AppliedConfig>,
         latest_version: &str,
         last_error: &str,
@@ -1007,15 +1013,12 @@ impl Runtime {
             Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
             None => (None, Vec::new()),
         };
-        let pending_observations = self.compute_observations.take_batch();
         let payload =
             NodePayload {
-                schema_version: 2,
-                node_id,
+                schema_version: EDGE_SCHEMA_VERSION,
                 name: "openflare-edge",
                 ip: &node_ip,
                 version: EDGE_VERSION,
-                ext_version: "pingora",
                 current_version: current.map_or("", |config| config.version.as_str()),
                 latest_config_version: latest_version,
                 edge_status: status,
@@ -1029,10 +1032,9 @@ impl Runtime {
                 compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
                 compute_executor_supported: self.compute_executor.is_some(),
                 compute_routing_supported: true,
-                compute_rolling_supported: true,
                 compute_capacity,
                 compute_metrics,
-                compute_path_observations: pending_observations.clone(),
+                compute_path_observations: self.compute_observations.take_batch(),
                 ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(
                     |mut report| {
                         report.compute_supported = true;
@@ -1043,7 +1045,7 @@ impl Runtime {
                 access_log_batches,
                 access_log_details,
                 last_error,
-                telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
+                telemetry: Some(collector.sample(last_error, &node_ip)),
             };
         let response = match self
             .client
@@ -1056,16 +1058,21 @@ impl Runtime {
             Ok(response) => response,
             Err(error) => {
                 self.compute_observations
-                    .restore_batch(pending_observations);
+                    .restore_batch(payload.compute_path_observations);
                 return Err(error.into());
             }
         };
         let revoked = self.clear_keys_if_revoked(&response);
-        let decoded: Heartbeat = match decode_response(response).await {
+        let decoded = match decode_response::<Heartbeat>(response)
+            .await
+            .and_then(|reply| {
+                require_edge_schema(reply.schema_version)?;
+                Ok(reply)
+            }) {
             Ok(decoded) => decoded,
             Err(error) => {
                 self.compute_observations
-                    .restore_batch(pending_observations);
+                    .restore_batch(payload.compute_path_observations);
                 return Err(error);
             }
         };
@@ -1344,7 +1351,7 @@ mod tests {
             issued_at: 123,
             logs: Vec::new(),
         });
-        let mut reply = json!({"config":{"version":1,"resources":{}}});
+        let mut reply = json!({"schema_version":3,"config":{"version":1,"resources":{}}});
         let confirmed = |value: &serde_json::Value| {
             serde_json::from_value::<Heartbeat>(value.clone())
                 .unwrap()
@@ -1362,10 +1369,29 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_cannot_upgrade_a_controller_response() {
+        let mut reply = json!({
+            "config": {"version": 1, "resources": {}},
+            "access_log_receipts": ["a".repeat(32)]
+        });
+        for version in [None, Some(2), Some(4)] {
+            if let Some(v) = version {
+                reply["schema_version"] = json!(v);
+            }
+            let old: Heartbeat = serde_json::from_value(reply.clone()).unwrap();
+            assert!(require_edge_schema(old.schema_version).is_err());
+        }
+    }
+
+    #[test]
     fn registration_decodes_the_controller_response() {
-        let payload = r#"{"node_id":"node-1","agent_token":"issued","access_token":"issued","name":"Fixture"}"#;
+        let payload =
+            r#"{"schema_version":3,"node_id":"node-1","agent_token":"issued","name":"Fixture"}"#;
         let registration: Registration = serde_json::from_str(payload).expect("registration");
+        require_edge_schema(registration.schema_version).unwrap();
         assert_eq!(registration.agent_token, "issued");
+        let expired = r#"{"schema_version":3,"node_id":"node-1","access_token":"issued"}"#;
+        assert!(serde_json::from_str::<Registration>(expired).is_err());
     }
 
     #[test]

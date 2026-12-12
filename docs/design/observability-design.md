@@ -11,7 +11,7 @@ OpenFlare 可观测性体系围绕 **「边缘只采集原始事实，控制面�
 | 层级 | 核心问题 | 数据源 | 存储表 / 位置 | 典型产品指标 |
 | :--- | :--- | :--- | :--- | :--- |
 | **L1 业务交付** | 实际交付了多少内容、服务了多少请求 | `openflare-edge` 每请求生成的 `access_log_batches[].logs[]` | `of_node_access_logs`（CH 含小时物化视图 `of_access_log_hourly`） | 已提供数据（`sum(bytes_sent)`）、接收数据（`sum(request_length)`）、请求数、独立访客（`uniqExact(remote_addr)`）、状态码、Top 域名、WAF 审计与来源地区 |
-| **L2 边缘健康** | 代理运行时是否存活、当前建立连接数 | 控制面最近状态 + `edge_health` 瞬时连接读数 | 主库 `of_nodes` 最新状态列（`edge_status`、`edge_message`、`edge_connections`） | 节点健康状态、在线/离线阈值判定、当前已建立连接数 |
+| **L2 边缘健康** | 代理运行时是否存活、当前建立连接数 | 控制面最近状态 + `edge_connections` 瞬时连接读数 | 主库 `of_nodes` 最新状态列（`edge_status`、`edge_message`、`edge_connections`） | 节点健康状态、在线/离线阈值判定、当前已建立连接数 |
 | **L3 宿主机容量与主动探测** | 节点硬件利用率、宿主网卡与多点延迟 | `openflare-probe` OS 读数（Komari 对齐）与隔离探测子进程 | `of_node_metric_snapshots`、`of_node_system_profiles`、`of_node_ping_records` | CPU/GPU/内存/Swap/负载/磁盘 IO、宿主机网卡 `net_in`/`net_out`/`net_total_*`、Ping 延迟曲线 |
 
 此外，被动采集的 `tcp_rtt_us`、`tcp_retrans` 与主动诊断结果协同汇入 [网络情报与链路质量感知架构](./network-quality-design.md)（`of_network_quality_samples`）；面向管理员的即时排障通过内存广播通道按需流式输出 `runtime_logs`，不进入分析明细库。
@@ -37,7 +37,7 @@ flowchart TB
   end
 
   subgraph server [OpenFlare Server 控制面]
-    INGEST["/api/v1/agent/* 心跳 / WS 接收"]
+    INGEST["/api/v1/agent/* HTTP 心跳"]
     GEO["NetIntel 补全 ASN / GeoIP + 写入被动质量分桶"]
     REL[("关系库<br/>of_nodes / profiles / health_events")]
     LS[("logstore<br/>ClickHouse 或 PG/SQLite")]
@@ -45,7 +45,7 @@ flowchart TB
     SSE["GET /api/v1/d/nodes/:id/runtime-logs (SSE)"]
   end
 
-  SUP -->|HTTP 心跳 / WS status<br/>默认间隔 3000 ms| INGEST
+  SUP -->|HTTP 心跳<br/>默认间隔 3000 ms| INGEST
   INGEST --> REL
   INGEST --> GEO --> LS --> AGG
   SUP -->|实时日志帧| SSE
@@ -58,12 +58,12 @@ flowchart TB
 | **访问明细（L1）** | `AccessLogBuffer`（上限 `2048` 条 / `16 MiB` 内存信号量）按 `256` 条或 `100 ms` 刷写至 `$STATE_DIR/access-logs.jsonl`（带 `flock`，`0600`，上限 `2048` 条 / `4 MiB`） | 心跳每次提取最多 `1024` 条上报，仅凭主控明确返回的数据库回执移除对应批次；队列满时跳过非关键 `TCP_INFO` 采样并按丢弃计数保护转发主链路 |
 | **节点连接计数（L2）** | 基于 `/proc/self/fd` 统计当前进程处于 `connected` 状态的套接字数量 | 直接写回主库 `of_nodes` 最新状态；历史 `of_node_edge_health` 时序表已移除 |
 | **主机容量（L3）** | 经 `openflare_probe::ProbeCollector` 读取 OS 读数（Komari 模型），按每次心跳节拍上报 | `net_total_up` / `net_total_down` 与 `disk_*_bytes` 上报累计原值；控制面计算相邻非负差分（若差值 `< 0` 视作重启清零，当段记 `0`） |
-| **离线补传** | `buffered[]` 按采集时间窗暂存断网期间的 `host_metrics`、`edge_health` 与 `access_logs` 事实批次 | 默认保留窗口约 `60` 分钟（`observability_replay_minutes`），恢复连接后沿同一入库逻辑回放 |
-| **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | WebSocket 连接正常时复用同一 `NodePayload` 结构上报 `status` 消息，不重复发起 HTTP 心跳 |
+| **离线补传** | 重连或重启后优先从 `access-logs.inflight.json` 读取未确认批次 | 原编号、原内容重传，主机指标与连接数只上报当前读数 |
+| **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | HTTP 负责心跳上报，WebSocket 的配置变更通知可唤醒控制循环 |
 
 Edge 为进入代理处理的每个外部请求生成独立的 128 位随机标识。磁盘记录的 `log.request_id` 和新版心跳的 `access_log_batches[].logs[].request_id` 使用相同的 32 位小写十六进制字符串。上游重试、未确认日志重传和进程重启后的重读沿用该标识。客户端的 `X-Request-ID` 不参与生成。后台缓存刷新不另记访问日志。
 
-`started_at_unix_us` 是请求进入代理的时间，`logged_at_unix_us` 是结束记录的时间，两者均为 UTC Unix 微秒，重传不会刷新。主控按结束时间写入 `logged_at`。仅上报秒值的旧节点继续按秒记录；若微秒和秒字段冲突，保留秒字段。两者都缺失或超出日志库范围时，用主控接收时间。开始时间未上报时保持未知，耗时仍按单调时钟计算。
+`started_at_unix_us` 是请求进入代理的时间，`logged_at_unix_us` 是结束记录的时间，两者均为 UTC Unix 微秒，重传不会刷新。主控按结束时间写入 `logged_at`。历史磁盘记录只含秒值时按秒记录；若微秒和秒字段冲突，保留秒字段。两者都缺失或超出日志库范围时，用主控接收时间。开始时间未上报时保持未知，耗时仍按单调时钟计算。
 
 `peer_addr` 是与节点建立连接的对端地址。只有对端属于配置的可信代理网段，且 `CF-Connecting-IP` 是有效 IP，节点才把该值记入 `remote_addr` 并设置 `forwarded_client_ip=true`。其余请求按连接对端记录客户端地址。提前重定向和本地响应也采用同一规则。旧记录没有 `peer_addr` 时，来源方式未知。
 
@@ -71,7 +71,7 @@ Edge 为进入代理处理的每个外部请求生成独立的 128 位随机标�
 
 有 WAF 审计的访问记录还会携带 `detections.events[]`。每条保留的规则命中分配一个 `event_id`，无规则的审计决定单独记一条。事件随所属请求一起重传，不重复携带报文。主审计对应的事件排在前面，顺序不代表时间线。处置结果以 `waf.action` 为准，观察命中不增加拦截请求数。
 
-单次检测最多保留 16 条规则命中，单请求最多汇集 32 条事件。超出上限时设置 `detections.truncated`；流程节点 ID 超过 128 字节时，该项留空并标记截断。旧节点和旧磁盘记录可以省略请求 ID 和检测事件。磁盘外层 `id` 只用于确认和移除记录。主控已将有效请求 ID、开始时间（Unix 微秒）、连接对端与地址来源写入三种日志库。请求 ID 可用于精确查询，原有数值 ID 仍用于切库分页。旧记录缺字段时以空串或零表示未知，不根据耗时推算开始时间。
+单次检测最多保留 16 条规则命中，单请求最多汇集 32 条事件。超出上限时设置 `detections.truncated`；流程节点 ID 超过 128 字节时，该项留空并标记截断。旧磁盘记录可能缺少请求 ID 和检测事件。磁盘外层 `id` 只用于确认和移除记录。主控已将有效请求 ID、开始时间（Unix 微秒）、连接对端与地址来源写入三种日志库。请求 ID 可用于精确查询，原有数值 ID 仍用于切库分页。旧记录缺字段时以空串或零表示未知，不根据耗时推算开始时间。
 
 主控将带有有效请求 ID 且主审计为观察或拦截的检测记录存入独立的 `of_request_security_events` 表。重复、格式错误或超过数量限制的事件会被忽略，主表的 `detections_truncated` 标明证据缺口。`detection_count` 记录实际保留的条数。检测事件不包含请求头、正文或规则消息。旧日志不补造事件。
 
@@ -196,24 +196,11 @@ Edge 在外部请求入口记录原始方法，不使用回源重写后的值。
 
 批次未确认时，重启、写入新日志或整理原缓冲都不改变其内容。心跳先重传待确认批次。如果条数、批次数和 4 MiB 快照预算仍有余量，Edge 会跳过已冻结的磁盘条目，把新日志另行组批。确认后先从原缓冲移除对应条目，确保目录写入磁盘，再更新快照。两步之间宕机只会重试原批次。快照损坏时停止当前日志上报并记录错误，不自动分配新 ID。新版节点通过 `access_log_batches` 投递，每组包括 `batch_id`、`issued_at` 和 `logs`。单次心跳上限为 64 组、共 1024 条。主控从已认证的节点取得身份，在补充站点和地域前对收到的批次 JSON 原文计算 SHA-256。重传时保留相同的内容和字段顺序，不接受客户端提供的摘要。
 
-先升级主控并确认日志写入器已启动，再更新 Edge。新版节点不会向旧主控回退重发 `access_logs`。旧主控缺少回执，节点会保留已发批次，后续新日志仍受缓冲容量限制。
+主控只在 `access_log_receipts` 中返回本次心跳已确认的批次 ID。成功完成心跳、排队或收到空回执时，节点保留未确认批次。相同节点和批次 ID 更换内容时不确认。每批单独确认，另一个批次出错不撤销已确认批次。
 
-主控仅在 `access_log_receipts` 中返回本次心跳已确认的批次 ID。成功完成心跳、排入队列或收到空回执时都应保留未确认批次。相同节点和批次 ID 更换内容时不确认。每批可以单独确认；另一个批次出现错误不会撤销已确认批次。旧的 `access_logs` 及 `buffered[].access_logs` 仍可独立上报，同一次心跳不能混用两种访问日志格式。
+#### 同步升级
 
-#### 识别旧节点
-
-新版 Edge 即使没有访问日志，也会发送空数组 `access_log_batches: []`。主控在原有 `of_nodes.capabilities_json` 中记录 `access-log-receipts-v1`。升级后第一次心跳就能识别空闲节点；回退为旧节点时移除标记。标记只表示客户端支持协议，不代表队列正常或数据已落盘。
-
-在 SQLite 或 PostgreSQL **主库**查询仍未声明该能力的节点数（含离线、尚未重连或版本未知的节点）：
-
-```sql
-SELECT count(*) AS unconfirmed_edge_nodes
-FROM of_nodes
-WHERE node_type = 'edge_node' AND engine = 'pingora'
-  AND COALESCE(capabilities_json, '') NOT LIKE '%"access-log-receipts-v1"%';
-```
-
-旧版 `access_logs` 与 `buffered[].access_logs` 走原进程内队列，心跳成功时日志可能仍在内存中。进程中断可能丢失记录，相同内容的重传也可能重复计数。旧记录没有可靠批次身份，不用内容摘要构造替代请求 ID。下线旧接收路径前，先确认所有在役节点完成升级、离线节点均已核实或退役，旧缓冲及进程内队列已排空，且整个回滚观察期内未再收到旧格式。
+主控与 Edge 在注册及心跳中双向校验 `schema_version=3`。注册和空闲心跳都发送 `access_log_batches: []`。主控拒绝旧版、漏传数组及夹带 `access_logs` 或 `buffered` 的请求。Edge 在处理回执和更新任务前核对响应版本，旧协议无法用于远程自升级。请按[升级与维护](../deployment/upgrade.md#edge-上报协议-v3)准备全部节点、排空无回执旧队列，保留原节点身份和未确认的固定批次。
 
 #### 主控数据库回执
 

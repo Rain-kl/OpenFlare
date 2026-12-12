@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	accessMaxGroups      = 512
-	accessMaxBytes       = 32 << 20
-	accessGroupBytes     = 8 << 20
-	accessGroupsPerFlush = 4
-	accessFlushEvery     = 150 * time.Millisecond
-	accessCommitBudget   = 5 * time.Second
+	nodeAccessLogQueueSize = 10_000
+	accessMaxGroups        = 512
+	accessMaxBytes         = 32 << 20
+	accessGroupBytes       = 8 << 20
+	accessGroupsPerFlush   = 4
+	accessFlushEvery       = 150 * time.Millisecond
+	accessCommitBudget     = 5 * time.Second
 )
 
 var errAccessBufferFull = errors.New("access delivery buffer at capacity")

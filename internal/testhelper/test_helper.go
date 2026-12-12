@@ -504,7 +504,16 @@ func SetupLogStoresForTest(t *testing.T) {
 	SetupMigratedLogStoreHooks(t)
 }
 
-// SetupMigratedLogStoreHooks installs synchronous ingest hooks on a real Goose schema.
+// SeedAccessLogs writes test fixtures synchronously without a background writer.
+func SeedAccessLogs(ctx context.Context, records []*model.OpenFlareAccessLog) error {
+	store, err := logstore.Active(ctx)
+	if err != nil {
+		return err
+	}
+	return store.AccessLogs.BatchInsertNodeAccessLogs(ctx, logstore.AccessRows(records))
+}
+
+// SetupMigratedLogStoreHooks installs synchronous metric hooks on a real Goose schema.
 func SetupMigratedLogStoreHooks(t *testing.T) {
 	t.Helper()
 	logstore.ResetForTest()
@@ -517,13 +526,6 @@ func SetupMigratedLogStoreHooks(t *testing.T) {
 	store, err := logstore.Active(context.Background())
 	require.NoError(t, err)
 
-	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
-		QueueNodeAccessLogs: func(logs []analyticsmodel.NodeAccessLog) {
-			if err := store.AccessLogs.BatchInsertNodeAccessLogs(context.Background(), logs); err != nil {
-				t.Errorf("batch insert node access logs failed in test hook: %v", err)
-			}
-		},
-	})
 	logstore.SetObservabilityHooks(logstore.ObservabilityHooks{
 		QueueMetricSnapshot: func(record analyticsmodel.NodeMetricSnapshot) {
 			if err := store.Observability.BatchInsertNodeMetricSnapshots(context.Background(), []analyticsmodel.NodeMetricSnapshot{record}); err != nil {

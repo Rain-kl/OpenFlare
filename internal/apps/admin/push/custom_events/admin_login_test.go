@@ -212,8 +212,9 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 	heartbeat := func(health string) {
 		t.Helper()
 		_, err := agent.HeartbeatNode(ctx, &edge, protocol.NodePayload{
+			SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 			IP: edge.IP, Engine: edge.Engine, Version: "4.1.0", ContractVersion: edgeconfig.ContractVersion,
-			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, EdgeHealth: &protocol.NodeEdgeHealth{Status: health},
+			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, EdgeStatus: health,
 		})
 		require.NoError(t, err)
 		waitForAsyncTrigger(t)

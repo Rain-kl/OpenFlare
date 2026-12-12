@@ -33,18 +33,9 @@ func sanitizeNonNegativeFloat(v float64) float64 {
 	return math.Round(v*latencyRoundScale) / latencyRoundScale
 }
 
-// enqueueNodeAccessLogs 节点访问日志通用入队逻辑（PG/SQLite/CH 共用）：冻结检查后转 analytics 模型入队。
-func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Context) error, records []*model.OpenFlareAccessLog) error {
-	if err := ensureWritable(ctx); err != nil {
-		return err
-	}
-	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
-		h(accessRows(records))
-	}
-	return nil
-}
-
-func accessRows(records []*model.OpenFlareAccessLog) []analyticsmodel.NodeAccessLog {
+// AccessRows projects application records into the same rows used for
+// batch delivery and recovery. The caller owns the resulting slice.
+func AccessRows(records []*model.OpenFlareAccessLog) []analyticsmodel.NodeAccessLog {
 	rows := make([]analyticsmodel.NodeAccessLog, 0, len(records))
 	for _, r := range records {
 		if r == nil {

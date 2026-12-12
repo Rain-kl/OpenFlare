@@ -261,9 +261,12 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data(None, 503)
             return
         if self.path.endswith(("/register", "/heartbeat")):
+            assert payload["schema_version"] == 3
+            assert not {"node_id", "ext_version", "edge_health", "access_logs", "buffered", "compute_rolling_supported"} & payload.keys()
             assert payload["version"] == self.server.binary_version
             assert self.headers["User-Agent"] == f"openflare-edge/{self.server.binary_version}"
         if self.path.endswith("/register"):
+            assert payload["access_log_batches"] == []
             assert payload["engine"] == "pingora"
             assert payload["contract_version"] == 4
             assert payload["config_sync_version"] == 1
@@ -281,7 +284,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 assert self.headers["X-Agent-Token"] == "node-credential"
                 assert "registration_key" not in payload
                 self.server.registered_with_node_token = True
-            self.data({"node_id": getattr(self.server, "node_id", "fixture"), "agent_token": "node-credential"})
+            self.data({"schema_version": 3, "node_id": getattr(self.server, "node_id", "fixture"), "agent_token": "node-credential"})
         elif self.headers["X-Agent-Token"] != "node-credential":
             self.answer(
                 json.dumps({"error_msg": "invalid agent token", "data": None}).encode(),
@@ -298,7 +301,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             if self.server.wait_for_control_ws:
                 wait_for(lambda: self.server.config_ws)
             assert_valid_reported_ip(payload.get("ip"))
-            assert "access_logs" not in payload
+            assert payload["edge_connections"] >= 0
             batches = payload["access_log_batches"]
             for batch in batches:
                 assert set(batch) == {"batch_id", "issued_at", "logs"}
@@ -310,6 +313,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.server.heartbeats.append({**payload, "access_logs": logs})
             self.data(
                 {
+                    "schema_version": 3,
                     "config": {
                         "version": 1,
                         "pages_delivery_supported": getattr(self.server, "pages_catalog", False),

@@ -26,6 +26,7 @@ const (
 	errVersionRequired               = "version must not be empty"
 	errInvalidApplyResult            = "result must be success, warning or failed"
 	errIPRequired                    = "ip must not be empty"
+	errEdgeSchemaUnsupported         = "unsupported Edge report schema; upgrade controller and Edge together"
 	errAccessBatchInvalid            = "invalid access log delivery batch"
 	errIPInvalid                     = "invalid IP address format"
 	errAgentVersionRequired          = "version must not be empty"
