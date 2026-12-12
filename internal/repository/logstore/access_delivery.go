@@ -186,7 +186,16 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 			return insert.Error
 		}
 		if insert.RowsAffected == 0 {
-			return requireCommitted(ctx, d)
+			if receipt.PendingIDs == nil {
+				return requireCommitted(ctx, d)
+			}
+			return resolveAccessReceipt(ctx, d, *receipt.PendingIDs, func() error {
+				delta, err := inspectCHDelivery(ctx, rows)
+				if err != nil {
+					return err
+				}
+				return delta.complete()
+			})
 		}
 		external = receipt.PendingIDs
 		if external != nil {
@@ -234,28 +243,42 @@ func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 		if name != dbNameClickHouse {
 			return ErrRequestCommitUnknown
 		}
-		conn := db.DB(ctx)
-		var reserved accessReceipt
-		if err := conn.Clauses(clause.Locking{Strength: "UPDATE"}).Where("node_id=? AND batch_id=?", d.NodeID, d.BatchID).Take(&reserved).Error; err != nil {
-			return err
-		}
-		if reserved.AccessDelivery != d || reserved.PendingIDs == nil || *reserved.PendingIDs != manifest {
-			return ErrDeliveryConflict
-		}
-		if err := st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows); err != nil {
-			return err
-		}
-		release := conn.Model(&accessReceipt{}).Where("node_id=? AND batch_id=? AND pending_ids=?", d.NodeID, d.BatchID, manifest).Update("pending_ids", nil)
-		if release.Error != nil {
-			return release.Error
-		}
-		if release.RowsAffected != 1 {
-			return ErrDeliveryConflict
-		}
-		return nil
+		return resolveAccessReceipt(ctx, d, manifest, func() error {
+			return st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRequestCommitUnknown, err)
+	}
+	return nil
+}
+
+// WriteActive fences cutover. Lock the receipt as well so a redelivered
+// message cannot examine an in-flight write or use a different reservation.
+func resolveAccessReceipt(ctx context.Context, d AccessDelivery, manifest string, finish func() error) error {
+	conn := db.DB(ctx)
+	var reserved accessReceipt
+	if err := conn.Clauses(clause.Locking{Strength: "UPDATE"}).Where("node_id=? AND batch_id=?", d.NodeID, d.BatchID).Take(&reserved).Error; err != nil {
+		return err
+	}
+	if reserved.AccessDelivery != d {
+		return ErrDeliveryConflict
+	}
+	if reserved.PendingIDs == nil {
+		return nil
+	}
+	if *reserved.PendingIDs != manifest {
+		return ErrRequestCommitUnknown
+	}
+	if err := finish(); err != nil {
+		return errors.Join(ErrRequestCommitUnknown, err)
+	}
+	release := conn.Model(&accessReceipt{}).Where("node_id=? AND batch_id=? AND pending_ids=?", d.NodeID, d.BatchID, manifest).Update("pending_ids", nil)
+	if release.Error != nil {
+		return release.Error
+	}
+	if release.RowsAffected != 1 {
+		return ErrDeliveryConflict
 	}
 	return nil
 }

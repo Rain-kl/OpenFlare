@@ -6,6 +6,7 @@
 package logstore_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -26,18 +27,28 @@ func TestAccessDeliveryLiveCH(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		checkDeliveryReplay(t, "clickhouse", "confirmed-"+dialect)
+		checkUncertainAccess(t, ch, conn, dialect)
 		d, rows := deliveryFixture("partial-" + dialect)
 		rows[0].DetectionCount = 1
-		rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: primaryEvent, Reason: "policy"}}
+		eventID := primaryEvent
+		if dialect == "postgres" {
+			eventID = secondaryEvent
+		}
+		rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: eventID, Reason: "policy"}}
 		rows[1].ClientIPSource = "invalid"
 		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
 		_, err := logstore.AccessDeliveryCommitted(ctx, d)
 		require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
-		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
+		err = logstore.CommitAccessDelivery(ctx, d, rows)
+		require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
+		require.ErrorIs(t, err, logstore.ErrDeliveryPartial)
+		// A matching event ID on an unrelated parent is not a partial match.
+		require.NoError(t, ch.Exec(ctx, "INSERT INTO of_request_security_events SELECT * REPLACE(access_log_id + 1 AS access_log_id) FROM of_request_security_events WHERE node_id=?", d.NodeID))
+		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 		require.ErrorIs(t, logstore.BeginMigration(ctx), logstore.ErrRequestCommitUnknown)
 		var n uint64
 		require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_request_security_events WHERE node_id=?", d.NodeID).Scan(&n))
-		require.EqualValues(t, 1, n)
+		require.EqualValues(t, 2, n)
 		require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
 		require.Zero(t, n)
 		var state model.SystemConfig
@@ -47,6 +58,57 @@ func TestAccessDeliveryLiveCH(t *testing.T) {
 		require.NoError(t, conn.Take(&current, "key=?", model.ConfigKeyLogDatabase).Error)
 		require.Equal(t, "clickhouse", current.Value)
 	})
+}
+
+func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, dialect string) {
+	t.Helper()
+	ctx := t.Context()
+	d, rows := deliveryFixture("recover-" + dialect)
+	rows[0].DetectionCount = 1
+	rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: strings.Repeat("7", 32), Reason: "policy"}}
+	if dialect == "postgres" {
+		rows[0].SecurityEvents[0].EventID = strings.Repeat("8", 32)
+	}
+	rows[1].StatusCode = 501
+	rows[1].BytesSent = 25
+	rows[1].RequestLength = 31
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	// Simulate losing the primary confirmation after both native writes.
+	ids, err := json.Marshal([]uint64{rows[0].ID, rows[1].ID})
+	require.NoError(t, err)
+	require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", string(ids), d.NodeID).Error)
+	rows[0].SecurityEvents[0].Reason = "changed"
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	rows[0].SecurityEvents[0].Reason = "policy"
+	rows[1].Path = "/changed"
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	rows[1].Path = "/two"
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, committed)
+	var n uint64
+	for q, want := range map[string]int{
+		"SELECT count(*) FROM of_node_access_logs WHERE node_id=?":                                   2,
+		"SELECT count(*) FROM of_request_security_events WHERE node_id=?":                            1,
+		"SELECT accurateCast(sum(request_count),'UInt64') FROM of_access_log_hourly WHERE node_id=?": 2,
+	} {
+		require.NoError(t, ch.QueryRow(ctx, q, d.NodeID).Scan(&n))
+		require.EqualValues(t, want, n)
+	}
+	// A matching parent set is insufficient if the owned counters diverge.
+	require.NoError(t, ch.Exec(ctx, "INSERT INTO of_access_log_hourly SELECT * FROM of_access_log_hourly WHERE node_id=?", d.NodeID))
+	require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", string(ids), d.NodeID).Error)
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	require.ErrorIs(t, logstore.BeginMigration(ctx), logstore.ErrRequestCommitUnknown)
+	// A reservation that reached neither native table may not be retried.
+	d, rows = deliveryFixture("missing-" + dialect)
+	rows[1].ClientIPSource = "invalid"
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryMissing)
+	require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
+	require.Zero(t, n)
 }
 
 func newRequestCH(t *testing.T) clickhouse.Conn {

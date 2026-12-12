@@ -24,12 +24,23 @@ func (s *clickhouseLogStore) insertRequestEvents(ctx context.Context, events []m
 }
 
 func (s *clickhouseLogStore) readRequestEvents(ctx context.Context, ids []uint64, limit int) ([]m.RequestSecurityEvent, error) {
+	return readCHRequestEvents(ctx, ids, nil, limit)
+}
+
+func readCHRequestEvents(ctx context.Context, ids []uint64, eventIDs []string, limit int) ([]m.RequestSecurityEvent, error) {
 	conn, err := chConn()
 	if err != nil {
 		return nil, err
 	}
+	condition := "access_log_id IN (?)"
+	args := []any{ids}
+	if len(eventIDs) > 0 {
+		// Reconciliation must also see a colliding ID on another parent.
+		condition += " OR event_id IN (?)"
+		args = append(args, eventIDs)
+	}
 	rows, err := conn.Query(ctx, "SELECT "+m.RequestSecurityEvent{}.InsertColumns()+
-		" FROM of_request_security_events WHERE access_log_id IN (?) ORDER BY access_log_id, ordinal LIMIT ?"+chExactReadSettings, ids, limit)
+		" FROM of_request_security_events WHERE "+condition+" ORDER BY access_log_id, ordinal LIMIT ?"+chExactReadSettings, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
