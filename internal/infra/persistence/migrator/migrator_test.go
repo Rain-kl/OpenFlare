@@ -648,7 +648,8 @@ func TestOpenRestyColumnRenameAndCleanupMigration(t *testing.T) {
 	assert.Equal(t, beforeRevision+1, afterRevision)
 }
 
-func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
+func openPostgresUpgradeSchema(t *testing.T) (*gorm.DB, *goose.Provider) {
+	t.Helper()
 	dsn := os.Getenv("OPENFLARE_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		dsn = os.Getenv("TEST_POSTGRES_DSN")
@@ -656,14 +657,13 @@ func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set OPENFLARE_TEST_POSTGRES_DSN to a disposable PostgreSQL database")
 	}
-	ctx := t.Context()
 	database, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := database.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	sqlDB.SetMaxOpenConns(1)
-	schema := fmt.Sprintf("openflare_widen_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("openflare_upgrade_%d", time.Now().UnixNano())
 	require.NoError(t, database.Exec("CREATE SCHEMA "+schema).Error)
 	t.Cleanup(func() { require.NoError(t, database.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
 	require.NoError(t, database.Exec("SET search_path TO "+schema).Error)
@@ -671,7 +671,48 @@ func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
 	require.NoError(t, err)
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, dir, goose.WithDisableGlobalRegistry(true))
 	require.NoError(t, err)
-	_, err = provider.UpTo(ctx, 202612100004)
+	return database, provider
+}
+
+func TestPostgresBuiltinIPGroupUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		version, nextID, firstSeed int64
+		key                        string
+	}{
+		{"imported", 202612120022, 40, 41, "high_risk"},
+		{"ahead", 202612120022, 900, 900, "high_risk"},
+		{"resume_after_risk_group", 202612120041, 1, 41, "cloudflare_cdn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, provider := openPostgresUpgradeSchema(t)
+			_, err := provider.UpTo(t.Context(), tc.version)
+			require.NoError(t, err)
+			require.NoError(t, db.Exec("INSERT INTO of_waf_ip_groups(id,name,type) VALUES (2,'Cloudflare CDN','manual'), (40,'High-risk IP','manual')").Error)
+			require.NoError(t, db.Exec("SELECT setval(pg_get_serial_sequence('of_waf_ip_groups','id'), ?, false)", tc.nextID).Error)
+
+			report, err := runRelationalMigrations(db, "PostgreSQL", dialectPostgres, "goose/postgres")
+			require.NoError(t, err)
+			require.True(t, report.Applied)
+			var seeded, total int64
+			require.NoError(t, db.Raw("SELECT id FROM of_waf_ip_groups WHERE builtin_key = ?", tc.key).Row().Scan(&seeded))
+			require.Equal(t, tc.firstSeed, seeded)
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM of_waf_ip_groups WHERE builtin_key <> ''").Row().Scan(&total))
+			require.EqualValues(t, 13, total)
+			var ids []int64
+			require.NoError(t, db.Table("of_waf_ip_groups").Where("builtin_key = ''").Order("id").Pluck("id", &ids).Error)
+			require.Equal(t, []int64{2, 40}, ids)
+			report, err = runRelationalMigrations(db, "PostgreSQL", dialectPostgres, "goose/postgres")
+			require.NoError(t, err)
+			require.False(t, report.Applied)
+		})
+	}
+}
+
+func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
+	ctx := t.Context()
+	database, provider := openPostgresUpgradeSchema(t)
+	_, err := provider.UpTo(ctx, 202612100004)
 	require.NoError(t, err)
 	require.NoError(t, database.Exec("INSERT INTO of_node_access_logs (id, logged_at, request_time_ms, tcp_rtt_us) VALUES (1, now(), 42, 13)").Error)
 	_, err = provider.Up(ctx)
