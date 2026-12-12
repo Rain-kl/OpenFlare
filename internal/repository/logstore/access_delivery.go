@@ -47,6 +47,13 @@ type AccessDelivery struct {
 	ItemCount int
 }
 
+// Physical identity matters on recovery: another empty database at the
+// same address cannot prove that the original write is missing.
+type accessReservation struct {
+	Origin string   `json:"origin"`
+	IDs    []uint64 `json:"ids"`
+}
+
 // A non-null manifest is an unresolved external write. A committed receipt
 // contains no raw IDs, request payloads or identifying HTTP attributes.
 type accessReceipt struct {
@@ -225,7 +232,15 @@ func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows
 	if _, err := bindRequestEvents(rows); err != nil {
 		return r, err
 	}
-	encoded, err := json.Marshal(ids)
+	ch, ok := st.AccessLogs.(*clickhouseLogStore)
+	if !ok {
+		return r, ErrDeliveryUnavailable
+	}
+	origin, err := identifyHourStore(ctx, ch)
+	if err != nil {
+		return r, err
+	}
+	encoded, err := json.Marshal(accessReservation{Origin: origin, IDs: ids})
 	if err != nil {
 		return r, err
 	}

@@ -6,7 +6,7 @@
 package logstore_test
 
 import (
-	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -72,11 +72,30 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	rows[1].StatusCode = 501
 	rows[1].BytesSent = 25
 	rows[1].RequestLength = 31
-	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
-	// Simulate losing the primary confirmation after both native writes.
-	ids, err := json.Marshal([]uint64{rows[0].ID, rows[1].ID})
-	require.NoError(t, err)
-	require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", string(ids), d.NodeID).Error)
+	// Interrupt the actual primary update after both native writes. Keep the
+	// real durable reservation rather than reconstructing one from request IDs.
+	const failName = "test:interrupt_access_receipt"
+	updates := conn.Callback().Update()
+	require.NoError(t, updates.Before("gorm:update").Register(failName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "w_access_delivery_receipts" {
+			_ = tx.AddError(errors.New("test interruption after external insert"))
+		}
+	}))
+	err := logstore.CommitAccessDelivery(ctx, d, rows)
+	require.NoError(t, updates.Remove(failName))
+	require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
+	var manifest string
+	require.NoError(t, conn.Raw("SELECT pending_ids FROM w_access_delivery_receipts WHERE node_id=?", d.NodeID).Scan(&manifest).Error)
+	var origin string
+	require.NoError(t, ch.QueryRow(ctx, "SELECT origin FROM of_access_hour_store").Scan(&origin))
+	require.Contains(t, manifest, origin)
+	other := strings.Replace(manifest, origin, strings.Repeat("0", 32), 1)
+	setReservation := func(s string) {
+		require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", s, d.NodeID).Error)
+	}
+	setReservation(other)
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
+	setReservation(manifest)
 	rows[0].SecurityEvents[0].Reason = "changed"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	rows[0].SecurityEvents[0].Reason = "policy"
@@ -99,7 +118,7 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	}
 	// A matching parent set is insufficient if the owned counters diverge.
 	require.NoError(t, ch.Exec(ctx, "INSERT INTO of_access_log_hourly SELECT * FROM of_access_log_hourly WHERE node_id=?", d.NodeID))
-	require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", string(ids), d.NodeID).Error)
+	setReservation(manifest)
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	require.ErrorIs(t, logstore.BeginMigration(ctx), logstore.ErrRequestCommitUnknown)
 	// A reservation that reached neither native table may not be retried.
