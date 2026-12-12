@@ -84,6 +84,7 @@ func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.N
 		SiteRouteID:     query.SiteRouteID,
 		RequestID:       query.RequestID,
 		NodeID:          query.NodeID,
+		RemoteAddrRange: query.RemoteAddrRange,
 		RemoteAddr:      query.RemoteAddr,
 		ExactRemoteAddr: query.ExactRemoteAddr,
 		WAFAction:       query.WAFAction,
@@ -122,6 +123,7 @@ func normalizeNodeAccessLogHosts(hosts []string) []string {
 }
 
 type nodeAccessLogFilterDialect struct {
+	database      string
 	lowerHostExpr string
 	likeOp        string
 	inSliceArg    bool
@@ -207,6 +209,11 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 			parts = append(parts, "remote_addr "+d.likeOp)
 			args = append(args, util.EscapeLike(remoteAddr)+"%")
 		}
+	}
+	if f.RemoteAddrRange != nil {
+		part, bound := requestIPRangePredicate(d.database, *f.RemoteAddrRange)
+		parts = append(parts, part)
+		args = append(args, bound...)
 	}
 	parts, args = appendWAFLogFilter(parts, args, f.WAFAction)
 	parts, args = appendInvestigationFilters(parts, args, f, d)

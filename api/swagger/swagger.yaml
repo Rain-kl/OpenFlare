@@ -24212,7 +24212,7 @@ paths:
   /api/v1/d/access-logs/ip-profiles:
     get:
       parameters:
-      - description: 精确 IP 地址
+      - description: IP 地址或 CIDR
         in: query
         name: remote_addr
         type: string

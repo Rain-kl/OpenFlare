@@ -64,6 +64,9 @@ func SQLitePath() string {
 
 // initSQLite 初始化 SQLite 数据库（PostgreSQL 禁用时的后备方案）
 func initSQLite() {
+	if err := RegisterSQLiteAddressKey(); err != nil {
+		log.Fatalf("[SQLite] register address key failed: %v", err)
+	}
 	sqlitePath := SQLitePath()
 
 	var err error

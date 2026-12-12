@@ -8,9 +8,9 @@ import (
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"time"
 )
@@ -38,12 +38,11 @@ func readProfileQuery(c *gin.Context) (model.OpenFlareAccessLogQuery, error) {
 	q.PageSize, _ = strconv.Atoi(c.Query("page_size"))
 	q.PageSize = normalizeAccessLogPageSize(q.PageSize)
 	if raw, ok := c.GetQuery("remote_addr"); ok {
-		addr, err := netip.ParseAddr(raw)
-		if err != nil || addr.Zone() != "" {
-			return q, newValidationError("invalid IP address")
+		p, err := iputil.ParseAddressRange(raw)
+		if err != nil {
+			return q, newValidationError("invalid IP address or CIDR")
 		}
-		q.RemoteAddr = addr.Unmap().String()
-		q.ExactRemoteAddr = true
+		q.RemoteAddrRange = &p
 	}
 	q.WAFAction = c.Query("waf_action")
 	switch q.WAFAction {
@@ -75,7 +74,7 @@ func readProfileQuery(c *gin.Context) (model.OpenFlareAccessLogQuery, error) {
 // @Tags openflare-observability
 // @Produce json
 // @Security SessionCookie
-// @Param remote_addr query string false "精确 IP 地址"
+// @Param remote_addr query string false "IP 地址或 CIDR"
 // @Param waf_action query string false "all、observed、blocked，省略时统计全部请求"
 // @Param hours query int false "1 至 720 小时，默认 24"
 // @Param until query string false "上一页返回的截止时间"

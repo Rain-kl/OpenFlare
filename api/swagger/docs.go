@@ -16405,7 +16405,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "精确 IP 地址",
+                        "description": "IP 地址或 CIDR",
                         "name": "remote_addr",
                         "in": "query"
                     },

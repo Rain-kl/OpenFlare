@@ -5,7 +5,10 @@
 // (pure data, no IO).
 package analytics
 
-import "time"
+import (
+	"net/netip"
+	"time"
+)
 
 // AccessLogFilter scopes user access log queries.
 // 单一权威字段集（CH 原字段，Task 1 迁入）：禁止追加仅某实现使用的字段（避免双字段集分叉）。
@@ -21,6 +24,8 @@ type AccessLogFilter struct {
 
 // NodeAccessLogFilter scopes ClickHouse node access log queries.
 type NodeAccessLogFilter struct {
+	// RemoteAddrRange intersects all other filters; nil preserves prior matching semantics.
+	RemoteAddrRange    *netip.Prefix `json:"-"`
 	ExactHost          string
 	SiteRouteID        *uint64
 	HTTPMethod         string

@@ -4,6 +4,7 @@
 package model
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -119,6 +120,8 @@ func (OpenFlareHealthEvent) TableName() string {
 
 // OpenFlareAccessLogQuery filters access log list queries.
 type OpenFlareAccessLogQuery struct {
+	// RemoteAddrRange intersects all other filters; nil preserves prior matching semantics.
+	RemoteAddrRange    *netip.Prefix `json:"-"`
 	ExactHost          string
 	SiteRouteID        *uint64
 	HTTPMethod         string

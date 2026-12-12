@@ -42,6 +42,7 @@ const (
 func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func()) {
 	t.Helper()
 	// Initialize GORM in-memory SQLite
+	require.NoError(t, db.RegisterSQLiteAddressKey())
 	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})

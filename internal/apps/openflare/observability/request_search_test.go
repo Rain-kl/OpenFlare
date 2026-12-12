@@ -77,6 +77,9 @@ func TestRequestSearch(t *testing.T) {
 			require.Nil(t, ip.Assessment.Score)
 			require.Nil(t, ip.Assessment.Confidence)
 		}
+		require.EqualValues(t, 2, profiles("remote_addr=192.0.2.0/24", http.StatusOK).TotalIP)
+		require.EqualValues(t, 1, profiles("remote_addr=192.0.2.0/29", http.StatusOK).TotalIP)
+		profiles("remote_addr=192.0.2.0/33", http.StatusBadRequest)
 		only := profiles("remote_addr=192.0.2.1", http.StatusOK)
 		require.Len(t, only.Items, 1)
 		require.Equal(t, "192.0.2.1", only.Items[0].RemoteAddr)

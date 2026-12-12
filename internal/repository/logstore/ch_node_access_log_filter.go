@@ -22,6 +22,7 @@ const (
 )
 
 var chNodeAccessLogFilterDialect = nodeAccessLogFilterDialect{
+	database:      dbNameClickHouse,
 	lowerHostExpr: "lowerUTF8(trim(host))",
 	likeOp:        "LIKE ?",
 	inSliceArg:    false,
