@@ -246,6 +246,13 @@ func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 			Select("Enabled", "AutoConfig", "IPList", "ExtIPs", "LastSyncStatus", "LastSyncMessage").
 			Updates(wafIPGroupRow{Enabled: group.Enabled, AutoConfig: group.AutoConfig, IPList: "[]", ExtIPs: "[]"}).Error
 	}
+	if group.BuiltinKey != "" {
+		// Official subscriptions only expose scheduling controls. A changed
+		// schedule is due on the next tick; never write back old members.
+		return query.Where("(enabled <> ? OR sync_interval_minutes <> ?)", group.Enabled, group.SyncIntervalMinutes).
+			Select("Enabled", "SyncIntervalMinutes", "NextSyncAt").
+			Updates(wafIPGroupRow{Enabled: group.Enabled, SyncIntervalMinutes: group.SyncIntervalMinutes}).Error
+	}
 	return query.Updates(map[string]any{
 		colName:                     group.Name,
 		colType:                     group.Type,
@@ -284,9 +291,13 @@ func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
 		return db.ErrDatabaseNotInitialized
 	}
 	query := conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID)
-	if group.BuiltinKey == RiskGroupKey {
-		// A disabled group, new threshold or newer assessment invalidates an in-flight snapshot.
-		query = query.Where("enabled = ? AND auto_config = ? AND (last_synced_at IS NULL OR last_synced_at < ?)", true, group.AutoConfig, group.LastSyncedAt)
+	if group.BuiltinKey != "" {
+		// Do not let an older sync or a previous policy replace a newer snapshot.
+		query = query.Where("enabled = ? AND auto_config = ? AND sync_interval_minutes = ? AND (last_synced_at IS NULL OR last_synced_at < ?)",
+			true, group.AutoConfig, group.SyncIntervalMinutes, group.LastSyncedAt)
+	}
+	if group.LastSyncStatus == "failed" {
+		query = query.Omit("ip_list", "ext_ips")
 	}
 	return query.Updates(map[string]any{
 		"ip_list":             group.IPList,

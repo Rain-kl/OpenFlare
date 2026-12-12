@@ -30,7 +30,7 @@ func parseRiskConfig(raw []byte) (riskConfig, error) {
 	return cfg, nil
 }
 
-func updateBuiltinGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
+func updateRiskGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
 	if input.Type != group.Type || input.Name != group.Name || len(input.IPList) != 0 {
 		return nil, errors.New("built-in group identity and membership are managed by the system")
 	}

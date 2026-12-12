@@ -341,7 +341,10 @@ func nextIPGroupSyncAt(groupType string, enabled bool, interval int, current *ti
 
 func buildIPGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
 	if group != nil && group.BuiltinKey != "" {
-		return updateBuiltinGroup(group, input)
+		if group.Type == wafIPGroupTypeSubscription {
+			return updateOfficialSubscription(group, input)
+		}
+		return updateRiskGroup(group, input)
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {

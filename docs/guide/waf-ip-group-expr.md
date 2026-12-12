@@ -8,6 +8,20 @@
 
 组名就是画像中的标签。只有显式引用该组的 WAF 规则才会影响流量；加入分组本身不会拦截请求。
 
+## 官方订阅
+
+官方地址库与自定义订阅共用同步任务，默认停用。在「威胁情报 → IP 组」启用后，下一轮任务会拉取首批成员，随后按设置间隔刷新，默认一天一次。可立即同步。收到部分响应、下载失败、格式不符或空列表时保留上次成功的成员。只有网段实际变化才通知节点刷新。停用后成员保留，画像不再显示该组标签。
+
+| 来源 | 收录范围 |
+| :--- | :--- |
+| [Cloudflare CDN](https://www.cloudflare.com/ips/) | 公布的 CDN IPv4、IPv6 网段 |
+| [Cloudflare WARP ingress](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/deployment/firewall/) | Cloudflare One 客户端连接 WireGuard 和 MASQUE 的通用入口。不能用这些网段识别 WARP 用户的出口地址 |
+| [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests) | 通用爬虫、特殊爬虫、用户触发的抓取、由 Google 运行的用户触发抓取、用户触发的智能体，分成五个订阅 |
+| [Applebot](https://search.developer.apple.com/applebot.json)、[Bingbot](https://www.bing.com/toolbox/bingbot.json) | 各自公开的爬虫网段 |
+| [GPTBot](https://openai.com/gptbot.json)、[OAI-SearchBot](https://openai.com/searchbot.json)、[ChatGPT-User](https://openai.com/chatgpt-user.json) | 分别标记模型训练抓取、搜索抓取、用户触发的访问 |
+
+标签仅表示地址落在当前网段中，不能据此认定请求者身份。官方订阅仅允许修改启用状态与同步周期，如需其他地址或映射规则请新建自定义订阅。
+
 ## 1. 配置结构与过滤口径
 
 | 字段 | 类型 | 说明 |
