@@ -39,7 +39,7 @@ func TestAccessMemoryWorker(t *testing.T) {
 		row := memoryRow()[0]
 		d := memoryDelivery()
 		require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, row.LoggedAt, row.LoggedAt))
-		build := func() ([]*model.OpenFlareAccessLog, error) {
+		build := func(bool) ([]*model.OpenFlareAccessLog, error) {
 			return []*model.OpenFlareAccessLog{{NodeID: row.NodeID, RequestID: row.RequestID, LoggedAt: row.LoggedAt, Host: row.Host, Path: row.Path, StatusCode: 200}}, nil
 		}
 		// A primary outage must not fall back to a best-effort insert.
@@ -68,7 +68,7 @@ func TestAccessMemoryWorker(t *testing.T) {
 			t.Fatal("no batch started")
 		}
 		start := time.Now()
-		ack, err = logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
+		ack, err = logstore.SubmitAccessDelivery(ctx, d, func(bool) ([]*model.OpenFlareAccessLog, error) {
 			t.Fatal("in-flight request was rebuilt")
 			return nil, nil
 		})
@@ -99,7 +99,7 @@ func TestAccessMemoryWorker(t *testing.T) {
 			return err == nil && ok
 		}, 5*time.Second, 20*time.Millisecond)
 		require.NoError(t, w.stop(ctx))
-		ack, err = logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
+		ack, err = logstore.SubmitAccessDelivery(ctx, d, func(bool) ([]*model.OpenFlareAccessLog, error) {
 			t.Fatal("committed records should not be enriched twice")
 			return nil, nil
 		})

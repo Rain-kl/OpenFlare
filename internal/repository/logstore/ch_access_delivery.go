@@ -5,11 +5,14 @@ package logstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"time"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
@@ -19,6 +22,70 @@ var (
 	// ErrDeliveryPartial means a strict subset of the reserved facts is visible.
 	ErrDeliveryPartial = errors.New("access delivery is incomplete")
 )
+
+// ReconcileAccessDelivery uses only the original authenticated replay and the
+// durable primary reservation. It has no path to insert requests or events,
+// even if the reservation disappears while the work waits in memory.
+func ReconcileAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAccessLog) error {
+	if db.InTx(ctx) || !db.Available(ctx) {
+		return ErrDeliveryUnavailable
+	}
+	if err := d.validate(); err != nil {
+		return err
+	}
+	if err := d.checkRows(rows); err != nil {
+		return err
+	}
+	if !d.fresh(time.Now()) {
+		return ErrRequestCommitUnknown
+	}
+	return WriteActive(ctx, func(ctx context.Context, st *Store) error {
+		ch, ok := st.AccessLogs.(*clickhouseLogStore)
+		if !ok {
+			return ErrRequestCommitUnknown
+		}
+		return withAccessReservation(ctx, d, func(manifest string) error {
+			if err := restoreAccessIDs(ctx, ch, rows, manifest); err != nil {
+				return err
+			}
+			delta, err := inspectCHDelivery(ctx, rows)
+			if err != nil {
+				return err
+			}
+			return delta.complete()
+		})
+	})
+}
+
+// Only controller-generated row IDs are restored. The request projection,
+// event contents and ordering are checked independently against native data.
+func restoreAccessIDs(ctx context.Context, ch *clickhouseLogStore, rows []m.NodeAccessLog, manifest string) error {
+	var original accessReservation
+	if err := json.Unmarshal([]byte(manifest), &original); err != nil || len(original.IDs) != len(rows) {
+		return ErrDeliveryConflict
+	}
+	canonical, err := json.Marshal(original)
+	if err != nil || string(canonical) != manifest {
+		return ErrDeliveryConflict
+	}
+	origin, err := identifyHourStore(ctx, ch)
+	if err != nil {
+		return err
+	}
+	if original.Origin != origin {
+		return ErrDeliveryConflict
+	}
+	seen := make(map[uint64]struct{}, len(rows))
+	for i, id := range original.IDs {
+		_, duplicate := seen[id]
+		if duplicate || id == 0 || id > math.MaxInt64 || (rows[i].ID != 0 && rows[i].ID != id) {
+			return ErrDeliveryConflict
+		}
+		seen[id] = struct{}{}
+		rows[i].ID = id
+	}
+	return nil
+}
 
 type chDeliveryDelta struct {
 	requests map[uint64]m.NodeAccessLog

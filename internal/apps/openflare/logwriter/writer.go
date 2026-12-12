@@ -322,6 +322,7 @@ func wireModelInsertHooks() {
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
 		QueueNodeAccessLogs:   QueueNodeAccessLogs,
 		QueueAccessDelivery:   deliveryWriter.publish,
+		QueueAccessReadback:   deliveryWriter.readback,
 		PendingAccessDelivery: deliveryWriter.pending,
 	})
 }

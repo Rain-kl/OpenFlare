@@ -84,8 +84,12 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, batche
 		}
 		b := &batches[i]
 		d := logstore.AccessDelivery{NodeID: node.NodeID, BatchID: b.BatchID, IssuedAt: b.IssuedAt, Digest: b.Digest, ItemCount: len(b.Logs)}
-		committed, err := logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
-			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), summaryOnly)
+		committed, err := logstore.SubmitAccessDelivery(ctx, d, func(readback bool) ([]*model.OpenFlareAccessLog, error) {
+			content := summaryOnly
+			if readback {
+				content = verifySummary
+			}
+			return buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), content)
 		})
 		if err != nil {
 			zap.L().Warn("access delivery retained at edge", zap.String("node_id", node.NodeID), zap.String("batch_id", b.BatchID), zap.String("error_type", fmt.Sprintf("%T", err)))
@@ -169,6 +173,7 @@ type accessContent uint8
 const (
 	summaryOnly accessContent = iota
 	legacyPreview
+	verifySummary
 )
 
 // Request previews and query strings have a different lifetime and access
@@ -196,7 +201,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.No
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
 		for _, item := range logs {
-			if content == summaryOnly {
+			if content != legacyPreview {
 				item = requestSummary(item)
 			}
 			wafAction, wafAudit, err := serializeWAFAudit(item.WAF)
@@ -251,7 +256,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.No
 				record.SiteReleaseSequence = match.ReleaseSequence
 				record.SitePayloadChecksum = match.PayloadChecksum
 			}
-			if qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
+			if content != verifySummary && qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
 					NodeID:        nodeID,
 					ClientIP:      normalizedIP,

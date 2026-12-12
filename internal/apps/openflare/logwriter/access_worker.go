@@ -32,6 +32,7 @@ type deliveryKey struct{ node, batch string }
 
 type stagedDelivery struct {
 	delivery logstore.AccessDelivery
+	apply    accessCommit
 	rows     []m.NodeAccessLog
 	size     int
 	since    time.Time
@@ -88,6 +89,17 @@ func (w *accessWorker) publish(ctx context.Context, d logstore.AccessDelivery, r
 	if w == nil {
 		return logstore.ErrDeliveryUnavailable
 	}
+	return w.stage(ctx, d, rows, w.commit)
+}
+
+func (w *accessWorker) readback(ctx context.Context, d logstore.AccessDelivery, rows []m.NodeAccessLog) error {
+	return w.stage(ctx, d, rows, logstore.ReconcileAccessDelivery)
+}
+
+func (w *accessWorker) stage(ctx context.Context, d logstore.AccessDelivery, rows []m.NodeAccessLog, apply accessCommit) error {
+	if w == nil {
+		return logstore.ErrDeliveryUnavailable
+	}
 	if len(rows) == 0 || len(rows) != d.ItemCount || len(rows) > logstore.MaxAccessBatchItems {
 		return logstore.ErrDeliveryConflict
 	}
@@ -116,7 +128,7 @@ func (w *accessWorker) publish(ctx context.Context, d logstore.AccessDelivery, r
 	if !w.writer.TryEnqueue(key) {
 		return logstore.ErrDeliveryUnavailable
 	}
-	w.active[key] = &stagedDelivery{d, rows, size, time.Now()}
+	w.active[key] = &stagedDelivery{delivery: d, apply: apply, rows: rows, size: size, since: time.Now()}
 	w.rows += len(rows)
 	w.bytes += size
 	return nil
@@ -152,7 +164,7 @@ func (w *accessWorker) flush(ctx context.Context, keys []deliveryKey) error {
 		item := w.active[key]
 		w.mu.Unlock()
 		work, cancel := context.WithTimeout(ctx, accessCommitBudget)
-		err := w.commit(work, item.delivery, item.rows)
+		err := item.apply(work, item.delivery, item.rows)
 		cancel()
 		w.mu.Lock()
 		delete(w.active, key)

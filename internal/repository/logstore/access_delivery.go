@@ -134,21 +134,31 @@ func pruneAccessReceipts(ctx context.Context, now time.Time) error {
 // SubmitAccessDelivery returns true only for an existing committed receipt.
 // Run enrichment after that check: a lost ACK must not reclassify an old site
 // against today's configuration or emit a second network quality sample.
-func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func() ([]*model.OpenFlareAccessLog, error)) (bool, error) {
+// For an unresolved reservation the builder must suppress side effects;
+// only the readback hook can run, never the normal insert path.
+func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func(readback bool) ([]*model.OpenFlareAccessLog, error)) (bool, error) {
 	hooks := currentAccessLogHooks()
 	if hooks.PendingAccessDelivery != nil {
 		if pending, err := hooks.PendingAccessDelivery(d); pending || err != nil {
 			return false, err
 		}
 	}
-	if committed, err := AccessDeliveryCommitted(ctx, d); committed || err != nil {
+	committed, err := AccessDeliveryCommitted(ctx, d)
+	readback := errors.Is(err, ErrRequestCommitUnknown)
+	if committed || (err != nil && !readback) {
 		return committed, err
 	}
 	publish := hooks.QueueAccessDelivery
+	if readback {
+		if hooks.QueueAccessReadback == nil || !d.fresh(time.Now()) {
+			return false, ErrRequestCommitUnknown
+		}
+		publish = hooks.QueueAccessReadback
+	}
 	if publish == nil {
 		return false, ErrDeliveryUnavailable
 	}
-	records, err := build()
+	records, err := build(readback)
 	if err != nil {
 		return false, err
 	}
@@ -277,6 +287,17 @@ func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 // WriteActive fences cutover. Lock the receipt as well so a redelivered
 // message cannot examine an in-flight write or use a different reservation.
 func resolveAccessReceipt(ctx context.Context, d AccessDelivery, manifest string, finish func() error) error {
+	return withAccessReservation(ctx, d, func(stored string) error {
+		if stored != manifest {
+			return ErrRequestCommitUnknown
+		}
+		return finish()
+	})
+}
+
+// A receipt can become committed between admission and a worker retry. Read
+// the reservation again under lock and never recreate a missing reservation.
+func withAccessReservation(ctx context.Context, d AccessDelivery, finish func(string) error) error {
 	conn := db.DB(ctx)
 	var reserved accessReceipt
 	if err := conn.Clauses(clause.Locking{Strength: "UPDATE"}).Where("node_id=? AND batch_id=?", d.NodeID, d.BatchID).Take(&reserved).Error; err != nil {
@@ -288,10 +309,8 @@ func resolveAccessReceipt(ctx context.Context, d AccessDelivery, manifest string
 	if reserved.PendingIDs == nil {
 		return nil
 	}
-	if *reserved.PendingIDs != manifest {
-		return ErrRequestCommitUnknown
-	}
-	if err := finish(); err != nil {
+	manifest := *reserved.PendingIDs
+	if err := finish(manifest); err != nil {
 		return errors.Join(ErrRequestCommitUnknown, err)
 	}
 	release := conn.Model(&accessReceipt{}).Where("node_id=? AND batch_id=? AND pending_ids=?", d.NodeID, d.BatchID, manifest).Update("pending_ids", nil)

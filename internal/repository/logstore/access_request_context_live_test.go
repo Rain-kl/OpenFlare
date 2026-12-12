@@ -6,6 +6,7 @@
 package logstore_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -42,6 +43,8 @@ func TestAccessDeliveryLiveCH(t *testing.T) {
 		err = logstore.CommitAccessDelivery(ctx, d, rows)
 		require.ErrorIs(t, err, logstore.ErrRequestCommitUnknown)
 		require.ErrorIs(t, err, logstore.ErrDeliveryPartial)
+		rows[0].ID, rows[1].ID = 0, 0
+		require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryPartial)
 		// A matching event ID on an unrelated parent is not a partial match.
 		require.NoError(t, ch.Exec(ctx, "INSERT INTO of_request_security_events SELECT * REPLACE(access_log_id + 1 AS access_log_id) FROM of_request_security_events WHERE node_id=?", d.NodeID))
 		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
@@ -94,6 +97,9 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 		require.NoError(t, conn.Exec("UPDATE w_access_delivery_receipts SET pending_ids=? WHERE node_id=?", s, d.NodeID).Error)
 	}
 	setReservation(other)
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	setReservation("{ }")
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
 	setReservation(manifest)
 	rows[0].SecurityEvents[0].Reason = "changed"
@@ -102,6 +108,7 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	rows[1].Path = "/changed"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	rows[1].Path = "/two"
+	checkRebuiltReadback(t, d, rows)
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
 	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
@@ -126,8 +133,58 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	rows[1].ClientIPSource = "invalid"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrRequestCommitUnknown)
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryMissing)
+	rows[0].ID, rows[1].ID = 0, 0
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryMissing)
 	require.NoError(t, ch.QueryRow(ctx, "SELECT count(*) FROM of_node_access_logs WHERE node_id=?", d.NodeID).Scan(&n))
 	require.Zero(t, n)
+}
+
+func checkRebuiltReadback(t *testing.T, d logstore.AccessDelivery, original []m.NodeAccessLog) {
+	t.Helper()
+	ctx := t.Context()
+	var rebuilt []m.NodeAccessLog
+	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
+		QueueAccessDelivery: func(context.Context, logstore.AccessDelivery, []m.NodeAccessLog) error {
+			t.Fatal("pending reservation must never return to insert path")
+			return nil
+		},
+		QueueAccessReadback: func(_ context.Context, delivery logstore.AccessDelivery, rows []m.NodeAccessLog) error {
+			require.Equal(t, d, delivery)
+			rebuilt = rows
+			return nil
+		},
+	})
+	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
+	// Simulate loss of all local generated IDs. Only the authenticated
+	// Edge facts and the primary reservation survive the process restart.
+	build := func(readback bool) ([]*model.OpenFlareAccessLog, error) {
+		require.True(t, readback)
+		records := make([]*model.OpenFlareAccessLog, len(original))
+		for i, r := range original {
+			records[i] = &model.OpenFlareAccessLog{NodeID: r.NodeID, RequestID: r.RequestID, LoggedAt: r.LoggedAt, Host: r.Host, Path: r.Path,
+				StatusCode: int(r.StatusCode), BytesSent: int64(r.BytesSent), RequestLength: int64(r.RequestLength), DetectionCount: r.DetectionCount, SecurityEvents: r.SecurityEvents}
+		}
+		return records, nil
+	}
+	altered := d
+	altered.Digest = strings.Repeat("e", 64)
+	ack, err := logstore.SubmitAccessDelivery(ctx, altered, build)
+	require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
+	require.False(t, ack)
+	require.Nil(t, rebuilt)
+	ack, err = logstore.SubmitAccessDelivery(ctx, d, build)
+	require.NoError(t, err)
+	require.False(t, ack)
+	require.Len(t, rebuilt, len(original))
+	require.Zero(t, rebuilt[0].ID)
+	require.NoError(t, logstore.ReconcileAccessDelivery(ctx, d, rebuilt))
+	require.Equal(t, original[0].ID, rebuilt[0].ID)
+	ack, err = logstore.SubmitAccessDelivery(ctx, d, func(bool) ([]*model.OpenFlareAccessLog, error) {
+		t.Fatal("acknowledged replay must not rebuild")
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.True(t, ack)
 }
 
 func newRequestCH(t *testing.T) clickhouse.Conn {
