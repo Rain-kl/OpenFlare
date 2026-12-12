@@ -6,6 +6,7 @@ package tls
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"strings"
 
@@ -15,35 +16,38 @@ import (
 	"gorm.io/gorm"
 )
 
-// SnapshotCertificateFiles validates the requested site certificate key pairs and emits only certificates.
-func SnapshotCertificateFiles(ctx context.Context, ids []uint) ([]edgeconfig.SupportFile, error) {
+// SnapshotCertificateFiles returns public PEM files and their validated leaves, never private keys.
+func SnapshotCertificateFiles(ctx context.Context, ids []uint) ([]edgeconfig.SupportFile, map[uint]*x509.Certificate, error) {
 	rows, err := cpcert.ListCertificatesByIDs(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := make(map[uint]cpcert.TLSCertificate, len(rows))
 	for _, row := range rows {
 		byID[row.ID] = row
 	}
 	files := make([]edgeconfig.SupportFile, 0, len(ids))
+	leaves := make(map[uint]*x509.Certificate, len(ids))
 	for _, id := range ids {
 		certificate, ok := byID[id]
 		if !ok {
-			return nil, gorm.ErrRecordNotFound
+			return nil, nil, gorm.ErrRecordNotFound
 		}
 		key, err := credential.Open(certificate.KeyPEM)
 		if err != nil {
-			return nil, fmt.Errorf("certificate %d private key: %w", id, err)
+			return nil, nil, fmt.Errorf("certificate %d private key: %w", id, err)
 		}
 		key = strings.TrimSpace(key)
 		if key == "" {
-			return nil, fmt.Errorf("certificate %d has no private key", id)
+			return nil, nil, fmt.Errorf("certificate %d has no private key", id)
 		}
 		certPEM := strings.TrimSpace(certificate.CertPEM) + "\n"
-		if _, err := tls.X509KeyPair([]byte(certPEM), []byte(key+"\n")); err != nil {
-			return nil, fmt.Errorf("certificate %d key pair mismatch: %w", id, err)
+		pair, err := tls.X509KeyPair([]byte(certPEM), []byte(key+"\n"))
+		if err != nil {
+			return nil, nil, fmt.Errorf("certificate %d key pair mismatch: %w", id, err)
 		}
+		leaves[id] = pair.Leaf
 		files = append(files, edgeconfig.SupportFile{Path: fmt.Sprintf("%d.crt", id), Content: certPEM})
 	}
-	return files, nil
+	return files, leaves, nil
 }

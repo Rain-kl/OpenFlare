@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -88,11 +89,15 @@ func TestBuildSnapshotReadsZoneDomainCertificates(t *testing.T) {
 
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
-	require.Len(t, bundle.SnapshotRoutes, 1)
-	assert.Equal(t, []string{"one.example.com", "two.example.com"}, bundle.SnapshotRoutes[0].Domains)
-	assert.Equal(t, []uint{first.ID, second.ID}, bundle.SnapshotRoutes[0].DomainCertIDs)
-	assert.Contains(t, bundle.SnapshotJSON, "one.example.com")
-	assert.Contains(t, bundle.SnapshotJSON, "two.example.com")
+	var document snapshotDocument
+	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &document))
+	require.Len(t, document.Routes, 1)
+	assert.Equal(t, []string{"one.example.com", "two.example.com"}, document.Routes[0].Domains)
+	assert.Equal(t, []uint{first.ID, second.ID}, document.Routes[0].DomainCertIDs)
+	// Each domain still has to match its own certificate, even when another one is valid.
+	require.NoError(t, db.DB(ctx).Model(&fixtures.ZoneDomain{}).Where("domain = ?", "two.example.com").Update("cert_id", first.ID).Error)
+	_, err = buildCurrentConfigBundle(ctx)
+	require.ErrorContains(t, err, "does not cover two.example.com")
 }
 
 func generateTestCertKeyPairForSnapshot(t *testing.T) (certPEM string, keyPEM string) {

@@ -72,6 +72,17 @@ func createSnapshotZoneDomains(t *testing.T, ctx context.Context, route *cpsite.
 	}
 }
 
+func TestBuildCurrentConfigBundleWithoutAssets(t *testing.T) {
+	t.Cleanup(setupConfigVersionTestDB(t))
+	ctx := t.Context()
+	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
+		Key: model.ConfigKeyOriginErrorPageEnabled, Value: "false", Type: "business",
+	}).Error)
+	bundle, err := buildCurrentConfigBundle(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "[]", bundle.SupportFilesJSON)
+}
+
 func TestBuildSnapshotWAFDocumentUsesNormalizedSiteNames(t *testing.T) {
 	cleanup := setupConfigVersionTestDB(t)
 	defer cleanup()
@@ -95,23 +106,10 @@ func TestBuildSnapshotWAFDocumentUsesNormalizedSiteNames(t *testing.T) {
 
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
-	require.Len(t, bundle.SnapshotRoutes, 1)
-	assert.Equal(t, "example.com", bundle.SnapshotRoutes[0].SiteName)
-
-	require.NotEmpty(t, bundle.WAFSnapshot.Bindings)
-	found := false
-	for _, binding := range bundle.WAFSnapshot.Bindings {
-		if binding.RouteID != route.ID {
-			continue
-		}
-		found = true
-		assert.Equal(t, "example.com", binding.SiteName)
-		assert.Contains(t, binding.RuleGroupIDs, customGroup.ID)
-	}
-	assert.True(t, found, "expected WAF binding for enabled route")
-
 	var document edgeconfig.Document
 	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &document))
+	require.Len(t, document.Routes, 1)
+	assert.Equal(t, "example.com", document.Routes[0].SiteName)
 	wafRuntime := document.WAF
 	require.NotEmpty(t, wafRuntime.RuleGroups)
 	assert.Equal(t, globalGroup.ID, wafRuntime.RuleGroups[0].ID)
@@ -157,6 +155,4 @@ func TestBuildCurrentConfigBundleEnablesGlobalPoWWithoutExplicitBinding(t *testi
 	require.Len(t, wafRuntime.Bindings, 1)
 	assert.Equal(t, "pow-global.example.com", wafRuntime.Bindings[0].SiteName)
 	assert.Empty(t, wafRuntime.Bindings[0].RuleGroupIDs)
-	require.NotEmpty(t, bundle.WAFSnapshot.RuleGroups)
-	assert.Equal(t, waf.RuleNodePoW, bundle.WAFSnapshot.RuleGroups[0].Graph.Nodes["pow"].Type)
 }

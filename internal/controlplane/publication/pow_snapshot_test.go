@@ -34,8 +34,12 @@ func TestIndependentPoWPolicySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.SnapshotRoutes) != 1 || !bundle.SnapshotRoutes[0].PoWEnabled || bundle.SnapshotRoutes[0].PoWConfig == nil {
-		t.Fatalf("buildCurrentConfigBundle(independent PoW) routes = %+v, want published standalone policy", bundle.SnapshotRoutes)
+	var document edgeconfig.Document
+	if err := json.Unmarshal([]byte(bundle.SnapshotJSON), &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Routes) != 1 || !document.Routes[0].PoWEnabled || document.Routes[0].PoWConfig == nil {
+		t.Fatalf("buildCurrentConfigBundle(independent PoW) routes = %+v, want published standalone policy", document.Routes)
 	}
 	if !strings.Contains(bundle.SnapshotJSON, `"pow_enabled":true`) {
 		t.Error("buildCurrentConfigBundle(independent PoW) omitted challenge endpoints")

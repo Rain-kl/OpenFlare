@@ -40,26 +40,16 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
-	require.Len(t, bundle.SnapshotRoutes, 1)
-
-	snapshotRoute := bundle.SnapshotRoutes[0]
+	var document edgeconfig.Document
+	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &document))
+	require.Len(t, document.Routes, 1)
+	snapshotRoute := document.Routes[0]
 	assert.Equal(t, "pages", snapshotRoute.UpstreamType)
 	assert.Equal(t, "openflare-pages://project/901", snapshotRoute.OriginURL)
 	require.NotNil(t, snapshotRoute.PagesDeployment)
 	assert.Equal(t, deploymentID, snapshotRoute.PagesDeployment.DeploymentID)
 	assert.Equal(t, checksum, snapshotRoute.PagesDeployment.Checksum)
 	assert.Equal(t, "__OPENFLARE_PAGES_DIR__/projects/901/current/public/site", snapshotRoute.PagesDeployment.LocalRoot)
-
-	_, err = renderSnapshotConfig(bundle.SnapshotJSON, nil)
-	require.NoError(t, err)
-
-	var decoded struct {
-		Routes []struct {
-			PagesDeployment *edgeconfig.PagesDeployment `json:"pages_deployment"`
-		} `json:"routes"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &decoded))
-	require.NotNil(t, decoded.Routes[0].PagesDeployment)
 }
 
 func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
@@ -74,8 +64,10 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 	createSnapshotZoneDomains(t, ctx, route, "function.arctel.net")
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
-	require.Len(t, bundle.SnapshotRoutes, 1)
-	ref := bundle.SnapshotRoutes[0]
+	var document snapshotDocument
+	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &document))
+	require.Len(t, document.Routes, 1)
+	ref := document.Routes[0]
 	require.Equal(t, &projectID, ref.ComputeProjectID)
 	require.Equal(t, edgeconfig.UpstreamTypeCompute, ref.UpstreamType)
 	require.Empty(t, ref.OriginURL)
