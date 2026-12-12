@@ -92,15 +92,31 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	st, err := logstore.BuildForMigration(ctx, target)
 	require.NoError(t, err)
 	d, rows := deliveryFixture(node)
+	signals := logstore.NewRequestSignals(1)
+	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: signals})
+	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
 	now := rows[0].LoggedAt
+	for i := range rows {
+		r := &rows[i]
+		r.StatusCode = 429
+		r.StartedAtUnixUs = now.UnixMicro() - 20
+		r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum = 91, 2, d.Digest
+		r.ClientIPSource, r.PeerAddr, r.RemoteAddr = "peer", "192.0.2.11", "192.0.2.11"
+	}
+	rows[1].ClientIPSource, rows[1].PeerAddr = "trusted_proxy", "192.0.2.100"
 	require.NoError(t, st.AccessLogs.EnsurePartitions(ctx, now, now))
 	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
 	require.NoError(t, err)
 	require.False(t, committed)
 	require.NoError(t, logstore.BeginMigration(ctx))
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrMigrating)
+	require.Empty(t, signals.Input())
 	require.NoError(t, logstore.FinishMigration(ctx, ""))
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	// No consumer: the first signal is buffered and the second dropped.
+	require.Len(t, signals.Input(), 1)
+	require.Equal(t, rows[0].RequestID, (<-signals.Input()).RequestID)
+	require.EqualValues(t, 1, signals.Dropped())
 	// Lose the ACK. A new queue admission may have different generated row IDs.
 	rows[0].ID, rows[1].ID = 0, 0
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
@@ -110,6 +126,8 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	other := d
 	other.Digest = strings.Repeat("c", 64)
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, other, rows), logstore.ErrDeliveryConflict)
+	require.Empty(t, signals.Input())
+	require.EqualValues(t, 1, signals.Dropped())
 	_, err = logstore.AccessDeliveryCommitted(ctx, other)
 	require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
 	total, _, _, err := st.AccessLogs.Count(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID})

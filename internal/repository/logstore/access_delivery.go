@@ -251,8 +251,11 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 	if err == nil && external != nil {
 		inserted, err = commitReservedAccess(ctx, d, rows, *external)
 	}
-	if err == nil && inserted && len(details) > 0 {
-		persistOptionalDetails(ctx, d, backend, rows, details)
+	if err == nil && inserted {
+		currentAccessLogHooks().CommittedRequests.offer(rows)
+		if len(details) > 0 {
+			persistOptionalDetails(ctx, d, backend, rows, details)
+		}
 	}
 	return err
 }
