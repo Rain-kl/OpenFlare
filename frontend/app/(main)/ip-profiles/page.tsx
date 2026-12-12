@@ -31,6 +31,7 @@ import {
   SheetContent,
 } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   AccessLogService,
@@ -62,6 +63,22 @@ function ProfileDetail({ scope }: { scope: ProfileScope }) {
       <h2 className='font-mono text-lg tracking-tight tabular-nums break-all mt-3'>
         {scope.row.remote_addr}
       </h2>
+      {!!scope.row.groups?.length && (
+        <div className='my-2 flex flex-wrap items-center gap-1.5'>
+          <span className='text-xs text-muted-foreground'>
+            {t('currentGroups')}
+          </span>
+          {scope.row.groups.map((group) => (
+            <Badge
+              key={group.id}
+              variant='neutral'
+              className='max-w-full whitespace-normal break-all'
+            >
+              {group.name}
+            </Badge>
+          ))}
+        </div>
+      )}
       <TabsContent value='risk'>
         {valid ? (
           <RiskTab scope={scope} />

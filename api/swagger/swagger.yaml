@@ -6277,6 +6277,10 @@ definitions:
         type: integer
       bytes_sent:
         type: integer
+      groups:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag'
+        type: array
       last_seen_at:
         type: string
       recent_requests:
@@ -10941,6 +10945,13 @@ definitions:
       support_file_count:
         type: integer
       version:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag:
+    properties:
+      id:
+        type: integer
+      name:
         type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
@@ -24308,7 +24319,7 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
       security:
       - SessionCookie: []
-      summary: 查询 IP 访问画像与评分状态
+      summary: 查询 IP 访问画像、当前分组与评分状态
       tags:
       - openflare-observability
   /api/v1/d/access-logs/ip-profiles/stats:

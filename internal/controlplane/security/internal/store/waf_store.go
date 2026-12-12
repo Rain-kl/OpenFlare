@@ -168,6 +168,18 @@ func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 	return groups, nil
 }
 
+// EnabledIPGroupMembers returns only the fields needed to label observed IPs.
+func EnabledIPGroupMembers(ctx context.Context) ([]WAFIPGroup, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var groups []WAFIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Select("id", "name", "ip_list").
+		Where("enabled = ?", true).Order("id").Find(&groups).Error
+	return groups, err
+}
+
 // ListWAFIPGroupsByIDs returns IP groups matching the supplied IDs.
 func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
 	if len(ids) == 0 {

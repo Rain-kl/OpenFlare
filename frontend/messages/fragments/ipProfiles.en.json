@@ -35,6 +35,7 @@
     "matches": "Detections: {n}",
     "request": "View request",
     "requests": "View requests for this IP",
+    "currentGroups": "Current IP groups",
     "groups": "Manage IP groups",
     "history": "The recorded address is invalid. Only the historical summary is available.",
     "totals": "Overview",

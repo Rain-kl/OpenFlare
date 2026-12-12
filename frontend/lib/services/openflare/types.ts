@@ -880,6 +880,7 @@ export interface IPProfileFilters {
   until?: string;
 }
 export interface IPProfile extends AccessLogIPSummaryItem {
+  groups?: { id: number; name: string }[];
   assessment: {
     status: 'scored' | 'pending' | 'insufficient' | 'unavailable';
     score: number | null;

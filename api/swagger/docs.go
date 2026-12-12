@@ -16401,7 +16401,7 @@ const docTemplate = `{
                 "tags": [
                     "openflare-observability"
                 ],
-                "summary": "查询 IP 访问画像与评分状态",
+                "summary": "查询 IP 访问画像、当前分组与评分状态",
                 "parameters": [
                     {
                         "type": "string",
@@ -44995,6 +44995,12 @@ const docTemplate = `{
                 "bytes_sent": {
                     "type": "integer"
                 },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag"
+                    }
+                },
                 "last_seen_at": {
                     "type": "string"
                 },
@@ -52052,6 +52058,17 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
                     "type": "string"
                 }
             }

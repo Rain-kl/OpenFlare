@@ -50,10 +50,15 @@ const row: IPProfile = {
   bytes_received: 300,
   bytes_sent: 1200,
   last_seen_at: '2026-12-12T08:36:11Z',
+  groups: [
+    { id: 17, name: 'Office' },
+    { id: 32, name: 'Nodes' },
+  ],
   assessment: { status: 'pending', score: null, confidence: null },
 };
 const scored: IPProfile = {
   ...row,
+  groups: [],
   remote_addr: '192.0.2.10',
   assessment: {
     status: 'scored',
@@ -164,6 +169,8 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   );
   expect(stats).not.toHaveBeenCalled();
   expect(screen.getByText(t.pendingHint)).toBeTruthy();
+  expect(screen.getByText('Office')).toBeTruthy();
+  expect(screen.getByText('Nodes')).toBeTruthy();
   const state = initialRequestSearch(
     (link.getAttribute('href') ?? '').split('?')[1],
   );
@@ -194,6 +201,7 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   expect(await screen.findByText('89%')).toBeTruthy();
   expect(screen.getByText('0')).toBeTruthy();
   expect(screen.queryByText(t.pendingHint)).toBeNull();
+  expect(screen.queryByText('Office')).toBeNull();
 });
 it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {
   const user = userEvent.setup();

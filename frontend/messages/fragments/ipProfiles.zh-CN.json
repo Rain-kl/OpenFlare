@@ -35,6 +35,7 @@
     "matches": "{n} 条检测事件",
     "request": "查看请求",
     "requests": "查看此 IP 的请求",
+    "currentGroups": "当前 IP 组",
     "groups": "管理 IP 组",
     "history": "该来源地址格式异常，保留历史摘要。",
     "totals": "指标概览",

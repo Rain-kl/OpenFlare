@@ -6,9 +6,11 @@ package observability
 import (
 	"context"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
@@ -17,7 +19,8 @@ import (
 
 type ipProfileView struct {
 	AccessLogIPSummaryView
-	Assessment cpobs.IPAssessment `json:"assessment"`
+	Groups     []cpsecurity.IPGroupTag `json:"groups,omitempty"`
+	Assessment cpobs.IPAssessment      `json:"assessment"`
 }
 type ipProfilePage struct {
 	Items    []ipProfileView `json:"items"`
@@ -70,7 +73,7 @@ func readProfileQuery(c *gin.Context) (model.OpenFlareAccessLogQuery, error) {
 }
 
 // IPProfilesHandler returns current observed addresses, with no scoring engine configured.
-// @Summary 查询 IP 访问画像与评分状态
+// @Summary 查询 IP 访问画像、当前分组与评分状态
 // @Tags openflare-observability
 // @Produce json
 // @Security SessionCookie
@@ -104,12 +107,22 @@ func IPProfilesHandler(c *gin.Context) {
 		response.AbortWithError(c, http.StatusServiceUnavailable, "IP profiles unavailable")
 		return
 	}
+	addresses := make([]string, len(rows))
+	for i, row := range rows {
+		addresses[i] = row.Summary.RemoteAddr
+	}
+	tags, err := cpsecurity.IPGroupTags(ctx, addresses)
+	if err != nil {
+		logger.ErrorF(ctx, "[Observability] resolve IP group tags: %v", err)
+		response.AbortWithError(c, http.StatusServiceUnavailable, "IP profiles unavailable")
+		return
+	}
 	out := ipProfilePage{Items: make([]ipProfileView, 0, len(rows)), Since: q.Since, Until: q.Until, TotalIP: total, Page: q.Page, PageSize: q.PageSize, HasMore: int64((q.Page+1)*q.PageSize) < total}
-	for _, row := range rows {
+	for i, row := range rows {
 		r := row.Summary
 		out.Items = append(out.Items, ipProfileView{AccessLogIPSummaryView: AccessLogIPSummaryView{
 			RemoteAddr: r.RemoteAddr, Region: r.Region, TotalRequests: r.TotalRequests, Success2xxCount: r.Success2xxCount,
-			SuccessRatio: r.SuccessRatio, BytesReceived: r.BytesReceived, BytesSent: r.BytesSent, LastSeenAt: time.Unix(r.LastSeenEpoch, 0).UTC()}, Assessment: row.Assessment})
+			SuccessRatio: r.SuccessRatio, BytesReceived: r.BytesReceived, BytesSent: r.BytesSent, LastSeenAt: time.Unix(r.LastSeenEpoch, 0).UTC()}, Assessment: row.Assessment, Groups: tags[i]})
 	}
 	c.JSON(http.StatusOK, response.OK(out))
 }

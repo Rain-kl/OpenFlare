@@ -81,6 +81,13 @@ func TestRequestSearch(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 			return out.Data
 		}
+		groups := []fixtures.OpenFlareWAFIPGroup{
+			{Name: "Network", Type: "subscription", SubscriptionURL: "https://example.test/PRIVATE", IPList: `["192.0.2.0/29","192.0.2.1"]`},
+			{Name: "Mapped", Type: "manual", IPList: `["::ffff:192.0.2.1"]`},
+			{Name: "Disabled", Type: "automatic", IPList: `["192.0.2.0/24"]`},
+		}
+		require.NoError(t, db.Create(&groups).Error)
+		require.NoError(t, db.Model(&groups[2]).Update("enabled", false).Error)
 		pg := profiles("", http.StatusOK)
 		report := stats("remote_addr=192.0.2.1&until="+pg.Until.Format(time.RFC3339Nano), http.StatusOK)
 		require.Equal(t, pg.Since, report.Since)
@@ -101,6 +108,14 @@ func TestRequestSearch(t *testing.T) {
 		require.EqualValues(t, 2, pg.TotalIP)
 		require.Len(t, pg.Items, 2)
 		for _, ip := range pg.Items {
+			if ip.RemoteAddr == "192.0.2.1" {
+				require.Len(t, ip.Groups, 2)
+				require.Equal(t, groups[0].ID, ip.Groups[0].ID)
+				require.Equal(t, "Network", ip.Groups[0].Name)
+				require.Equal(t, "Mapped", ip.Groups[1].Name)
+			} else {
+				require.Empty(t, ip.Groups)
+			}
 			require.Equal(t, "pending", ip.Assessment.Status)
 			require.Nil(t, ip.Assessment.Score)
 			require.Nil(t, ip.Assessment.Confidence)
