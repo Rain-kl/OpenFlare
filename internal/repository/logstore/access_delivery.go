@@ -272,7 +272,7 @@ func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows
 		}
 		ids[i] = rows[i].ID
 	}
-	if _, err := bindRequestEvents(rows); err != nil {
+	if _, err := validatedEventCount(rows); err != nil {
 		return r, err
 	}
 	ch, ok := st.AccessLogs.(*clickhouseLogStore)

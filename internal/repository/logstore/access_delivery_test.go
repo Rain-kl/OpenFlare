@@ -108,6 +108,14 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
 	require.NoError(t, err)
 	require.False(t, committed)
+	// A malformed last row must leave neither a committed receipt nor a
+	// pending reservation that would force the corrected batch into readback.
+	rows[1].DetectionCount = 1
+	require.ErrorContains(t, logstore.CommitAccessDelivery(ctx, d, rows), "inconsistent request security events")
+	committed, err = logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.False(t, committed)
+	rows[1].DetectionCount = 0
 	require.NoError(t, logstore.BeginMigration(ctx))
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrMigrating)
 	require.Empty(t, signals.Input())
