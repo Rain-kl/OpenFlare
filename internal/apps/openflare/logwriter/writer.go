@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -52,6 +54,7 @@ var (
 	dnsMetricSnapshotWriter     *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
 	nodeAccessLogWriter         *batchwriter.Writer[analyticsmodel.NodeAccessLog]
 
+	deliveryWriter      *accessWorker
 	metricSnapshotDedup *dedupSet
 )
 
@@ -111,17 +114,18 @@ func Init(ctx context.Context) {
 		computeMetricSnapshotWriter.Start(ctx)
 		nodeAccessLogWriter.Start(ctx)
 
+		deliveryWriter = startAccessWorker(ctx, db.Redis, config.Config.App.SessionSecret)
 		wireModelInsertHooks()
 	})
 }
 
 // Stop drains all OpenFlare ClickHouse writers.
 func Stop(ctx context.Context) error {
+	firstErr := deliveryWriter.stop(ctx)
 	if !running() {
-		return nil
+		return firstErr
 	}
 
-	var firstErr error
 	for _, writer := range []batchStopper{
 		metricSnapshotWriter,
 		pingRecordWriter,
@@ -318,6 +322,7 @@ func wireModelInsertHooks() {
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
 		QueueNodeAccessLogs: QueueNodeAccessLogs,
+		QueueAccessDelivery: deliveryWriter.publish,
 	})
 }
 

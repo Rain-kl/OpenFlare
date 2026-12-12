@@ -13,6 +13,7 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"gorm.io/gorm/clause"
 )
@@ -32,6 +33,8 @@ var (
 	ErrDeliveryConflict = errors.New("access batch identity conflicts with stored receipt")
 	// ErrDeliveryExpired prevents late replay after receipt cleanup.
 	ErrDeliveryExpired = errors.New("access batch outside allowed replay window")
+	// ErrDeliveryUnavailable keeps a producer from treating a missing writer as success.
+	ErrDeliveryUnavailable = errors.New("access delivery stream unavailable")
 )
 
 // AccessDelivery identifies the original, pre-enrichment Edge payload. The
@@ -121,6 +124,40 @@ func pruneAccessReceipts(ctx context.Context, now time.Time) error {
 	return db.DB(ctx).Where("pending_ids IS NULL AND issued_at < ?", now.Add(-receiptRetention).Unix()).Delete(&accessReceipt{}).Error
 }
 
+// SubmitAccessDelivery returns true only for an existing committed receipt.
+// Run enrichment after that check: a lost ACK must not reclassify an old site
+// against today's configuration or emit a second network quality sample.
+func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func() ([]*model.OpenFlareAccessLog, error)) (bool, error) {
+	if committed, err := AccessDeliveryCommitted(ctx, d); committed || err != nil {
+		return committed, err
+	}
+	publish := currentAccessLogHooks().QueueAccessDelivery
+	if publish == nil {
+		return false, ErrDeliveryUnavailable
+	}
+	records, err := build()
+	if err != nil {
+		return false, err
+	}
+	rows := accessRows(records)
+	if err := d.checkRows(rows); err != nil {
+		return false, err
+	}
+	return false, publish(ctx, d, rows)
+}
+
+func (d AccessDelivery) checkRows(rows []m.NodeAccessLog) error {
+	if len(rows) != d.ItemCount {
+		return ErrDeliveryConflict
+	}
+	for i := range rows {
+		if rows[i].NodeID != d.NodeID {
+			return ErrDeliveryConflict
+		}
+	}
+	return nil
+}
+
 // CommitAccessDelivery must be called outside a transaction. Relational writes
 // commit the unique receipt, requests, evidence and hours together. An external
 // write starts only after the primary has durably recorded its raw identity.
@@ -131,13 +168,8 @@ func CommitAccessDelivery(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 	if err := d.validate(); err != nil {
 		return err
 	}
-	if len(rows) != d.ItemCount {
-		return ErrDeliveryConflict
-	}
-	for i := range rows {
-		if rows[i].NodeID != d.NodeID {
-			return ErrDeliveryConflict
-		}
+	if err := d.checkRows(rows); err != nil {
+		return err
 	}
 	var external *string
 	err := WriteActive(ctx, func(ctx context.Context, st *Store) error {

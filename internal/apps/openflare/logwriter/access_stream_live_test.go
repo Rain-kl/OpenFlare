@@ -170,6 +170,48 @@ func exerciseCommittedRestart(t *testing.T, store *logstore.Store, beforeACK boo
 	require.EqualValues(t, 1, hours[0].RequestCount)
 }
 
+func TestAccessStreamWorker(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
+		store, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		row := streamRow()[0]
+		d := streamDelivery()
+		require.NoError(t, store.AccessLogs.EnsurePartitions(ctx, row.LoggedAt, row.LoggedAt))
+		build := func() ([]*model.OpenFlareAccessLog, error) {
+			return []*model.OpenFlareAccessLog{{NodeID: row.NodeID, RequestID: row.RequestID, LoggedAt: row.LoggedAt, Host: row.Host, Path: row.Path, StatusCode: 200}}, nil
+		}
+		c, _ := startTestValkey(t, t.TempDir())
+		w := startAccessWorker(ctx, c, syntheticKey)
+		t.Cleanup(func() { logstore.SetAccessLogHooks(logstore.AccessLogHooks{}); _ = w.stop(context.Background()) })
+		logstore.SetAccessLogHooks(logstore.AccessLogHooks{QueueAccessDelivery: w.publish})
+		require.Eventually(t, func() bool { return w.active.Load() != nil }, 3*time.Second, 10*time.Millisecond)
+		ack, err := logstore.SubmitAccessDelivery(ctx, d, build)
+		require.NoError(t, err)
+		require.False(t, ack)
+		require.Eventually(t, func() bool {
+			ok, err := logstore.AccessDeliveryCommitted(ctx, d)
+			return err == nil && ok
+		}, 5*time.Second, 20*time.Millisecond)
+		require.NoError(t, w.stop(ctx))
+		ack, err = logstore.SubmitAccessDelivery(ctx, d, func() ([]*model.OpenFlareAccessLog, error) {
+			t.Fatal("committed records should not be enriched twice")
+			return nil, nil
+		})
+		require.NoError(t, err)
+		require.True(t, ack)
+		d.BatchID = strings.Repeat("b", 32)
+		ack, err = logstore.SubmitAccessDelivery(ctx, d, build)
+		require.ErrorIs(t, err, logstore.ErrDeliveryUnavailable)
+		require.False(t, ack)
+		total, _, _, err := store.AccessLogs.Count(ctx, model.OpenFlareAccessLogQuery{NodeID: row.NodeID})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, total)
+	})
+}
+
 func TestAccessStreamCapacity(t *testing.T) {
 	ctx := t.Context()
 	c, _ := startTestValkey(t, t.TempDir())

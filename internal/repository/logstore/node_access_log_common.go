@@ -38,6 +38,13 @@ func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Cont
 	if err := ensureWritable(ctx); err != nil {
 		return err
 	}
+	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
+		h(accessRows(records))
+	}
+	return nil
+}
+
+func accessRows(records []*model.OpenFlareAccessLog) []analyticsmodel.NodeAccessLog {
 	rows := make([]analyticsmodel.NodeAccessLog, 0, len(records))
 	for _, r := range records {
 		if r == nil {
@@ -45,10 +52,7 @@ func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Cont
 		}
 		rows = append(rows, toAnalyticsNodeAccessLog(r))
 	}
-	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
-		h(rows)
-	}
-	return nil
+	return rows
 }
 
 // enqueueObservability 可观测事件通用异步入队逻辑（PG/SQLite/CH 共用）。
