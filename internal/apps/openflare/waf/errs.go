@@ -15,3 +15,6 @@ const (
 var ErrIPGroupReferenced = errIPGroupReferenced
 
 var errIPGroupReferenced = errors.New("IP group is referenced by WAF rules; remove the references first")
+
+// ErrIPGroupSyncConflict means that the group changed during synchronization.
+var ErrIPGroupSyncConflict = errors.New("ipGroupSyncConflict")

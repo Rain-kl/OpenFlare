@@ -147,7 +147,7 @@ func SyncDueWAFIPGroups(ctx context.Context) error {
 	}
 	var syncErrs []error
 	for _, group := range groups {
-		if _, err := syncOpenFlareWAFIPGroup(ctx, group, now); err != nil {
+		if _, err := syncOpenFlareWAFIPGroup(ctx, group, now); err != nil && !errors.Is(err, ErrIPGroupSyncConflict) {
 			logger.WarnF(ctx, "[OpenFlareWAF] sync due IP group %d (%s) failed: %v", group.ID, group.Name, err)
 			syncErrs = append(syncErrs, fmt.Errorf("sync IP group %d (%s): %w", group.ID, group.Name, err))
 		}
@@ -197,24 +197,7 @@ func syncIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Synchronization completed; %d IP addresses or ranges", len(ips))
-	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
-		return nil, err
-	}
-	if previousMembers != group.IPList {
-		websocket.NotifyAgentConfigChanged(ctx)
-	}
-	view, err := GetIPGroup(ctx, group.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &IPGroupSyncResult{
-		Group:      *view,
-		IPCount:    len(ips),
-		SyncedAt:   now.Format(time.RFC3339),
-		NextSyncAt: nextSyncAt.Format(time.RFC3339),
-		Status:     group.LastSyncStatus,
-		Message:    group.LastSyncMessage,
-	}, nil
+	return commitIPGroupSync(ctx, group, len(ips), previousMembers != group.IPList)
 }
 
 func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
@@ -292,19 +275,29 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Automatic rules completed; matched %d IPs, currently active %d IPs", len(ips), len(finalIPs))
-	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
+	return commitIPGroupSync(ctx, group, len(finalIPs), true)
+}
+
+func commitIPGroupSync(ctx context.Context, group *cpsecurity.WAFIPGroup, count int, notify bool) (*IPGroupSyncResult, error) {
+	applied, err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group)
+	if err != nil {
 		return nil, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	if !applied {
+		return nil, ErrIPGroupSyncConflict
+	}
+	if notify {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
 	view, err := GetIPGroup(ctx, group.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &IPGroupSyncResult{
 		Group:      *view,
-		IPCount:    len(finalIPs),
-		SyncedAt:   now.Format(time.RFC3339),
-		NextSyncAt: nextSyncAt.Format(time.RFC3339),
+		IPCount:    count,
+		SyncedAt:   group.LastSyncedAt.Format(time.RFC3339),
+		NextSyncAt: group.NextSyncAt.Format(time.RFC3339),
 		Status:     group.LastSyncStatus,
 		Message:    group.LastSyncMessage,
 	}, nil
@@ -316,7 +309,7 @@ func recordIPGroupSyncFailure(ctx context.Context, group *cpsecurity.WAFIPGroup,
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = "failed"
 	group.LastSyncMessage = syncErr.Error()
-	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
+	if _, err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		logger.WarnF(ctx, "[OpenFlareWAF] persist sync failure status for IP group %d failed: %v", group.ID, err)
 	}
 }

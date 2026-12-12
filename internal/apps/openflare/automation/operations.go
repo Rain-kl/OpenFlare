@@ -246,7 +246,7 @@ func resourceFailure(ctx context.Context, operation string, err error) *operatio
 		return &operationError{http.StatusNotFound, errCodeNotFound, "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
 	case errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute):
 		return &operationError{http.StatusConflict, "DOMAIN_ALREADY_BOUND", "The domain already belongs to another site."}
-	case errors.Is(err, waf.ErrIPGroupReferenced), errors.Is(err, cpperf.ErrInheritedPerformancePolicy),
+	case errors.Is(err, waf.ErrIPGroupReferenced), errors.Is(err, waf.ErrIPGroupSyncConflict), errors.Is(err, cpperf.ErrInheritedPerformancePolicy),
 		errors.Is(err, cpcompute.ErrIntentChanged), errors.Is(err, cpcompute.ErrProjectInUse),
 		errors.Is(err, cpcompute.ErrRuntimeState):
 		return &operationError{http.StatusConflict, errCodeConflict, err.Error()}

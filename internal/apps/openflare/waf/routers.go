@@ -213,6 +213,7 @@ func DeleteIPGroupHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "记录不存在"
+// @Failure 409 {object} response.Any "同步期间 IP 组已更新"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/ip-groups/{id}/sync [post]
 func SyncIPGroupHandler(c *gin.Context) {

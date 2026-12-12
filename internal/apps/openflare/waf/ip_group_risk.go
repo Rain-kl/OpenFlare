@@ -94,9 +94,9 @@ func ApplyIPRiskSnapshot(ctx context.Context, at time.Time, scores map[netip.Add
 	at = at.UTC()
 	group.IPList, group.ExtIPs = string(data), string(ext)
 	group.LastSyncedAt, group.LastSyncStatus = &at, ipGroupSyncSuccess
-	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
-		return err
+	applied, err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group)
+	if err == nil && applied {
+		websocket.NotifyAgentConfigChanged(ctx)
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
-	return nil
+	return err
 }

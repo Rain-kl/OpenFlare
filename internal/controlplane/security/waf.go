@@ -106,8 +106,8 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	return store.ListDueWAFIPGroups(ctx, now)
 }
 
-// UpdateWAFIPGroupSyncResult persists IP group sync outcome fields.
-func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
+// UpdateWAFIPGroupSyncResult returns false when a newer group state superseded the sync.
+func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, error) {
 	return store.UpdateWAFIPGroupSyncResult(ctx, group)
 }
 

@@ -33760,6 +33760,10 @@ paths:
           description: 记录不存在
           schema:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 同步期间 IP 组已更新
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "500":
           description: 内部错误
           schema:

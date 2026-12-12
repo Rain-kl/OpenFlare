@@ -284,30 +284,37 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	return groups, err
 }
 
-// UpdateWAFIPGroupSyncResult persists IP group sync outcome fields.
-func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
+// UpdateWAFIPGroupSyncResult returns false when a newer group state superseded the sync.
+func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return db.ErrDatabaseNotInitialized
+		return false, db.ErrDatabaseNotInitialized
 	}
 	query := conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID)
 	if group.BuiltinKey != "" {
 		// Do not let an older sync or a previous policy replace a newer snapshot.
 		query = query.Where("enabled = ? AND auto_config = ? AND sync_interval_minutes = ? AND (last_synced_at IS NULL OR last_synced_at < ?)",
 			true, group.AutoConfig, group.SyncIntervalMinutes, group.LastSyncedAt)
+	} else if conn.Name() == "sqlite" && group.UpdatedAt.Nanosecond() == 0 {
+		// SQLite CURRENT_TIMESTAMP on imports uses plain UTC seconds, while
+		// application writes include the offset. Match only that exact second.
+		query = query.Where("updated_at IN (?, ?)", group.UpdatedAt, group.UpdatedAt.UTC().Format(time.DateTime))
+	} else {
+		// The administrator can edit a custom source, members or type mid-fetch.
+		query = query.Where("updated_at = ?", group.UpdatedAt)
 	}
 	if group.LastSyncStatus == "failed" {
 		query = query.Omit("ip_list", "ext_ips")
 	}
-	return query.Updates(map[string]any{
-		"ip_list":             group.IPList,
-		"ext_ips":             group.ExtIPs,
-		"last_synced_at":      group.LastSyncedAt,
-		"next_sync_at":        group.NextSyncAt,
-		"last_sync_status":    group.LastSyncStatus,
-		"last_sync_message":   group.LastSyncMessage,
-		"subscription_format": group.SubscriptionFormat,
-	}).Error
+	result := query.Updates(map[string]any{
+		"ip_list":           group.IPList,
+		"ext_ips":           group.ExtIPs,
+		"last_synced_at":    group.LastSyncedAt,
+		"next_sync_at":      group.NextSyncAt,
+		"last_sync_status":  group.LastSyncStatus,
+		"last_sync_message": group.LastSyncMessage,
+	})
+	return result.RowsAffected != 0, result.Error
 }
 
 // DeleteWAFIPGroup deletes an IP group by ID.

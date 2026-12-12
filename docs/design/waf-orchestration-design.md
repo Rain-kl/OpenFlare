@@ -60,6 +60,7 @@ SCEF 的证据权重、分层融合与拦截边界见 [WAF 风险评分系统技
 ### 3.2 IP 组独立刷新 (`waf.ip-group.v1/<id>`)
 
 * 控制面支持 `manual`（手动列表）、`automatic`（按访问特征表达式 `expr-lang` 定期自动拉黑）与 `subscription`（外部文本或 JSON 订阅）三类 IP 组。
+* 同步下载期间编辑自定义组，或停用正在同步的官方组，旧响应不会覆盖成员或改写订阅格式。手动同步遇到这种冲突返回 HTTP 409，刷新分组后可按当前设置重新同步。
 * 规则拓扑随 `sites.v1` 下发，IP 组成员则通过 `config_sync v1` 的独立资源键 `waf.ip-group.v1/<id>` 同步，单次完整运行时 IP 组快照上限 **`20 MiB`**（`protocol.MaxWAFIPGroupSnapshotBytes`）。
 * 节点通过 SHA-256 摘要增量拉取并在内存中原子替换对应 IP 组；若拉取、校验或 CRS 规则编译失败，节点维持上一健康快照继续防护，不因配置损坏放行流量。
 

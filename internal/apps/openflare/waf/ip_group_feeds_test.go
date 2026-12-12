@@ -4,6 +4,7 @@
 package waf
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -120,5 +121,73 @@ func TestOfficialSubscriptions(t *testing.T) {
 		tags, err = cpsecurity.IPGroupTags(ctx, []string{"192.0.2.1"})
 		require.NoError(t, err)
 		require.Empty(t, tags[0])
+	})
+}
+
+// Reconfigure the group after the HTTP request has started, before its response
+// can be applied. The stale feed must neither publish members nor claim success.
+func TestIPGroupLateSubscription(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, database *gorm.DB) {
+		ctx := t.Context()
+		router := newWAFTestRouter()
+		prior := ipGroupSubscriptionClient
+		t.Cleanup(func() { ipGroupSubscriptionClient = prior })
+		syncDuring := func(id uint, edit func(), body string) {
+			t.Helper()
+			ipGroupSubscriptionClient = &http.Client{Transport: feedTransport(func(*http.Request) (*http.Response, error) {
+				edit()
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			rec := performWAFJSONRequest(router, http.MethodPost, fmt.Sprintf("/ip-groups/%d/sync", id), nil)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		}
+
+		in := IPGroupInput{Type: "subscription", Name: "Custom", Enabled: true, SubscriptionURL: "https://old.example/ips", SubscriptionFormat: "text"}
+		group, err := CreateIPGroup(ctx, in)
+		require.NoError(t, err)
+		syncDuring(group.ID, func() {
+			in.SubscriptionURL, in.SubscriptionFormat = "https://new.example/ips", "json"
+			in.IPList = []string{"203.0.113.14"}
+			_, editErr := UpdateIPGroup(ctx, group.ID, in)
+			require.NoError(t, editErr)
+		}, "192.0.2.1\n")
+		got, err := GetIPGroup(ctx, group.ID)
+		require.NoError(t, err)
+		require.Equal(t, in.SubscriptionFormat, got.SubscriptionFormat)
+		require.Equal(t, in.IPList, got.IPList)
+		require.Empty(t, got.LastSyncedAt)
+
+		// Imported groups can carry the SQL default timestamp instead of
+		// the driver-specific format used by newer admin writes.
+		require.NoError(t, database.Exec("UPDATE of_waf_ip_groups SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", group.ID).Error)
+		ipGroupSubscriptionClient = &http.Client{Transport: feedTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`["192.0.2.18"]`))}, nil
+		})}
+		fresh, err := SyncIPGroup(ctx, group.ID)
+		require.NoError(t, err)
+		require.Equal(t, []string{"192.0.2.18"}, fresh.Group.IPList)
+
+		groups, err := ListIPGroups(ctx)
+		require.NoError(t, err)
+		for _, feed := range groups {
+			if feed.BuiltinKey != "bingbot" {
+				continue
+			}
+			opts := IPGroupInput{Name: feed.Name, Type: feed.Type, Enabled: true, SyncIntervalMinutes: 60}
+			_, err = UpdateIPGroup(ctx, feed.ID, opts)
+			require.NoError(t, err)
+			syncDuring(feed.ID, func() {
+				opts.Enabled = false
+				_, editErr := UpdateIPGroup(ctx, feed.ID, opts)
+				require.NoError(t, editErr)
+			}, `{"prefixes":[{"ipv4Prefix":"192.0.2.1/32"}]}`)
+			after, readErr := GetIPGroup(ctx, feed.ID)
+			require.NoError(t, readErr)
+			require.False(t, after.Enabled)
+			require.Empty(t, after.IPList)
+			require.Empty(t, after.LastSyncedAt)
+			return
+		}
+		t.Fatal("official feed not found")
 	})
 }
