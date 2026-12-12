@@ -125,6 +125,15 @@ enum TokenType {
     Node,
 }
 
+// The u128 spool keys are private to this node. The controller sees only
+// immutable batch membership and the per-request identity in each log.
+#[derive(Serialize)]
+struct ReportedBatch {
+    batch_id: String,
+    issued_at: u64,
+    logs: Vec<NodeAccessLog>,
+}
+
 #[derive(Serialize)]
 struct NodePayload<'a> {
     schema_version: u8,
@@ -161,7 +170,7 @@ struct NodePayload<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_ingress: Option<tunnel_ingress::Report>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    access_logs: Vec<NodeAccessLog>,
+    access_log_batches: Vec<ReportedBatch>,
     #[serde(skip_serializing_if = "str::is_empty")]
     last_error: &'a str,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -184,11 +193,24 @@ struct PersistedIdentity {
 #[derive(Deserialize)]
 struct Heartbeat {
     config: Manifest,
+    access_log_receipts: Option<Vec<String>>,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
     compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
     compute_probes: Option<Vec<compute_probe::ConnectivityTarget>>,
+}
+
+impl Heartbeat {
+    fn acknowledged(&self, sent: &[ReportedBatch]) -> Vec<String> {
+        let Some(receipts) = &self.access_log_receipts else {
+            return Vec::new();
+        };
+        sent.iter()
+            .filter(|batch| receipts.contains(&batch.batch_id))
+            .map(|batch| batch.batch_id.clone())
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -916,7 +938,7 @@ impl Runtime {
             compute_path_observations: Vec::new(),
             ofc_peer: None,
             tunnel_ingress: None,
-            access_logs: Vec::new(),
+            access_log_batches: Vec::new(),
             last_error: "",
             telemetry: None,
         });
@@ -960,11 +982,13 @@ impl Runtime {
                     vec![]
                 }
             };
-        let acknowledged: Vec<_> = logs.iter().map(|batch| batch.batch_id.clone()).collect();
-        let access_logs = logs
+        let access_log_batches = logs
             .into_iter()
-            .flat_map(|batch| batch.entries)
-            .map(|entry| entry.log)
+            .map(|batch| ReportedBatch {
+                batch_id: batch.batch_id,
+                issued_at: batch.issued_at,
+                logs: batch.entries.into_iter().map(|entry| entry.log).collect(),
+            })
             .collect();
         let (status, message) = if !self.listeners.ready().await {
             ("unhealthy", "Pingora listener unavailable")
@@ -1008,7 +1032,7 @@ impl Runtime {
                 report
             }),
             tunnel_ingress: Some(self.tunnel_ingress.report().await),
-            access_logs,
+            access_log_batches,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
         };
@@ -1028,7 +1052,7 @@ impl Runtime {
             }
         };
         self.clear_keys_if_revoked(&response);
-        let decoded = match decode_response(response).await {
+        let decoded: Heartbeat = match decode_response(response).await {
             Ok(decoded) => decoded,
             Err(error) => {
                 self.compute_observations
@@ -1036,6 +1060,7 @@ impl Runtime {
                 return Err(error);
             }
         };
+        let acknowledged = decoded.acknowledged(&payload.access_log_batches);
         if !acknowledged.is_empty() {
             let spool = self.access_logs.clone();
             if let Err(error) = tokio::task::spawn_blocking(move || spool.commit(acknowledged))
@@ -1293,6 +1318,30 @@ fn save_identity(state_dir: &Path, identity: &PersistedIdentity) -> Result<()> {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn only_explicit_receipts_for_sent_batches_release_logs() {
+        let batches = ["a", "b"].map(|id| ReportedBatch {
+            batch_id: id.repeat(32),
+            issued_at: 123,
+            logs: Vec::new(),
+        });
+        let mut reply = json!({"config":{"version":1,"resources":{}}});
+        let confirmed = |value: &serde_json::Value| {
+            serde_json::from_value::<Heartbeat>(value.clone())
+                .unwrap()
+                .acknowledged(&batches)
+        };
+        assert!(confirmed(&reply).is_empty());
+        for receipts in [json!(null), json!([]), json!(["unknown"])] {
+            reply["access_log_receipts"] = receipts;
+            assert!(confirmed(&reply).is_empty());
+        }
+        reply["access_log_receipts"] = json!(["b".repeat(32), "other", "b".repeat(32)]);
+        assert_eq!(confirmed(&reply), vec!["b".repeat(32)]);
+        reply["access_log_receipts"] = json!(["b".repeat(32), "a".repeat(32)]);
+        assert_eq!(confirmed(&reply), vec!["a".repeat(32), "b".repeat(32)]);
+    }
 
     #[test]
     fn registration_decodes_the_controller_response() {

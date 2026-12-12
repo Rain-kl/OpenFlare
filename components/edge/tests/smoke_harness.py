@@ -298,7 +298,16 @@ class Controller(http.server.BaseHTTPRequestHandler):
             if self.server.wait_for_control_ws:
                 wait_for(lambda: self.server.config_ws)
             assert_valid_reported_ip(payload.get("ip"))
-            self.server.heartbeats.append(payload)
+            assert "access_logs" not in payload
+            batches = payload.get("access_log_batches", [])
+            for batch in batches:
+                assert set(batch) == {"batch_id", "issued_at", "logs"}
+                assert re.fullmatch(r"[0-9a-f]{32}", batch["batch_id"])
+                assert batch["issued_at"] > 0 and 0 < len(batch["logs"]) <= 256
+                assert all("id" not in row for row in batch["logs"])
+            # Keep the smoke suites' flat inspection view separate from the wire format.
+            logs = [row for batch in batches for row in batch["logs"]]
+            self.server.heartbeats.append({**payload, "access_logs": logs})
             self.data(
                 {
                     "config": {
@@ -307,6 +316,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
                         "resources": self.manifest(payload.get("latest_config_version")),
                     },
                     "agent_settings": {"heartbeat_interval": self.server.heartbeat_interval},
+                    "access_log_receipts": [batch["batch_id"] for batch in batches],
                     **getattr(self.server, "compute_routes", {}),
                 }
             )
