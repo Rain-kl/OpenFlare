@@ -13,7 +13,7 @@ on:
 env:
   APP_NAME: openflare-server
   GO_MAIN: ./cmd/server/main.go
-  GO_BUILD_TAGS: embed_frontend
+  GO_BUILD_TAGS: embed_frontend,sqlite_modernc
   GO_LDFLAGS: -s -w
   NODE_VERSION: "22"
   PNPM_VERSION: "10.10.0"

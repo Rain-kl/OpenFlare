@@ -325,7 +325,7 @@ jobs:
           mkdir -p ".ci-build/stage/out/${TARGET_ARCH}"
           ldflags="-s -w -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=${VERSION} -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=${BUILD_DATE}"
           CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_ARCH}" go build \
-            -tags embed_frontend -trimpath -ldflags="$ldflags" \
+            -tags embed_frontend,sqlite_modernc -trimpath -ldflags="$ldflags" \
             -o ".ci-build/stage/out/${TARGET_ARCH}/openflare-server" ./cmd/server/main.go
 
       - name: Set up Docker Buildx

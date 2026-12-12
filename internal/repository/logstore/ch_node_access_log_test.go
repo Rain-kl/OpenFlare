@@ -6,6 +6,7 @@ package logstore
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestBatchInsertNodeAccessLogs_UsesModelBatchSQL(t *testing.T) {
 	assert.True(t, mockBatch.sendCalled)
 	require.Len(t, mockBatch.rows, 1)
 	assert.Equal(t, "node-a", mockBatch.rows[0][1])
-	require.Len(t, mockBatch.rows[0], 27)
+	require.Len(t, mockBatch.rows[0], len(strings.Split(analyticsmodel.NodeAccessLog{}.InsertColumns(), ",")))
 	assert.Empty(t, mockBatch.rows[0][7])                // user_agent
 	assert.Empty(t, mockBatch.rows[0][8])                // cache_status
 	assert.Equal(t, uint64(2048), mockBatch.rows[0][10]) // bytes_sent

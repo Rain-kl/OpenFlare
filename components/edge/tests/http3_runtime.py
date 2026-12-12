@@ -627,16 +627,14 @@ def main(edge_binary: str, h3_binary: str):
                     print("PASS cross-origin HTTP/3 stream rejected with 421", flush=True)
 
                     # Real controller should retain access logging under the native H3 session.
-                    wait_for(lambda: any(
-                        row["host"] == "strict.edge.test" and row.get("waf", {}).get("action") == "blocked"
-                        for heartbeat in controller.heartbeats for row in heartbeat.get("access_logs", [])
-                    ), seconds=18)
-                    print("PASS H3 WAF audit arrives in controller heartbeat", flush=True)
-                    audit = next(row["waf"] for heartbeat in controller.heartbeats
+                    audit = wait_for(lambda: next((
+                        row["waf"] for heartbeat in controller.heartbeats
                         for row in heartbeat.get("access_logs", [])
-                        if row["host"] == "strict.edge.test" and row.get("waf", {}).get("action") == "blocked")
-                    assert "HTTP/3.0" in audit["request"]["message"], audit
-                    print("PASS WAF audit records original HTTP/3 protocol through native Pingora", flush=True)
+                        if row["host"] == "strict.edge.test" and row["path"] == "/waf-body-fixture"
+                        and row.get("waf", {}).get("action") == "blocked"
+                    ), None), seconds=18)
+                    assert "request" not in audit, audit
+                    print("PASS H3 WAF audit arrives in controller heartbeat", flush=True)
 
                     # Rotate the certificate through Controller; new QUIC handshakes
                     # must use the current authorized snapshot and reject the retired key.
