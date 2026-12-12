@@ -57,6 +57,7 @@ type OpenFlareAccessLog struct {
 	SitePayloadChecksum string                           `json:"-" gorm:"column:site_payload_checksum"`
 	DetectionCount      int16                            `json:"-" gorm:"column:detection_count"`
 	DetectionsTruncated int16                            `json:"-" gorm:"column:detections_truncated"`
+	DetailState         string                           `json:"-" gorm:"column:detail_state"`
 	SecurityEvents      []analytics.RequestSecurityEvent `json:"-" gorm:"-"`
 
 	WAFAction     string    `json:"-" gorm:"column:waf_action"`

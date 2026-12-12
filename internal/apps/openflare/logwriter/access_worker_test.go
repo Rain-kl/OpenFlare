@@ -25,6 +25,13 @@ func memoryRow() []m.NodeAccessLog {
 		Path: "/benign", StatusCode: 200, LoggedAt: time.Now().UTC().Truncate(time.Microsecond)}}
 }
 
+func TestAccessDetailStateBudget(t *testing.T) {
+	rows := memoryRow()
+	base := deliverySize(rows)
+	rows[0].DetailState = "not_observed"
+	require.Equal(t, base+len(rows[0].DetailState), deliverySize(rows))
+}
+
 func memoryDelivery() logstore.AccessDelivery {
 	return logstore.AccessDelivery{NodeID: "memory-test", BatchID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), IssuedAt: time.Now().Unix(), ItemCount: 1}
 }

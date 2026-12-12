@@ -140,7 +140,7 @@ func deliverySize(rows []m.NodeAccessLog) int {
 	size := cap(rows) * int(reflect.TypeFor[m.NodeAccessLog]().Size())
 	for i := range rows {
 		r := &rows[i]
-		size += len(r.NodeID) + len(r.RequestID) + len(r.SitePayloadChecksum) + len(r.ClientIPSource) + len(r.WAFAction) + len(r.WAFAudit) + len(r.Region)
+		size += len(r.NodeID) + len(r.RequestID) + len(r.DetailState) + len(r.SitePayloadChecksum) + len(r.ClientIPSource) + len(r.WAFAction) + len(r.WAFAudit) + len(r.Region)
 		for _, field := range []*string{&r.PeerAddr, &r.RemoteAddr, &r.Host, &r.Path, &r.UserAgent, &r.CacheStatus} {
 			size += len(*field)
 			*field = strings.Clone(*field)

@@ -38,6 +38,40 @@ func TestAccessBatchValidation(t *testing.T) {
 	require.False(t, validAccessBatches(protocol.NodePayload{AccessLogBatches: []protocol.AccessLogBatch{batch}}))
 }
 
+func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	const prefix = `{"request_id":"` + id + `",`
+	const observed = `"waf":{"action":"observed"},`
+	for _, c := range []struct{ input, want string }{
+		{prefix + `"detail_state":"disabled"}`, "disabled"},
+		{prefix + `"detail_state":"not_observed"}`, "not_observed"},
+		{prefix + `"detail_state":"over_limit"}`, "over_limit"},
+		{prefix + observed + `"detail_state":"collected"}`, "collected"},
+		{prefix + `"detail_state":"collected"}`, ""},
+		{prefix + `"detail_state":"newer"}`, ""},
+		{prefix + `"detail_state":{"noise":"ignore"}}`, ""},
+		{`{"detail_state":"disabled"}`, ""},
+		{`{}`, ""},
+	} {
+		var item protocol.NodeAccessLog
+		require.NoError(t, json.Unmarshal([]byte(c.input), &item))
+		for _, content := range []accessContent{summaryOnly, verifySummary, legacyPreview} {
+			rows, err := buildAccessRecords(t.Context(), "node", []protocol.NodeAccessLog{item}, nil, time.Now(), nil, false, content)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			if content == legacyPreview {
+				require.Empty(t, rows[0].DetailState)
+			} else {
+				require.Equal(t, c.want, rows[0].DetailState)
+			}
+		}
+	}
+	// Empty markers must not change pre-upgrade ClickHouse reservation hashes.
+	b, err := json.Marshal(m.NodeAccessLog{})
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "DetailState")
+}
+
 func TestAccessBatchHeartbeat(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
@@ -52,7 +86,7 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		now := time.Now().UTC()
 		payload := protocol.NodePayload{NodeID: "other-claim", Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
 		decode := func(path string) {
-			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"path":"%s?private=sample","host":"site.example","logged_at_unix":%d,"waf":{"action":"observed","request":{"message":"SYNTHETIC-DETAIL"}}}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
+			raw := fmt.Sprintf(`[{"batch_id":"%s","issued_at":%d,"digest":"client-claim","logs":[{"request_id":"12345678901234567890123456789012","detail_state":"collected","path":"%s?private=sample","host":"site.example","logged_at_unix":%d,"waf":{"action":"observed","request":{"message":"SYNTHETIC-DETAIL"}}}]},{"batch_id":"%s","issued_at":%d,"logs":[{"path":"/second"}]}]`, first, now.Unix(), path, now.Unix(), second, now.Unix())
 			require.NoError(t, json.Unmarshal([]byte(raw), &payload.AccessLogBatches))
 		}
 		// Check the actual persisted capability, including a downgrade.
@@ -113,6 +147,7 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		require.Len(t, rows, 1)
 		require.Equal(t, node.NodeID, rows[0].NodeID)
 		require.Equal(t, "/first", rows[0].Path)
+		require.Equal(t, "collected", rows[0].DetailState)
 		require.Equal(t, "observed", rows[0].WAFAction)
 		require.NotContains(t, rows[0].WAFAudit, "SYNTHETIC-DETAIL")
 		require.NotContains(t, rows[0].WAFAudit, `"request"`)

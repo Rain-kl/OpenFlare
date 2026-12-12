@@ -98,6 +98,7 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 				logItem.SitePayloadChecksum,
 				logItem.DetectionCount,
 				logItem.DetectionsTruncated,
+				logItem.DetailState,
 			}
 			if imported {
 				v = append(v, uint8(0))

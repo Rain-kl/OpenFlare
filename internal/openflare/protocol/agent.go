@@ -419,6 +419,31 @@ func (b *AccessLogBatch) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// DetailCapture is the Edge observation, never proof of a stored attachment.
+// Ignore unsupported or malformed markers without rejecting the entire batch.
+type DetailCapture string
+
+// Detail capture states reported by current Edge nodes.
+const (
+	DetailDisabled    DetailCapture = "disabled"
+	DetailNotObserved DetailCapture = "not_observed"
+	DetailCollected   DetailCapture = "collected"
+	DetailOverLimit   DetailCapture = "over_limit"
+)
+
+// UnmarshalJSON leaves unrecognized observations in the legacy (unknown) state.
+func (state *DetailCapture) UnmarshalJSON(data []byte) error {
+	*state = ""
+	var marker string
+	if json.Unmarshal(data, &marker) == nil {
+		switch candidate := DetailCapture(marker); candidate {
+		case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
+			*state = candidate
+		}
+	}
+	return nil
+}
+
 // NodeAccessLog is an access log entry from agent (L1 business fact).
 type NodeAccessLog struct {
 	RequestID      string    `json:"request_id,omitempty"` // 32 lowercase hex digits, absent on legacy entries.
@@ -446,6 +471,7 @@ type NodeAccessLog struct {
 	LoggedAtUnixUs    int64           `json:"logged_at_unix_us,omitempty"`
 	SiteMatch         *SiteMatch      `json:"site_match,omitempty"`
 	Detections        *DetectionBatch `json:"detections,omitempty"`
+	DetailState       DetailCapture   `json:"detail_state,omitempty"`
 }
 
 // BufferedObservabilityRecord is a buffered observability record (facts only).

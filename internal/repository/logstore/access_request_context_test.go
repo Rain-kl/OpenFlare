@@ -57,7 +57,7 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 		ID: 101, NodeID: "edge-a", LoggedAt: now, RemoteAddr: "192.0.2.1", Host: "test.example", Path: "/one",
 		RequestID: id, StartedAtUnixUs: now.UnixMicro() - 100, PeerAddr: "2001:db8::1", ClientIPSource: "trusted_proxy",
 		SiteRouteID: 91, SiteReleaseSequence: 77, SitePayloadChecksum: id + id,
-		WAFAction: "observed", DetectionCount: 2, DetectionsTruncated: 1,
+		WAFAction: "observed", DetectionCount: 2, DetectionsTruncated: 1, DetailState: "collected",
 		SecurityEvents: []m.RequestSecurityEvent{
 			{EventID: primaryEvent, FlowID: 7, FlowNodeID: "first", Reason: "rule", RuleID: &primaryRule, RuleLevel: "observe", AttackGroupID: &groupID},
 			{EventID: secondaryEvent, FlowID: 8, FlowNodeID: "second", Reason: "policy"},
@@ -93,6 +93,7 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.Equal(t, input.SitePayloadChecksum, found[0].SitePayloadChecksum)
 	require.EqualValues(t, 2, found[0].DetectionCount)
 	require.EqualValues(t, 1, found[0].DetectionsTruncated)
+	require.Equal(t, input.DetailState, found[0].DetailState)
 	require.Len(t, found[0].SecurityEvents, 2)
 	for i, event := range found[0].SecurityEvents {
 		want := input.SecurityEvents[i]
@@ -130,6 +131,8 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.Zero(t, exported[1].SiteRouteID)
 	require.Zero(t, exported[1].SiteReleaseSequence)
 	require.Empty(t, exported[1].SitePayloadChecksum)
+	require.Equal(t, input.DetailState, exported[0].DetailState)
+	require.Empty(t, exported[1].DetailState)
 
 	invalid := rows[0]
 	invalid.ID = 103
@@ -137,6 +140,12 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
 	invalid.DetectionCount = 0
 	invalid.DetectionsTruncated = 0
+	invalid.DetailState = "unknown"
+	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
+	invalid.DetailState = "collected"
+	invalid.WAFAction = ""
+	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
+	invalid.DetailState = ""
 	invalid.RequestID = "00000000000000000000000000000000"
 	require.Error(t, s.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{invalid}))
 	invalid.RequestID = id

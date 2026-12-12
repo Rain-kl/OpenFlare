@@ -251,6 +251,9 @@ func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.No
 				TCPRTTUs:      item.TCPRTTUs,
 			}
 			attachRequestContext(record, &item, normalizedIP)
+			if content != legacyPreview && record.RequestID != "" && (item.DetailState != protocol.DetailCollected || wafAction != "") {
+				record.DetailState = string(item.DetailState)
+			}
 			if match := item.SiteMatch; record.RequestID != "" && match != nil && scope().Confirms(record.Host, match) {
 				record.SiteRouteID = match.RouteID
 				record.SiteReleaseSequence = match.ReleaseSequence
