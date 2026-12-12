@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 )
 
 func TestBuildTrafficTrendPointsFromHourlyBucketsByHour(t *testing.T) {
@@ -75,9 +76,9 @@ func TestBuildMetricSnapshotViewsAttachesLatestConnections(t *testing.T) {
 }
 
 func TestBuildTrafficWindowSummaryFromAccessLogsNilWithoutData(t *testing.T) {
-	t.Parallel()
+	testdb.OpenMigratedSQLite(t)
 
-	// Without an access-log store / data, summary is nil.
+	// An empty access-log store has no traffic summary.
 	if summary := buildTrafficWindowSummaryFromAccessLogs(t.Context(), "missing", time.Now().Add(-time.Hour), time.Now()); summary != nil {
 		t.Fatalf("buildTrafficWindowSummaryFromAccessLogs() = %#v, want nil", summary)
 	}
@@ -115,7 +116,7 @@ func TestBuildCapacityTrendPointsFromHourlyFillsBuckets(t *testing.T) {
 }
 
 func TestAccessLogTrendsAlignEmptyBuckets(t *testing.T) {
-	t.Parallel()
+	testdb.OpenMigratedSQLite(t)
 
 	now := time.Date(2026, 7, 10, 9, 30, 0, 0, time.UTC)
 	traffic, network := buildAccessLogTrends(t.Context(), now, "missing", now.Add(-24*time.Hour))
