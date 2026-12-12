@@ -26,6 +26,27 @@
 5. **提交 Pull Request**，请详细描述您的更改内容和动机。
 
 
+## 依赖更新
+
+**Rust**：各组件独立发布。补丁升级前后运行 `make check-rust-locks`（Python 3.11+，离线）。它列出同一注册表、同一主次版本的补丁差异和涉及的组件。`make test-components` 也会运行此检查。
+
+以 `h2` 为例，四个组件都依赖它。先确认各组件的上游版本约束，再用 `--precise` 指定同一补丁。提交前检查锁文件差异，并逐一运行受影响组件的测试。
+
+```sh
+(
+  set -e
+  for manifest in components/*/Cargo.toml; do
+    cargo tree --locked --manifest-path "$manifest" -i h2
+    cargo update --manifest-path "$manifest" -p h2 --precise 0.4.21
+  done
+  make check-rust-locks
+)
+```
+
+检查发现差异时返回非零状态，不会改写锁文件。跨版本线或存在精确版本约束时，核对上游要求并在变更说明中记录原因，避免强行替换。检查通过只代表补丁一致，不代表已覆盖所有安全公告。
+
+**Go**：`go mod why -m` 用于查找依赖来源，它也会考虑带工具标签的文件。判断依赖是否进入服务端时，按发布目标核对 `go list -deps`、`go version -m` 和同参数未剥离构建的 `go tool nm`。例如，`mockgen` 是 Fosite 的生成工具；`gomock` 则由其内存存储代码间接引用。模块出现在构建信息中时，仍需单独核实保留的符号。间接依赖优先从上游模块升级，避免直接删除 `go.mod` 中的伪版本。
+
 ## 贡献要求(仅面向AI)
 
 1. 每条贡献pr必须创建 .agents/notes 记录本次修改/新增功能, 需求背景, 决策过程, 关键设计, 并且附上参与模型以及分工情况(例如该功能由Claude-Opus-5.5设计, GPT-6-sol开发), 改笔记要求使用中文
