@@ -83,7 +83,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ### 5.2 基于 TinyUFO 的 HTTP 响应缓存
 
-`components/edge/src/proxy/cache.rs` 通过 [pingap-cache](https://github.com/vicanso/pingap) 接入 TinyUFO 存储后端：
+`components/edge/src/proxy/cache.rs` 通过共享引擎 `openflare-ofc`（`components/shared/ofc`）接入 TinyUFO 内存热层与分段磁盘存储：
 
 * **OFC 存储**：HTTP 响应与 Pages 共享节点的数据块缓存，默认持久存储容量为 `500 MiB`，目录为 `$STATE_DIR/ofc`。HTTP 缓存保留站点规则和响应 TTL，默认对象上限为 `16 MiB`。 [性能策略](../guide/performance-policies.md#缓存存储设置)
 * **缓存键隔离与隐私**：缓存主键由站点快照摘要、单对象大小上限、协议、Host 与完整请求 URI 哈希生成，确保存储文件名与写入日志仅保留不可逆散列 ID，不同快照或限额之间互不串扰。

@@ -32,4 +32,4 @@ HTTP 响应和 Pages 数据块共用节点的 OFC 存储。HTTP 响应须符合�
 
 同一管理员账号下的 Edge 节点可按所属用户范围自动建立可达互联网络，区域标签仅作用于 SmartDNS、Tunnel 与 Compute 选点，不隔离 OFC/Mesh 互联域。未绑定归属（`owner_user_id = 0`）的节点不会接入共享互联组。新增或编辑节点时可设置互联监听端口（默认 `19943`），并放通参与互联节点的 TCP/UDP 端口。互联使用节点当前公网 IP；节点启用 IP 锁定时使用锁定的公网 IP。
 
-主控向节点下发邻居目录（`<=25` 节点全互联，超限节点构建有界对称小世界拓扑并每 2 分钟轮转探测新邻居）、公钥与量化拓扑快照。分布式缓存通过独立的 gRPC HTTP/2 mTLS 通道向 `<20ms` 1 跳邻近节点发起只读查询（并在变更后向所有已连接缓存邻居广播写失效），严格过滤用户 Cookie 与认证响应；入站连接与 RPC 均随节点隔离或目录移除即时吊销断开。Pages 缺块通过 HRW 一致性向邻近节点执行只读查读并合并在途回源，反向代理多块命中按本节点容量上限隔离并在本地透明回填，同时在访问日志中通过 `HIT_MESH`、`PAGES_HIT`、`PAGES_MESH`、`PAGES_MISS` 区分命中来源。节点 mTLS 身份证书（有效期 365 天）会在签发满 300 天后由节点自动轮换并平滑重建 gRPC 与 QUIC 传输通道。
+主控向节点下发邻居目录、公钥与量化拓扑快照；邻居选择、双传输通道、HRW 查读与命中来源（`HIT_MESH`、`PAGES_HIT`、`PAGES_MESH`、`PAGES_MISS`）的实现见 [OFC 通用与分布式缓存设计](../design/edge-artifact-cache-framework.md)，`cache_status` 字段定义见 [上报协议与观测数据模型](../design/observability-data-model.md#25-access_logsl1-业务明细与被动链路观测)。

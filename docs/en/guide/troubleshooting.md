@@ -50,8 +50,8 @@ Diagnose common control-plane, `openflare-edge`, TLS, caching, analytics, and tu
 docker compose exec openflare openflare-server reset-passwd
 ```
 
-- **Auth / Captcha failures**: Verify Captcha keys and domain allowlists under **System settings** > **Security**, and confirm identical `session_secret` values across all Server replicas.
-- **Upload failures**: Check storage directory permissions, disk space, and reverse-proxy `client_max_body_size` limits.
+- **Auth / PoW challenge failures**: Check the toggles and challenge parameters under **System Settings** > **Security** > **CAPTCHA configuration**; replicas must share the same `app.session_secret`, otherwise issued sessions and PoW tokens fail to verify against each other.
+- **Upload failures**: General uploads are capped at `32 MiB` per file, and Pages archives additionally follow `pages_max_package_size_mb` under **System Settings** > **OpenFlare**. Also check storage quotas and directory permissions.
 
 ## Valkey persistence modes and disk pressure
 

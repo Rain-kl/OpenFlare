@@ -46,9 +46,6 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 | `buffered` | `[]BufferedObservabilityRecord` | 离线回放批次（包含历史窗 `host_metrics`、`edge_health`、`access_logs`） |
 | `health_events` | `[]NodeHealthEvent` | 边缘健康状态变更事件 |
 
-> [!NOTE]
-> 旧版 `traffic_report`、`openresty_observation`、`snapshot` 与 `buffered_observability` 别名以及旧版心跳内嵌 `waf_ip_group_checksums` 字段均已从契约移除；WAF IP 组改为通过 `config_sync v1` 资源清单 `waf.ip-group.v1/<id>` 独立协商同步。
-
 ### 2.2 `profile`（Komari 对齐硬件画像）
 
 写入主库 `of_node_system_profiles`，包含 `hostname`、`os_name`、`os_version`、`kernel_version`、`architecture`、`cpu_model`、`cpu_cores`、`cpu_physical_cores`、`virtualization`、`gpu_name`、`total_memory_bytes`、`swap_total_bytes`、`total_disk_bytes`、`ipv4`、`ipv6`、`probe_version`、`uptime_seconds` 与 `reported_at_unix`。
@@ -123,10 +120,6 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 * **ClickHouse 主键排序**：`ORDER BY (node_id, client_asn, captured_at, id)`，TTL `30 DAY`。
 * **核心列**：`id`、`node_id`、`node_asn`、`client_asn`、`client_country`、`client_region`、`ip_family`、`source`（`tcp_passive`/`tcp_active`/`icmp_active`/`traceroute`）、`sample_count`、`rtt_min_ms`、`rtt_p50_ms`、`rtt_p95_ms`、`retrans_rate`、`loss_rate`、`hop_count`、`stats_version`、`rtt_hist`（Base64 `LogHistogram64`）、`prefix_sketch`（`PrefixSketch`）、`distinct_prefix_count`、`client_lat`、`client_lon`、`geo_accuracy_km`、`geo_source`、`captured_at`、`created_at`。
 
-### 3.5 已移除的历史观测表
+### 3.5 连接数与历史表迁移
 
-以下旧版 OpenResty / FRP / 冗余时序表均已通过 Goose 迁移删除，不再存在写入或查询路径：
-
-* `of_node_edge_health`（PG/SQLite 迁移 `202611270006`、ClickHouse 迁移 `202611270003` 移除，最新连接数合并至 `of_nodes.edge_connections`）
-* `of_node_obs_frps`、`of_node_obs_frpc`（ClickHouse 迁移 `202611230001` 移除）
-* `of_node_request_reports`、`of_node_traffic_hourly`、`of_node_obs_openresty`、`of_node_openresty_hourly`
+节点连接数合并至 `of_nodes.edge_connections`，不再单独建表；旧版边缘与 FRP 观测表已由 Goose 迁移删除，历史表清单与迁移记录见 [更新日志](../changelog/index.md)。

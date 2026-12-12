@@ -83,10 +83,10 @@ Each node can attach to an explicit performance policy (falling back to built-in
 
 ### 5.2 TinyUFO HTTP Response Caching
 
-`components/edge/src/proxy/cache.rs` integrates TinyUFO storage through [pingap-cache](https://github.com/vicanso/pingap):
+`components/edge/src/proxy/cache.rs` uses the shared `openflare-ofc` engine (`components/shared/ofc`) for the TinyUFO memory tier and segmented disk storage:
 
 * **OFC storage**: HTTP responses and Pages share a block cache under `$STATE_DIR/ofc`, with a default persistent capacity of `500 MiB`. HTTP cache rules and response TTLs still apply. The default object size limit is `16 MiB`. [Performance policies](../guide/performance-policies.md#cache-storage)
-* **Opaque key hashing**: Cache keys hash `{digest}|{max_object_bytes}|{scheme}|{host}|{request_uri}` before passing keys to `pingap-cache`, preventing raw URLs or query parameters from appearing in cache logs or filenames and isolating entries across snapshot revisions and object size limits.
+* **Opaque key hashing**: Cache keys hash `{digest}|{max_object_bytes}|{scheme}|{host}|{request_uri}` before handing keys to the cache engine, preventing raw URLs or query parameters from appearing in cache logs or filenames and isolating entries across snapshot revisions and object size limits.
 
 ### 5.3 Access-Log Buffering and Spooling
 

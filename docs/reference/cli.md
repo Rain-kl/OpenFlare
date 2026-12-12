@@ -207,8 +207,8 @@ make code-check
 ```
 
 按顺序执行：
-1. **架构分层防线**：校验 `internal/model` 不越权依赖 `db.DB` 或 Redis；
-2. **规则 ID 一致性校验**：核对 WAF 攻击规则 ID 元数据；
+1. **架构分层防线**：校验 `internal/model` 不越权依赖 `db.DB` 或 Redis，运行 `internal/controlplane` 依赖 DAG 测试与 `logstore` 后端导入测试；
+2. **规则与契约一致性校验**：核对 WAF 攻击规则 ID 元数据，并校验自动化操作目录与契约一致；
 3. **Go 代码静态检查**：执行 `golangci-lint run`；
 4. **前端工程质量检查**：校验 PoW 静态资源、合并 i18n 片段并校验完整性、运行 `tsc --noEmit` 与零警告 ESLint。
 

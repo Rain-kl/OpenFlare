@@ -234,6 +234,7 @@ Stored in `w_system_configs` and dynamically invalidated across replicas and nod
 | `smartdns_discovery_token` | `string` | Standalone `openflare-dns` auto-discovery token | `""` |
 | `smartdns_snapshot_interval_seconds` | `int` | Binary snapshot refresh interval (seconds) | `10` |
 | `smartdns_update_repo` | `string` | Release repository checked by `openflare-dns` | `Rain-kl/OpenFlare` |
+| `network_quality_enabled` | `bool` | Enables the quality matrix, intelligence dataset loading, passive sampling, and SmartDNS latency prediction; when off, SmartDNS steers by node load and geography only | `false` |
 | `netintel_data_dir` | `string` | Local storage directory for GeoIP/BGP data | `data/netintel` |
 | `netintel_geoip_source` | `string` | Network intelligence GeoIP dataset variant (`fyralabs` or `sapics`, both fetched via `Rain-kl/OpenFlare-Data` releases) | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | Enable CAIDA AS relationship enrichment | `false` |
@@ -291,6 +292,7 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `log_retention_days_sqlite` | `int` | SQLite access log retention (days) | `30` |
 | `log_retention_days_clickhouse` | `int` | ClickHouse access log retention (days) | `30` |
 | `metric_retention_days` | `int` | Node telemetry retention across all backends (days) | `3` |
+| `ofc_policy` | `json` | OFC mesh topology adaptation policy (currently `adaptive_topology` only); **internal, protected, admin API writes only** | `{}` |
 
 ---
 
@@ -318,6 +320,12 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS bind socket (`0.0.0.0:8443` Docker, `0.0.0.0:443` installer) |
 | `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | Optional HTTP/3 UDP listener (disabled by default); requires an HTTPS/TCP `--tls-listen` listener |
 | `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | Public UDP port announced in `Alt-Svc` when Docker/NAT maps the listener port; defaults to the H3 listener port and requires `--http3-listen` |
+| `--offline-tls-key-file` | `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE` | Standalone 32-byte key file enabling encrypted offline HTTPS cold start |
+| `--offline-tls-lease-secs` | `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS` | Offline trust lease in seconds (default `3600`) |
+| `--ofc-peer-port` | - | Initial Edge mesh UDP port before the controller sends the node policy (default `19943`) |
+| `--compute-control-socket` | - | Local executor control socket; only for nodes hosting an executor |
+| `--compute-invoke-socket` | - | Local executor invocation socket serving compute site traffic |
+| `--host-fingerprint` | - | Host fingerprint override matching a local Compute daemon |
 | `--upgrade` | - | Enforce active snapshot recovery during upgrades |
 
 ---
@@ -328,7 +336,7 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 
 | CLI Flag | Env Var | Description & Default |
 | --- | --- | --- |
-| `--controller-url` | `OPENFLARE_DNS_CONTROLLER_URL` (fallback `OPENFLARE_SERVER_URL`) | Control-plane URL (required) |
+| `--controller-url` | `OPENFLARE_DNS_CONTROLLER_URL` | Control-plane URL (required, no env fallback) |
 | `--token` | `OPENFLARE_DNS_TOKEN` | Dedicated instance token |
 | `--discovery-token` | `OPENFLARE_DNS_DISCOVERY_TOKEN` | Auto-discovery enrollment token |
 | `--token-file` | `OPENFLARE_DNS_TOKEN_FILE` | Path to token file |
@@ -351,7 +359,7 @@ CLI flags and env vars supported by the Rust `openflared` binary:
 
 | CLI Flag | Env Var | Description & Default |
 | --- | --- | --- |
-| `--server-url` | `OPENFLARE_SERVER_URL` | Control-plane URL (required) |
+| `--server-url` | `OPENFLARE_SERVER_URL` | Control-plane URL; optional when using an `oftok1_` bootstrap token (URL is embedded) |
 | `--token` / `--token-file` | `OPENFLARE_TUNNEL_TOKEN` / `OPENFLARE_TUNNEL_TOKEN_FILE` | Tunnel token or token file |
 | `--bootstrap-token` | `OPENFLARE_TUNNEL_BOOTSTRAP_TOKEN` | Tunnel bootstrap token |
 | `--state-dir` | `OPENFLARE_TUNNEL_STATE_DIR` | Persistent state dir (`/var/lib/openflared`) |

@@ -203,8 +203,8 @@ make code-check
 ```
 
 Executes verification steps in order:
-1. **Architectural Guard**: Validates that `internal/model` does not import `db.DB` or Redis;
-2. **Attack Rule IDs**: Checks WAF rule ID consistency;
+1. **Architectural Guard**: Validates that `internal/model` does not import `db.DB` or Redis, then runs the `internal/controlplane` dependency DAG test and the `logstore` backend import test;
+2. **Contract Consistency**: Checks WAF attack rule ID metadata and validates the automation operation catalog against the contract;
 3. **Go Linter**: Runs `golangci-lint run`;
 4. **Frontend Checks**: Verifies PoW asset consistency, validates i18n fragment completeness, runs TypeScript check (`tsc --noEmit`), and executes ESLint with zero-warning tolerance.
 

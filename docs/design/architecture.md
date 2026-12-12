@@ -51,41 +51,15 @@ L7 请求由站点入口 Edge 根据 `tunnel-routing.v1` 选择同用户接入 E
 
 ## 配置发布与生效
 
-配置变更不直接推送到数据面进程。控制面把站点、WAF、PoW、证书、Pages 与性能策略编译成带 SHA-256 的快照，并以版本和摘要作为一致性边界。
+配置变更不直接推送到数据面进程。控制面把站点、WAF、PoW、证书、Pages 与性能策略编译成带 SHA-256 的快照，并以版本和摘要作为一致性边界：控制台保存后由发布模块以 CAS 提交新版本，WebSocket 仅负责唤醒，节点按心跳返回的清单拉取资源并在校验摘要后原子切换内存快照。
 
-![配置发布与生效时序](../assets/images/design/config-release-sequence.svg)
-
-1. 控制台保存配置，业务模块更新各自表。PostgreSQL 触发器记录源修订变更。
-2. 发布模块从一致快照读取输入，生成配置 bundle、摘要和发布版本，以 CAS 提交。
-3. WebSocket 只负责唤醒。心跳返回当前清单；节点按资源键拉取内容，服务端校验摘要与版本。
-4. Edge 解码时校验契约版本与能力，检查策略注册表后原子切换内存快照，并把摘要写入本地文件。
-5. DNS 使用 ETag 与版本号拉取权威快照，`ArcSwap` 原子替换运行数据；Compute 在 UDS `prepare` 阶段校验摘要和代次，编译实例化成功后才加入可调度集合。
-6. Edge 回报应用日志，发布模块在同一事务写入日志并更新节点摘要。
+编译细节、资源键协商与各组件应用步骤见 [控制面架构设计](./control-plane-architecture-design.md#配置发布链路)。
 
 配置不可用时的行为按组件区分：Edge 保留 `snapshot.previous.json` 并从 current / previous 顺序冷恢复；DNS 拉取失败继续使用本地缓存，但没有 previous 回滚文件；Compute 只在内存中保存已准备部署，重启后需要重新准备。
 
 ## 控制面模块
 
-`internal/controlplane/` 采用模块化单体。包根暴露用例接口和最小读取投影，私有 GORM 模型和 SQL 放在各模块的 `internal/store`。跨模块依赖由 `architecture_test.go` 的允许清单约束，禁止包依赖成环。
-
-| 模块 | 权威职责 |
-| --- | --- |
-| `identity` | 用户、会话与登录身份 |
-| `site` | Zone、域名、路由和上游绑定 |
-| `security` | WAF 规则组、IP 组、白名单与 PoW 策略 |
-| `certificate` | 证书、ACME 账号与节点证书下发记录 |
-| `publication` | 快照格式、内容摘要、版本提交、清单与应用回报 |
-| `node` / `nodeops` | 节点身份、标签、能力、隔离与运维动作 |
-| `dns` | DNS 账号、多云指向与 SmartDNS 策略 |
-| `networkquality` | 链路质量输入、矩阵与预测结果 |
-| `pages` | Pages 项目、部署、来源与 OFPD 发布指针 |
-| `compute` | 部署目标、放置、准备修订与副本就绪租约 |
-| `tunnel` | 隧道、连接器、附件与业务服务 |
-| `performance` | 节点性能策略与缓存参数 |
-| `observability` | 观测查询与分析入口 |
-| `orchestrator` | 跨模块组合用例 |
-
-跨模块共享关系型事务时通过 `internal/infra/persistence` 的 `db.WithinTx(ctx, fn)` 传播，不手传 `*gorm.DB`。域事件是进程内同步扇出，Asynq 负责可重试的后台任务，两者职责不同。
+`internal/controlplane/` 采用模块化单体：包根暴露用例接口与最小读取投影，私有 GORM 模型和 SQL 收在模块自己的 `internal/store`，跨模块依赖受 `architecture_test.go` 约束且禁止成环。模块划分、依赖规则、进程装配顺序与一次请求的调用链见 [控制面架构设计](./control-plane-architecture-design.md#分层与模块边界)。
 
 ## 协议入口
 

@@ -6,7 +6,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 
 | Project | License | Role in OpenFlare |
 | :--- | :--- | :--- |
-| **[Pingora](https://github.com/cloudflare/pingora) & [Pingap](https://github.com/vicanso/pingap)** | Apache-2.0 | Edge data-plane proxy framework and multi-tier cache implementation for `openflare-edge` |
+| **[Pingora](https://github.com/cloudflare/pingora) (includes the TinyUFO cache crate)** | Apache-2.0 | Edge data-plane proxy framework for `openflare-edge`; the `openflare-ofc` memory hot tier builds on TinyUFO (W-TinyLFU eviction) |
 | **[Rathole](https://github.com/rathole-org/rathole)** | Apache-2.0 | Embedded Rust tunnel engine behind Edge tunnel ingress (the `openflare-relay` library) and `openflared` |
 | **[Hickory DNS](https://github.com/hickory-dns/hickory-dns)** | MIT / Apache-2.0 | Authoritative DNS server and protocol engine (`hickory-server` / `hickory-proto`) powering `openflare-dns` |
 | **[ZEN Engine (GoRules Zen)](https://github.com/gorules/zen)** | MIT | Embedded Rust business rules engine evaluating SmartDNS JDM scheduling policies in `openflare-dns` |

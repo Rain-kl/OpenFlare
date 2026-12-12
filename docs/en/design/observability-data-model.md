@@ -46,9 +46,6 @@ Both HTTP heartbeats (`POST /api/v1/agent/nodes/heartbeat`) and WebSocket `statu
 | `buffered` | `[]BufferedObservabilityRecord` | Offline replay batches carrying historical `host_metrics`, `edge_health`, and `access_logs` |
 | `health_events` | `[]NodeHealthEvent` | Edge runtime state transitions |
 
-> [!NOTE]
-> Legacy `traffic_report`, `openresty_observation`, `snapshot`, `buffered_observability`, and heartbeat `waf_ip_group_checksums` fields have been removed from `NodePayload`. WAF IP groups synchronize via `config_sync v1` under `waf.ip-group.v1/<id>`.
-
 ### 2.2 `profile` (Komari-Aligned Hardware Inventory)
 
 Persisted to primary DB `of_node_system_profiles` with `hostname`, `os_name`, `os_version`, `kernel_version`, `architecture`, `cpu_model`, `cpu_cores`, `cpu_physical_cores`, `virtualization`, `gpu_name`, `total_memory_bytes`, `swap_total_bytes`, `total_disk_bytes`, `ipv4`, `ipv6`, `probe_version`, `uptime_seconds`, and `reported_at_unix`.
@@ -123,10 +120,6 @@ Contains `captured_at_unix`, `status` (`healthy`, `unhealthy`, `unknown`), `mess
 * **ClickHouse sort key**: `ORDER BY (node_id, client_asn, captured_at, id)`, TTL `30 DAY`.
 * **Columns**: `id`, `node_id`, `node_asn`, `client_asn`, `client_country`, `client_region`, `ip_family`, `source` (`tcp_passive`/`tcp_active`/`icmp_active`/`traceroute`), `sample_count`, `rtt_min_ms`, `rtt_p50_ms`, `rtt_p95_ms`, `retrans_rate`, `loss_rate`, `hop_count`, `stats_version`, `rtt_hist` (`LogHistogram64`), `prefix_sketch` (`PrefixSketch`), `distinct_prefix_count`, `client_lat`, `client_lon`, `geo_accuracy_km`, `geo_source`, `captured_at`, `created_at`.
 
-### 3.5 Removed Legacy Tables
+### 3.5 Connection Counts and Historical Table Migration
 
-The following obsolete OpenResty, FRP, and pre-aggregation tables have been dropped across Goose migrations:
-
-* `of_node_edge_health` (dropped by `202611270006` in PG/SQLite and `202611270003` in ClickHouse; latest socket count moved to `of_nodes.edge_connections`)
-* `of_node_obs_frps`, `of_node_obs_frpc` (dropped by `202611230001` in ClickHouse)
-* `of_node_request_reports`, `of_node_traffic_hourly`, `of_node_obs_openresty`, `of_node_openresty_hourly`
+Node connection counts now live in `of_nodes.edge_connections` instead of a dedicated table; the legacy edge and FRP observability tables were dropped by Goose migrations, and the full record lives in the [changelog](../changelog/index.md).

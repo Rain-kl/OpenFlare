@@ -41,7 +41,7 @@ OpenFlare provides two standard client authentication methods along with dedicat
 
 Intended for automation scripts, CI/CD pipelines, and third-party system integrations.
 
-- **How to obtain**: After logging into the admin console, navigate to "Profile" or "System Management → API Tokens" to create a token.
+- **How to obtain**: After logging into the admin console, open **Settings** > **Access Token** to create a token (admins can grant admin scope for `/admin/**`).
 - **Header delivery**: Pass via the standard `Authorization: Bearer <TOKEN>` header (the `X-Access-Token: <TOKEN>` header is also supported).
 
 ```http

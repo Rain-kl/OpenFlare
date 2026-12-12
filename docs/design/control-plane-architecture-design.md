@@ -78,13 +78,7 @@ WebSocket 只负责唤醒，版本真相在主库和清单中。断线节点靠�
 
 ## 节点协议
 
-| 前缀 | 调用方 | 鉴权 |
-| --- | --- | --- |
-| `/api/v1/agent/*` | Edge、Compute | `X-Agent-Token` |
-| `/api/v1/dns-agent/*` | DNS | `X-DNS-Discovery-Token` / `X-DNS-Token` |
-| `/api/v1/tunnel/*` | `openflared` | `X-Tunnel-Token` |
-
-注册路由与常规路由使用不同鉴权中间件。Edge 鉴权会拒绝非 Pingora 客户端和隔离节点；隧道鉴权会同时检查连接器撤销状态。
+节点协议入口（`/api/v1/agent/*`、`/api/v1/dns-agent/*`、`/api/v1/tunnel/*`）与鉴权头见 [系统架构 · 协议入口](./architecture.md#协议入口)。注册路由与常规路由使用不同鉴权中间件：Edge 鉴权会拒绝非 Pingora 客户端和隔离节点，隧道鉴权会同时检查连接器撤销状态。
 
 ## 异步任务与域事件
 

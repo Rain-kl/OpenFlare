@@ -6,8 +6,8 @@ OpenFlare Edge (`openflare-edge`) is OpenFlare's edge proxy and security gateway
 
 - **Control plane reachability**: Outbound HTTPS access from the edge host to OpenFlare Server.
 - **Inbound ports**: `80/tcp` and `443/tcp` on Linux hosts; containers listen on `8080` and `8443` internally and map to host ports `80` and `443`.
-- **Authentication token** (copy a prefilled install command from **Node Management** > node details > **Edge Node Deployment**):
-  - **Node token (`node`)**: Bound to a pre-created node in **Node Management** (recommended for production).
+- **Authentication token** (copy a prefilled install command from **Edge nodes** > **Node List** > node details > **Edge Node Deployment**):
+  - **Node token (`node`)**: Bound to a pre-created node in **Edge nodes** > **Node List** (recommended for production).
   - **Discovery token (`discovery`)**: Configured under **System Settings** > **OpenFlare** to auto-register new nodes on startup.
 
 ## Linux host installation

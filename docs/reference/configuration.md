@@ -236,6 +236,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `smartdns_discovery_token` | `string` | 独立 `openflare-dns` 自动发现注册令牌 | `""` |
 | `smartdns_snapshot_interval_seconds` | `int` | 独立实例增量/不可变快照拉取周期（秒） | `10` |
 | `smartdns_update_repo` | `string` | `openflare-dns` 版本检查仓库 | `Rain-kl/OpenFlare` |
+| `network_quality_enabled` | `bool` | 是否启用网络质量矩阵、情报数据集加载、被动采集与 SmartDNS 延迟预测；关闭时仅按节点负载与地理位置调度 | `false` |
 | `netintel_data_dir` | `string` | IP 情报与 GeoIP/BGP 本地缓存目录 | `data/netintel` |
 | `netintel_geoip_source` | `string` | 网络情报 GeoIP 数据集变体（`fyralabs` 或 `sapics`，均由 `Rain-kl/OpenFlare-Data` Release 中转拉取） | `fyralabs` |
 | `netintel_caida_enabled` | `bool` | 是否启用 CAIDA AS 关系增强 | `false` |
@@ -293,6 +294,7 @@ OpenFlare 边缘参数与回源策略主要通过控制台「性能策略」统�
 | `log_retention_days_sqlite` | `int` | SQLite 访问日志保留天数 | `30` |
 | `log_retention_days_clickhouse` | `int` | ClickHouse 访问日志保留天数 | `30` |
 | `metric_retention_days` | `int` | 节点性能指标（CPU/内存/磁盘/网络）保留天数（三库共用） | `3` |
+| `ofc_policy` | `json` | OFC 互联拓扑自适应策略（当前仅 `adaptive_topology`），**内部受保护，仅管理 API 写入** | `{}` |
 
 切换日志库时，已开始写入的批次先完成。切换期间，已接受的积压批次保存在内存中，待目标库生效后继续写入。任务失败或取消后会解除冻结。切换前确认 Worker 的任务超时足以复制现有数据，并避免在切换过程中强制终止 Worker。
 
@@ -322,8 +324,18 @@ ClickHouse 的日志与指标原始表按每日清理任务和对应的保留期
 | `--token-file` | `OPENFLARE_EDGE_TOKEN_FILE` | 令牌文件路径（容器中可通过 `OPENFLARE_EDGE_TOKEN` 自动落盘写入） |
 | `--state-dir` | `OPENFLARE_EDGE_STATE_DIR` | 状态目录（容器默认 `/var/lib/openflare-edge`） |
 | `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP 监听地址（二进制默认 `127.0.0.1:8080`，容器 `0.0.0.0:8080`，安装脚本 `0.0.0.0:80`） |
-| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS 监听地址（容器默认 `0.0.0.0:8443`，安装脚本 `0.0.0.0:443`） |
+| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS 监听地址（容器默认 `0.0.0.0:8443`，安装脚本 `0.0.0.0:443`；容器入口设为 `none` 时关闭 HTTPS） |
+| `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | 可选 HTTP/3 UDP 监听地址，需同时启用 HTTPS；默认不启用 |
+| `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | 经 NAT 映射时 `Alt-Svc` 通告的外部 UDP 端口 |
+| `--offline-tls-key-file` | `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE` | 独立 32 字节密钥文件，启用加密的离线 HTTPS 冷启动 |
+| `--offline-tls-lease-secs` | `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS` | 离线信任期限（秒，默认 `3600`） |
+| `--ofc-peer-port` | - | 控制面下发节点策略前的 Edge 互联初始 UDP 端口（默认 `19943`） |
+| `--compute-control-socket` | - | 本机执行器控制 socket，仅托管执行器的节点需要 |
+| `--compute-invoke-socket` | - | 本机执行器调用 socket，承载站点计算流量 |
+| `--host-fingerprint` | - | 与本机 Compute 守护进程匹配的主机指纹覆盖 |
 | `--upgrade` | - | 存在本地有效快照时强制以平滑升级方式恢复配置 |
+
+HTTP/3、离线 TLS 与执行器接入的操作步骤、端口映射和验证方式见 [部署 OpenFlare Edge](../deployment/openflare-edge.md)。
 
 ---
 
@@ -333,7 +345,7 @@ ClickHouse 的日志与指标原始表按每日清理任务和对应的保留期
 
 | CLI 参数 | 环境变量 | 说明与默认值 |
 | --- | --- | --- |
-| `--controller-url` | `OPENFLARE_DNS_CONTROLLER_URL`（回退 `OPENFLARE_SERVER_URL`） | 控制面地址（必填） |
+| `--controller-url` | `OPENFLARE_DNS_CONTROLLER_URL` | 控制面地址（必填，无环境变量回退） |
 | `--token` | `OPENFLARE_DNS_TOKEN` | 节点或引导令牌 |
 | `--discovery-token` | `OPENFLARE_DNS_DISCOVERY_TOKEN` | 自动发现注册令牌 |
 | `--token-file` | `OPENFLARE_DNS_TOKEN_FILE` | 令牌文件路径 |
@@ -356,7 +368,7 @@ Rust `openflared` 二进制支持的启动参数与环境变量：
 
 | CLI 参数 | 环境变量 | 说明与默认值 |
 | --- | --- | --- |
-| `--server-url` | `OPENFLARE_SERVER_URL` | 控制面地址（必填） |
+| `--server-url` | `OPENFLARE_SERVER_URL` | 控制面地址；使用 `oftok1_` 引导令牌时可省略（地址已内嵌） |
 | `--token` / `--token-file` | `OPENFLARE_TUNNEL_TOKEN` / `OPENFLARE_TUNNEL_TOKEN_FILE` | 隧道令牌或令牌文件 |
 | `--bootstrap-token` | `OPENFLARE_TUNNEL_BOOTSTRAP_TOKEN` | 隧道首次引导令牌 |
 | `--state-dir` | `OPENFLARE_TUNNEL_STATE_DIR` | 状态目录（默认 `/var/lib/openflared`） |

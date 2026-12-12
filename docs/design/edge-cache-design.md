@@ -72,7 +72,7 @@ zip 7z gz tar
 | 边缘缓存键、准入、TinyUFO 内存/磁盘与后台清理 | `components/edge/src/proxy/cache.rs`、`components/edge/src/proxy/mod.rs` |
 | 性能策略存储参数与启动校验 | `components/edge/src/runtime/performance.rs` |
 | 路由缓存策略校验与 `url → all` 规范化 | `internal/apps/openflare/proxy_route/helpers.go` |
-| 快照编译默认扩展名注入 | `internal/openflare/edgeconfig/`、`internal/apps/openflare/config_version/snapshot.go` |
+| 快照编译默认扩展名注入 | `internal/openflare/edgeconfig/`、`internal/controlplane/publication/snapshot.go` |
 | 控制台缓存策略面板 | `frontend/app/(main)/proxy-routes/detail/components/cache-section.tsx` |
 
 ## 4. OFC 存储后端设计

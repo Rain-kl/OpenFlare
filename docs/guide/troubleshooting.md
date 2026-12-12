@@ -17,13 +17,13 @@
 ## 节点注册失败与离线
 
 1. 在节点主机测试到控制面地址的 HTTPS 连通性：`curl -I https://your-openflare-server.com/api/v1/health`。
-2. 核对 `/var/lib/openflare-edge/bootstrap-token` 与状态文件（`identity.json`、`ready.json`），必要时在 **节点管理** 检查是否被禁用或删除，并按 [OpenFlare Edge 部署](../deployment/openflare-edge.md) 检查服务日志。
+2. 核对 `/var/lib/openflare-edge/bootstrap-token` 与状态文件（`identity.json`、`ready.json`），必要时在 **边缘节点** > **节点列表** 检查是否被禁用或删除，并按 [OpenFlare Edge 部署](../deployment/openflare-edge.md) 检查服务日志。
 3. 若使用 Discovery Token 批量接入，确认节点网络出口与服务日志存在正常心跳。
 
 ## 配置未同步到 Edge 节点
 
 - 控制面默认通过 `/api/v1/agent/ws` 推送变更；若反向代理位于控制面之前，须放行 WebSocket `Upgrade` / `Connection` 请求头。
-- 在 **节点管理** 对比节点 `current_version` 与目标版本，或使用 CLI `openflare node list --include-health` 检查 `config_sync` 是否为 `synced`。
+- 在 **边缘节点** > **节点列表** 对比节点 `current_version` 与目标版本，或使用 CLI `openflare node list --include-health` 检查 `config_sync` 是否为 `synced`。
 
 ## 访问源站报 `502` / `504` 或重定向循环
 
@@ -50,8 +50,8 @@
 docker compose exec openflare openflare-server reset-passwd
 ```
 
-- **Auth / 验证码异常**：核对 **系统配置** > **安全设置** 中 Captcha 站点密钥、域名白名单，以及多实例间 `session_secret` 是否一致。
-- **附件/文件上传失败**：检查存储后端配额、目录写权限及反向代理 `client_max_body_size` 限制。
+- **Auth / 人机验证异常**：核对 **系统设置** > **安全设置** > **人机验证配置** 的开关与难题参数；多实例部署需保证 `app.session_secret` 一致，否则已签发的登录会话与 PoW 凭证无法互相校验。
+- **附件/文件上传失败**：平台通用上传单文件上限为 `32 MiB`，Pages 部署包另受 **系统设置** > **OpenFlare** 的 `pages_max_package_size_mb` 控制；同时检查存储后端配额与目录写权限。
 
 ## Valkey 持久化模式与磁盘压力
 

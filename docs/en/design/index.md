@@ -31,6 +31,14 @@ OpenFlare targets teams operating clusters of OpenFlare Edge proxy nodes and Ope
 | **Observability & log storage** | Treats access logs as the single traffic truth and routes telemetry through `logstore` (PostgreSQL / SQLite / ClickHouse) | [Edge Observability and Traffic Analytics Architecture](./observability-design.md) / [Log Store Decoupling](./logstore.md) |
 | **Runtime i18n** | Console supports `zh-CN` / `en` / `ru` (`NEXT_LOCALE` precedence); operational logs stay in English | [Runtime Language and Internationalization](./log-language.md) |
 
+## Other Design Documents
+
+Implementation-detail documents not covered by the table above:
+
+* **Core architecture**: [System Architecture](./architecture.md)
+* **Observability and integrations**: [Edge Reporting Protocol and Observability Data Model](./observability-data-model.md) · [Uptime Kuma Sync Design](./kuma-design.md)
+* **Login security**: [Login CAPTCHA Design](./login-captcha.md)
+
 ## Core Product Boundaries & Constraints
 
 Contributors must adhere to these architectural boundaries:

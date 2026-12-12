@@ -1,6 +1,6 @@
 # Edge Cache Strategy Design
 
-`openflare-edge` (`components/edge/src/proxy/cache.rs`) integrates TinyUFO memory and optional disk storage via `pingap-cache`, gating HTTP response caching with both node-level performance policies and route-level rules. For telemetry reporting fields (`cache_status`), see [OpenFlare Edge Reporting Protocol & Observability Data Model](./observability-data-model.md#25-access_logs-l1-business-fact--passive-rtt).
+`openflare-edge` (`components/edge/src/proxy/cache.rs`) uses the shared `openflare-ofc` engine for TinyUFO memory and segmented disk storage, gating HTTP response caching with both node-level performance policies and route-level rules. For telemetry reporting fields (`cache_status`), see [OpenFlare Edge Reporting Protocol & Observability Data Model](./observability-data-model.md#25-access_logs-l1-business-fact--passive-rtt).
 
 ---
 
