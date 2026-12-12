@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
+
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -34,7 +36,7 @@ func TestSQLiteAccessLogTimeWindows(t *testing.T) {
 	store := newTestGormStoreWithModels(t, &analyticsmodel.NodeAccessLog{}, &analyticsmodel.UserAccessLog{})
 	audit := newUserAccessLogGormStore(store.db)
 	ctx := context.Background()
-	utc := time.Date(2026, 12, 11, 0, 0, 0, 123456789, time.UTC)
+	utc := time.Date(2026, 12, 11, 0, 0, 0, 123456000, time.UTC)
 	shanghai := time.FixedZone("UTC+8", 8*60*60)
 	previous := utc.Add(-time.Nanosecond)
 
@@ -137,6 +139,8 @@ func TestGormBatchInsertFillsZeroIDs(t *testing.T) {
 	if err := db.AutoMigrate(&analyticsmodel.NodeAccessLog{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
+	logschema.InstallHourSchema(t, db)
+	buf.Reset()
 	s := newGormStore(db)
 
 	now := time.Now()
@@ -381,6 +385,9 @@ func newTestGormStoreWithModels(t *testing.T, models ...any) *gormLogStore {
 	}
 	if err := db.AutoMigrate(models...); err != nil {
 		t.Fatalf("automigrate: %v", err)
+	}
+	if db.Migrator().HasTable(&analyticsmodel.NodeAccessLog{}) {
+		logschema.InstallHourSchema(t, db)
 	}
 	return newGormStore(db)
 }
@@ -760,7 +767,7 @@ func TestGormListFilterSemantics(t *testing.T) {
 	SetConfigReader(func(_ context.Context, _ string) (string, error) { return "", nil })
 	s := newTestGormStore(t)
 	ctx := context.Background()
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond)
 	rows := []analyticsmodel.NodeAccessLog{
 		{ID: 1, NodeID: "n1", LoggedAt: now.Add(-2 * time.Hour), RemoteAddr: "1.2.3.4", Host: "Example.COM", Path: "/api/v1/users", StatusCode: 200},
 		{ID: 2, NodeID: "n2", LoggedAt: now.Add(-time.Hour), RemoteAddr: "5.6.7.8", Host: "other.com", Path: "/static/x.js", StatusCode: 200},
@@ -1023,7 +1030,7 @@ func TestGormMigrationRange(t *testing.T) {
 		t.Fatalf("empty user MigrationRange = %s ~ %s, want zero", uaFrom, uaTo)
 	}
 
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := s.BatchInsertNodeAccessLogs(ctx, []analyticsmodel.NodeAccessLog{
 		{ID: 1, NodeID: "n1", LoggedAt: now.Add(-time.Hour)},
 		{ID: 2, NodeID: "n1", LoggedAt: now},
@@ -1104,7 +1111,7 @@ func TestGormWriteMethodsFreezeDuringMigration(t *testing.T) {
 	}
 }
 
-// TestGormListTrafficHourly 验证 ListTrafficHourly 从原始访问日志按小时实时聚合：
+// TestGormListTrafficHourly 验证 ListTrafficHourly 按小时读取持久化汇总：
 // request_count=COUNT(*)、error_count=5xx、unique_visitor_count 恒 0，按 hour/node 升序。
 func TestGormListTrafficHourly(t *testing.T) {
 	ResetForTest()
@@ -1155,7 +1162,7 @@ func TestGormListTrafficHourly(t *testing.T) {
 	}
 }
 
-// TestGormListAccessLogHourly 验证 ListAccessLogHourly 按 node/hour/host 实时聚合：
+// TestGormListAccessLogHourly 验证 ListAccessLogHourly 按 node/hour/host 聚合：
 // request_count、error_count(5xx)、bytes_sent/request_length 求和，与 CH of_access_log_hourly 字段对齐。
 func TestGormListAccessLogHourly(t *testing.T) {
 	ResetForTest()

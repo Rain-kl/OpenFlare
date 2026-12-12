@@ -98,13 +98,16 @@ func cleanupActiveStore(ctx context.Context, s *Store) (*CleanupSummary, error) 
 	}
 	days := retentionDaysForDatabase(ctx, dbName)
 	metricDays := metricRetentionDays(ctx)
-	cutoff := time.Now().AddDate(0, 0, -days)
-	metricCutoff := time.Now().AddDate(0, 0, -metricDays)
+	now := time.Now().UTC()
+	cutoff := now.AddDate(0, 0, -days)
+	metricCutoff := now.AddDate(0, 0, -metricDays)
 	summary := &CleanupSummary{ActiveDatabase: dbName, RetentionDays: days, MetricRetentionDays: metricDays, Tables: []string{}}
 
+	if err := cleanupTable("access_hours", func() (int64, error) { return CleanupAccessHours(ctx, s, now) }, summary); err != nil {
+		return nil, err
+	}
 	// PG 分区表仅在迁移时预建「当前+2 月」分区，此处确保分区持续存在，
 	// 否则跨月后新写入会报 "no partition of relation found"（SQLite/CH 为 no-op）。
-	now := time.Now().UTC()
 	if err := s.AccessLogs.EnsurePartitions(ctx, now, now.AddDate(0, partitionLeadMonths, 0)); err != nil {
 		return nil, fmt.Errorf("ensure partitions: %w", err)
 	}

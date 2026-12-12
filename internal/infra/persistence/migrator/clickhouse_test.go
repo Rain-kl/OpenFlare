@@ -65,7 +65,7 @@ func TestMigrateClickHouseSkipsWhenDisabled(t *testing.T) {
 	MigrateClickHouse()
 }
 
-func TestClickHouseLogSchemaRebuild(t *testing.T) {
+func TestClickHouseLogSchemaMigration(t *testing.T) {
 	addr := os.Getenv("OPENFLARE_TEST_CLICKHOUSE_ADDR")
 	if addr == "" {
 		t.Skip("set OPENFLARE_TEST_CLICKHOUSE_ADDR to a disposable loopback ClickHouse")
@@ -78,7 +78,7 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	admin, err := clickhouse.Open(&opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, admin.Close()) })
-	name := fmt.Sprintf("openflare_rebuild_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("openflare_migration_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec(ctx, "CREATE DATABASE "+name))
 	defer func() { require.NoError(t, admin.Exec(ctx, "DROP DATABASE "+name+" SYNC")) }()
 	opts.Auth.Database = name
@@ -94,7 +94,7 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	require.NoError(t, err)
 	_, err = gooseProvider.UpTo(ctx, 202612050001)
 	require.NoError(t, err)
-	require.NoError(t, conn.Exec(ctx, "INSERT INTO w_user_access_logs (id, path, created_at) VALUES (10, '/old-audit', now())"))
+	require.NoError(t, conn.Exec(ctx, "INSERT INTO w_user_access_logs (id, path, created_at) VALUES (10, '/old-audit', toDateTime(1700000000))"))
 	require.NoError(t, conn.Exec(ctx, "INSERT INTO of_node_access_logs (id, node_id, path, logged_at) VALUES (11, 'old-edge', '/old-access', now())"))
 	untouchedTables := []struct{ name, fields string }{
 		{"of_node_metric_snapshots", "(id, captured_at) VALUES (20, now())"},
@@ -123,7 +123,7 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, legacy.AccessLogs.CheckAccessLogExport(ctx, time.Now()))
 	const auditBackup = "w_user_access_logs__before_202612110100"
-	const accessBackup = "of_node_access_logs__before_202612110100"
+
 	require.NoError(t, conn.Exec(ctx, "CREATE TABLE "+auditBackup+" AS w_user_access_logs"))
 	_, err = runClickHouseMigrations()
 	require.ErrorContains(t, err, "ClickHouse access log backup is incomplete")
@@ -137,29 +137,29 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	require.True(t, first.Applied)
 	for _, table := range []string{"w_user_access_logs", "of_node_access_logs"} {
 		require.NoError(t, conn.QueryRow(ctx, "SELECT count() FROM "+table).Scan(&count))
-		require.Zero(t, count, table)
+		require.EqualValues(t, 1, count, table)
 	}
 	for _, table := range untouchedTables {
 		require.NoError(t, conn.QueryRow(ctx, "SELECT count() FROM "+table.name+" WHERE id=20").Scan(&count))
 		require.EqualValues(t, 1, count, table.name)
 	}
 	var path string
-	require.NoError(t, conn.QueryRow(ctx, "SELECT path FROM "+auditBackup+" WHERE id=10").Scan(&path))
+	require.NoError(t, conn.QueryRow(ctx, "SELECT path FROM w_user_access_logs WHERE id=10").Scan(&path))
 	require.Equal(t, "/old-audit", path)
-	require.NoError(t, conn.QueryRow(ctx, "SELECT path FROM "+accessBackup+" WHERE id=11").Scan(&path))
+	require.NoError(t, conn.QueryRow(ctx, "SELECT path FROM of_node_access_logs WHERE id=11").Scan(&path))
 	require.Equal(t, "/old-access", path)
-	require.NoError(t, conn.QueryRow(ctx, "SELECT sum(request_count) FROM of_access_log_hourly WHERE node_id='old-edge'").Scan(&count))
+	require.NoError(t, conn.QueryRow(ctx, "SELECT toUInt64(sum(request_count)) FROM of_access_log_hourly WHERE node_id='old-edge'").Scan(&count))
 	require.EqualValues(t, 1, count)
 
 	store, err := logstore.BuildForMigration(ctx, "clickhouse")
 	require.NoError(t, err)
-	require.ErrorContains(t, store.AccessLogs.CheckAccessLogExport(ctx, time.Now()), "raw log copy would change 1 access-hour buckets")
+	require.NoError(t, store.AccessLogs.CheckAccessLogExport(ctx, time.Now()))
 	at := time.Now().UTC().Truncate(time.Hour).Add(123456 * time.Microsecond)
 	require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(ctx, []analytics.NodeAccessLog{
 		{ID: 1, NodeID: "edge", LoggedAt: at, Host: "example.test", StatusCode: 503, TCPRTTUs: 4_294_967_295},
 		{ID: 2, NodeID: "edge", LoggedAt: at.Add(-time.Microsecond), Host: "example.test"},
 	}))
-	logs, err := store.AccessLogs.List(ctx, model.OpenFlareAccessLogQuery{Since: at})
+	logs, err := store.AccessLogs.List(ctx, model.OpenFlareAccessLogQuery{Since: at, NodeID: "edge"})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 	require.Equal(t, at, logs[0].LoggedAt)
@@ -173,7 +173,7 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 		{ID: 30, CreatedAt: at, Path: "/new-audit"},
 		{ID: 31, CreatedAt: at.Add(time.Microsecond), Path: "/after"},
 	}))
-	audit, total, err := store.UserAccessLogs.List(ctx, analytics.AccessLogFilter{EndTime: &at}, 1, 10)
+	audit, total, err := store.UserAccessLogs.List(ctx, analytics.AccessLogFilter{StartTime: &at, EndTime: &at}, 1, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, audit, 1)
@@ -186,5 +186,5 @@ func TestClickHouseLogSchemaRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, second.Applied)
 	require.NoError(t, conn.QueryRow(ctx, "SELECT count() FROM of_node_access_logs").Scan(&count))
-	require.EqualValues(t, 2, count)
+	require.EqualValues(t, 3, count)
 }

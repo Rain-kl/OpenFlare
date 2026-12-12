@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -108,6 +109,17 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	if err := maybeImportZoneDomains(sqlDB, backend, dialect); err != nil {
 		return Report{}, fmt.Errorf("zone domain import failed: %w", err)
 	}
+	// Normalize before the first hourly backfill. Older SQLite writers stored
+	// offsets in indexed DATETIME text. Rebinding via the driver keeps nanoseconds.
+	if dialect == dialectSqlite && !freshInstall && previousVersion < 202612120010 {
+		if err := goose.UpTo(sqlDB, dir, 202612110100); err != nil {
+			return Report{}, fmt.Errorf("prepare access log migration: %w", err)
+		}
+		if err := normalizeSQLiteLogTimes(gormDB); err != nil {
+			return Report{}, fmt.Errorf("normalize SQLite log times: %w", err)
+		}
+	}
+
 	// 3) Apply the remaining SQL migrations.
 	if err := goose.Up(sqlDB, dir); err != nil {
 		return Report{}, fmt.Errorf("goose migrate failed: %w", err)
@@ -250,4 +262,43 @@ func hasAppVersionsTable(ctx context.Context, sqlDB *sql.DB, dialect string) (bo
 		return false, fmt.Errorf("check sqlite w_app_versions existence failed: %w", err)
 	}
 	return count > 0, nil
+}
+
+// Page by primary key and close each cursor before updating the same table.
+// A failed conversion rolls back both tables; retrying before Goose advances is safe.
+func normalizeSQLiteLogTimes(database *gorm.DB) error {
+	return database.Transaction(func(tx *gorm.DB) error {
+		for _, field := range []struct{ table, column string }{
+			{"of_node_access_logs", "logged_at"}, {"of_node_access_logs", "created_at"}, {"w_user_access_logs", "created_at"},
+		} {
+			var last *int64
+			for {
+				var page []struct {
+					ID    int64
+					Stamp time.Time
+					Raw   string
+				}
+				q := tx.Table(field.table).Select("id, " + field.column + " AS stamp, CAST(" + field.column + " AS TEXT) AS raw").Order("id").Limit(1000)
+				if last != nil {
+					q = q.Where("id > ?", *last)
+				}
+				if err := q.Scan(&page).Error; err != nil {
+					return err
+				}
+				for _, row := range page {
+					utc := row.Stamp.UTC()
+					if row.Raw != utc.Format("2006-01-02 15:04:05.999999999-07:00") {
+						if err := tx.Table(field.table).Where("id = ?", row.ID).UpdateColumn(field.column, utc).Error; err != nil {
+							return err
+						}
+					}
+					last = &row.ID
+				}
+				if len(page) < 1000 {
+					break
+				}
+			}
+		}
+		return nil
+	})
 }

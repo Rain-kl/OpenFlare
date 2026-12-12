@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -43,7 +44,11 @@ func MigrateClickHouse() Report {
 }
 
 func runClickHouseMigrations() (Report, error) {
-	sqlDB := clickhouse.OpenDB(db.NewClickHouseOptions(false))
+	// A full history rewrite can exceed the runtime query timeout.
+	opts := db.NewClickHouseOptions(false)
+	delete(opts.Settings, "max_execution_time")
+	opts.ReadTimeout = max(opts.ReadTimeout, time.Hour)
+	sqlDB := clickhouse.OpenDB(opts)
 	defer closeClickHouseDB(sqlDB)
 
 	subFS, err := fs.Sub(clickhouseMigrationFS, clickhouseMigrationDir)

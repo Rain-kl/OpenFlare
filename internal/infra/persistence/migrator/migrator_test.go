@@ -683,3 +683,26 @@ func TestAccessLogUint32WideningPreservesPostgresRows(t *testing.T) {
 	require.Equal(t, []uint32{13, 4_294_967_295}, rtts)
 	require.Equal(t, []uint32{42, 4_294_967_295}, durations)
 }
+
+func TestSQLiteLogTimeMigrationPreservesOffsetsAndPrecision(t *testing.T) {
+	g, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := g.DB()
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	dir, err := fs.Sub(migrationFS, "goose/sqlite")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, dir, goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.UpTo(t.Context(), 202612110100)
+	require.NoError(t, err)
+	require.NoError(t, g.Exec("INSERT INTO of_node_access_logs(id,node_id,logged_at) VALUES(1,'edge','2026-12-12 05:44:59.999999999+05:45')").Error)
+	require.NoError(t, g.Exec("INSERT INTO w_user_access_logs(id,created_at) VALUES(2,'2026-12-11T19:00:00-05:00')").Error)
+	_, err = runRelationalMigrations(g, "SQLite", dialectSqlite, "goose/sqlite")
+	require.NoError(t, err)
+	var edge, audit string
+	require.NoError(t, g.Raw("SELECT CAST(logged_at AS TEXT) FROM of_node_access_logs").Row().Scan(&edge))
+	require.NoError(t, g.Raw("SELECT CAST(created_at AS TEXT) FROM w_user_access_logs").Row().Scan(&audit))
+	require.Equal(t, "2026-12-11 23:59:59.999999999+00:00", edge)
+	require.Equal(t, "2026-12-12 00:00:00+00:00", audit)
+}

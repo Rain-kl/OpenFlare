@@ -75,7 +75,8 @@ func TestCopyAccessLogsPreservesIDs(t *testing.T) {
 		{ID: 202, NodeID: "n2", LoggedAt: now, RemoteAddr: "2.2.2.2", Host: "b.example.com", Path: "/x"},
 		{ID: 303, NodeID: "n1", LoggedAt: now, RemoteAddr: "3.3.3.3", Host: "c.example.com", Path: "/y"},
 	}
-	require.NoError(t, src.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows))
+	require.NoError(t, srcDB.Create(&rows).Error)
+	require.NoError(t, logstore.BeginMigration(ctx))
 
 	require.NoError(t, copyAccessLogs(ctx, src, dst))
 

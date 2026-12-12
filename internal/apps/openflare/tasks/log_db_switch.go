@@ -115,14 +115,20 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *ta
 	if err != nil {
 		return nil, err
 	}
-	if err := src.AccessLogs.CheckAccessLogExport(ctx, time.Now()); err != nil {
+	now := time.Now().UTC()
+	if err := src.AccessLogs.CheckAccessLogExport(ctx, now); err != nil {
 		return nil, fmt.Errorf("validate source access logs: %w", err)
 	}
 	if err := src.UserAccessLogs.ValidateForExport(ctx); err != nil {
 		return nil, fmt.Errorf("validate source user audit logs: %w", err)
 	}
 
-	// 清空目标库日志表（幂等重试前提）。
+	hours, err := logstore.PrepareAccessHourTransfer(ctx, src, dst, now)
+	if err != nil {
+		return nil, fmt.Errorf("validate access hours: %w", err)
+	}
+
+	// Clear only raw detail. Retained hours can outlive their source rows.
 	if err := clearTargetLogTables(ctx, dst); err != nil {
 		return nil, err
 	}
@@ -141,6 +147,13 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *ta
 	}
 	if err := copyObservability(ctx, src, dst); err != nil {
 		return nil, err
+	}
+
+	if err := hours.Apply(ctx); err != nil {
+		return nil, fmt.Errorf("transfer access hours: %w", err)
+	}
+	if err := hours.Verify(ctx); err != nil {
+		return nil, fmt.Errorf("verify access hours: %w", err)
 	}
 
 	// 翻转主库标记。
@@ -286,7 +299,7 @@ func pickBoundaryTime(a, b time.Time, earlier bool) time.Time {
 func copyAccessLogs(ctx context.Context, src, dst *logstore.Store) error {
 	return copyAnalyticsTable(ctx, "access_logs",
 		src.AccessLogs.ListForMigration,
-		dst.AccessLogs.BatchInsertNodeAccessLogs,
+		dst.AccessLogs.ImportNodeAccessLogs,
 		func(row analyticsmodel.NodeAccessLog) uint64 { return row.ID })
 }
 

@@ -8,7 +8,7 @@
 
 ```text
 NodePayload (schema_version=2, engine="pingora")
-  ├─ access_logs[] + buffered[].access_logs ─▶ logstore.AccessLogs ─▶ of_node_access_logs ─▶ of_access_log_hourly (CH MV)
+  ├─ access_logs[] + buffered[].access_logs ─▶ logstore.AccessLogs ─▶ of_node_access_logs ─▶ of_access_log_hourly（本库小时）
   │                                        └─▶ TCP_INFO + NetIntel ─▶ netquality.passive ─▶ of_network_quality_samples
   ├─ host_metrics + buffered[].host_metrics  ─▶ logstore.Observability ─▶ of_node_metric_snapshots ─▶ of_node_metric_capacity_hourly (CH MV)
   ├─ edge_health + edge_status/edge_message  ─▶ 主库 of_nodes 最新态（of_node_edge_health 已移除）
@@ -105,7 +105,7 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 
 * **ClickHouse 主键排序**：`ORDER BY (node_id, logged_at, host, status_code, remote_addr)`，TTL `90 DAY`。
 * **核心列**：`id`、`node_id`、`logged_at`、`remote_addr`、`region`、`host`、`path`、`user_agent`、`cache_status`、`status_code`、`bytes_sent`、`request_length`、`request_time_ms`、`waf_action`、`waf_audit`、`client_asn`、`tcp_rtt_us`、`created_at`。
-* **派生小时物化视图（仅 ClickHouse）**：`of_access_log_hourly`（`SummingMergeTree`，按 `(node_id, hour, host)` 汇总 `request_count`、`error_count`、`bytes_sent`、`request_length`），供 24 小时以上趋势加速查询；PostgreSQL/SQLite 关闭物化视图并直接从原表实时聚合。
+* **访问小时（三库）**：`of_access_log_hourly` 按 `(node_id, hour, host)` 汇总请求数、服务端错误数与双向字节数，各数据库均保留 90 天。趋势查询合并本库和已转移的小时来源，详见[日志存储解耦](./logstore.md)。
 
 ### 3.2 `of_node_metric_snapshots`（L3 主机快照，默认 30 天保留）
 

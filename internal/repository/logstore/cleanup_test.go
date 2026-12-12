@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
+
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -50,6 +52,7 @@ func newCleanupTestDB(t *testing.T) *gorm.DB {
 	}).Error; err != nil {
 		t.Fatalf("seed log database config: %v", err)
 	}
+	logschema.InstallHourSchema(t, gdb)
 	db.SetDB(gdb)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return gdb

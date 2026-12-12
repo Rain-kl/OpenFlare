@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
+
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -72,6 +74,7 @@ func TestEnsurePartitionsPostgresInsertAcrossMonths(t *testing.T) {
 	defer ResetForTest()
 
 	ctx := context.Background()
+	logschema.InstallHourSchema(t, gdb)
 	store := newGormStore(gdb)
 	ua := newUserAccessLogGormStore(gdb)
 
@@ -273,6 +276,7 @@ func TestDropEmptyPartitionsPostgres(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	logschema.InstallHourSchema(t, gdb)
 	store := newGormStore(gdb)
 	ua := newUserAccessLogGormStore(gdb)
 
@@ -525,6 +529,7 @@ func TestDropExpiredPartitionsPostgres(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	logschema.InstallHourSchema(t, gdb)
 	store := newGormStore(gdb)
 	ua := newUserAccessLogGormStore(gdb)
 
@@ -632,6 +637,7 @@ func TestDropExpiredPartitionsTimezoneSafety(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	logschema.InstallHourSchema(t, gdb)
 	store := newGormStore(gdb)
 
 	// 预建 202601..202602 分区。
@@ -747,6 +753,7 @@ func TestBatchInsertGeneratesIDsPostgres(t *testing.T) {
 	defer ResetForTest()
 
 	ctx := context.Background()
+	logschema.InstallHourSchema(t, gdb)
 	store := newGormStore(gdb)
 	ua := newUserAccessLogGormStore(gdb)
 

@@ -22,9 +22,24 @@ func (s *clickhouseLogStore) InsertBatch(ctx context.Context, records []*model.O
 
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：CH 原生批量写入。
 func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {
-	return chBatchInsert(ctx, s, analyticsmodel.NodeAccessLog{}.BatchInsertSQL(), len(logs), func(batch driver.Batch, now time.Time) error {
+	return s.insertNodeAccessLogs(ctx, logs, false)
+}
+
+func (s *clickhouseLogStore) ImportNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {
+	return withHourMigration(ctx, func(ctx context.Context) error { return s.insertNodeAccessLogs(ctx, logs, true) })
+}
+
+func (s *clickhouseLogStore) insertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog, imported bool) error {
+	query := analyticsmodel.NodeAccessLog{}.BatchInsertSQL()
+	if imported {
+		query = strings.TrimSuffix(query, ")") + ",rollup_input)"
+	}
+	return chBatchInsert(ctx, s, query, len(logs), func(batch driver.Batch, now time.Time) error {
 		for _, logItem := range logs {
 			id := logItem.ID
+			if imported && id == 0 {
+				return fmt.Errorf("access log import requires a stored ID")
+			}
 			if id == 0 {
 				id = idgen.NextUint64ID()
 			}
@@ -32,10 +47,10 @@ func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs
 			if createdAt.IsZero() {
 				createdAt = now
 			}
-			if err := batch.Append(
+			v := []any{
 				id,
 				logItem.NodeID,
-				logItem.LoggedAt.UTC(),
+				logTimestamp(logItem.LoggedAt),
 				strings.TrimSpace(logItem.RemoteAddr),
 				logItem.Region,
 				logItem.Host,
@@ -46,12 +61,16 @@ func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs
 				logItem.BytesSent,
 				logItem.RequestLength,
 				logItem.RequestTimeMs,
-				createdAt.UTC(),
+				logTimestamp(createdAt),
 				logItem.WAFAction,
 				logItem.WAFAudit,
 				logItem.ClientASN,
 				logItem.TCPRTTUs,
-			); err != nil {
+			}
+			if imported {
+				v = append(v, uint8(0))
+			}
+			if err := batch.Append(v...); err != nil {
 				return fmt.Errorf("append node access log to batch: %w", err)
 			}
 		}

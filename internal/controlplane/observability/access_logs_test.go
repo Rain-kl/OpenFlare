@@ -6,13 +6,10 @@ package observability
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -23,20 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// accessLogTestDBSeq ensures each test receives an isolated in-memory sqlite DB.
-var accessLogTestDBSeq int64
-
 func setupAccessLogTestEnvironment(t *testing.T) (context.Context, func()) {
 	t.Helper()
-	dsn := fmt.Sprintf("file:cp-access-log-test-%d?mode=memory&cache=shared", atomic.AddInt64(&accessLogTestDBSeq, 1))
-	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger:                                   logger.Default.LogMode(logger.Silent),
-	})
-	require.NoError(t, err)
-	require.NoError(t, gdb.AutoMigrate(&analyticsmodel.NodeAccessLog{}))
-	db.SetDB(gdb)
-
+	testdb.OpenMigratedSQLite(t)
 	logstore.ResetForTest()
 	logstore.SetConfigReader(func(_ context.Context, key string) (string, error) {
 		if key == model.ConfigKeyLogDatabase {
@@ -146,7 +132,7 @@ func TestDeleteAccessLogsBefore(t *testing.T) {
 	ctx, cleanup := setupAccessLogTestEnvironment(t)
 	defer cleanup()
 
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	seedAccessLogs(t, ctx, now)
 
 	deleted, err := DeleteAccessLogsBefore(ctx, now.Add(-2*time.Minute))

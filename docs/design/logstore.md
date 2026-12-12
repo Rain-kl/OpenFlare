@@ -31,11 +31,13 @@ Zone、节点、配置版本、任务执行记录与上传元数据必须走各�
 | 节点可观测、延迟探测、网络质量、DNS 与 Compute 指标 | `ObservabilityStore` | `of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`of_compute_metric_snapshots` |
 | 用户访问审计 | `UserAccessLogStore` | `w_user_access_logs` |
 
-ClickHouse 保留访问日志和节点容量的小时汇总。PostgreSQL 与 SQLite 从原始记录实时聚合。
+访问小时在三库均持久化，查询合并本地小时与切库保留的外来来源。
 
-### ClickHouse 访问日志和审计表重建
+### ClickHouse 访问日志和审计迁移
 
-升级时先停止写入该 ClickHouse 库的旧版控制面和后台任务，再启动一个新版实例。首次启动会复制 `of_node_access_logs` 和 `w_user_access_logs` 到同库中带 `__before_202612110100` 后缀的备份表，两份备份的行数均与原表一致后，才清空并重建这两张在线表。两张新表使用 UTC 微秒时间。其余五张原始表和两张小时汇总表保留。后续启动沿用新写入的数据。
+升级时先停止写入该 ClickHouse 库的旧版控制面和后台任务，再启动一个新版实例。首次启动会复制 `of_node_access_logs` 和 `w_user_access_logs` 到同库中带 `__before_202612110100` 后缀的备份表，两份备份的行数均与原表一致后，分别从在线表读取原始记录，转换为 UTC 微秒并写入新结构。每张表写完后原子替换，核对行数后重新连接小时视图，避免重复计数。其余五张原始表和两张小时汇总表保留。后续启动沿用新写入的数据。
+
+替换期间需要容纳新旧两份数据的空间。已运行旧版 `202612110100` 的实例不会重复执行迁移。若旧明细只在备份表中，请先核对在线表、备份和保留策略，避免自动恢复已过期或已删除的记录。
 
 PostgreSQL 原地扩大访问日志请求耗时和 TCP RTT 的列宽，保留原有记录。SQLite 的 `INTEGER` 已能接收这两个字段的完整范围。
 
@@ -43,7 +45,7 @@ PostgreSQL 原地扩大访问日志请求耗时和 TCP RTT 的列宽，保留原
 
 节点访问日志和用户访问审计在 Go 中统一按 UTC 处理写入、范围查询和清理。审计日报也按 UTC 生成日期标签。仓储按驱动和列精度绑定参数，范围条件直接比较时间列。
 
-SQLite 用 `DATETIME` 列保存时间文本。历史行保留原值，混合时间格式的旧记录仍可能影响按文本比较的结果。
+SQLite 在首次升级时分批读取旧时间，按原偏移转换成 UTC，再用驱动写回，保留历史小数秒精度。新写入统一到微秒。旧审计记录含不足一微秒的精度时，切库预检会拒绝有损复制。
 
 ---
 
@@ -67,11 +69,11 @@ SQLite 用 `DATETIME` 列保存时间文本。历史行保留原值，混合时�
 打开「数据管理 → 功能区 → 日志库迁移」，核对当前日志库、可用的目标库及保留天数，点击「启动迁移」并确认。等待执行和迁移期间，页面会自动刷新状态。最近一次迁移的结果显示在功能区，详细记录位于「任务管理 → 任务日志」。
 
 1. 校验目标库合法且不同于当前 `log_database`。
-2. 写入 `log_db_migration=migrating`，调用在途 `batchwriter` 的 `Drain`（而非 `Stop`）排空队列；迁移冻结期间所有新写入直接返回明确错误（HTTP 503 `ErrMigrating`）。
+2. 写入 `log_db_migration=migrating`，等待持有写锁的批次提交。冻结期间拒绝新的写入，未落库的队列不属于本次快照。
 3. 清空目标日志表（若目标为 PostgreSQL，先调用 `EnsurePartitions` 预建对应月份分区），随后按 `id` 升序分页搬迁全量表（`of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`of_compute_metric_snapshots`、`w_user_access_logs`）。
 4. 仅当全部表复制成功后，原子更新 `log_database=target` 并清除 `log_db_migration`；任意步骤失败则清除迁移标记并恢复写入原库，源数据不删除，重试时重清目标表保证幂等。
 
-清空目标前，任务检查源访问日志和用户审计的 ID 能否用于分页复制。从 ClickHouse 切出时，任务还会核对仍在保留期内的访问小时汇总是否能由明细重建。从关系库切入时，任务会拒绝 ClickHouse 无法无损保存的审计时间。预检失败会保留当前日志库和目标库原有记录。
+清空目标前，任务检查源访问日志和用户审计的 ID 能否用于分页复制。两端保留的小时汇总按来源单独核对并复制。从关系库切入时，任务会拒绝 ClickHouse 无法无损保存的审计时间。预检失败会保留当前日志库和目标库原有记录。
 
 ---
 
@@ -83,3 +85,11 @@ SQLite 用 `DATETIME` 列保存时间文本。历史行保留原值，混合时�
 * **禁止旁路写入**：异步写入必须通过独立 `batchwriter` 并经 `logstore.Active` 落盘，切换任务 `copy*` 与定期清理（`cleanup.go`）须同步覆盖新表。
 
 运行时配置见 [配置项参考 · 日志存储](../reference/configuration.md#8-日志存储log-database)。
+
+## 访问小时：首次升级和切库
+
+**首次升级须安排维护窗口。** 先暂停接收新日志，等所有控制面 API、后台 worker 的日志队列排空并停止这些旧进程。确定没有待执行或正在执行的日志切库任务，并确认 `log_db_migration` 为空。备份关系主库与 ClickHouse，包括小时表、物化视图定义和目标库保留的数据。仅启动一个新版迁移进程。请勿让旧 worker 在此次结构升级过程中执行切库，也不要通过还原单个表来回滚整组变更。
+
+迁移读取关系库当时仍保留的访问明细以建立旧基线，无法恢复升级前已经清理的 SQL 明细。ClickHouse 直接保留已有的小时行。启用服务前，在每个数据库运行 `SELECT slot, origin FROM of_access_hour_store`：每库应仅一行，`slot=1`，库之间的来源标识各不相同。可用 `SELECT node_id, hour_sec, host, request_count FROM of_access_hour_contributions` 核对一个已知小时，再恢复新版进程和上报。旧视图被修改、历史数值超出共同范围或预检不通过时，保留备份及原设置，先查清差异；不要强行修改迁移版本或重建视图。
+
+每个 UTC 小时从桶起点起保留 90 天，清除原始日志不改变有效的小时计数。切库复制明细时不触发新的小时计数；之后合并可验证的来源快照，并核对源、目标两边原有的保留记录。反向切库时，不会把先前导出的本库流量再次累加。若两个库在同一节点、主机、小时都有升级前来源不明的历史，或者使用了同库复制品作为两个独立来源，切库会在清理目标前退出。这时请保留两个库，由管理员核实哪一份是权威数据；不要以请求数相等作为去重依据。

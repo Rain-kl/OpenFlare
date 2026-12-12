@@ -7,6 +7,7 @@ import (
 	"context"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -297,3 +298,6 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 	}
 	return result
 }
+
+// New access and audit events share the precision of PostgreSQL and ClickHouse.
+func logTimestamp(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }

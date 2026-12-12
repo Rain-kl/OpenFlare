@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 
@@ -494,6 +495,9 @@ func SetupLogStoresForTest(t *testing.T) {
 		&analyticsmodel.DNSMetricSnapshot{},
 	))
 
+	if !gdb.Migrator().HasTable("of_access_hour_store") {
+		logschema.InstallHourSchema(t, gdb)
+	}
 	logstore.ResetForTest()
 	logstore.SetConfigReader(func(_ context.Context, key string) (string, error) {
 		if key == model.ConfigKeyLogDatabase {

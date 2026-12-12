@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -25,14 +28,50 @@ func (s *gormLogStore) InsertBatch(ctx context.Context, records []*model.OpenFla
 
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：GORM 分批落库。
 func (s *gormLogStore) BatchInsertNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
-	// GORM 对零值 uint64 主键会省略 id 列；PG 日志表 id 为 NOT NULL 且无默认值，
-	// 须在落库前显式生成雪花 ID（与 CH 写入路径一致）。
-	return batchInsertAnalyticsRows(ctx, s, rows, func(row *analyticsmodel.NodeAccessLog, _ time.Time) {
-		if row.ID == 0 {
-			row.ID = idgen.NextUint64ID()
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := s.ensureWritable(ctx); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for i := range rows {
+		r := &rows[i]
+		if r.ID == 0 {
+			r.ID = idgen.NextUint64ID()
 		}
-		row.LoggedAt = row.LoggedAt.UTC()
-		row.CreatedAt = row.CreatedAt.UTC()
+		r.LoggedAt = logTimestamp(r.LoggedAt)
+		if r.CreatedAt.IsZero() {
+			r.CreatedAt = now
+		}
+		r.CreatedAt = logTimestamp(r.CreatedAt)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.CreateInBatches(rows, insertBatchSize).Error; err != nil {
+			return err
+		}
+		return accumulateAccessHours(tx, rows, now)
+	})
+}
+
+// Imported events already contributed to the source snapshots. Only write raw data.
+func (s *gormLogStore) ImportNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	for i := range rows {
+		if rows[i].ID == 0 {
+			return fmt.Errorf("access log import requires a stored ID")
+		}
+		rows[i].LoggedAt = rows[i].LoggedAt.UTC()
+		rows[i].CreatedAt = rows[i].CreatedAt.UTC()
+	}
+	return withHourMigration(ctx, func(ctx context.Context) error {
+		tx := db.DB(ctx)
+		if err := sameHourPool(s.db, tx); err != nil {
+			return err
+		}
+		return tx.CreateInBatches(rows, insertBatchSize).Error
 	})
 }
 

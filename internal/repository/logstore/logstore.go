@@ -19,12 +19,14 @@ var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
-	// CheckAccessLogExport verifies raw paging keys and any persisted access-hour totals.
+	// CheckAccessLogExport verifies raw paging keys before the separate hourly transfer.
 	CheckAccessLogExport(ctx context.Context, now time.Time) error
 	// InsertBatch 为写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 	InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error
 	// BatchInsertNodeAccessLogs 为 batchwriter flush 目标：直接批量写入当前存储。
 	BatchInsertNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error
+	// ImportNodeAccessLogs copies existing raw details while frozen. It never feeds the hourly counter.
+	ImportNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error
 
 	List(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]*model.OpenFlareAccessLog, error)
 	Count(ctx context.Context, query model.OpenFlareAccessLogQuery) (int64, int64, int64, error)
@@ -78,7 +80,7 @@ type ObservabilityStore interface {
 	BatchInsertNodeMetricSnapshots(ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error
 
 	// ListTrafficHourly 返回小时级流量汇总（按 node/hour 聚合，unique_visitor_count 恒 0）。
-	// CH 后端读 of_access_log_hourly rollup；PG/SQLite 从 of_node_access_logs 实时聚合。
+	// 三库均读取已持久化小时统计，与原始日志保留期无关。
 	ListTrafficHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.NodeTrafficHourly, error)
 	// ListAccessLogHourly 返回按 node/hour/host 的小时级访问日志汇总。
 	ListAccessLogHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.AccessLogHourly, error)

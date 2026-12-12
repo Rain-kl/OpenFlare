@@ -2,6 +2,8 @@
 
 Status: implemented
 
+访问明细迁移与切库部分已由[保留历史的日志升级](2026-12-12-log-history.md)取代。
+
 ## Problem
 
 ClickHouse 的访问日志只保存毫秒，用户访问审计只保存秒，查询时还会丢掉参数的小数部分。PostgreSQL 的请求耗时和 TCP RTT 使用 `INTEGER`，无法写入应用支持的完整 `uint32` 范围。

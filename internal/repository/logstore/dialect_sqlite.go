@@ -17,17 +17,19 @@ func isPostgresDialect(db *gorm.DB) bool {
 
 // timeBucketSQLSQLite 返回 SQLite 时间分桶表达式（epoch 秒 -> 分桶起点）。
 func timeBucketSQLSQLite(column string, bucketSeconds int64) string {
-	return "(floor(unixepoch(" + column + ")/" + strconv.FormatInt(bucketSeconds, 10) + ")*" + strconv.FormatInt(bucketSeconds, 10) + ")"
+	return "(floor(" + epochSQLSQLite(column) + "/" + strconv.FormatInt(bucketSeconds, 10) + ")*" + strconv.FormatInt(bucketSeconds, 10) + ")"
 }
 
 // dailyTrendDateSQLSQLite 返回 SQLite 按日聚合的日期表达式。
 func dailyTrendDateSQLSQLite() string {
-	return "strftime('%Y-%m-%d', created_at)"
+	return "substr(created_at,1,10)"
 }
 
 // epochSQLSQLite 返回 SQLite epoch 秒表达式（unixepoch 整数秒）。
 func epochSQLSQLite(column string) string {
-	return "unixepoch(" + column + ")"
+	// SQLite rounds fractional seconds before conversion, so 23:59:59.999999
+	// can fall in tomorrow's bucket. Strip only the fraction, keeping the offset.
+	return "unixepoch(substr(" + column + ",1,19)||ltrim(substr(" + column + ",20),'.0123456789'))"
 }
 
 // textCastSQLSQLite 返回 SQLite 数值列转文本表达式。

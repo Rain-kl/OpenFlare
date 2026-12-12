@@ -66,11 +66,14 @@ func (s *userAccessLogGormStore) ValidateForExport(ctx context.Context) error {
 
 // BatchInsert 是 batchwriter flush 目标：GORM 分批落库。
 func (s *userAccessLogGormStore) BatchInsert(ctx context.Context, logs []analyticsmodel.UserAccessLog) error {
-	return batchInsertAnalyticsRows(ctx, s.gormLogStore, logs, func(row *analyticsmodel.UserAccessLog, _ time.Time) {
+	return batchInsertAnalyticsRows(ctx, s.gormLogStore, logs, func(row *analyticsmodel.UserAccessLog, now time.Time) {
 		if row.ID == 0 {
 			row.ID = idgen.NextUint64ID()
 		}
-		row.CreatedAt = row.CreatedAt.UTC()
+		if row.CreatedAt.IsZero() {
+			row.CreatedAt = now
+		}
+		row.CreatedAt = logTimestamp(row.CreatedAt)
 	})
 }
 
@@ -171,11 +174,7 @@ func (s *userAccessLogGormStore) GetDailyTrend(ctx context.Context, start time.T
 	dateSQL := dailyTrendDateSQL(s.db)
 	query := s.db.WithContext(ctx).Model(&analyticsmodel.UserAccessLog{}).
 		Select(dateSQL + " AS date, COUNT(*) AS cnt")
-	if isPostgresDialect(s.db) {
-		query = query.Where("created_at >= ?", start)
-	} else {
-		query = query.Where(dateSQL+" >= ?", start.Format(time.DateOnly))
-	}
+	query = query.Where("created_at >= ?", start)
 	var rows []row
 	err := query.Group("date").Order("date ASC").Scan(&rows).Error
 	if err != nil {

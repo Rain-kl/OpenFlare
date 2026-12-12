@@ -84,83 +84,12 @@ func (s *gormLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context, rows 
 	})
 }
 
-// ListTrafficHourly 按小时从 of_node_access_logs 实时聚合，对齐 CH ListNodeTrafficHourly 口径：
-// request_count=COUNT(*)、error_count=5xx、unique_visitor_count 恒 0（UV 需 raw uniqExact）。
+// ListTrafficHourly reads the same 90-day authority as the per-host breakdown.
 func (s *gormLogStore) ListTrafficHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.NodeTrafficHourly, error) {
-	expr := timeBucketSQL(s.db, "logged_at", hourBucketSeconds)
-	type row struct {
-		NodeID       string
-		HourEpoch    int64
-		RequestCount int64
-		ErrorCount   int64
-	}
-	var rows []row
-	q := nodeIDScope(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), strings.TrimSpace(nodeID))
-	if !since.IsZero() {
-		q = q.Where("logged_at >= ?", since.UTC())
-	}
-	q = q.Select(
-		"node_id, " + expr + " AS hour_epoch, " +
-			"COUNT(*) AS request_count, " +
-			"COUNT(*) FILTER (WHERE status_code >= 500) AS error_count",
-	)
-	if err := q.Group("node_id, " + expr).Order("hour_epoch ASC, node_id ASC").Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]analyticsmodel.NodeTrafficHourly, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.NodeTrafficHourly{
-			NodeID:             r.NodeID,
-			Hour:               time.Unix(r.HourEpoch, 0).UTC(),
-			RequestCount:       r.RequestCount,
-			ErrorCount:         r.ErrorCount,
-			UniqueVisitorCount: 0,
-		}
-	}
-	return out, nil
+	return persistedNodeTraffic(ctx, s, nodeID, since)
 }
-
-// ListAccessLogHourly 按 node/hour/host 从 of_node_access_logs 实时聚合，
-// 对齐 CH of_access_log_hourly 字段（error_count=5xx、bytes_sent/request_length 求和）。
 func (s *gormLogStore) ListAccessLogHourly(ctx context.Context, nodeID string, since time.Time) ([]analyticsmodel.AccessLogHourly, error) {
-	expr := timeBucketSQL(s.db, "logged_at", hourBucketSeconds)
-	type row struct {
-		NodeID        string
-		HourEpoch     int64
-		Host          string
-		RequestCount  int64
-		ErrorCount    int64
-		BytesSent     int64
-		RequestLength int64
-	}
-	var rows []row
-	q := nodeIDScope(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), strings.TrimSpace(nodeID))
-	if !since.IsZero() {
-		q = q.Where("logged_at >= ?", since.UTC())
-	}
-	q = q.Select(
-		"node_id, " + expr + " AS hour_epoch, host, " +
-			"COUNT(*) AS request_count, " +
-			"COUNT(*) FILTER (WHERE status_code >= 500) AS error_count, " +
-			"COALESCE(SUM(bytes_sent),0) AS bytes_sent, " +
-			"COALESCE(SUM(request_length),0) AS request_length",
-	)
-	if err := q.Group("node_id, host, " + expr).Order("hour_epoch ASC, node_id ASC, host ASC").Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]analyticsmodel.AccessLogHourly, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.AccessLogHourly{
-			NodeID:        r.NodeID,
-			Hour:          time.Unix(r.HourEpoch, 0).UTC(),
-			Host:          r.Host,
-			RequestCount:  r.RequestCount,
-			ErrorCount:    r.ErrorCount,
-			BytesSent:     r.BytesSent,
-			RequestLength: r.RequestLength,
-		}
-	}
-	return out, nil
+	return persistedAccessHours(ctx, s, nodeID, since)
 }
 
 // ListMetricHourly 按小时从 of_node_metric_snapshots 实时聚合，口径对齐 CH raw 兜底
