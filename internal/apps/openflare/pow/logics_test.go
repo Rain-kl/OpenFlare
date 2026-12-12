@@ -12,8 +12,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 

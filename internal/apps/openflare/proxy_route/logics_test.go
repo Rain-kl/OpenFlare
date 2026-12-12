@@ -15,8 +15,8 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"

@@ -24,9 +24,9 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )

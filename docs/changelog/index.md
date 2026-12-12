@@ -69,6 +69,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 主控和测试统一使用 Go 原生 SQLite 驱动。既有数据库文件、时间戳格式、WAL 和备份流程保持不变。
 - 主控和 CLI 的最低构建版本升级至 Go 1.27.3，CI 和 Docker 构建继续从 `go.mod` 读取版本。使用预编译程序无需安装 Go。
 - Edge 为 WAF 审计日志预留独立队列和磁盘缓存空间，降低普通访问日志在流量高峰时挤掉审计记录的概率。
 - 彻底移除残留的 OpenResty 兼容层（节点线缆状态/健康消息/连接数/重启标记与接口字段统一重构为 `edge_status`、`edge_message`、`edge_connections` 与 `restart_edge_requested`，删除旧引擎在线迁移、旧版 Agent 更新分支、`openresty_config` 快照别名、legacy 配置版本渲染字段、历史兼容迁移逻辑与无效配置数据）。

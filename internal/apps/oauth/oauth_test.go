@@ -23,6 +23,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -32,7 +33,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"

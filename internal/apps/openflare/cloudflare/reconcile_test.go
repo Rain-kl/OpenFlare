@@ -17,7 +17,7 @@ import (
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"

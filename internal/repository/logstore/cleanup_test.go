@@ -13,7 +13,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
 
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
