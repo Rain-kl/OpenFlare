@@ -44,6 +44,7 @@ var accessLogPartitionTables = []string{
 	analyticsmodel.NodeAccessLog{}.TableName(),
 	analyticsmodel.RequestSecurityEvent{}.TableName(),
 	analyticsmodel.RequestDetail{}.TableName(),
+	analyticsmodel.TemporalEvidence{}.TableName(),
 	analyticsmodel.UserAccessLog{}.TableName(),
 }
 

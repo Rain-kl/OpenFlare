@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -196,6 +197,9 @@ func copyFrozenLogs(ctx context.Context, source, target string) error {
 	if err := copyAccessLogs(ctx, src, dst); err != nil {
 		return err
 	}
+	if err := copyTemporal(ctx, src, dst); err != nil {
+		return fmt.Errorf("copy temporal evidence: %w", err)
+	}
 	if err := copyUserAccessLogs(ctx, src, dst); err != nil {
 		return err
 	}
@@ -334,7 +338,11 @@ func migrationRange(ctx context.Context, src *logstore.Store) (time.Time, time.T
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("failed to read source user access log time range: %w", err)
 	}
-	return pickBoundaryTime(fromAccess, fromUser, true), pickBoundaryTime(toAccess, toUser, false), nil
+	fromTemporal, toTemporal, err := src.AccessLogs.TemporalRange(ctx)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("read temporal range: %w", err)
+	}
+	return pickBoundaryTime(pickBoundaryTime(fromAccess, fromUser, true), fromTemporal, true), pickBoundaryTime(pickBoundaryTime(toAccess, toUser, false), toTemporal, false), nil
 }
 
 func pickBoundaryTime(a, b time.Time, earlier bool) time.Time {
@@ -356,6 +364,36 @@ func copyAccessLogs(ctx context.Context, src, dst *logstore.Store) error {
 		src.AccessLogs.ListForMigration,
 		dst.AccessLogs.ImportNodeAccessLogs,
 		func(row analyticsmodel.NodeAccessLog) uint64 { return row.ID })
+}
+
+// The pair cursor is lossless even when multiple scenarios finish together.
+// Verify each frozen page against the destination before flipping the pointer.
+func copyTemporal(ctx context.Context, src, dst *logstore.Store) error {
+	const batch = 256
+	q := analyticsmodel.TemporalQuery{Limit: batch}
+	for {
+		page, err := src.AccessLogs.TemporalEvidence(ctx, q)
+		if err != nil {
+			return err
+		}
+		if len(page) > 0 {
+			if err := dst.AccessLogs.BatchInsertTemporal(ctx, page); err != nil {
+				return err
+			}
+		}
+		got, err := dst.AccessLogs.TemporalEvidence(ctx, q)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(page, got) {
+			return errors.New("temporal evidence verification failed")
+		}
+		if len(page) < batch {
+			return nil
+		}
+		last := page[len(page)-1]
+		q.Before, q.BeforeID = last.LoggedAt, last.EvidenceID
+	}
 }
 
 // copyUserAccessLogs 从 src 复制用户访问日志到 dst（按 id 升序分批）。
