@@ -169,7 +169,10 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   );
   expect(stats).not.toHaveBeenCalled();
   expect(screen.getByText(t.pendingHint)).toBeTruthy();
-  expect(screen.getByText('Office')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Office' })).toHaveAttribute(
+    'href',
+    '/ip-groups/detail?id=17',
+  );
   expect(screen.getByText('Nodes')).toBeTruthy();
   const state = initialRequestSearch(
     (link.getAttribute('href') ?? '').split('?')[1],

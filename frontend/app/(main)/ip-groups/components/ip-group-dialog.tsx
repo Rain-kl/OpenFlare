@@ -47,7 +47,7 @@ import {
   listToText,
   parseAutomaticConfig,
   parseTextareaList,
-} from './helpers';
+} from '@/lib/utils/ip-group';
 
 function createIPGroupSchema(
   t: (key: string) => string,

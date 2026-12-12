@@ -73,8 +73,11 @@ function ProfileDetail({ scope }: { scope: ProfileScope }) {
               key={group.id}
               variant='neutral'
               className='max-w-full whitespace-normal break-all'
+              asChild
             >
-              {group.name}
+              <Link href={'/ip-groups/detail?id=' + group.id}>
+                {group.name}
+              </Link>
             </Badge>
           ))}
         </div>

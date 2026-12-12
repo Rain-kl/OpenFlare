@@ -1,0 +1,333 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MotionConfig } from 'motion/react';
+import { NextIntlClientProvider, createTranslator } from 'next-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import IPGroupsPage from '@/app/(main)/ip-groups/page';
+import IPGroupDetail from '@/app/(main)/ip-groups/detail/page';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { WafService, type WAFIPGroup } from '@/lib/services/openflare';
+import messages from '@/messages/zh-CN.json';
+
+const route = vi.hoisted(() => ({
+  admin: true,
+  demo: false,
+  search: 'id=3',
+  replace: vi.fn(),
+}));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(route.search),
+  useRouter: () => ({ replace: route.replace }),
+}));
+vi.mock('@/contexts/user-context', () => ({
+  useUser: () => ({ user: { is_admin: route.admin }, loading: false }),
+}));
+vi.mock('@/hooks/use-public-config', () => ({
+  usePublicConfig: () => ({
+    config: { demo_mode: String(route.demo) },
+    loading: false,
+  }),
+}));
+
+const t = createTranslator({
+  locale: 'zh-CN',
+  messages,
+  namespace: 'ipGroups',
+});
+const group: WAFIPGroup = {
+  id: 3,
+  name: 'Office',
+  type: 'manual',
+  enabled: true,
+  ip_list: ['192.0.2.0/24', '2001:db8::1'],
+  auto_config: {},
+  subscription_url: '',
+  subscription_format: 'text',
+  subscription_mapping_rule: '',
+  sync_interval_minutes: 1440,
+  last_sync_status: '',
+  last_sync_message: '',
+  referenced_by_rule_count: 0,
+  created_at: '2026-12-12T08:36:11Z',
+  updated_at: '2026-12-12T08:36:11Z',
+};
+const risk: WAFIPGroup = {
+  ...group,
+  id: 2,
+  name: 'High-risk IP',
+  type: 'automatic',
+  builtin_key: 'high_risk',
+  ip_list: [],
+  auto_config: { score_threshold: 70 },
+};
+const feed: WAFIPGroup = {
+  ...group,
+  id: 9,
+  name: 'Cloudflare WARP ingress',
+  type: 'subscription',
+  builtin_key: 'cloudflare_warp',
+  subscription_url: 'https://developers.cloudflare.com/',
+  enabled: false,
+};
+function mount(page: React.ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
+      <MotionConfig reducedMotion='always'>
+        <TooltipProvider>
+          <QueryClientProvider client={client}>{page}</QueryClientProvider>
+        </TooltipProvider>
+      </MotionConfig>
+    </NextIntlClientProvider>,
+  );
+}
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  route.admin = true;
+  route.demo = false;
+  route.search = 'id=3';
+  route.replace.mockReset();
+});
+
+it('previews the risk group first and filters the selection by address without changing names', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(WafService, 'listIPGroups').mockResolvedValue([group, risk, feed]);
+  const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(risk);
+  mount(<IPGroupsPage />);
+  const input = await screen.findByRole('spinbutton', {
+    name: t('intel.threshold'),
+  });
+  expect(input).toHaveValue(70);
+  expect(screen.getByText(t('intel.pendingMembers'))).toBeInTheDocument();
+  await user.clear(input);
+  await user.type(input, '0');
+  await user.click(screen.getByRole('button', { name: messages.common.save }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      2,
+      expect.objectContaining({
+        ip_list: [],
+        auto_config: { score_threshold: 0 },
+      }),
+    ),
+  );
+  await user.click(screen.getByRole('radio', { name: feed.name }));
+  expect(screen.getByText(t('intel.warp'))).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('switch', {
+      name: t('intel.toggle', { name: feed.name }),
+    }),
+  );
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      9,
+      expect.objectContaining({ enabled: true, ip_list: [] }),
+    ),
+  );
+  const filter = screen.getByRole('textbox', { name: t('intel.search') });
+  await user.type(filter, 'Office');
+  expect(screen.getByRole('radio', { name: group.name })).toBeChecked();
+  expect(screen.getByRole('link', { name: '192.0.2.0/24' })).toHaveAttribute(
+    'href',
+    '/ip-profiles?remote_addr=192.0.2.0%2F24',
+  );
+  expect(screen.getByRole('link', { name: t('actions.view') })).toHaveAttribute(
+    'href',
+    '/ip-groups/detail?id=3',
+  );
+  await user.clear(filter);
+  await user.type(filter, '192.0.2');
+  expect(
+    screen.queryByRole('radio', { name: risk.name }),
+  ).not.toBeInTheDocument();
+  await user.type(filter, '99');
+  expect(screen.getByText(t('intel.noMatch'))).toBeInTheDocument();
+});
+
+it('serializes the group switch and threshold write from a shared snapshot', async () => {
+  const user = userEvent.setup();
+  const pending = Promise.withResolvers<WAFIPGroup>();
+  vi.spyOn(WafService, 'listIPGroups').mockResolvedValue([risk]);
+  const update = vi
+    .spyOn(WafService, 'updateIPGroup')
+    .mockReturnValue(pending.promise);
+  mount(<IPGroupsPage />);
+  const toggle = await screen.findByRole('switch');
+  const save = screen.getByRole('button', { name: messages.common.save });
+  await user.click(toggle);
+  await waitFor(() => expect(toggle).toBeDisabled());
+  expect(save).toBeDisabled();
+  await user.click(save);
+  expect(update).toHaveBeenCalledTimes(1);
+  pending.resolve(risk);
+  await waitFor(() => expect(save).toBeEnabled());
+});
+
+it('offers a return link for a missing id without requesting a group', () => {
+  route.search = '';
+  const get = vi.spyOn(WafService, 'getIPGroup');
+  mount(<IPGroupDetail />);
+  expect(get).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(t('viewDialog.noGroup'));
+  expect(screen.getByRole('link', { name: t('intel.back') })).toHaveAttribute(
+    'href',
+    '/ip-groups',
+  );
+});
+
+it('retries a failed group read and shows an empty member list', async () => {
+  const user = userEvent.setup();
+  const get = vi
+    .spyOn(WafService, 'getIPGroup')
+    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockResolvedValueOnce({ ...group, ip_list: [] });
+  mount(<IPGroupDetail />);
+  expect(screen.getByText(t('loading'))).toBeInTheDocument();
+  await user.click(
+    await screen.findByRole('button', {
+      name: messages.runtime.retry_b8784c8d,
+    }),
+  );
+  expect(await screen.findByText(t('viewDialog.empty'))).toBeInTheDocument();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it('removes only the selected visible page in one confirmed update', async () => {
+  const user = userEvent.setup();
+  const ips = Array.from({ length: 12 }, (_, i) => '192.0.2.' + (i + 1));
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...group,
+    ip_list: ips,
+  });
+  const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(group);
+  mount(<IPGroupDetail />);
+  await user.click(
+    await screen.findByRole('checkbox', { name: t('intel.selectPage') }),
+  );
+  await user.click(
+    screen.getByRole('button', {
+      name: t('intel.removeSelected', { count: 10 }),
+    }),
+  );
+  expect(save).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole('button', { name: messages.common.delete }),
+  );
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ ip_list: ips.slice(10) }),
+    ),
+  );
+  expect(save).toHaveBeenCalledTimes(1);
+});
+it('keeps provider members read-only and exposes the last failure and previous ranges', async () => {
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...feed,
+    id: 3,
+    enabled: true,
+    last_sync_status: 'failed',
+    last_sync_message: 'temporarily unavailable',
+  });
+  mount(<IPGroupDetail />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'temporarily unavailable',
+  );
+  expect(screen.getByRole('link', { name: '2001:db8::1' })).toHaveAttribute(
+    'href',
+    '/ip-profiles?remote_addr=2001%3Adb8%3A%3A1',
+  );
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: t('actions.delete') }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: t('actions.syncNow') }),
+  ).toBeEnabled();
+});
+it('shows actual score, confidence and assessment without exposing Expr actions for the risk group', async () => {
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...risk,
+    id: 3,
+    ip_list: ['192.0.2.4'],
+    ext_ips: [
+      {
+        ip: '192.0.2.4',
+        score: 79,
+        confidence: 0.85,
+        captured_at: group.created_at,
+      },
+    ],
+  });
+  mount(<IPGroupDetail />);
+  expect(await screen.findByText('79')).toBeInTheDocument();
+  expect(screen.getByText('85%')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: t('actions.runNow') }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: t('actions.test') }),
+  ).not.toBeInTheDocument();
+});
+it('runs an existing Expr test with its original config and no save', async () => {
+  const user = userEvent.setup();
+  const auto_config = {
+    lookback: '10m',
+    ttl: 3600,
+    rules: [{ name: 'Traffic', expr: 'request_count > 100' }],
+  };
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...group,
+    type: 'automatic',
+    auto_config,
+  });
+  const test = vi.spyOn(WafService, 'testIPGroup').mockResolvedValue({
+    lookback: '10m',
+    rule_count: 1,
+    matched_ips: [],
+    matched_count: 0,
+    tested_at: group.created_at,
+  });
+  const save = vi.spyOn(WafService, 'updateIPGroup');
+  mount(<IPGroupDetail />);
+  await user.click(
+    await screen.findByRole('button', { name: t('actions.test') }),
+  );
+  expect(await screen.findByText(t('testDialog.noMatch'))).toBeInTheDocument();
+  expect(test).toHaveBeenCalledWith({ auto_config });
+  expect(save).not.toHaveBeenCalled();
+});
+it.each(['admin', 'demo'])(
+  'guards group reads in %s-restricted sessions',
+  async (mode) => {
+    route.admin = mode !== 'admin';
+    route.demo = mode === 'demo';
+    const list = vi.spyOn(WafService, 'listIPGroups');
+    const detail = vi.spyOn(WafService, 'getIPGroup');
+    mount(
+      <>
+        <IPGroupsPage />
+        <IPGroupDetail />
+      </>,
+    );
+    expect(list).not.toHaveBeenCalled();
+    expect(detail).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the custom feed origin without exposing subscription details in the preview', async () => {
+  vi.spyOn(WafService, 'listIPGroups').mockResolvedValue([
+    {
+      ...group,
+      type: 'subscription',
+      subscription_url: 'https://example.test/private/list?key=sample',
+    },
+  ]);
+  mount(<IPGroupsPage />);
+  expect(await screen.findByText('https://example.test')).toBeInTheDocument();
+  expect(screen.queryByText(/private\/list/)).not.toBeInTheDocument();
+});

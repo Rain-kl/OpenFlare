@@ -47,7 +47,7 @@ import {
 } from '@/lib/services/openflare';
 import { formatBytes, formatCompactNumber } from '@/lib/utils/metrics';
 
-import { buildIPGroupPayloadFromGroup } from '../../waf/components/helpers';
+import { buildIPGroupPayloadFromGroup } from '@/lib/utils/ip-group';
 import {
   formatOverviewRangeHint,
   formatOverviewTrendLabel,

@@ -1381,11 +1381,14 @@ export type WAFIPGroupType = 'manual' | 'automatic' | 'subscription';
 export type WAFIPGroupSubscriptionFormat = 'text' | 'json';
 
 export interface WAFIPGroupExtIP {
+  score?: number;
+  confidence?: number;
   ip: string;
   captured_at: string;
 }
 
 export interface WAFIPGroup {
+  builtin_key?: string;
   id: number;
   name: string;
   type: WAFIPGroupType;
