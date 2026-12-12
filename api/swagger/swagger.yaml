@@ -11485,6 +11485,8 @@ definitions:
         type: string
       detections:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch'
+      forwarded_client_ip:
+        type: boolean
       host:
         type: string
       logged_at_unix:
@@ -11492,6 +11494,8 @@ definitions:
       logged_at_unix_us:
         type: integer
       path:
+        type: string
+      peer_addr:
         type: string
       remote_addr:
         type: string

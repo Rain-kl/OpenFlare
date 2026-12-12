@@ -83,6 +83,17 @@ impl ProxyService {
             let _ = session.respond_error(503).await;
             return Ok(true);
         };
+        // Resolve once, before redirects and local responses. The transport peer
+        // remains separate from the address used for policy and forwarding.
+        let (forwarded_ip, trusted_https) = forwarded_client(
+            &session.req_header().headers,
+            &ctx.remote_ip,
+            &config.config.trusted_proxy_cidrs,
+        );
+        if let Some(ip) = forwarded_ip {
+            ctx.remote_ip = ip.to_string();
+            ctx.forwarded_client_ip = true;
+        }
         let Some(host) = host else {
             let _ = session.respond_error(400).await;
             return Ok(true);
@@ -125,8 +136,6 @@ impl ProxyService {
         }
         ctx.upstream_start = config.upstream_start(route.id);
         if session.as_downstream().is_subrequest() {
-            ctx.remote_addr = resolve_remote_addr(session, &ctx.remote_addr, &config);
-            ctx.remote_ip = ctx.remote_addr.clone();
             return Ok(false);
         }
         let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
@@ -172,9 +181,7 @@ impl ProxyService {
             return Ok(true);
         }
         let mut context =
-            build_request_context(session, &host, &ctx.remote_addr, &config, &self.geo_ip)?;
-        ctx.remote_addr = context.remote_addr.clone();
-        ctx.remote_ip = context.remote_addr.clone();
+            build_request_context(session, &host, &ctx.remote_ip, trusted_https, &self.geo_ip)?;
         let pow_routed = route.pow_enabled || policy::has_waf_pow(&config.config.waf, route);
         if pow_routed && context.path.starts_with(policy::POW_API_PREFIX) {
             return self
@@ -857,14 +864,6 @@ fn request_content_length(headers: &http::HeaderMap) -> Option<u64> {
     parsed
 }
 
-fn is_trusted_proxy(peer_ip: &str, config: &AppliedConfig) -> bool {
-    config
-        .config
-        .trusted_proxy_cidrs
-        .iter()
-        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr))
-}
-
 fn forwarded_proto_is_https(headers: &http::HeaderMap) -> bool {
     headers
         .get_all("x-forwarded-proto")
@@ -876,24 +875,29 @@ fn forwarded_proto_is_https(headers: &http::HeaderMap) -> bool {
         .is_some_and(|proto| proto.eq_ignore_ascii_case("https"))
 }
 
-fn resolve_remote_addr(session: &Session, peer_ip: &str, config: &AppliedConfig) -> String {
-    let headers = &session.req_header().headers;
-    if is_trusted_proxy(peer_ip, config) {
-        headers
-            .get("cf-connecting-ip")
-            .and_then(|value| value.to_str().ok())
-            .and_then(policy::parse_normalized_ip)
-            .map_or_else(|| peer_ip.to_owned(), |ip| ip.to_string())
-    } else {
-        peer_ip.to_owned()
+fn forwarded_client(
+    headers: &http::HeaderMap,
+    peer_ip: &str,
+    trusted_proxy_cidrs: &[String],
+) -> (Option<std::net::IpAddr>, bool) {
+    if !trusted_proxy_cidrs
+        .iter()
+        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr))
+    {
+        return (None, false);
     }
+    let client = headers
+        .get("cf-connecting-ip")
+        .and_then(|value| value.to_str().ok())
+        .and_then(policy::parse_normalized_ip);
+    (client, forwarded_proto_is_https(headers))
 }
 
 fn build_request_context(
     session: &Session,
     host: &str,
-    peer_ip: &str,
-    config: &AppliedConfig,
+    remote_addr: &str,
+    trusted_https: bool,
     geo_ip: &crate::geoip::GeoIpStore,
 ) -> Result<RequestContext> {
     let path_and_query = session
@@ -936,9 +940,7 @@ fn build_request_context(
         .map(str::to_owned)
         .unwrap_or_default();
     let headers = &session.req_header().headers;
-    let trusted_https = is_trusted_proxy(peer_ip, config) && forwarded_proto_is_https(headers);
-    let remote_addr = resolve_remote_addr(session, peer_ip, config);
-    let geo = geo_ip.lookup(&remote_addr);
+    let geo = geo_ip.lookup(remote_addr);
     let authority = session
         .req_header()
         .uri
@@ -952,7 +954,7 @@ fn build_request_context(
         host: host.to_owned(),
         path,
         query,
-        remote_addr,
+        remote_addr: remote_addr.to_owned(),
         user_agent: user_agent.unwrap_or_default(),
         cookie,
         authorization: authorization.unwrap_or_default(),
@@ -1131,6 +1133,30 @@ mod tests {
         use sha2::{Digest, Sha256};
         let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
         Arc::new(crate::config::decode("v1", "chk", 1, &digest, &payload).unwrap())
+    }
+
+    #[test]
+    fn forwarded_client_requires_a_trusted_transport_peer() {
+        let trusted = ["192.0.2.0/24".to_owned()];
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "cf-connecting-ip",
+            HeaderValue::from_static("::ffff:198.51.100.9"),
+        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        assert_eq!(
+            super::forwarded_client(&headers, "192.0.2.8", &trusted),
+            (Some("198.51.100.9".parse().unwrap()), true)
+        );
+        assert_eq!(
+            super::forwarded_client(&headers, "203.0.113.7", &trusted),
+            (None, false)
+        );
+        headers.insert("cf-connecting-ip", HeaderValue::from_static("invalid"));
+        assert_eq!(
+            super::forwarded_client(&headers, "192.0.2.8", &trusted),
+            (None, true)
+        );
     }
 
     fn strict_block_group(status_code: u16, response_body: &str) -> serde_json::Value {

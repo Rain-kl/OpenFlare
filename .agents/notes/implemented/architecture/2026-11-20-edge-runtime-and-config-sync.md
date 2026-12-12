@@ -50,6 +50,8 @@ Pingora 的 `proxy_h2` 不支持 HTTP/2 WebSocket（RFC 8441），而 `upstream_
 
 请求入口单独取 UTC 微秒时间。完成时只读一次系统时钟，同时生成 `logged_at_unix_us` 和兼容旧主控的 `logged_at_unix`，避免跨秒分歧。耗时仍用 `Instant` 计算。主控用完成时间做现有分区、聚合和排序，两个字段冲突时按秒字段归档，不将上报时间伪装成请求开始时间。
 
+客户端地址在提前响应前解析一次，策略、回源和访问日志使用同一个结果。`peer_addr` 只取自下游传输连接，只有可信代理网段且 `CF-Connecting-IP` 是可解析地址时才记录 `forwarded_client_ip=true`。转发协议的 HTTPS 判断仍独立。无对端地址的旧日志不能推断是直连。
+
 ### 节点公网 IP
 
 Edge 上报载荷不带 `ip` 字段时控制端用 `c.Request.RemoteAddr` 回退，在反代或 Docker 网桥场景会统一记录成网关内网地址。Edge 启动时优先扫描启用且非回环的本地网卡地址，按统一 CIDR 规则排除全部内网与保留网段；只有不存在非回环 IPv4 时才采纳网卡公网 IPv6，避免双栈 NAT 节点绕过 IPv4 出口探测。

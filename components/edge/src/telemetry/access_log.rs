@@ -53,6 +53,10 @@ pub struct NodeAccessLog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at_unix_us: Option<i64>,
     pub remote_addr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_addr: Option<std::net::IpAddr>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forwarded_client_ip: bool,
     pub host: String,
     pub path: String,
     pub user_agent: String,
@@ -509,6 +513,8 @@ mod tests {
             logged_at_unix_us: None,
             started_at_unix_us: None,
             remote_addr: "192.0.2.1".into(),
+            peer_addr: None,
+            forwarded_client_ip: false,
             host: "example.com".into(),
             path: path.into(),
             user_agent: "curl/8".into(),
@@ -536,6 +542,8 @@ mod tests {
         identified.request_id = "000000000000000000000000000000ab".into();
         identified.started_at_unix_us = Some(99_999_999);
         identified.logged_at_unix_us = Some(100_000_123);
+        identified.peer_addr = Some("2001:db8::1".parse().unwrap());
+        identified.forwarded_client_ip = true;
         let original_bytes = identified.heap_bytes();
         identified.site_match = Some(SiteMatch {
             route_id: 51,
@@ -554,6 +562,10 @@ mod tests {
         let retry = reopened.peek(2).unwrap();
         assert_eq!(retry[1].id, batch[1].id);
         assert!(retry[0].log.site_match.is_none());
+        assert_eq!(retry[0].log.peer_addr, None);
+        assert!(!retry[0].log.forwarded_client_ip);
+        assert_eq!(retry[1].log.peer_addr, identified.peer_addr);
+        assert!(retry[1].log.forwarded_client_ip);
         assert_eq!(retry[0].log.logged_at_unix_us, None);
         assert_eq!(retry[0].log.started_at_unix_us, None);
         assert_eq!(retry[1].log.started_at_unix_us, Some(99_999_999));

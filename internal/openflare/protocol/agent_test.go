@@ -131,6 +131,22 @@ func TestNodePayloadSiteMatchFollowsTheRequest(t *testing.T) {
 	}
 }
 
+func TestNodePayloadPreservesClientAndTransportPeer(t *testing.T) {
+	t.Parallel()
+	const wire = `{"access_logs":[{"remote_addr":"192.0.2.1","peer_addr":"2001:db8::1","forwarded_client_ip":true},{"remote_addr":"192.0.2.1"}]}`
+	var payload NodePayload
+	if err := json.Unmarshal([]byte(wire), &payload); err != nil {
+		t.Fatal(err)
+	}
+	forwarded, legacy := payload.AccessLogs[0], payload.AccessLogs[1]
+	if forwarded.RemoteAddr != "192.0.2.1" || forwarded.PeerAddr != "2001:db8::1" || !forwarded.ForwardedClientIP {
+		t.Fatalf("lost proxy provenance: %+v", forwarded)
+	}
+	if legacy.PeerAddr != "" || legacy.ForwardedClientIP {
+		t.Fatalf("legacy report assigned a peer: %+v", legacy)
+	}
+}
+
 func TestNodePayloadDetectionEvents(t *testing.T) {
 	t.Parallel()
 	const wire = `{"access_logs":[{"request_id":"123456789abcdef0123456789abcdef0","waf":{"action":"blocked"},"detections":{"events":[{"event_id":"00000000000000000000000000000001","flow_id":7,"reason":"block"},{"event_id":"00000000000000000000000000000002","flow_id":8,"rule_id":9,"rule_level":"observe"}],"truncated":true}},{"path":"/legacy"}]}`

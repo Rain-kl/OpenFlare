@@ -52277,6 +52277,9 @@ const docTemplate = `{
                 "detections": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
                 },
+                "forwarded_client_ip": {
+                    "type": "boolean"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -52287,6 +52290,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "path": {
+                    "type": "string"
+                },
+                "peer_addr": {
                     "type": "string"
                 },
                 "remote_addr": {

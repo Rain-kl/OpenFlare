@@ -41,7 +41,8 @@ pub struct RequestLogContext {
     started_at_unix_us: Option<i64>,
     host: String,
     path: String,
-    remote_addr: String,
+    peer_addr: Option<std::net::IpAddr>,
+    forwarded_client_ip: bool,
     user_agent: String,
     snapshot: Option<Arc<AppliedConfig>>,
     upstream_index: usize,
@@ -80,7 +81,8 @@ impl Default for RequestLogContext {
             started_at_unix_us: None,
             host: String::new(),
             path: String::new(),
-            remote_addr: String::new(),
+            peer_addr: None,
+            forwarded_client_ip: false,
             user_agent: String::new(),
             snapshot: None,
             upstream_index: 0,
@@ -121,8 +123,15 @@ impl RequestLogContext {
     fn new(session: &Session, host: Option<&str>) -> Self {
         // Only the external request owns a log record. Never adopt a client header
         // as its identity, including one copied into a cache revalidation request.
+        let peer_addr = session
+            .as_downstream()
+            .client_addr()
+            .and_then(|addr| addr.as_inet())
+            .map(|addr| policy::normalize_ip(addr.ip()));
         let initial = Self {
             started_at_unix_us: unix_micros_now(),
+            peer_addr,
+            remote_ip: peer_addr.map(|ip| ip.to_string()).unwrap_or_default(),
             request_id: if session.as_downstream().is_subrequest() {
                 String::new()
             } else {
@@ -148,12 +157,6 @@ impl RequestLogContext {
                 .as_downstream()
                 .digest()
                 .is_some_and(|digest| digest.ssl_digest.is_some()),
-            remote_addr: session
-                .as_downstream()
-                .client_addr()
-                .and_then(|addr| addr.as_inet())
-                .map(|addr| policy::normalize_ip(addr.ip()).to_string())
-                .unwrap_or_default(),
             user_agent: req
                 .headers
                 .get("user-agent")
@@ -656,7 +659,9 @@ impl ProxyHttp for ProxyService {
             logged_at_unix: logged_at_unix_us.unwrap_or_default() / 1_000_000,
             logged_at_unix_us,
             started_at_unix_us: ctx.started_at_unix_us,
-            remote_addr: std::mem::take(&mut ctx.remote_addr),
+            remote_addr: std::mem::take(&mut ctx.remote_ip),
+            peer_addr: ctx.peer_addr,
+            forwarded_client_ip: ctx.forwarded_client_ip,
             host: std::mem::take(&mut ctx.host),
             path,
             user_agent: std::mem::take(&mut ctx.user_agent),
