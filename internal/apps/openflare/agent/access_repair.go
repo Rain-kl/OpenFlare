@@ -37,7 +37,7 @@ type frozenGroup struct {
 func frozenAccessBatch(snapshot []byte, batchID string) (protocol.AccessLogBatch, error) {
 	var batch protocol.AccessLogBatch
 	var groups []frozenGroup
-	if len(snapshot) > MaxRepairSnapshotBytes || !validLogID(batchID) || json.Unmarshal(snapshot, &groups) != nil || len(groups) > maxHeartbeatBatches {
+	if len(snapshot) > MaxRepairSnapshotBytes || !protocol.ValidLogID(batchID) || json.Unmarshal(snapshot, &groups) != nil || len(groups) > maxHeartbeatBatches {
 		return batch, logstore.ErrDeliveryConflict
 	}
 	total := 0

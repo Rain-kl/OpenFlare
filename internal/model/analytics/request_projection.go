@@ -18,11 +18,12 @@ const MaxRequestProjectionBytes = 24 << 10
 // ProjectedHeader keeps repeated names and distinguishes withheld values.
 type ProjectedHeader struct {
 	Name  string  `json:"name"`
-	Value *string `json:"value"`
+	Value *string `json:"value" extensions:"x-nullable"`
 }
 
 // RequestProjection is a typed representation, never a raw request.
 type RequestProjection struct {
+	ExpiresAtUnixUs  int64             `json:"-"`
 	Headers          []ProjectedHeader `json:"headers"`
 	HeadersTruncated bool              `json:"headers_truncated"`
 	BodyState        string            `json:"body_state"`

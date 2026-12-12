@@ -52,7 +52,7 @@ func validAccessBatches(payload protocol.NodePayload) bool {
 	total := 0
 	for i := range payload.AccessLogBatches {
 		batch := &payload.AccessLogBatches[i]
-		if !validLogID(batch.BatchID) || batch.IssuedAt <= 0 || len(batch.Logs) == 0 || len(batch.Logs) > logstore.MaxAccessBatchItems {
+		if !protocol.ValidLogID(batch.BatchID) || batch.IssuedAt <= 0 || len(batch.Logs) == 0 || len(batch.Logs) > logstore.MaxAccessBatchItems {
 			return false
 		}
 		if _, ok := seen[batch.BatchID]; ok {
@@ -303,7 +303,7 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 // A partial or old report can still contribute to traffic totals. Never invent
 // identifiers, attribute a direct connection, or derive a start from its duration.
 func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string) {
-	if validLogID(item.RequestID) {
+	if protocol.ValidLogID(item.RequestID) {
 		record.RequestID = item.RequestID
 		attachDetectionEvents(record, item.Detections)
 	}
@@ -319,19 +319,6 @@ func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeA
 	if item.ForwardedClientIP {
 		record.ClientIPSource = "trusted_proxy"
 	}
-}
-
-func validLogID(id string) bool {
-	const encodedLength = 32
-	if len(id) != encodedLength || id == "00000000000000000000000000000000" {
-		return false
-	}
-	for _, ch := range id {
-		if ch < '0' || (ch > '9' && ch < 'a') || ch > 'f' {
-			return false
-		}
-	}
-	return true
 }
 
 func accessLogTime(item *protocol.NodeAccessLog, reportedAt time.Time) time.Time {

@@ -259,7 +259,7 @@ type NodePayload struct {
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
 	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
 	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches,omitempty"`
-	AccessLogDetails         *AccessLogDetails                  `json:"access_log_details,omitempty"`
+	AccessLogDetails         *AccessLogDetails                  `json:"access_log_details,omitempty" swaggertype:"array,object"` // Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.
 	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
 	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
 	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
@@ -395,6 +395,20 @@ type SiteMatch struct {
 	RouteID         uint64 `json:"route_id"`
 	ReleaseSequence int64  `json:"release_sequence"`
 	PayloadChecksum string `json:"payload_checksum"`
+}
+
+// ValidLogID checks nonzero 128-bit identifiers from Edge telemetry.
+func ValidLogID(id string) bool {
+	const encodedLength = 32
+	if len(id) != encodedLength || id == "00000000000000000000000000000000" {
+		return false
+	}
+	for _, ch := range id {
+		if ch < '0' || (ch > '9' && ch < 'a') || ch > 'f' {
+			return false
+		}
+	}
+	return true
 }
 
 // AccessLogBatch is an immutable set of Edge log records. Digest is always

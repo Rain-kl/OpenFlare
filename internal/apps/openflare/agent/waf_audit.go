@@ -98,7 +98,7 @@ func attachDetectionEvents(record *model.OpenFlareAccessLog, batch *protocol.Det
 }
 
 func validDetection(e *protocol.DetectionEvent) bool {
-	return validLogID(e.EventID) &&
+	return protocol.ValidLogID(e.EventID) &&
 		validEvidenceField(e.FlowNodeID, wafAuditNodeIDLength) &&
 		validEvidenceField(e.Reason, wafAuditReasonLength) &&
 		validEvidenceField(e.RuleLevel, wafAuditLevelLength)

@@ -16696,6 +16696,87 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/{request_id}/detail": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查看请求头与正文的受控详情",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "32 位小写十六进制请求 ID",
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.requestDetailView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/acme-accounts/default": {
             "get": {
                 "security": [
@@ -44210,6 +44291,34 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_observability.requestDetailView": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "body_state": {
+                    "type": "string",
+                    "enum": [
+                        "absent",
+                        "not_observed",
+                        "over_limit",
+                        "withheld",
+                        "projected"
+                    ]
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader"
+                    }
+                },
+                "headers_truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
         "apps_openflare_option.geoIPLookupRequest": {
             "type": "object",
             "properties": {
@@ -51081,6 +51190,18 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone": {
             "type": "object",
             "properties": {
@@ -52172,6 +52293,21 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture": {
+            "type": "string",
+            "enum": [
+                "disabled",
+                "not_observed",
+                "collected",
+                "over_limit"
+            ],
+            "x-enum-varnames": [
+                "DetailDisabled",
+                "DetailNotObserved",
+                "DetailCollected",
+                "DetailOverLimit"
+            ]
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch": {
             "type": "object",
             "properties": {
@@ -52296,6 +52432,9 @@ const docTemplate = `{
                 "cache_status": {
                     "description": "$upstream_cache_status",
                     "type": "string"
+                },
+                "detail_state": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture"
                 },
                 "detections": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
@@ -52489,6 +52628,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
+                "access_log_details": {
+                    "description": "Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
                     }
                 },
                 "access_logs": {
@@ -52895,6 +53041,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
+                "access_log_details": {
+                    "description": "Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
                     }
                 },
                 "access_logs": {

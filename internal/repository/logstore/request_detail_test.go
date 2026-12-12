@@ -64,6 +64,7 @@ func exerciseDetails(t *testing.T, store logstore.AccessLogStore, seedExpired fu
 	require.ErrorIs(t, store.CheckRequestDetailsEmpty(ctx), logstore.ErrRequestDetailsPending)
 	read, err := store.OpenRequestDetail(ctx, parent)
 	require.NoError(t, err)
+	p.ExpiresAtUnixUs = expiry.UnixMicro()
 	require.Equal(t, p, *read)
 	encoded, err := json.Marshal(find())
 	require.NoError(t, err)

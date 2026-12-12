@@ -6159,6 +6159,26 @@ definitions:
       unique_ip_count:
         type: integer
     type: object
+  apps_openflare_observability.requestDetailView:
+    properties:
+      body:
+        type: string
+        x-nullable: true
+      body_state:
+        enum:
+        - absent
+        - not_observed
+        - over_limit
+        - withheld
+        - projected
+        type: string
+      headers:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader'
+        type: array
+      headers_truncated:
+        type: boolean
+    type: object
   apps_openflare_option.geoIPLookupRequest:
     properties:
       ip:
@@ -10699,6 +10719,14 @@ definitions:
       failures:
         type: integer
     type: object
+  github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader:
+    properties:
+      name:
+        type: string
+      value:
+        type: string
+        x-nullable: true
+    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone:
     properties:
       id:
@@ -11416,6 +11444,18 @@ definitions:
       status:
         type: string
     type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture:
+    enum:
+    - disabled
+    - not_observed
+    - collected
+    - over_limit
+    type: string
+    x-enum-varnames:
+    - DetailDisabled
+    - DetailNotObserved
+    - DetailCollected
+    - DetailOverLimit
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch:
     properties:
       events:
@@ -11498,6 +11538,8 @@ definitions:
       cache_status:
         description: $upstream_cache_status
         type: string
+      detail_state:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture'
       detections:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch'
       forwarded_client_ip:
@@ -11626,6 +11668,12 @@ definitions:
       access_log_batches:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch'
+        type: array
+      access_log_details:
+        description: Optional canonical projections keyed by batch_id and request_id;
+          see the Edge detail contract.
+        items:
+          type: object
         type: array
       access_logs:
         items:
@@ -11893,6 +11941,12 @@ definitions:
       access_log_batches:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch'
+        type: array
+      access_log_details:
+        description: Optional canonical projections keyed by batch_id and request_id;
+          see the Edge detail contract.
+        items:
+          type: object
         type: array
       access_logs:
         items:
@@ -23558,6 +23612,55 @@ paths:
       security:
       - SessionCookie: []
       summary: 列出访问日志
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/{request_id}/detail:
+    get:
+      parameters:
+      - description: 32 位小写十六进制请求 ID
+        in: path
+        name: request_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.requestDetailView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查看请求头与正文的受控详情
       tags:
       - openflare-observability
   /api/v1/d/access-logs/cleanup:

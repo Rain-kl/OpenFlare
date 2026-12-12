@@ -86,6 +86,7 @@ func openDetail(parent *model.OpenFlareAccessLog, rows []m.RequestDetail) (*m.Re
 	if !ok {
 		return nil, ErrRequestDetailUnavailable
 	}
+	p.ExpiresAtUnixUs = r.ExpiresAtUnixUs
 	return p, nil
 }
 
