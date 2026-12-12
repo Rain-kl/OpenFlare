@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useFormatter, useTranslations } from 'next-intl';
 import {
   StatusBadge,
+  TemporalEvidence,
   ErrorInline,
   EmptyInline,
   LoadingStateWithBorder,
@@ -70,6 +71,13 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
           })}
         </div>
       )}
+      <TemporalEvidence
+        filters={{
+          remote_addr: scope.row.remote_addr,
+          since: scope.since,
+          until: scope.until,
+        }}
+      />
       <section className='border-t border-dashed pt-3'>
         <div className='flex flex-wrap justify-between items-center gap-2 mb-3'>
           <h3 className='text-sm font-semibold'>{t('timeline')}</h3>

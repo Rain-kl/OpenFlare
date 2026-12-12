@@ -31,6 +31,7 @@ const event = '3'.repeat(32);
 const sample: RequestSummary = {
   id: '1',
   request_id: id,
+  site_route_id: '18',
   http_method: 'GET',
   path: '/demo',
   remote_addr: '192.0.2.1',
@@ -166,12 +167,28 @@ it('reads the full-window trend and exact event list without fetching protected 
     body_state: 'projected',
     body: '{"page":3}',
   });
+  const lookup = vi
+    .spyOn(AccessLogService, 'temporal')
+    .mockRejectedValueOnce(new Error('not available'));
   const client = mount();
   expect(await screen.findByText('[[100],[80]]')).toBeVisible();
   expect(await screen.findByText(id)).toBeVisible();
   await user.click(screen.getByRole('tab', { name: t.evidence }));
   expect(await screen.findByText(event)).toBeVisible();
   expect(search).toHaveBeenCalledWith({ request_id: id });
+  expect(lookup).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole('button', { name: messages.temporal.title }),
+  );
+  expect(await screen.findByText(messages.temporal.failed)).toBeVisible();
+  expect(lookup).toHaveBeenCalledWith(
+    expect.objectContaining({
+      site_route_id: '18',
+      exact_host: sample.host,
+      remote_addr: sample.remote_addr,
+      request_id: id,
+    }),
+  );
   expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByRole('tab', { name: t.headers }));
   expect(await screen.findAllByText('accept')).toHaveLength(2);

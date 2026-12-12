@@ -109,6 +109,23 @@ it('uses backend states and preserves a fixed time window when paging', async ()
     until: common.as_of,
     has_more: true,
   });
+  const hit = {
+    evidence_id: 'd'.repeat(64),
+    scenario: 'openflare/repeated-429',
+    scenario_version: '1.0',
+    host: row.host,
+    site_route_id: row.site_route_id,
+    start: row.first,
+    end: row.last,
+    available_at: common.as_of,
+    event_count: 11,
+    request_ids: ['a'.repeat(32), 'b'.repeat(32)],
+  };
+  const window = { since: '2026-12-10T08:01:02Z', until: common.as_of };
+  const evidence = vi
+    .spyOn(AccessLogService, 'temporal')
+    .mockResolvedValueOnce({ ...window, items: [hit], has_more: true })
+    .mockResolvedValueOnce({ ...window, items: [], has_more: false });
   mount();
   expect(await screen.findByText(t.noRecent)).toBeVisible();
   expect(await screen.findByText(t.ongoing)).toBeVisible();
@@ -122,6 +139,39 @@ it('uses backend states and preserves a fixed time window when paging', async ()
       }).toString(),
   );
   expect(screen.getByText('0 / 1', { selector: 'td' })).toBeVisible();
+  expect(evidence).not.toHaveBeenCalled();
+  const inspect = screen.getByRole('button', {
+    name: messages.temporal.inspect
+      .replace('{ip}', row.remote_addr)
+      .replace('{host}', row.host),
+  });
+  await user.click(inspect);
+  expect(await screen.findByText(messages.temporal.rate)).toBeVisible();
+  const scope = {
+    ...window,
+    remote_addr: row.remote_addr,
+    site_route_id: row.site_route_id,
+    exact_host: row.host,
+  };
+  expect(evidence).toHaveBeenCalledWith(scope);
+  await user.click(
+    screen.getByText(messages.temporal.links.replace('{n}', '2')),
+  );
+  const linked = screen.getByText(hit.request_ids[0]).getAttribute('href')!;
+  expect(initialRequestSearch(linked.split('?')[1]).clauses.request_id).toEqual(
+    hit.request_ids[0],
+  );
+  await user.click(screen.getByText(messages.temporal.more));
+  await waitFor(() =>
+    expect(evidence).toHaveBeenLastCalledWith({
+      ...scope,
+      before: hit.end,
+      before_id: hit.evidence_id,
+    }),
+  );
+  expect(screen.getByText('0 / 1', { selector: 'td' })).toBeVisible();
+  await user.click(inspect);
+  expect(screen.queryByText(messages.temporal.rate)).toBeNull();
   await user.click(screen.getAllByText(messages.requestDesk.next)[1]);
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith(

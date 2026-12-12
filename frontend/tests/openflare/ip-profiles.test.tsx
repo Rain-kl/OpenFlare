@@ -152,6 +152,12 @@ afterEach(() => {
 });
 it('binds risk evidence and lazily selected traffic statistics to the same exact address and cutoff', async () => {
   const user = userEvent.setup();
+  const lookup = vi.spyOn(AccessLogService, 'temporal').mockResolvedValue({
+    items: [],
+    since: data.since,
+    until: data.until,
+    has_more: false,
+  });
   const { list, hits, stats } = mount();
   const link = await screen.findByRole('link', {
     name: new RegExp(t.request + ' '),
@@ -169,6 +175,16 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   );
   expect(stats).not.toHaveBeenCalled();
   expect(screen.getByText(t.pendingHint)).toBeTruthy();
+  expect(lookup).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole('button', { name: messages.temporal.title }),
+  );
+  expect(await screen.findByText(messages.temporal.empty)).toBeVisible();
+  expect(lookup).toHaveBeenCalledWith({
+    remote_addr: row.remote_addr,
+    since: data.since,
+    until: data.until,
+  });
   expect(screen.getByRole('link', { name: 'Office' })).toHaveAttribute(
     'href',
     '/ip-groups/detail?id=17',

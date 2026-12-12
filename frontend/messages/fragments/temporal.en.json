@@ -1,0 +1,20 @@
+{
+  "temporal": {
+    "title": "Behavior over time",
+    "observed": "Detected",
+    "rate": "Repeated 429 responses",
+    "rule": "Repeated attack protection rule matches",
+    "events": "{n} observations",
+    "site": "Site {id}",
+    "links": "Linked requests ({n})",
+    "available": "Generated: {at}",
+    "openRequest": "View request {id} in a new tab",
+    "failed": "Could not load observations. Try again.",
+    "empty": "No matching observations were available by the selected time.",
+    "more": "Load earlier observations",
+    "requestScope": "Only observations linked to this request. A detection does not indicate an additional block.",
+    "siteScope": "Observations for this source and site host in the selected period. These do not count as blocks.",
+    "ipScope": "All observations for this IP in the selected period, regardless of action. Detections do not indicate a risk score.",
+    "inspect": "View observations for {ip} on {host}"
+  }
+}

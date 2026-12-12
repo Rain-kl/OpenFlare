@@ -1,9 +1,15 @@
 'use client';
 import { requestMicros } from '@/lib/utils/request-time';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
-import { ArrowRight, Fingerprint, RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+  ArrowRight,
+  Fingerprint,
+  History,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import {
   DataTableFrame,
@@ -16,6 +22,7 @@ import {
   PageHeader,
   SectionCard,
   StatusBadge,
+  TemporalEvidence,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
@@ -194,7 +201,17 @@ function SitePosture({
   );
 }
 
-function IncidentTable({ rows }: { rows: SecurityIncident[] }) {
+function IncidentTable({
+  rows,
+  since,
+  until,
+}: {
+  rows: SecurityIncident[];
+  since: string;
+  until: string;
+}) {
+  const [expanded, setExpanded] = useState('');
+  const tt = useTranslations('temporal');
   const tip = useTranslations('ipProfiles');
   const t = useTranslations('incidents');
   return (
@@ -223,59 +240,95 @@ function IncidentTable({ rows }: { rows: SecurityIncident[] }) {
             (requestMicros(row.last) - requestMicros(row.first)) / 1000000,
           );
           return (
-            <TableRow key={href}>
-              <TableCell>
-                <StatusBadge tone={row.ongoing ? 'warning' : 'neutral'}>
-                  {t(row.ongoing ? 'ongoing' : 'ended')}
-                </StatusBadge>
-              </TableCell>
-              <TableCell>
-                <div className='font-mono'>{row.remote_addr}</div>
-                <div className='text-muted-foreground'>{row.region || '—'}</div>
-              </TableCell>
-              <TableCell>
-                <div className='truncate max-w-64' title={row.host}>
-                  {row.host}
-                </div>
-                <div className='text-muted-foreground'>
-                  {row.site_route_id === '0'
-                    ? t('unattributed')
-                    : t('route', { id: row.site_route_id })}
-                </div>
-              </TableCell>
-              <TableCell className='tabular-nums'>
-                {row.blocked} / {row.requests}
-              </TableCell>
-              <TableCell className='tabular-nums'>
-                {row.detection_count}
-                {row.detections_truncated && <span> · {t('partial')}</span>}
-              </TableCell>
-              <TableCell className='tabular-nums'>
-                {t('elapsed', { m: Math.floor(seconds / 60), s: seconds % 60 })}
-              </TableCell>
-              <TableCell>
-                <div className='text-muted-foreground'>
-                  <Instant value={row.first} />
-                </div>
-                <Instant value={row.last} />
-              </TableCell>
-              <TableCell>
-                <ListActions>
-                  <ListActionButton
-                    label={t('open', { ip: row.remote_addr, host: row.host })}
-                    icon={ArrowRight}
-                    href={href}
-                  />
-                  {profile && (
+            <Fragment key={href}>
+              <TableRow>
+                <TableCell>
+                  <StatusBadge tone={row.ongoing ? 'warning' : 'neutral'}>
+                    {t(row.ongoing ? 'ongoing' : 'ended')}
+                  </StatusBadge>
+                </TableCell>
+                <TableCell>
+                  <div className='font-mono'>{row.remote_addr}</div>
+                  <div className='text-muted-foreground'>
+                    {row.region || '—'}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <div className='truncate max-w-64' title={row.host}>
+                    {row.host}
+                  </div>
+                  <div className='text-muted-foreground'>
+                    {row.site_route_id === '0'
+                      ? t('unattributed')
+                      : t('route', { id: row.site_route_id })}
+                  </div>
+                </TableCell>
+                <TableCell className='tabular-nums'>
+                  {row.blocked} / {row.requests}
+                </TableCell>
+                <TableCell className='tabular-nums'>
+                  {row.detection_count}
+                  {row.detections_truncated && <span> · {t('partial')}</span>}
+                </TableCell>
+                <TableCell className='tabular-nums'>
+                  {t('elapsed', {
+                    m: Math.floor(seconds / 60),
+                    s: seconds % 60,
+                  })}
+                </TableCell>
+                <TableCell>
+                  <div className='text-muted-foreground'>
+                    <Instant value={row.first} />
+                  </div>
+                  <Instant value={row.last} />
+                </TableCell>
+                <TableCell>
+                  <ListActions>
                     <ListActionButton
-                      icon={Fingerprint}
-                      label={tip('open', { ip: row.remote_addr })}
-                      href={profile}
+                      label={t('open', { ip: row.remote_addr, host: row.host })}
+                      icon={ArrowRight}
+                      href={href}
                     />
-                  )}
-                </ListActions>
-              </TableCell>
-            </TableRow>
+                    {profile && row.site_route_id !== '0' && row.host && (
+                      <ListActionButton
+                        icon={History}
+                        label={tt('inspect', {
+                          ip: row.remote_addr,
+                          host: row.host,
+                        })}
+                        aria-expanded={expanded === href}
+                        onClick={() =>
+                          setExpanded(expanded === href ? '' : href)
+                        }
+                      />
+                    )}
+                    {profile && (
+                      <ListActionButton
+                        icon={Fingerprint}
+                        label={tip('open', { ip: row.remote_addr })}
+                        href={profile}
+                      />
+                    )}
+                  </ListActions>
+                </TableCell>
+              </TableRow>
+              {expanded === href && (
+                <TableRow>
+                  <TableCell colSpan={8}>
+                    <TemporalEvidence
+                      expanded
+                      filters={{
+                        remote_addr: row.remote_addr,
+                        site_route_id: row.site_route_id,
+                        exact_host: row.host,
+                        since,
+                        until,
+                      }}
+                    />
+                  </TableCell>
+                </TableRow>
+              )}
+            </Fragment>
           );
         })}
       </TableBody>
@@ -419,7 +472,12 @@ export function IncidentDashboard({ onHistory }: { onHistory: () => void }) {
             }
           >
             {data.items.length ? (
-              <IncidentTable rows={data.items} />
+              <IncidentTable
+                key={data.until + ':' + data.page}
+                rows={data.items}
+                since={data.since}
+                until={data.until}
+              />
             ) : (
               <EmptyInline
                 message={params.state ? td('noMatches') : td('empty')}
