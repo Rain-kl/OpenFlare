@@ -53,6 +53,39 @@ func TestRequestSearch(t *testing.T) {
 		router.GET("/requests", SearchRequestsHandler)
 		router.GET("/incidents", SecurityIncidentsHandler)
 		router.GET("/site-posture", SitePostureHandler)
+		router.GET("/ip-profiles", IPProfilesHandler)
+		profiles := func(q string, status int) ipProfilePage {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ip-profiles?"+q, nil))
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "PRIVATE")
+			if status == http.StatusOK {
+				require.NotContains(t, rec.Body.String(), "33.5")
+				require.NotContains(t, rec.Body.String(), "test-only")
+			}
+			var out response.Response[ipProfilePage]
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			return out.Data
+		}
+		pg := profiles("", http.StatusOK)
+		require.EqualValues(t, 2, pg.TotalIP)
+		require.Len(t, pg.Items, 2)
+		for _, ip := range pg.Items {
+			require.Equal(t, "pending", ip.Assessment.Status)
+			require.Nil(t, ip.Assessment.Score)
+			require.Nil(t, ip.Assessment.Confidence)
+		}
+		only := profiles("remote_addr=192.0.2.1", http.StatusOK)
+		require.Len(t, only.Items, 1)
+		require.Equal(t, "192.0.2.1", only.Items[0].RemoteAddr)
+		require.EqualValues(t, 1, only.Items[0].Success2xxCount)
+		require.EqualValues(t, 1, profiles("waf_action=all", http.StatusOK).TotalIP)
+		require.Empty(t, profiles("waf_action=blocked", http.StatusOK).Items)
+		for _, raw := range []string{"hours=999", "p=-1", "waf_action=unknown", "until=invalid", "remote_addr=invalid"} {
+			profiles(raw, http.StatusBadRequest)
+		}
 		require.NoError(t, db.Create(&fixtures.ProxyRoute{SiteName: "temporary-site", Enabled: true, OriginURL: "https://private-origin.example"}).Error)
 		posture := func(q string, status int) sitePosturePage {
 			t.Helper()
@@ -158,6 +191,7 @@ func TestRequestSearch(t *testing.T) {
 		lookup("", http.StatusNotFound)
 		incidents("", http.StatusNotFound)
 		posture("", http.StatusNotFound)
+		profiles("", http.StatusNotFound)
 	})
 }
 

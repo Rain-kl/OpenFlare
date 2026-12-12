@@ -6250,6 +6250,49 @@ definitions:
       until:
         type: string
     type: object
+  apps_openflare_observability.ipProfilePage:
+    properties:
+      has_more:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/apps_openflare_observability.ipProfileView'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      since:
+        type: string
+      total_ip:
+        type: integer
+      until:
+        type: string
+    type: object
+  apps_openflare_observability.ipProfileView:
+    properties:
+      assessment:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment'
+      bytes_received:
+        type: integer
+      bytes_sent:
+        type: integer
+      last_seen_at:
+        type: string
+      recent_requests:
+        description: RecentRequests is deprecated and always 0.
+        type: integer
+      region:
+        type: string
+      remote_addr:
+        type: string
+      success_2xx_count:
+        type: integer
+      success_ratio:
+        type: number
+      total_requests:
+        type: integer
+    type: object
   apps_openflare_observability.requestDetailView:
     properties:
       body:
@@ -10720,6 +10763,26 @@ definitions:
       updated_at:
         type: string
       verification_status:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment:
+    properties:
+      assessed_at:
+        type: string
+      confidence:
+        type: number
+        x-nullable: true
+      model_version:
+        type: string
+      score:
+        type: integer
+        x-nullable: true
+      status:
+        enum:
+        - pending
+        - scored
+        - insufficient
+        - unavailable
         type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_controlplane_pages.DeploymentView:
@@ -24144,6 +24207,66 @@ paths:
       security:
       - SessionCookie: []
       summary: 按连续安全命中聚合攻击事件
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/ip-profiles:
+    get:
+      parameters:
+      - description: 精确 IP 地址
+        in: query
+        name: remote_addr
+        type: string
+      - description: all、observed、blocked，省略时统计全部请求
+        in: query
+        name: waf_action
+        type: string
+      - description: 1 至 720 小时，默认 24
+        in: query
+        name: hours
+        type: integer
+      - description: 上一页返回的截止时间
+        in: query
+        name: until
+        type: string
+      - description: 页码，从 0 开始
+        in: query
+        name: p
+        type: integer
+      - description: 每页条数，最多 200
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.ipProfilePage'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查询 IP 访问画像与评分状态
       tags:
       - openflare-observability
   /api/v1/d/access-logs/ip-summary:

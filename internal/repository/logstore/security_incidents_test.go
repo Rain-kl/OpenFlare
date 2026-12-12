@@ -85,6 +85,14 @@ func exerciseSecurityIncidents(t *testing.T, s logstore.AccessLogStore) {
 		require.NoError(t, e)
 		require.Equal(t, r.Requests, n)
 	}
+	profiles := model.OpenFlareAccessLogQuery{Since: q.Since, Until: q.Until, RemoteAddr: ip, ExactRemoteAddr: true, WAFAction: "all", SortBy: "total_requests", SortOrder: "desc", PageSize: 20}
+	entries, err := s.IPSummaries(ctx, profiles, time.Time{})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.EqualValues(t, 9, entries[0].TotalRequests)
+	count, err := s.CountIPSummaries(ctx, profiles)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
 	observations, err := s.SiteObservations(ctx, q.Until, 100)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []model.SiteObservations{
