@@ -1,0 +1,274 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MotionConfig } from 'motion/react';
+import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import IPProfilesPage from '@/app/(main)/ip-profiles/page';
+import {
+  requestHref,
+  validProfileSearch,
+} from '@/app/(main)/ip-profiles/components/profile-scope';
+import {
+  initialRequestSearch,
+  requestQuery,
+} from '@/app/(main)/access-logs/components/request-filters';
+import {
+  AccessLogService,
+  type IPProfile,
+  type IPProfilePage,
+  type RequestSummary,
+} from '@/lib/services/openflare';
+import messages from '@/messages/zh-CN.json';
+import { TooltipProvider } from '@/components/ui/tooltip';
+
+const gate = vi.hoisted(() => ({ admin: true, demo: false }));
+vi.mock('@/contexts/user-context', () => ({
+  useUser: () => ({ user: { is_admin: gate.admin }, loading: false }),
+}));
+vi.mock('@/hooks/use-public-config', () => ({
+  usePublicConfig: () => ({
+    config: { demo_mode: String(gate.demo) },
+    loading: false,
+  }),
+}));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams('remote_addr=192.0.2.0%2F24'),
+}));
+vi.mock('@/components/data/trend-chart', () => ({
+  TrendChart: ({ series }: { series: { values: number[] }[] }) => (
+    <output>{JSON.stringify(series.map((s) => s.values))}</output>
+  ),
+}));
+const t = messages.ipProfiles;
+const row: IPProfile = {
+  remote_addr: '192.0.2.1',
+  total_requests: 19,
+  success_2xx_count: 19,
+  success_ratio: 1,
+  bytes_received: 300,
+  bytes_sent: 1200,
+  last_seen_at: '2026-12-12T08:36:11Z',
+  assessment: { status: 'pending', score: null, confidence: null },
+};
+const scored: IPProfile = {
+  ...row,
+  remote_addr: '192.0.2.10',
+  assessment: {
+    status: 'scored',
+    score: 0,
+    confidence: 0.89,
+    model_version: 'test-only',
+    assessed_at: row.last_seen_at,
+  },
+};
+const data: IPProfilePage = {
+  items: [row, scored],
+  since: '2026-12-11T09:01:03.001259Z',
+  until: '2026-12-12T09:01:03.001259Z',
+  total_ip: 3,
+  page: 0,
+  page_size: 2,
+  has_more: true,
+};
+const sample: RequestSummary = {
+  id: '1',
+  request_id: '1'.repeat(32),
+  http_method: 'GET',
+  path: '/demo',
+  remote_addr: row.remote_addr,
+  host: 'example.test',
+  status_code: 200,
+  node_id: 'node',
+  node_name: 'edge',
+  logged_at: row.last_seen_at,
+  created_at: row.last_seen_at,
+  cache_status: '',
+  region: '',
+  user_agent: '',
+  bytes_sent: 100,
+  request_length: 45,
+  request_time_ms: 123,
+  detail_state: 'collected',
+  detection_count: 2,
+  detections_truncated: false,
+  waf_action: 'observed',
+};
+function mount() {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const list = vi.spyOn(AccessLogService, 'ipProfiles').mockResolvedValue(data);
+  const hits = vi.spyOn(AccessLogService, 'searchRequests').mockResolvedValue({
+    items: [sample],
+    page: 0,
+    page_size: 8,
+    has_more: false,
+    total_record: 1,
+    total_ip: 1,
+  });
+  const stats = vi.spyOn(AccessLogService, 'ipStats').mockResolvedValue({
+    remote_addr: row.remote_addr,
+    since: data.since,
+    until: data.until,
+    requests: 19,
+    server_errors: 0,
+    bytes_in: 300,
+    bytes_out: 1200,
+    unique_hosts: 1,
+    unique_paths: 1,
+    top_hosts: [{ value: 'app.example.test', requests: 19 }],
+    top_paths: [{ value: '/demo', requests: 19 }],
+    trend: [{ at: data.since, requests: 19, security_hits: 1 }],
+    bucket_seconds: 1440,
+  });
+  render(
+    <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
+      <MotionConfig reducedMotion='always'>
+        <QueryClientProvider client={new QueryClient()}>
+          <TooltipProvider>
+            <IPProfilesPage />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </MotionConfig>
+    </NextIntlClientProvider>,
+  );
+  return { list, hits, stats };
+}
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  gate.admin = true;
+  gate.demo = false;
+});
+it('binds risk evidence and lazily selected traffic statistics to the same exact address and cutoff', async () => {
+  const user = userEvent.setup();
+  const { list, hits, stats } = mount();
+  const link = await screen.findByRole('link', {
+    name: new RegExp(t.request + ' '),
+  });
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({ remote_addr: '192.0.2.0/24' }),
+  );
+  expect(hits).toHaveBeenCalledWith(
+    expect.objectContaining({
+      remote_addr: row.remote_addr,
+      since: data.since,
+      until: data.until,
+      waf_action: 'all',
+    }),
+  );
+  expect(stats).not.toHaveBeenCalled();
+  expect(screen.getByText(t.pendingHint)).toBeTruthy();
+  const state = initialRequestSearch(
+    (link.getAttribute('href') ?? '').split('?')[1],
+  );
+  expect(state.valid).toBe(true);
+  expect(requestQuery(state.clauses, state.window, 0)).toMatchObject({
+    remote_addr: row.remote_addr,
+    request_id: sample.request_id,
+  });
+  await user.click(screen.getByRole('tab', { name: t.stats }));
+  expect(await screen.findByText('app.example.test')).toBeTruthy();
+  expect(stats).toHaveBeenCalledWith(
+    expect.objectContaining({
+      remote_addr: row.remote_addr,
+      until: data.until,
+      hours: 24,
+    }),
+  );
+  await user.click(screen.getByText(scored.remote_addr));
+  await waitFor(() =>
+    expect(stats).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        remote_addr: scored.remote_addr,
+        until: data.until,
+      }),
+    ),
+  );
+  await user.click(screen.getByRole('tab', { name: t.portrait }));
+  expect(await screen.findByText('89%')).toBeTruthy();
+  expect(screen.getByText('0')).toBeTruthy();
+  expect(screen.queryByText(t.pendingHint)).toBeNull();
+});
+it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {
+  const user = userEvent.setup();
+  const { list } = mount();
+  await user.click(
+    await screen.findByRole('button', { name: messages.requestDesk.next }),
+  );
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ p: 1, until: data.until }),
+    ),
+  );
+  const search = screen.getByPlaceholderText(t.search);
+  await user.clear(search);
+  await user.type(search, '192.0.2.1/34{Enter}');
+  expect(await screen.findByText(t.invalid)).toBeTruthy();
+  expect(list).toHaveBeenCalledTimes(2);
+  await user.clear(search);
+  await user.type(search, '2001:db8::/48{Enter}');
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        remote_addr: '2001:db8::/48',
+        p: 0,
+        until: undefined,
+      }),
+    ),
+  );
+});
+it('keeps exact IPv6, action and UTC microseconds when drilling down', () => {
+  const ip = '2001:db8::12';
+  const link = requestHref({
+    row: { ...row, remote_addr: ip },
+    hours: 24,
+    since: data.since,
+    until: data.until,
+    action: 'blocked',
+  });
+  const q = initialRequestSearch(link.split('?')[1]);
+  expect(q.valid).toBe(true);
+  expect(requestQuery(q.clauses, q.window, 0)).toMatchObject({
+    remote_addr: ip,
+    since: data.since,
+    until: data.until,
+    waf_action: 'blocked',
+  });
+  expect(validProfileSearch('::ffff:192.0.2.1/120')).toBe(true);
+  expect(validProfileSearch('2001:db8::1/129')).toBe(false);
+  expect(validProfileSearch('192.0.2.1:443')).toBe(false);
+});
+
+it.each([
+  [false, false],
+  [true, true],
+])(
+  'avoids loading any profile data outside the active administrator view (%s, %s)',
+  async (admin, demo) => {
+    gate.admin = admin;
+    gate.demo = demo;
+    const { list, hits, stats } = mount();
+    expect(
+      await screen.findByText(messages.auth.requireAuth.accessDenied),
+    ).toBeTruthy();
+    expect(list).not.toHaveBeenCalled();
+    expect(hits).not.toHaveBeenCalled();
+    expect(stats).not.toHaveBeenCalled();
+  },
+);
+it('opens and closes a mobile detail sheet without losing a filtered page', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  const user = userEvent.setup();
+  const { list } = mount();
+  await user.click(await screen.findByText(scored.remote_addr));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByDisplayValue('192.0.2.0/24')).toBeTruthy();
+  expect(list).toHaveBeenCalledTimes(1);
+});

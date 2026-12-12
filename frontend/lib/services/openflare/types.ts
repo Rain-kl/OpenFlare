@@ -871,6 +871,47 @@ export interface RequestFilters
   trend?: boolean;
 }
 
+export interface IPProfileFilters {
+  remote_addr?: string;
+  waf_action?: 'all' | 'blocked' | 'observed';
+  p?: number;
+  page_size?: number;
+  hours?: number;
+  until?: string;
+}
+export interface IPProfile extends AccessLogIPSummaryItem {
+  assessment: {
+    status: 'scored' | 'pending' | 'insufficient' | 'unavailable';
+    score: number | null;
+    confidence: number | null;
+    model_version?: string;
+    assessed_at?: string;
+  };
+}
+export interface IPProfilePage
+  extends Pick<
+    AccessLogIPSummaryList,
+    'page' | 'page_size' | 'total_ip' | 'has_more'
+  > {
+  items: IPProfile[];
+  since: string;
+  until: string;
+}
+export interface IPProfileStats {
+  remote_addr: string;
+  since: string;
+  until: string;
+  requests: number;
+  server_errors: number;
+  bytes_in: number;
+  bytes_out: number;
+  unique_hosts: number;
+  unique_paths: number;
+  top_hosts: { value: string; requests: number }[];
+  top_paths: { value: string; requests: number }[];
+  trend: NonNullable<RequestPage['trend']>;
+  bucket_seconds: number;
+}
 export interface IncidentFilters {
   state?: 'ongoing' | 'ended';
   hours?: number;

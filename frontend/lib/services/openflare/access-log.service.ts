@@ -10,6 +10,9 @@ import type {
   AccessLogIPTrend,
   AccessLogIPTrendFilters,
   AccessLogList,
+  IPProfileFilters,
+  IPProfilePage,
+  IPProfileStats,
   IncidentFilters,
   IncidentPage,
   SitePosturePage,
@@ -43,6 +46,22 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
+
+  static ipProfiles(filters: IPProfileFilters): Promise<IPProfilePage> {
+    return this.get<IPProfilePage>('/ip-profiles', buildSearchParams(filters));
+  }
+  static ipStats(
+    filters: Pick<IPProfileFilters, 'waf_action'> & {
+      remote_addr: string;
+      hours: number;
+      until: string;
+    },
+  ): Promise<IPProfileStats> {
+    return this.get<IPProfileStats>(
+      '/ip-profiles/stats',
+      buildSearchParams(filters),
+    );
+  }
 
   static incidents(filters: IncidentFilters = {}): Promise<IncidentPage> {
     return this.get<IncidentPage>('/incidents', buildSearchParams(filters));
