@@ -257,6 +257,7 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		DetectionCount:      record.DetectionCount,
 		DetectionsTruncated: record.DetectionsTruncated,
 		DetailState:         record.DetailState,
+		HTTPMethod:          record.HTTPMethod,
 		PendingDetail:       record.PendingDetail,
 		SecurityEvents:      record.SecurityEvents,
 
@@ -309,6 +310,7 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			DetectionCount:      row.DetectionCount,
 			DetectionsTruncated: row.DetectionsTruncated,
 			DetailState:         row.DetailState,
+			HTTPMethod:          row.HTTPMethod,
 			SecurityEvents:      row.SecurityEvents,
 
 			ID:            row.ID,

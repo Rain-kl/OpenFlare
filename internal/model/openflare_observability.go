@@ -58,6 +58,7 @@ type OpenFlareAccessLog struct {
 	DetectionCount      int16                            `json:"-" gorm:"column:detection_count"`
 	DetectionsTruncated int16                            `json:"-" gorm:"column:detections_truncated"`
 	PendingDetail       *analytics.PendingRequestDetail  `json:"-" gorm:"-"`
+	HTTPMethod          string                           `json:"-" gorm:"column:http_method"`
 	DetailState         string                           `json:"-" gorm:"column:detail_state"`
 	SecurityEvents      []analytics.RequestSecurityEvent `json:"-" gorm:"-"`
 

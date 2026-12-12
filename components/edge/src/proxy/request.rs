@@ -1081,6 +1081,13 @@ mod tests {
         let (mut session, _client) = test_h1_session(raw.as_bytes()).await;
         let first = super::RequestLogContext::new(&session, Some("example.test"));
         assert_eq!(first.request_id.len(), 32);
+        assert_eq!(first.http_method, "GET");
+        let (custom, _client) =
+            test_h1_session(b"REPORT / HTTP/1.1\r\nHost: example.test\r\n\r\n").await;
+        assert_eq!(
+            super::RequestLogContext::new(&custom, None).http_method,
+            "OTHER"
+        );
         assert_ne!(u128::from_str_radix(&first.request_id, 16).unwrap(), 0);
         assert_ne!(first.request_id, supplied);
         assert_eq!(session.req_header().headers["x-request-id"], supplied);

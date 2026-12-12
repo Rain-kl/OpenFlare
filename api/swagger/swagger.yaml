@@ -11550,6 +11550,8 @@ definitions:
         type: boolean
       host:
         type: string
+      http_method:
+        type: string
       logged_at_unix:
         type: integer
       logged_at_unix_us:

@@ -36,6 +36,7 @@ use std::{
 #[derive(Debug)]
 pub struct RequestLogContext {
     request_id: String,
+    http_method: &'static str,
     site_match: Option<SiteMatch>,
     started_at: Instant,
     started_at_unix_us: Option<i64>,
@@ -77,6 +78,7 @@ impl Default for RequestLogContext {
     fn default() -> Self {
         Self {
             request_id: String::new(),
+            http_method: "",
             site_match: None,
             started_at: Instant::now(),
             started_at_unix_us: None,
@@ -132,6 +134,20 @@ impl RequestLogContext {
             .map(|addr| policy::normalize_ip(addr.ip()));
         let initial = Self {
             started_at_unix_us: unix_micros_now(),
+            // Observe the original verb before any upstream rewrite. Never
+            // persist arbitrary extension tokens as long-lived metadata.
+            http_method: match session.req_header().method {
+                http::Method::GET => "GET",
+                http::Method::HEAD => "HEAD",
+                http::Method::POST => "POST",
+                http::Method::PUT => "PUT",
+                http::Method::PATCH => "PATCH",
+                http::Method::DELETE => "DELETE",
+                http::Method::CONNECT => "CONNECT",
+                http::Method::OPTIONS => "OPTIONS",
+                http::Method::TRACE => "TRACE",
+                _ => "OTHER",
+            },
             peer_addr,
             remote_ip: peer_addr.map(|ip| ip.to_string()).unwrap_or_default(),
             request_id: if session.as_downstream().is_subrequest() {
@@ -651,6 +667,7 @@ impl ProxyHttp for ProxyService {
         let logged_at_unix_us = unix_micros_now();
         let log = NodeAccessLog {
             request_id: std::mem::take(&mut ctx.request_id),
+            http_method: ctx.http_method.to_owned(),
             site_match: ctx.site_match.take(),
             logged_at_unix: logged_at_unix_us.unwrap_or_default() / 1_000_000,
             logged_at_unix_us,

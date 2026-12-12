@@ -72,6 +72,28 @@ func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
 	require.NotContains(t, string(b), "DetailState")
 }
 
+func TestAccessMethodMetadata(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct{ raw, want string }{
+		{`"GET"`, "GET"}, {`"OPTIONS"`, "OPTIONS"}, {`"PATCH"`, "PATCH"}, {`"REPORT"`, "OTHER"}, {`"get"`, "OTHER"}, {`"OTHER"`, "OTHER"}, {"null", ""}, {"123", ""},
+	} {
+		var log protocol.NodeAccessLog
+		require.NoError(t, json.Unmarshal([]byte(`{"request_id":"`+id+`","http_method":`+tc.raw+"}"), &log))
+		for _, mode := range []accessContent{summaryOnly, verifySummary, legacyPreview} {
+			rows, err := buildAccessRecords(t.Context(), "edge", []protocol.NodeAccessLog{log}, nil, time.Now(), nil, false, mode)
+			require.NoError(t, err)
+			if mode == legacyPreview {
+				require.Empty(t, rows[0].HTTPMethod)
+			} else {
+				require.Equal(t, tc.want, rows[0].HTTPMethod)
+			}
+		}
+	}
+	b, err := json.Marshal(m.NodeAccessLog{})
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "HTTPMethod")
+}
+
 func TestAccessBatchHeartbeat(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()

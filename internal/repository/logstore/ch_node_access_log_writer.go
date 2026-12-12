@@ -99,6 +99,7 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 				logItem.DetectionCount,
 				logItem.DetectionsTruncated,
 				logItem.DetailState,
+				logItem.HTTPMethod,
 			}
 			if imported {
 				v = append(v, uint8(0))

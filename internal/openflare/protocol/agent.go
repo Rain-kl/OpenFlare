@@ -459,6 +459,23 @@ func (state *DetailCapture) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// HTTPMethod is optional on legacy batches. Invalid metadata does not
+// discard the rest of the original request.
+type HTTPMethod string
+
+// UnmarshalJSON prevents custom verbs from becoming free-form log storage.
+func (m *HTTPMethod) UnmarshalJSON(data []byte) error {
+	*m = ""
+	var value string
+	if len(data) <= 64 && json.Unmarshal(data, &value) == nil && value != "" {
+		if !analytics.ValidHTTPMethod(value) {
+			value = "OTHER"
+		}
+		*m = HTTPMethod(value)
+	}
+	return nil
+}
+
 // NodeAccessLog is an access log entry from agent (L1 business fact).
 type NodeAccessLog struct {
 	RequestID      string    `json:"request_id,omitempty"` // 32 lowercase hex digits, absent on legacy entries.
@@ -486,6 +503,7 @@ type NodeAccessLog struct {
 	LoggedAtUnixUs    int64           `json:"logged_at_unix_us,omitempty"`
 	SiteMatch         *SiteMatch      `json:"site_match,omitempty"`
 	Detections        *DetectionBatch `json:"detections,omitempty"`
+	HTTPMethod        HTTPMethod      `json:"http_method,omitempty"`
 	DetailState       DetailCapture   `json:"detail_state,omitempty"`
 }
 

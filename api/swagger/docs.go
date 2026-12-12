@@ -52449,6 +52449,9 @@ const docTemplate = `{
                 "host": {
                     "type": "string"
                 },
+                "http_method": {
+                    "type": "string"
+                },
                 "logged_at_unix": {
                     "type": "integer"
                 },

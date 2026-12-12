@@ -49,6 +49,8 @@ pub struct SiteMatch {
 pub struct NodeAccessLog {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub http_method: String,
     // A factual state only. The projection itself is never persisted here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) detail_state: Option<DetailState>,
@@ -93,6 +95,7 @@ pub struct NodeAccessLog {
 impl NodeAccessLog {
     fn heap_bytes(&self) -> usize {
         self.request_id.capacity()
+            + self.http_method.capacity()
             + self
                 .site_match
                 .as_ref()
@@ -619,6 +622,7 @@ mod tests {
         NodeAccessLog {
             request_id: String::new(),
             detail_state: None,
+            http_method: String::new(),
             site_match: None,
             logged_at_unix: 100,
             logged_at_unix_us: None,
@@ -655,6 +659,7 @@ mod tests {
         identified.logged_at_unix_us = Some(100_000_123);
         identified.peer_addr = Some("2001:db8::1".parse().unwrap());
         identified.forwarded_client_ip = true;
+        identified.http_method = "PATCH".into();
         let original_bytes = identified.heap_bytes();
         identified.site_match = Some(SiteMatch {
             route_id: 51,
@@ -673,6 +678,12 @@ mod tests {
         let retry = reopened.peek(2).unwrap();
         assert_eq!(retry[1].id, batch[1].id);
         assert!(retry[0].log.site_match.is_none());
+        assert!(retry[0].log.http_method.is_empty());
+        assert!(serde_json::to_value(&retry[0].log)
+            .unwrap()
+            .get("http_method")
+            .is_none());
+        assert_eq!(retry[1].log.http_method, "PATCH");
         assert_eq!(retry[0].log.peer_addr, None);
         assert!(!retry[0].log.forwarded_client_ip);
         assert_eq!(retry[1].log.peer_addr, identified.peer_addr);

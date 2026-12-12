@@ -84,6 +84,7 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 			&item.DetectionCount,
 			&item.DetectionsTruncated,
 			&item.DetailState,
+			&item.HTTPMethod,
 		); err != nil {
 			return nil, fmt.Errorf("scan node access log row: %w", err)
 		}

@@ -843,6 +843,7 @@ CREATE TABLE IF NOT EXISTS of_node_access_logs (
     detection_count SMALLINT NOT NULL DEFAULT 0,
     detections_truncated SMALLINT NOT NULL DEFAULT 0,
     detail_state TEXT NOT NULL DEFAULT '',
+    http_method TEXT NOT NULL DEFAULT '',
     status_code     INTEGER NOT NULL DEFAULT 0,
     bytes_sent      BIGINT NOT NULL DEFAULT 0,
     request_length  BIGINT NOT NULL DEFAULT 0,
