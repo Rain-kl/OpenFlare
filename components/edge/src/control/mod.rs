@@ -125,6 +125,15 @@ enum TokenType {
     Node,
 }
 
+// The u128 spool keys are private to this node. The controller sees only
+// immutable batch membership and the per-request identity in each log.
+#[derive(Serialize)]
+struct ReportedBatch {
+    batch_id: String,
+    issued_at: u64,
+    logs: Vec<NodeAccessLog>,
+}
+
 #[derive(Serialize)]
 struct NodePayload<'a> {
     schema_version: u8,
@@ -160,8 +169,10 @@ struct NodePayload<'a> {
     ofc_peer: Option<Advertisement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_ingress: Option<tunnel_ingress::Report>,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    access_logs: Vec<NodeAccessLog>,
+    // An empty array advertises receipt support even when the spool is idle.
+    access_log_batches: Vec<ReportedBatch>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    access_log_details: Vec<crate::telemetry::detail::Attachment>,
     #[serde(skip_serializing_if = "str::is_empty")]
     last_error: &'a str,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -184,11 +195,25 @@ struct PersistedIdentity {
 #[derive(Deserialize)]
 struct Heartbeat {
     config: Manifest,
+    access_log_receipts: Option<Vec<String>>,
+    access_detail_scope: Option<serde_json::Value>,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
     compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
     compute_probes: Option<Vec<compute_probe::ConnectivityTarget>>,
+}
+
+impl Heartbeat {
+    fn acknowledged(&self, sent: &[ReportedBatch]) -> Vec<String> {
+        let Some(receipts) = &self.access_log_receipts else {
+            return Vec::new();
+        };
+        sent.iter()
+            .filter(|batch| receipts.contains(&batch.batch_id))
+            .map(|batch| batch.batch_id.clone())
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -916,7 +941,8 @@ impl Runtime {
             compute_path_observations: Vec::new(),
             ofc_peer: None,
             tunnel_ingress: None,
-            access_logs: Vec::new(),
+            access_log_batches: Vec::new(),
+            access_log_details: Vec::new(),
             last_error: "",
             telemetry: None,
         });
@@ -948,19 +974,27 @@ impl Runtime {
     ) -> Result<Heartbeat> {
         const MAX_HEARTBEAT_ACCESS_LOGS: usize = 1024;
         let spool = self.access_logs.clone();
-        let logs = match tokio::task::spawn_blocking(move || spool.peek(MAX_HEARTBEAT_ACCESS_LOGS))
-            .await
-            .context("access log reader stopped")
-            .and_then(|result| result)
-        {
-            Ok(logs) => logs,
-            Err(error) => {
-                tracing::warn!(%error, "access log spool unavailable");
-                vec![]
-            }
-        };
-        let (acknowledged, access_logs): (Vec<_>, Vec<_>) =
-            logs.into_iter().map(|entry| (entry.id, entry.log)).unzip();
+        let logs =
+            match tokio::task::spawn_blocking(move || spool.deliveries(MAX_HEARTBEAT_ACCESS_LOGS))
+                .await
+                .context("access log reader stopped")
+                .and_then(|result| result)
+            {
+                Ok(logs) => logs,
+                Err(error) => {
+                    tracing::warn!(%error, "access log spool unavailable");
+                    vec![]
+                }
+            };
+        let access_log_details = self.access_logs.details.take(&logs);
+        let access_log_batches = logs
+            .into_iter()
+            .map(|batch| ReportedBatch {
+                batch_id: batch.batch_id,
+                issued_at: batch.issued_at,
+                logs: batch.entries.into_iter().map(|entry| entry.log).collect(),
+            })
+            .collect();
         let (status, message) = if !self.listeners.ready().await {
             ("unhealthy", "Pingora listener unavailable")
         } else if current.is_some() {
@@ -974,39 +1008,43 @@ impl Runtime {
             None => (None, Vec::new()),
         };
         let pending_observations = self.compute_observations.take_batch();
-        let payload = NodePayload {
-            schema_version: 2,
-            node_id,
-            name: "openflare-edge",
-            ip: &node_ip,
-            version: EDGE_VERSION,
-            ext_version: "pingora",
-            current_version: current.map_or("", |config| config.version.as_str()),
-            latest_config_version: latest_version,
-            edge_status: status,
-            edge_message: message,
-            engine: "pingora",
-            contract_version: config::CONTRACT_VERSION as u8,
-            config_sync_version: config_sync::VERSION,
-            edge_update_supported: update::supported(),
-            edge_update_ready: self.ready.load(Ordering::Acquire),
-            host_fingerprint: &self.host_fingerprint,
-            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
-            compute_executor_supported: self.compute_executor.is_some(),
-            compute_routing_supported: true,
-            compute_rolling_supported: true,
-            compute_capacity,
-            compute_metrics,
-            compute_path_observations: pending_observations.clone(),
-            ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(|mut report| {
-                report.compute_supported = true;
-                report
-            }),
-            tunnel_ingress: Some(self.tunnel_ingress.report().await),
-            access_logs,
-            last_error,
-            telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
-        };
+        let payload =
+            NodePayload {
+                schema_version: 2,
+                node_id,
+                name: "openflare-edge",
+                ip: &node_ip,
+                version: EDGE_VERSION,
+                ext_version: "pingora",
+                current_version: current.map_or("", |config| config.version.as_str()),
+                latest_config_version: latest_version,
+                edge_status: status,
+                edge_message: message,
+                engine: "pingora",
+                contract_version: config::CONTRACT_VERSION as u8,
+                config_sync_version: config_sync::VERSION,
+                edge_update_supported: update::supported(),
+                edge_update_ready: self.ready.load(Ordering::Acquire),
+                host_fingerprint: &self.host_fingerprint,
+                compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
+                compute_executor_supported: self.compute_executor.is_some(),
+                compute_routing_supported: true,
+                compute_rolling_supported: true,
+                compute_capacity,
+                compute_metrics,
+                compute_path_observations: pending_observations.clone(),
+                ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(
+                    |mut report| {
+                        report.compute_supported = true;
+                        report
+                    },
+                ),
+                tunnel_ingress: Some(self.tunnel_ingress.report().await),
+                access_log_batches,
+                access_log_details,
+                last_error,
+                telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
+            };
         let response = match self
             .client
             .post(format!("{}/api/v1/agent/nodes/heartbeat", self.base_url))
@@ -1022,8 +1060,8 @@ impl Runtime {
                 return Err(error.into());
             }
         };
-        self.clear_keys_if_revoked(&response);
-        let decoded = match decode_response(response).await {
+        let revoked = self.clear_keys_if_revoked(&response);
+        let decoded: Heartbeat = match decode_response(response).await {
             Ok(decoded) => decoded,
             Err(error) => {
                 self.compute_observations
@@ -1031,6 +1069,15 @@ impl Runtime {
                 return Err(error);
             }
         };
+        if !revoked {
+            self.access_logs.details.refresh(
+                decoded
+                    .access_detail_scope
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str),
+            );
+        }
+        let acknowledged = decoded.acknowledged(&payload.access_log_batches);
         if !acknowledged.is_empty() {
             let spool = self.access_logs.clone();
             if let Err(error) = tokio::task::spawn_blocking(move || spool.commit(acknowledged))
@@ -1084,6 +1131,7 @@ impl Runtime {
                 .and_then(|value| value.to_str().ok())
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("invalid_token"));
         if quarantined || invalid_token {
+            self.access_logs.details.refresh(None);
             tracing::warn!(
                 status = %response.status(),
                 quarantined,
@@ -1288,6 +1336,30 @@ fn save_identity(state_dir: &Path, identity: &PersistedIdentity) -> Result<()> {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn only_explicit_receipts_for_sent_batches_release_logs() {
+        let batches = ["a", "b"].map(|id| ReportedBatch {
+            batch_id: id.repeat(32),
+            issued_at: 123,
+            logs: Vec::new(),
+        });
+        let mut reply = json!({"config":{"version":1,"resources":{}}});
+        let confirmed = |value: &serde_json::Value| {
+            serde_json::from_value::<Heartbeat>(value.clone())
+                .unwrap()
+                .acknowledged(&batches)
+        };
+        assert!(confirmed(&reply).is_empty());
+        for receipts in [json!(null), json!([]), json!(["unknown"])] {
+            reply["access_log_receipts"] = receipts;
+            assert!(confirmed(&reply).is_empty());
+        }
+        reply["access_log_receipts"] = json!(["b".repeat(32), "other", "b".repeat(32)]);
+        assert_eq!(confirmed(&reply), vec!["b".repeat(32)]);
+        reply["access_log_receipts"] = json!(["b".repeat(32), "a".repeat(32)]);
+        assert_eq!(confirmed(&reply), vec!["a".repeat(32), "b".repeat(32)]);
+    }
 
     #[test]
     fn registration_decodes_the_controller_response() {

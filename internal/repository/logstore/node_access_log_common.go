@@ -38,6 +38,13 @@ func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Cont
 	if err := ensureWritable(ctx); err != nil {
 		return err
 	}
+	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
+		h(accessRows(records))
+	}
+	return nil
+}
+
+func accessRows(records []*model.OpenFlareAccessLog) []analyticsmodel.NodeAccessLog {
 	rows := make([]analyticsmodel.NodeAccessLog, 0, len(records))
 	for _, r := range records {
 		if r == nil {
@@ -45,10 +52,7 @@ func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Cont
 		}
 		rows = append(rows, toAnalyticsNodeAccessLog(r))
 	}
-	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
-		h(rows)
-	}
-	return nil
+	return rows
 }
 
 // enqueueObservability 可观测事件通用异步入队逻辑（PG/SQLite/CH 共用）。
@@ -74,8 +78,13 @@ func enqueueObservability[M any, A any](
 // toNodeAccessLogFilter 由 model 查询 DTO 转为 analytics 过滤结构。
 func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.NodeAccessLogFilter {
 	return analyticsmodel.NodeAccessLogFilter{
+		HTTPMethod: query.HTTPMethod, DetailState: query.DetailState, DetailLiveAtUnixUs: query.DetailLiveAtUnixUs, MatchedRuleID: query.MatchedRuleID,
 		ID:              query.ID,
+		ExactHost:       query.ExactHost,
+		SiteRouteID:     query.SiteRouteID,
+		RequestID:       query.RequestID,
 		NodeID:          query.NodeID,
+		RemoteAddrRange: query.RemoteAddrRange,
 		RemoteAddr:      query.RemoteAddr,
 		ExactRemoteAddr: query.ExactRemoteAddr,
 		WAFAction:       query.WAFAction,
@@ -114,6 +123,7 @@ func normalizeNodeAccessLogHosts(hosts []string) []string {
 }
 
 type nodeAccessLogFilterDialect struct {
+	database      string
 	lowerHostExpr string
 	likeOp        string
 	inSliceArg    bool
@@ -121,45 +131,7 @@ type nodeAccessLogFilterDialect struct {
 	emptyClause   string
 }
 
-func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) (string, []any) {
-	parts := make([]string, 0, nodeAccessLogFilterClauseCapacity)
-	args := make([]any, 0, nodeAccessLogFilterClauseCapacity)
-
-	if f.ID != 0 {
-		parts = append(parts, "id = ?")
-		args = append(args, f.ID)
-	}
-	if nodeID := strings.TrimSpace(f.NodeID); nodeID != "" {
-		parts = append(parts, "node_id = ?")
-		args = append(args, nodeID)
-	}
-	if remoteAddr := strings.TrimSpace(f.RemoteAddr); remoteAddr != "" {
-		if f.ExactRemoteAddr {
-			parts = append(parts, "remote_addr = ?")
-			args = append(args, remoteAddr)
-		} else {
-			parts = append(parts, "remote_addr "+d.likeOp)
-			args = append(args, util.EscapeLike(remoteAddr)+"%")
-		}
-	}
-	parts, args = appendWAFLogFilter(parts, args, f.WAFAction)
-
-	hosts := normalizeNodeAccessLogHosts(f.Hosts)
-	if len(hosts) > 0 {
-		parts, args = appendHostsFilter(parts, args, hosts, d)
-	} else if host := strings.TrimSpace(f.Host); host != "" {
-		parts = append(parts, "host "+d.likeOp)
-		args = append(args, util.EscapeLike(host)+"%")
-	}
-
-	if path := strings.TrimSpace(f.Path); path != "" {
-		parts = append(parts, "path "+d.likeOp)
-		args = append(args, util.EscapeLike(path)+"%")
-	}
-	if f.StatusCode > 0 {
-		parts = append(parts, "status_code = ?")
-		args = append(args, f.StatusCode)
-	}
+func appendAccessWindow(parts []string, args []any, f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) ([]string, []any) {
 	if !f.Since.IsZero() {
 		param := "?"
 		var boundary any = f.Since.UTC()
@@ -178,6 +150,91 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		parts = append(parts, "logged_at < "+param)
 		args = append(args, boundary)
 	}
+	return parts, args
+}
+
+// Use bounded, identity-matched semijoins: one row per request even when
+// several events match. Never select a detail payload merely to filter.
+func appendInvestigationFilters(parts []string, args []any, f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) ([]string, []any) {
+	if f.HTTPMethod != "" {
+		parts = append(parts, "http_method = ?")
+		args = append(args, f.HTTPMethod)
+	}
+	if f.DetailState != "" {
+		parts = append(parts, "detail_state = ?")
+		args = append(args, f.DetailState)
+	}
+	if f.ExactHost != "" {
+		parts = append(parts, "host = ?")
+		args = append(args, f.ExactHost)
+	}
+	if f.SiteRouteID != nil {
+		parts = append(parts, "site_route_id = ?")
+		args = append(args, *f.SiteRouteID)
+	}
+	if f.MatchedRuleID > 0 {
+		sub, bind := appendAccessWindow([]string{"rule_id = ?"}, []any{f.MatchedRuleID}, f, d)
+		parts = append(parts, "(id, logged_at, request_id, node_id) IN (SELECT access_log_id, logged_at, request_id, node_id FROM of_request_security_events WHERE "+strings.Join(sub, " AND ")+")")
+		args = append(args, bind...)
+	}
+	if f.DetailLiveAtUnixUs > 0 {
+		sub, bind := appendAccessWindow([]string{"expires_at_unix_us > ?"}, []any{f.DetailLiveAtUnixUs}, f, d)
+		parts = append(parts, "detail_state = 'collected' AND (id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum) IN (SELECT access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum FROM of_request_details WHERE "+strings.Join(sub, " AND ")+")")
+		args = append(args, bind...)
+	}
+	return parts, args
+}
+
+func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) (string, []any) {
+	parts := make([]string, 0, nodeAccessLogFilterClauseCapacity)
+	args := make([]any, 0, nodeAccessLogFilterClauseCapacity)
+
+	if f.ID != 0 {
+		parts = append(parts, "id = ?")
+		args = append(args, f.ID)
+	}
+	if f.RequestID != "" {
+		parts = append(parts, "request_id = ?")
+		args = append(args, f.RequestID)
+	}
+	if nodeID := strings.TrimSpace(f.NodeID); nodeID != "" {
+		parts = append(parts, "node_id = ?")
+		args = append(args, nodeID)
+	}
+	if remoteAddr := strings.TrimSpace(f.RemoteAddr); remoteAddr != "" {
+		if f.ExactRemoteAddr {
+			parts = append(parts, "remote_addr = ?")
+			args = append(args, remoteAddr)
+		} else {
+			parts = append(parts, "remote_addr "+d.likeOp)
+			args = append(args, util.EscapeLike(remoteAddr)+"%")
+		}
+	}
+	if f.RemoteAddrRange != nil {
+		part, bound := requestIPRangePredicate(d.database, *f.RemoteAddrRange)
+		parts = append(parts, part)
+		args = append(args, bound...)
+	}
+	parts, args = appendWAFLogFilter(parts, args, f.WAFAction)
+	parts, args = appendInvestigationFilters(parts, args, f, d)
+
+	hosts := normalizeNodeAccessLogHosts(f.Hosts)
+	if len(hosts) > 0 {
+		parts, args = appendHostsFilter(parts, args, hosts, d)
+	} else if host := strings.TrimSpace(f.Host); host != "" {
+		parts = append(parts, "host "+d.likeOp)
+		args = append(args, util.EscapeLike(host)+"%")
+	}
+
+	if path := strings.TrimSpace(f.Path); path != "" {
+		parts = append(parts, "path "+d.likeOp)
+		args = append(args, util.EscapeLike(path)+"%")
+	}
+	if f.StatusCode > 0 {
+		parts = append(parts, "status_code = ?")
+		args = append(args, f.StatusCode)
+	}
+	parts, args = appendAccessWindow(parts, args, f, d)
 	if len(parts) == 0 {
 		return d.emptyClause, nil
 	}
@@ -238,6 +295,20 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		statusCode = math.MinInt32
 	}
 	return analyticsmodel.NodeAccessLog{
+		RequestID:           record.RequestID,
+		StartedAtUnixUs:     record.StartedAtUnixUs,
+		PeerAddr:            record.PeerAddr,
+		ClientIPSource:      record.ClientIPSource,
+		SiteRouteID:         record.SiteRouteID,
+		SiteReleaseSequence: record.SiteReleaseSequence,
+		SitePayloadChecksum: record.SitePayloadChecksum,
+		DetectionCount:      record.DetectionCount,
+		DetectionsTruncated: record.DetectionsTruncated,
+		DetailState:         record.DetailState,
+		HTTPMethod:          record.HTTPMethod,
+		PendingDetail:       record.PendingDetail,
+		SecurityEvents:      record.SecurityEvents,
+
 		ID:            record.ID,
 		NodeID:        record.NodeID,
 		LoggedAt:      record.LoggedAt,
@@ -263,6 +334,7 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.OpenFlareAccessLog {
 	result := make([]*model.OpenFlareAccessLog, len(rows))
 	for index, row := range rows {
+		normalizeAccessLogTime(&row)
 		var bytesSent int64
 		if row.BytesSent <= math.MaxInt64 {
 			bytesSent = int64(row.BytesSent)
@@ -276,6 +348,19 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			requestLength = math.MaxInt64
 		}
 		result[index] = &model.OpenFlareAccessLog{
+			RequestID:           row.RequestID,
+			StartedAtUnixUs:     row.StartedAtUnixUs,
+			PeerAddr:            row.PeerAddr,
+			ClientIPSource:      row.ClientIPSource,
+			SiteRouteID:         row.SiteRouteID,
+			SiteReleaseSequence: row.SiteReleaseSequence,
+			SitePayloadChecksum: row.SitePayloadChecksum,
+			DetectionCount:      row.DetectionCount,
+			DetectionsTruncated: row.DetectionsTruncated,
+			DetailState:         row.DetailState,
+			HTTPMethod:          row.HTTPMethod,
+			SecurityEvents:      row.SecurityEvents,
+
 			ID:            row.ID,
 			NodeID:        row.NodeID,
 			LoggedAt:      row.LoggedAt,
@@ -297,6 +382,13 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 		}
 	}
 	return result
+}
+
+// Drivers can return the same instant in the process time zone. Preserve
+// sub-microsecond history for export validation; only new writes truncate.
+func normalizeAccessLogTime(row *analyticsmodel.NodeAccessLog) {
+	row.LoggedAt = row.LoggedAt.UTC()
+	row.CreatedAt = row.CreatedAt.UTC()
 }
 
 // New access and audit events share the precision of PostgreSQL and ClickHouse.

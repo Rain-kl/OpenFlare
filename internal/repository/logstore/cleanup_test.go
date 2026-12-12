@@ -6,6 +6,7 @@ package logstore
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
 
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -27,6 +29,8 @@ func cleanupTestModels() []any {
 		&model.SystemConfig{},
 		&analyticsmodel.UserAccessLog{},
 		&analyticsmodel.NodeAccessLog{},
+		&analyticsmodel.RequestSecurityEvent{},
+		&analyticsmodel.RequestDetail{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},
@@ -56,6 +60,53 @@ func newCleanupTestDB(t *testing.T) *gorm.DB {
 	db.SetDB(gdb)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return gdb
+}
+
+func TestAccessReceiptCleanup(t *testing.T) {
+	gdb := newCleanupTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	old := AccessDelivery{NodeID: "expired", BatchID: strings.Repeat("1", 32), Digest: strings.Repeat("2", 64), ItemCount: 1, IssuedAt: now.Add(-receiptRetention - time.Second).Unix()}
+	fresh, unknown := old, old
+	fresh.NodeID = "current"
+	fresh.IssuedAt = now.Add(-receiptRetention).Unix()
+	unknown.NodeID = "pending"
+	ids := "[1]"
+	require.NoError(t, gdb.Create([]accessReceipt{{AccessDelivery: old}, {AccessDelivery: fresh}, {AccessDelivery: unknown, PendingIDs: &ids}}).Error)
+	require.NoError(t, pruneAccessReceipts(ctx, now))
+	_, err := AccessDeliveryCommitted(ctx, old)
+	require.ErrorIs(t, err, ErrDeliveryExpired)
+	confirmed, err := AccessDeliveryCommitted(ctx, fresh)
+	require.NoError(t, err)
+	require.True(t, confirmed)
+	_, err = AccessDeliveryCommitted(ctx, unknown)
+	require.ErrorIs(t, err, ErrRequestCommitUnknown)
+}
+
+func TestCleanupExpiredDetailsRetainsLiveRowsAndParent(t *testing.T) {
+	ResetForTest()
+	defer ResetForTest()
+	gdb := newCleanupTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	require.NoError(t, gdb.Create(&analyticsmodel.NodeAccessLog{ID: 41, NodeID: "edge", LoggedAt: now.Add(-time.Hour)}).Error)
+	require.NoError(t, gdb.Create([]analyticsmodel.RequestDetail{
+		{AccessLogID: 41, LoggedAt: now.Add(-time.Hour), ExpiresAtUnixUs: now.Add(-time.Minute).UnixMicro()},
+		{AccessLogID: 42, LoggedAt: now.Add(-time.Hour), ExpiresAtUnixUs: now.Add(time.Hour).UnixMicro()},
+	}).Error)
+	for _, want := range []int64{1, 0} {
+		summary, err := CleanupExpired(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, summary.Deleted)
+		require.Contains(t, summary.Tables, "request_details")
+	}
+	var remaining []analyticsmodel.RequestDetail
+	require.NoError(t, gdb.Find(&remaining).Error)
+	require.Len(t, remaining, 1)
+	require.EqualValues(t, 42, remaining[0].AccessLogID)
+	var n int64
+	require.NoError(t, gdb.Model(&analyticsmodel.NodeAccessLog{}).Where("id=?", 41).Count(&n).Error)
+	require.EqualValues(t, 1, n)
 }
 
 // TestCleanupExpiredSQLite 验证 sqlite 激活库的过期日志清理：

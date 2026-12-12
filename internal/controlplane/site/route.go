@@ -19,6 +19,14 @@ var (
 	ErrZoneDomainNotFound = store.ErrZoneDomainNotFound
 )
 
+// EnabledSite identifies an enabled route without its sensitive configuration.
+type EnabledSite = store.EnabledSite
+
+// ListEnabledSites provides a bounded inventory to administrator dashboards.
+func ListEnabledSites(ctx context.Context, limit int) ([]EnabledSite, error) {
+	return store.ListEnabledSites(ctx, limit)
+}
+
 // ListProxyRoutes lists all proxy routes newest first.
 func ListProxyRoutes(ctx context.Context) ([]*ProxyRoute, error) {
 	return store.ListProxyRoutes(ctx)

@@ -42,6 +42,11 @@ ORDER BY %s`, (analyticsmodel.NodeAccessLog{}).InsertColumns(), analyticsmodel.N
 	if err != nil {
 		return nil, err
 	}
+	if filter.RequestID != "" {
+		if err := hydrateRequestEvents(ctx, s, scanned); err != nil {
+			return nil, err
+		}
+	}
 	return fromAnalyticsNodeAccessLogs(scanned), nil
 }
 
@@ -69,14 +74,25 @@ func scanNodeAccessLogRows(rows driver.Rows) ([]analyticsmodel.NodeAccessLog, er
 			&item.WAFAudit,
 			&item.ClientASN,
 			&item.TCPRTTUs,
+			&item.RequestID,
+			&item.StartedAtUnixUs,
+			&item.PeerAddr,
+			&item.ClientIPSource,
+			&item.SiteRouteID,
+			&item.SiteReleaseSequence,
+			&item.SitePayloadChecksum,
+			&item.DetectionCount,
+			&item.DetectionsTruncated,
+			&item.DetailState,
+			&item.HTTPMethod,
 		); err != nil {
 			return nil, fmt.Errorf("scan node access log row: %w", err)
 		}
-		item.LoggedAt = item.LoggedAt.UTC()
-		item.CreatedAt = item.CreatedAt.UTC()
+		// Raw exports also use this scanner and bypass the business conversion.
+		normalizeAccessLogTime(&item)
 		result = append(result, item)
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func (s *clickhouseLogStore) Count(ctx context.Context, query model.OpenFlareAccessLogQuery) (int64, int64, int64, error) {

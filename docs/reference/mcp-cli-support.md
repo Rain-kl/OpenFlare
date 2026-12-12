@@ -131,10 +131,10 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_attack_log_request`<br/>`GET /waf/attack-logs/{log_id}/request` | 已合并 → `openflare_waf_attack_logs` | `security:read` · read<br/>原 CLI: `openflare attack-logs get-request` | 合并至 `openflare_waf_attack_logs`（`view=request` 读取脱敏请求报文预览） |
 | `openflare_attack_logs_list`<br/>`GET /waf/attack-logs` | 已合并 → `openflare_waf_attack_logs` | `security:read` · read<br/>原 CLI: `openflare attack-logs list` | 合并至 `openflare_waf_attack_logs`（`view=logs` 查询单条攻击审计日志） |
 | `openflare_ip_group_create`<br/>`POST /waf/ip-groups` | 已合并 → `openflare_ip_group_save` | `security:write` · write<br/>原 CLI: `openflare ip-group create` | 合并至 `openflare_ip_group_save`（不传 `group_id` 即创建） |
-| `openflare_ip_group_delete`<br/>`DELETE /waf/ip-groups/{group_id}` | **MCP + CLI** | `security:write` · write<br/>`ip-group delete` | 必填 `group_id`；Delete a WAF IP group. Fails with conflict while any WAF flow references it. |
+| `openflare_ip_group_delete`<br/>`DELETE /waf/ip-groups/{group_id}` | **MCP + CLI** | `security:write` · write<br/>`ip-group delete` | 必填 `group_id`。内置组不能删除；有规则引用时返回冲突。 |
 | `openflare_ip_group_get`<br/>`GET /waf/ip-groups/{group_id}` | 已合并 → `openflare_ip_group_list` | `security:read` · read<br/>原 CLI: `openflare ip-group get` | 合并至 `openflare_ip_group_list`（传 `group_id` 返回条目明细） |
-| `openflare_ip_group_list`<br/>`GET /waf/ip-groups` | **MCP + CLI** | `security:read` · read<br/>`ip-group list` | 列出 IP 组元数据，或传 `group_id` 查条目明细（已吸收 `ip_group_get`） |
-| `openflare_ip_group_sync`<br/>`POST /waf/ip-groups/{group_id}/sync` | **MCP + CLI** | `security:write` · write<br/>`ip-group sync` | 手动触发自动/订阅 IP 组刷新 |
+| `openflare_ip_group_list`<br/>`GET /waf/ip-groups` | **MCP + CLI** | `security:read` · read<br/>`ip-group list` | 列出 IP 组元数据（`builtin_key` 标识内置组），或传 `group_id` 查条目明细（已吸收 `ip_group_get`） |
+| `openflare_ip_group_sync`<br/>`POST /waf/ip-groups/{group_id}/sync` | **MCP + CLI** | `security:write` · write<br/>`ip-group sync` | 手动触发表达式自动组或订阅组刷新。内置高风险组仅随评分批次更新。 |
 | `openflare_ip_group_test`<br/>`POST /waf/ip-groups/test` | 已移除（归还控制台） | `security:write` · write<br/>原 CLI: `openflare ip-group test` | 自动规则调试试跑属于控制台交互式预览能力 |
 | `openflare_ip_group_update`<br/>`PATCH /waf/ip-groups/{group_id}` | 已合并 → `openflare_ip_group_save` | `security:write` · write<br/>原 CLI: `openflare ip-group update` | 合并至 `openflare_ip_group_save`（传 `group_id` 即更新） |
 | `openflare_site_get_pow`<br/>`GET /sites/{site_id}/pow` | 已合并 → `openflare_site_get` | `security:read` · read<br/>原 CLI: `openflare site get-pow` | 合并至 `openflare_site_get`（具备 `security:read` 时随站点详情一并返回 PoW 与 WAF 绑定） |
@@ -155,7 +155,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_attack_group_save`<br/>`POST /waf/attack-groups` | **MCP + CLI（新增聚合）** | `security:write` · write<br/>`attack-group save` | 聚合替代 `openflare_attack_group_create` + `openflare_attack_group_update`（传 `group_id` 即更新） |
 | `openflare_whitelist_save`<br/>`POST /waf/whitelist` | **MCP + CLI（新增聚合）** | `security:write` · write<br/>`whitelist save` | 聚合替代 `openflare_whitelist_create` + `openflare_whitelist_update`（传 `entry_id` 即更新） |
 | `openflare_waf_attack_logs`<br/>`GET /waf/attack-logs` | **MCP + CLI（新增聚合）** | `security:read` · read<br/>`waf attack-logs` | 聚合替代 `openflare_attack_events_list` + `openflare_attack_logs_list` + `openflare_attack_log_request`（`view=events|logs|request`） |
-| `openflare_ip_group_save`<br/>`POST /waf/ip-groups` | **MCP + CLI（新增聚合）** | `security:write` · write<br/>`ip-group save` | 聚合替代 `openflare_ip_group_create` + `openflare_ip_group_update`（传 `group_id` 即更新） |
+| `openflare_ip_group_save`<br/>`POST /waf/ip-groups` | **MCP + CLI（新增聚合）** | `security:write` · write<br/>`ip-group save` | 传 `group_id` 即更新。高风险组须保留原名称和类型，省略成员，传 `auto_config.score_threshold`（0 至 100 的整数）与启用状态。 |
 
 #### 节点、标签与远程执行（现行 9 个：MCP 9 / CLI 9；原始基线 25 个）
 

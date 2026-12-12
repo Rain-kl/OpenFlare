@@ -18,7 +18,14 @@ import (
 )
 
 func (s *gormLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) error {
-	return s.checkAccessExport(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "access", "logged_at", "created_at")
+	if err := s.checkAccessExport(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "access", "logged_at", "created_at"); err != nil {
+		return err
+	}
+	return validateEventExport(func(q string) (int64, error) {
+		var n int64
+		err := s.db.WithContext(ctx).Raw(q).Scan(&n).Error
+		return n, err
+	})
 }
 
 // InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），与现状一致。
@@ -47,7 +54,7 @@ func (s *gormLogStore) BatchInsertNodeAccessLogs(ctx context.Context, rows []ana
 		r.CreatedAt = logTimestamp(r.CreatedAt)
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.CreateInBatches(rows, insertBatchSize).Error; err != nil {
+		if err := writeRequestFacts(tx, rows); err != nil {
 			return err
 		}
 		return accumulateAccessHours(tx, rows, now)
@@ -63,15 +70,14 @@ func (s *gormLogStore) ImportNodeAccessLogs(ctx context.Context, rows []analytic
 		if rows[i].ID == 0 {
 			return fmt.Errorf("access log import requires a stored ID")
 		}
-		rows[i].LoggedAt = rows[i].LoggedAt.UTC()
-		rows[i].CreatedAt = rows[i].CreatedAt.UTC()
+		normalizeAccessLogTime(&rows[i])
 	}
 	return withHourMigration(ctx, func(ctx context.Context) error {
 		tx := db.DB(ctx)
 		if err := sameHourPool(s.db, tx); err != nil {
 			return err
 		}
-		return tx.CreateInBatches(rows, insertBatchSize).Error
+		return tx.Transaction(func(dbtx *gorm.DB) error { return writeRequestFacts(dbtx, rows) })
 	})
 }
 
@@ -89,6 +95,11 @@ func (s *gormLogStore) List(ctx context.Context, query model.OpenFlareAccessLogQ
 	q = applyNodeAccessLogPagination(q, f)
 	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
+	}
+	if f.RequestID != "" {
+		if err := hydrateRequestEvents(ctx, s, rows); err != nil {
+			return nil, err
+		}
 	}
 	return fromAnalyticsNodeAccessLogs(rows), nil
 }
@@ -225,24 +236,27 @@ func (s *gormLogStore) RegionCounts(ctx context.Context, nodeID string, since ti
 }
 
 func (s *gormLogStore) DeleteAll(ctx context.Context) (int64, error) {
-	return gormDeleteAll(ctx, s, &analyticsmodel.NodeAccessLog{})
+	return s.deleteRequestFacts(ctx, "1 = 1")
 }
 
 func (s *gormLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return gormDeleteBefore(ctx, s, &analyticsmodel.NodeAccessLog{}, "logged_at < ?", cutoff.UTC())
+	return s.deleteRequestFacts(ctx, "logged_at < ?", cutoff.UTC())
 }
 
 func (s *gormLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, before time.Time) (int64, error) {
-	if err := s.ensureWritable(ctx); err != nil {
-		return 0, err
-	}
-	res := s.db.WithContext(ctx).Where("node_id = ? AND logged_at < ?", nodeID, before.UTC()).Delete(&analyticsmodel.NodeAccessLog{})
-	return res.RowsAffected, res.Error
+	return s.deleteRequestFacts(ctx, "node_id = ? AND logged_at < ?", nodeID, before.UTC())
 }
 
 // ListForMigration 按 id 升序分页读取（迁移复制用）。
 func (s *gormLogStore) ListForMigration(ctx context.Context, afterID uint64, limit int) ([]analyticsmodel.NodeAccessLog, error) {
-	return gormListForMigration[analyticsmodel.NodeAccessLog](ctx, s.db, afterID, limit)
+	rows, err := gormListForMigration[analyticsmodel.NodeAccessLog](ctx, s.db, afterID, limit)
+	for i := range rows {
+		normalizeAccessLogTime(&rows[i])
+	}
+	if err == nil {
+		err = hydrateRequestEvents(ctx, s, rows)
+	}
+	return rows, err
 }
 
 // MigrationRange 返回 of_node_access_logs.logged_at 的最小/最大值（空表返回零值）。

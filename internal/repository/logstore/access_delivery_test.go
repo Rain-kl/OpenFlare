@@ -1,0 +1,159 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package logstore_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func deliveryFixture(node string) (logstore.AccessDelivery, []m.NodeAccessLog) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	d := logstore.AccessDelivery{NodeID: node, BatchID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), IssuedAt: now.Unix(), ItemCount: 2}
+	rows := []m.NodeAccessLog{{NodeID: node, Host: "test.example", Path: "/one", LoggedAt: now, StatusCode: 200, RequestID: strings.Repeat("1", 32)},
+		{NodeID: node, Host: "test.example", Path: "/two", LoggedAt: now, StatusCode: 200, RequestID: strings.Repeat("2", 32)}}
+	return d, rows
+}
+
+func checkOptionalDetails(t *testing.T, store logstore.AccessLogStore, node string) {
+	t.Helper()
+	ctx := t.Context()
+	d, rows := deliveryFixture(node + "-optional")
+	r := &rows[0]
+	r.WAFAction = "observed"
+	r.DetailState = "collected"
+	r.SiteRouteID = 42
+	r.SiteReleaseSequence = 2
+	r.SitePayloadChecksum = strings.Repeat("b", 64)
+	body := `{"page":"73"}`
+	p := m.RequestProjection{Headers: []m.ProjectedHeader{{Name: "cookie"}}, BodyState: "projected", Body: &body}
+	original, err := json.Marshal(rows)
+	require.NoError(t, err)
+	expiry := r.LoggedAt.Add(time.Hour)
+	detail := &m.PendingRequestDetail{Projection: p.Canonical(), ExpiresAtUnixUs: expiry.UnixMicro()}
+	r.PendingDetail = detail
+	encoded, err := json.Marshal(rows)
+	require.NoError(t, err)
+	require.Equal(t, original, encoded)
+	rows[1].PendingDetail = detail // ineligible sibling
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.Nil(t, r.PendingDetail)
+	require.Nil(t, rows[1].PendingDetail)
+	hits, err := store.List(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID, RequestID: r.RequestID})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	parent := hits[0]
+	require.Nil(t, parent.PendingDetail)
+	got, err := store.OpenRequestDetail(ctx, parent)
+	require.NoError(t, err)
+	require.Equal(t, expiry.UnixMicro(), got.ExpiresAtUnixUs)
+	require.Equal(t, body, *got.Body)
+	count, err := store.DeleteExpiredRequestDetails(ctx, expiry)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	// A lost ACK or retry with a later deadline must not revive details.
+	r.PendingDetail = &m.PendingRequestDetail{Projection: p.Canonical(), ExpiresAtUnixUs: expiry.Add(time.Hour).UnixMicro()}
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.NoError(t, store.CheckRequestDetailsEmpty(ctx))
+	// A rejected attachment leaves a fully committed, independently readable receipt.
+	d.BatchID = strings.Repeat("d", 32)
+	r.ID, rows[1].ID = 0, 0
+	r.RequestID = strings.Repeat("c", 32)
+	rows[1].RequestID = strings.Repeat("d", 32)
+	r.PendingDetail = &m.PendingRequestDetail{Projection: "invalid", ExpiresAtUnixUs: expiry.UnixMicro()}
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	ack, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, ack)
+	require.NoError(t, store.CheckRequestDetailsEmpty(ctx))
+	total, _, _, err := store.Count(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID})
+	require.NoError(t, err)
+	require.EqualValues(t, 4, total)
+}
+
+func checkDeliveryReplay(t *testing.T, target, node string) {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, target))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, ""))
+	st, err := logstore.BuildForMigration(ctx, target)
+	require.NoError(t, err)
+	d, rows := deliveryFixture(node)
+	now := rows[0].LoggedAt
+	require.NoError(t, st.AccessLogs.EnsurePartitions(ctx, now, now))
+	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.False(t, committed)
+	require.NoError(t, logstore.BeginMigration(ctx))
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrMigrating)
+	require.NoError(t, logstore.FinishMigration(ctx, ""))
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	// Lose the ACK. A new queue admission may have different generated row IDs.
+	rows[0].ID, rows[1].ID = 0, 0
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	committed, err = logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, committed)
+	other := d
+	other.Digest = strings.Repeat("c", 64)
+	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, other, rows), logstore.ErrDeliveryConflict)
+	_, err = logstore.AccessDeliveryCommitted(ctx, other)
+	require.ErrorIs(t, err, logstore.ErrDeliveryConflict)
+	total, _, _, err := st.AccessLogs.Count(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	hours, err := st.Observability.ListAccessLogHourly(ctx, d.NodeID, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, hours, 1)
+	require.EqualValues(t, 2, hours[0].RequestCount)
+	checkOptionalDetails(t, st.AccessLogs, node)
+	require.NoError(t, logstore.BeginMigration(ctx))
+	require.NoError(t, logstore.FinishMigration(ctx, ""))
+}
+
+func TestAccessDelivery(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		ctx := t.Context()
+		checkDeliveryReplay(t, dialect, "test-relational")
+		d, rows := deliveryFixture("other-node")
+		// A failed second row must also roll back the receipt and first row.
+		rows[1].ClientIPSource = "invalid"
+		require.Error(t, logstore.CommitAccessDelivery(ctx, d, rows))
+		committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+		require.NoError(t, err)
+		require.False(t, committed)
+		var n int64
+		require.NoError(t, conn.Model(&m.NodeAccessLog{}).Where("node_id=?", d.NodeID).Count(&n).Error)
+		require.Zero(t, n)
+		rows[1].ClientIPSource = ""
+		require.Error(t, db.WithinTx(ctx, func(inner context.Context) error { return logstore.CommitAccessDelivery(inner, d, rows) }))
+		results := make(chan error, 4)
+		for range cap(results) {
+			go func() { results <- logstore.CommitAccessDelivery(ctx, d, append([]m.NodeAccessLog(nil), rows...)) }()
+		}
+		for range cap(results) {
+			require.NoError(t, <-results)
+		}
+		require.NoError(t, conn.Model(&m.NodeAccessLog{}).Where("node_id=?", d.NodeID).Count(&n).Error)
+		require.EqualValues(t, 2, n)
+		d.IssuedAt -= 9 * 24 * 3600
+		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+		d.BatchID = strings.Repeat("f", 32)
+		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryExpired)
+		_, err = logstore.AccessDeliveryCommitted(ctx, d)
+		require.ErrorIs(t, err, logstore.ErrDeliveryExpired)
+	})
+}

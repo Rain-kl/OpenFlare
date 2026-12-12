@@ -2,6 +2,8 @@
   "builtinMetadata": {
     "configDescriptions": {
       "edge_trusted_proxy_cidrs": "CIDR доверенных прокси-серверов IPv4/IPv6 (массив JSON)",
+      "request_detail_capture_enabled": "Сохранять отфильтрованные данные запросов при срабатывании защиты (по умолчанию отключено)",
+      "request_detail_retention_days": "Срок хранения новых данных запросов (1–30 дней)",
       "metric_retention_days": "Срок хранения для CPU, показателей памяти, диска и сети (дни, общие для всех баз данных журналов)",
       "log_retention_days_sqlite": "SQLite срок хранения журнала (дней)",
       "log_retention_days_clickhouse": "ClickHouse срок хранения журнала (дней)",

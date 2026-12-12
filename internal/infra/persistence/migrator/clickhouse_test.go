@@ -123,7 +123,11 @@ func TestClickHouseLogSchemaMigration(t *testing.T) {
 	db.SetChConnForTest(conn)
 	legacy, err := logstore.BuildForMigration(ctx, "clickhouse")
 	require.NoError(t, err)
-	require.NoError(t, legacy.AccessLogs.CheckAccessLogExport(ctx, time.Now()))
+	// No event table or parent counters exist until the migration runs.
+	// Never accept this incomplete schema as a source for the new writer.
+	err = legacy.AccessLogs.CheckAccessLogExport(ctx, time.Now())
+	require.Error(t, err)
+	require.Regexp(t, "request_id|detection_count|of_request_security_events", err.Error())
 	const auditBackup = "w_user_access_logs__before_202612110100"
 
 	require.NoError(t, conn.Exec(ctx, "CREATE TABLE "+auditBackup+" AS w_user_access_logs"))

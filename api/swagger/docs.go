@@ -5830,7 +5830,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\n新版 access_log_batches 与旧版 access_logs 互斥。只可移除 access_log_receipts 中已确认的批次，HTTP 成功不代表请求日志已入库。",
                 "consumes": [
                     "application/json"
                 ],
@@ -16296,6 +16296,283 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/incidents": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "按连续安全命中聚合攻击事件",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "1 至 24 小时，默认 1",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "可复用上一页的 UTC 截止时间",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "ongoing 或 ended，省略返回全部",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，从 0 开始",
+                        "name": "p",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，最多 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.incidentPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/ip-profiles": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询 IP 访问画像、当前分组与评分状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "IP 地址或 CIDR",
+                        "name": "remote_addr",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "all、observed、blocked，省略时统计全部请求",
+                        "name": "waf_action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "1 至 720 小时，默认 24",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页返回的截止时间",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，从 0 开始",
+                        "name": "p",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，最多 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.ipProfilePage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/ip-profiles/stats": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "IP 画像的访问趋势与热门主机和路径",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "清单中的单个 IP，精确匹配",
+                        "name": "remote_addr",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "all、observed、blocked，省略时统计全部请求",
+                        "name": "waf_action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "1 至 720 小时，默认 24",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "清单返回的截止时间",
+                        "name": "until",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.profileStats"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/ip-summary": {
             "get": {
                 "security": [
@@ -16689,6 +16966,338 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/requests": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "仅管理员会话。默认最近一小时，时间窗最长 31 天。精确请求或事件 ID 未指定时间且未筛规则或有效详情时可跨保留期查询；只有精确定位时返回检测事件和裁决摘要。详情内容必须另行通过审计接口读取。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询统一请求日志",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "精确域名，不和 host 前缀同时使用",
+                        "name": "exact_host",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "请求记录的站点路由 ID，0 表示未知",
+                        "name": "site_route_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "请求 ID",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "检测事件 ID",
+                        "name": "event_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "原始方法",
+                        "name": "http_method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "防护结果：all、none、blocked、observed",
+                        "name": "waf_action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "检测规则 ID",
+                        "name": "rule_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "按当前过滤条件查询请求与命中趋势，精确 ID 查询不返回趋势",
+                        "name": "trend",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "采集状态或 available（存在未到期行）",
+                        "name": "detail_state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "节点 ID",
+                        "name": "node_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "来源地址精确匹配",
+                        "name": "remote_addr",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "主机前缀",
+                        "name": "host",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "路径前缀",
+                        "name": "path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "HTTP 状态码",
+                        "name": "status_code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "起始时间 RFC3339（包含）",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "结束时间 RFC3339（不含）",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "从 0 开始，最多 10000",
+                        "name": "p",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页最多 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.requestPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/site-posture": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询启用站点近一小时的安全命中和当前事件",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "页码，从 0 开始",
+                        "name": "p",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，最多 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.sitePosturePage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/{request_id}/detail": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查看请求头与正文的受控详情",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "32 位小写十六进制请求 ID",
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.requestDetailView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -36458,6 +37067,16 @@ const docTemplate = `{
         "apps_openflare_agent.HeartbeatResponse": {
             "type": "object",
             "properties": {
+                "access_detail_scope": {
+                    "description": "security_v1 permits filtered security attachments for at most 30 seconds; absent revokes.",
+                    "type": "string"
+                },
+                "access_log_receipts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings"
                 },
@@ -37664,6 +38283,9 @@ const docTemplate = `{
         "apps_openflare_automation.IPGroupSummary": {
             "type": "object",
             "properties": {
+                "builtin_key": {
+                    "type": "string"
+                },
                 "enabled": {
                     "type": "boolean"
                 },
@@ -44204,6 +44826,510 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_observability.decisionView": {
+            "type": "object",
+            "properties": {
+                "actual_action": {
+                    "type": "string"
+                },
+                "display_score": {
+                    "type": "number"
+                },
+                "family_contributions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution"
+                    }
+                },
+                "raw_block_boundary": {
+                    "type": "integer"
+                },
+                "raw_units": {
+                    "type": "integer"
+                },
+                "score_complete": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "apps_openflare_observability.detectionView": {
+            "type": "object",
+            "properties": {
+                "attack_group_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "flow_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "flow_node_id": {
+                    "type": "string"
+                },
+                "ordinal": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "rule_id": {
+                    "type": "integer"
+                },
+                "rule_level": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.incidentPage": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string"
+                },
+                "gap_seconds": {
+                    "type": "integer"
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.incidentView"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.incidentView": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "type": "integer"
+                },
+                "detection_count": {
+                    "type": "integer"
+                },
+                "detections_truncated": {
+                    "type": "boolean"
+                },
+                "first": {
+                    "type": "string"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "last": {
+                    "type": "string"
+                },
+                "ongoing": {
+                    "type": "boolean"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "site_route_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.ipProfilePage": {
+            "type": "object",
+            "properties": {
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.ipProfileView"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "total_ip": {
+                    "type": "integer"
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.ipProfileView": {
+            "type": "object",
+            "properties": {
+                "assessment": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment"
+                },
+                "bytes_received": {
+                    "type": "integer"
+                },
+                "bytes_sent": {
+                    "type": "integer"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag"
+                    }
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "recent_requests": {
+                    "description": "RecentRequests is deprecated and always 0.",
+                    "type": "integer"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "success_2xx_count": {
+                    "type": "integer"
+                },
+                "success_ratio": {
+                    "type": "number"
+                },
+                "total_requests": {
+                    "type": "integer"
+                }
+            }
+        },
+        "apps_openflare_observability.profileRank": {
+            "type": "object",
+            "properties": {
+                "requests": {
+                    "type": "integer"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.profileStats": {
+            "type": "object",
+            "properties": {
+                "bucket_seconds": {
+                    "type": "integer"
+                },
+                "bytes_in": {
+                    "type": "integer"
+                },
+                "bytes_out": {
+                    "type": "integer"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "server_errors": {
+                    "type": "integer"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "top_hosts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.profileRank"
+                    }
+                },
+                "top_paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.profileRank"
+                    }
+                },
+                "trend": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.requestTrendPoint"
+                    }
+                },
+                "unique_hosts": {
+                    "type": "integer"
+                },
+                "unique_paths": {
+                    "type": "integer"
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.requestDetailView": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "body_state": {
+                    "type": "string",
+                    "enum": [
+                        "absent",
+                        "not_observed",
+                        "over_limit",
+                        "withheld",
+                        "projected"
+                    ]
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader"
+                    }
+                },
+                "headers_truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "apps_openflare_observability.requestPage": {
+            "type": "object",
+            "properties": {
+                "bucket_seconds": {
+                    "type": "integer"
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.requestView"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total_ip": {
+                    "type": "integer"
+                },
+                "total_record": {
+                    "type": "integer"
+                },
+                "trend": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.requestTrendPoint"
+                    }
+                }
+            }
+        },
+        "apps_openflare_observability.requestTrendPoint": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "security_hits": {
+                    "type": "integer"
+                }
+            }
+        },
+        "apps_openflare_observability.requestView": {
+            "type": "object",
+            "properties": {
+                "bytes_sent": {
+                    "type": "integer"
+                },
+                "cache_status": {
+                    "type": "string"
+                },
+                "client_ip_source": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "decision": {
+                    "$ref": "#/definitions/apps_openflare_observability.decisionView"
+                },
+                "detail_state": {
+                    "type": "string"
+                },
+                "detection_count": {
+                    "type": "integer"
+                },
+                "detections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.detectionView"
+                    }
+                },
+                "detections_truncated": {
+                    "type": "boolean"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "http_method": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "logged_at": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "peer_addr": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "request_length": {
+                    "type": "integer"
+                },
+                "request_time_ms": {
+                    "type": "integer"
+                },
+                "site_route_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "started_at_unix_us": {
+                    "type": "integer"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "tcp_rtt_us": {
+                    "type": "integer"
+                },
+                "user_agent": {
+                    "type": "string"
+                },
+                "waf_action": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_observability.sitePosturePage": {
+            "type": "object",
+            "properties": {
+                "active_sites": {
+                    "type": "integer"
+                },
+                "as_of": {
+                    "type": "string"
+                },
+                "blocked": {
+                    "type": "integer"
+                },
+                "gap_seconds": {
+                    "type": "integer"
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_observability.sitePostureView"
+                    }
+                },
+                "ongoing": {
+                    "type": "integer"
+                },
+                "outside_roster": {
+                    "type": "integer"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "quiet_sites": {
+                    "type": "integer"
+                },
+                "sites": {
+                    "type": "integer"
+                }
+            }
+        },
+        "apps_openflare_observability.sitePostureView": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "type": "integer"
+                },
+                "last": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ongoing": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "site_route_id": {
+                    "type": "string",
+                    "example": "0"
+                }
+            }
+        },
         "apps_openflare_option.geoIPLookupRequest": {
             "type": "object",
             "properties": {
@@ -47128,8 +48254,14 @@ const docTemplate = `{
                 "captured_at": {
                     "type": "string"
                 },
+                "confidence": {
+                    "type": "number"
+                },
                 "ip": {
                     "type": "string"
+                },
+                "score": {
+                    "type": "integer"
                 }
             }
         },
@@ -47202,6 +48334,9 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "builtin_key": {
+                    "type": "string"
                 },
                 "created_at": {
                     "type": "string"
@@ -50498,8 +51633,14 @@ const docTemplate = `{
                 "captured_at": {
                     "type": "string"
                 },
+                "confidence": {
+                    "type": "number"
+                },
                 "ip": {
                     "type": "string"
+                },
+                "score": {
+                    "type": "integer"
                 }
             }
         },
@@ -50735,6 +51876,34 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment": {
+            "type": "object",
+            "properties": {
+                "assessed_at": {
+                    "type": "string"
+                },
+                "confidence": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "model_version": {
+                    "type": "string"
+                },
+                "score": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "scored",
+                        "insufficient",
+                        "unavailable"
+                    ]
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_controlplane_pages.DeploymentView": {
             "type": "object",
             "properties": {
@@ -50911,6 +52080,17 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta": {
             "type": "object",
             "properties": {
@@ -51075,6 +52255,18 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone": {
             "type": "object",
             "properties": {
@@ -51205,6 +52397,23 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_performance.Settings": {
             "type": "object",
             "additionalProperties": {}
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch": {
+            "type": "object",
+            "properties": {
+                "batch_id": {
+                    "type": "string"
+                },
+                "issued_at": {
+                    "type": "integer"
+                },
+                "logs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
+                    }
+                }
+            }
         },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AgentSettings": {
             "type": "object",
@@ -52149,6 +53358,61 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture": {
+            "type": "string",
+            "enum": [
+                "disabled",
+                "not_observed",
+                "collected",
+                "over_limit"
+            ],
+            "x-enum-varnames": [
+                "DetailDisabled",
+                "DetailNotObserved",
+                "DetailCollected",
+                "DetailOverLimit"
+            ]
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent"
+                    }
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionEvent": {
+            "type": "object",
+            "properties": {
+                "attack_group_id": {
+                    "type": "integer"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "flow_id": {
+                    "type": "integer"
+                },
+                "flow_node_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "rule_id": {
+                    "type": "integer"
+                },
+                "rule_level": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.EdgeUpdateSettings": {
             "type": "object",
             "properties": {
@@ -52234,16 +53498,38 @@ const docTemplate = `{
                     "description": "$upstream_cache_status",
                     "type": "string"
                 },
+                "detail_state": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetailCapture"
+                },
+                "detections": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
+                },
+                "forwarded_client_ip": {
+                    "type": "boolean"
+                },
                 "host": {
+                    "type": "string"
+                },
+                "http_method": {
                     "type": "string"
                 },
                 "logged_at_unix": {
                     "type": "integer"
                 },
+                "logged_at_unix_us": {
+                    "type": "integer"
+                },
                 "path": {
                     "type": "string"
                 },
+                "peer_addr": {
+                    "type": "string"
+                },
                 "remote_addr": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "description": "32 lowercase hex digits, absent on legacy entries.",
                     "type": "string"
                 },
                 "request_length": {
@@ -52252,6 +53538,12 @@ const docTemplate = `{
                 },
                 "request_time_ms": {
                     "description": "optional",
+                    "type": "integer"
+                },
+                "site_match": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch"
+                },
+                "started_at_unix_us": {
                     "type": "integer"
                 },
                 "status_code": {
@@ -52400,6 +53692,19 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodePayload": {
             "type": "object",
             "properties": {
+                "access_log_batches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
+                "access_log_details": {
+                    "description": "Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
                 "access_logs": {
                     "type": "array",
                     "items": {
@@ -52800,6 +54105,19 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeRequest": {
             "type": "object",
             "properties": {
+                "access_log_batches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.AccessLogBatch"
+                    }
+                },
+                "access_log_details": {
+                    "description": "Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
                 "access_logs": {
                     "type": "array",
                     "items": {
@@ -52947,6 +54265,20 @@ const docTemplate = `{
                 },
                 "task_id": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.SiteMatch": {
+            "type": "object",
+            "properties": {
+                "payload_checksum": {
+                    "type": "string"
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "route_id": {
+                    "type": "integer"
                 }
             }
         },

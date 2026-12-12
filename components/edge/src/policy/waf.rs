@@ -59,6 +59,47 @@ pub struct WafAudit {
     pub request: Option<WafRequestPreview>,
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub scef: Option<SecurityAudit>,
+    // Transferred once to the log envelope, independent of the legacy primary audit.
+    #[serde(skip)]
+    pub(crate) detections: DetectionBatch,
+}
+
+const MAX_DETECTIONS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct DetectionEvent {
+    event_id: String,
+    flow_id: u64,
+    flow_node_id: String,
+    reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attack_group_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    rule_level: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub(crate) struct DetectionBatch {
+    events: Vec<DetectionEvent>,
+    truncated: bool,
+}
+
+impl DetectionBatch {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.events.capacity() * std::mem::size_of::<DetectionEvent>()
+            + self
+                .events
+                .iter()
+                .map(|event| {
+                    event.event_id.capacity()
+                        + event.flow_node_id.capacity()
+                        + event.reason.capacity()
+                        + event.rule_level.capacity()
+                })
+                .sum::<usize>()
+    }
 }
 
 fn is_zero_u32(value: &u32) -> bool {
@@ -88,6 +129,56 @@ impl WafAudit {
                 .as_ref()
                 .map_or(0, |request| request.message.capacity())
             + self.scef.as_ref().map_or(0, SecurityAudit::heap_bytes)
+    }
+
+    // Keep the primary audit first, not the sequence of execution. An observation
+    // is evidence, not an independent assertion that the request was blocked.
+    fn collect_detections(&mut self) {
+        if !self.detections.events.is_empty() {
+            return;
+        }
+        let node = &self.flow_node_id;
+        // A user-defined graph key may be large. Never alias it with a valid prefix.
+        let node = if node.len() <= 128 {
+            node.as_str()
+        } else {
+            self.detections.truncated = true;
+            ""
+        };
+        let count = self.rules.len().max(1);
+        self.detections.truncated |= count > MAX_DETECTIONS;
+        self.detections.events.reserve(count.min(MAX_DETECTIONS));
+        for index in 0..count.min(MAX_DETECTIONS) {
+            let rule = self.rules.get(index);
+            self.detections.events.push(DetectionEvent {
+                event_id: crate::telemetry::new_log_id(),
+                flow_id: self.flow_id,
+                flow_node_id: node.to_owned(),
+                reason: self.reason.clone(),
+                attack_group_id: self.attack_group_id,
+                rule_id: rule.map(|r| r.id),
+                rule_level: rule.map(|r| r.level.clone()).unwrap_or_default(),
+            });
+        }
+    }
+
+    pub(crate) fn take_detections(&mut self) -> DetectionBatch {
+        self.collect_detections();
+        std::mem::take(&mut self.detections)
+    }
+
+    fn include(&mut self, mut other: Self) {
+        self.collect_detections();
+        let remaining = MAX_DETECTIONS - self.detections.events.len();
+        if remaining == 0 {
+            self.detections.truncated = true;
+            return;
+        }
+        let batch = other.take_detections();
+        self.detections.truncated |= batch.truncated || batch.events.len() > remaining;
+        self.detections
+            .events
+            .extend(batch.events.into_iter().take(remaining));
     }
 
     fn mark_observed(&mut self) {
@@ -594,7 +685,7 @@ impl CompiledWaf {
                     request, group, node_id, detector, status, reason, capability,
                 )?;
                 if matches!(decision, WafDecision::Block { .. }) {
-                    return Ok((decision, audit));
+                    return Ok((decision, terminal_audit(audit, observation)));
                 }
                 merge_audit(&mut observation, audit);
             }
@@ -611,7 +702,7 @@ impl CompiledWaf {
                 capability,
             )?;
             if matches!(decision, WafDecision::Block { .. }) {
-                return Ok((decision, audit));
+                return Ok((decision, terminal_audit(audit, observation)));
             }
             merge_audit(&mut observation, audit);
         }
@@ -647,15 +738,12 @@ impl CompiledWaf {
                     capability,
                 },
             )? {
-                GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
-                    return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
-                }
-                GraphOutcome::Decided(decision @ WafDecision::Takeover(_), audit) => {
-                    let chosen = audit.or(observation);
-                    return Ok(WafPrecheck::Complete(decision, chosen.map(Box::new)));
-                }
                 GraphOutcome::Decided(WafDecision::Allow, audit) => {
                     merge_audit(&mut observation, audit);
+                }
+                GraphOutcome::Decided(decision, audit) => {
+                    let chosen = terminal_audit(audit, observation);
+                    return Ok(WafPrecheck::Complete(decision, chosen.map(Box::new)));
                 }
                 GraphOutcome::AllowNeedsBody(audit) => {
                     needs_body = true;
@@ -679,7 +767,10 @@ impl CompiledWaf {
                 &self.policy_budget,
             )? {
                 GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
-                    return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
+                    return Ok(WafPrecheck::Complete(
+                        decision,
+                        terminal_audit(audit, observation).map(Box::new),
+                    ));
                 }
                 GraphOutcome::Decided(_, audit) => {
                     merge_audit(&mut observation, audit);
@@ -752,15 +843,27 @@ fn audit_priority(audit: &WafAudit) -> (bool, u64, usize) {
 }
 
 fn merge_audit(slot: &mut Option<WafAudit>, candidate: Option<WafAudit>) {
-    let Some(candidate) = candidate else {
+    let Some(mut secondary) = candidate else {
         return;
     };
-    let replace = slot
-        .as_ref()
-        .is_none_or(|existing| audit_priority(&candidate) > audit_priority(existing));
-    if replace {
-        *slot = Some(candidate);
+    let Some(existing) = slot else {
+        *slot = Some(secondary);
+        return;
+    };
+    if audit_priority(&secondary) > audit_priority(existing) {
+        std::mem::swap(existing, &mut secondary);
     }
+    existing.include(secondary);
+}
+
+fn terminal_audit(mut primary: Option<WafAudit>, prior: Option<WafAudit>) -> Option<WafAudit> {
+    let Some(winner) = primary.as_mut() else {
+        return prior;
+    };
+    if let Some(earlier) = prior {
+        winner.include(earlier);
+    }
+    primary
 }
 
 fn inspect_signed_policy_snapshot(
@@ -827,6 +930,7 @@ impl WafRequest<'_> {
             rules: Vec::new(),
             request: None,
             scef: None,
+            detections: DetectionBatch::default(),
         }
     }
 }
@@ -866,6 +970,7 @@ fn attack_audit(
         audit.mark_observed();
     }
     audit.anomaly_score = u32::try_from(result.raw_units).unwrap_or(u32::MAX);
+    audit.detections.truncated = result.matches_truncated;
     audit.rules = result.matches;
     audit.scef = Some(result.audit);
     audit
@@ -920,18 +1025,21 @@ fn execute_graph(
                 });
             }
             CompiledNode::Block(config) => {
-                let audit = detection
-                    .filter(|audit| audit.action == "blocked")
-                    .unwrap_or_else(|| {
-                        let (id, reason) = previous_condition.unwrap_or((current, "block"));
-                        request.audit(group, id, reason)
-                    });
+                let audit = if detection
+                    .as_ref()
+                    .is_some_and(|audit| audit.action == "blocked")
+                {
+                    detection
+                } else {
+                    let (id, reason) = previous_condition.unwrap_or((current, "block"));
+                    terminal_audit(Some(request.audit(group, id, reason)), detection)
+                };
                 return Ok(GraphOutcome::Decided(
                     WafDecision::Block {
                         status: config.status_code,
                         body: config.response_body.clone(),
                     },
-                    Some(audit),
+                    audit,
                 ));
             }
             CompiledNode::IpMatch(config) => {
@@ -1089,4 +1197,89 @@ fn geo_matches(config: &GeoMatchConfig, context: &RequestContext) -> bool {
             .as_deref()
             .is_some_and(|r| r.eq_ignore_ascii_case(v))
     })
+}
+
+#[cfg(test)]
+mod detection_tests {
+    use super::*;
+
+    fn audit(flow_id: u64, rule_ids: &[u32]) -> WafAudit {
+        let context = RequestContext::default();
+        let headers = http::HeaderMap::new();
+        let request = WafRequest {
+            context: &context,
+            headers: &headers,
+            version: http::Version::HTTP_11,
+            https: true,
+            body_truncated: false,
+        };
+        let group = WafRuleGroup {
+            id: flow_id,
+            ..Default::default()
+        };
+        let mut audit = request.audit(&group, "node", "test");
+        if !rule_ids.is_empty() {
+            audit.mark_observed();
+            audit.rules = rule_ids
+                .iter()
+                .map(|&id| RuleMatch {
+                    id,
+                    level: "observe".into(),
+                    category: "test".into(),
+                    message: "not copied".into(),
+                })
+                .collect();
+        }
+        audit
+    }
+
+    #[test]
+    fn detection_events_retain_secondary_evidence_and_terminal_priority() {
+        let mut prior = Some(audit(1, &[7]));
+        merge_audit(&mut prior, Some(audit(2, &[7, 8])));
+        assert_eq!(prior.as_ref().unwrap().flow_id, 2);
+        let mut primary = terminal_audit(Some(audit(3, &[])), prior).unwrap();
+        assert_eq!(primary.action, "blocked");
+        let batch = primary.take_detections();
+        assert!(!batch.truncated);
+        let keys = batch
+            .events
+            .iter()
+            .map(|e| (e.flow_id, e.rule_id))
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [(3, None), (2, Some(7)), (2, Some(8)), (1, Some(7))]);
+        let ids = batch
+            .events
+            .iter()
+            .map(|e| &e.event_id)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(ids.len(), 4);
+        assert!(ids
+            .iter()
+            .all(|id| id.len() == 32 && u128::from_str_radix(id, 16).is_ok()));
+        let encoded = serde_json::to_string(&batch).unwrap();
+        assert!(!encoded.contains("not copied"));
+        assert_eq!(
+            serde_json::from_str::<DetectionBatch>(&encoded).unwrap(),
+            batch
+        );
+    }
+
+    #[test]
+    fn detection_events_keep_the_final_decision_when_the_budget_is_full() {
+        let mut prior = None;
+        for id in 1..=MAX_DETECTIONS as u64 {
+            merge_audit(&mut prior, Some(audit(id, &[1])));
+        }
+        let mut winner = terminal_audit(Some(audit(42, &[])), prior).unwrap();
+        let batch = winner.take_detections();
+        assert_eq!(batch.events.len(), MAX_DETECTIONS);
+        assert_eq!(batch.events[0].flow_id, 42);
+        assert!(batch.truncated);
+        let mut oversized = audit(1, &[2]);
+        oversized.flow_node_id = "界".repeat(128);
+        let batch = oversized.take_detections();
+        assert!(batch.truncated);
+        assert!(batch.events[0].flow_node_id.is_empty());
+    }
 }

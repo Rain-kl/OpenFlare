@@ -616,8 +616,11 @@ pub fn persist_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> 
         file.as_file()
             .set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
-    serde_json::to_writer(file.as_file_mut(), value)?;
-    file.flush()?;
+    {
+        let mut writer = std::io::BufWriter::new(file.as_file_mut());
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+    }
     file.as_file().sync_all()?;
     file.persist(path)?;
     std::fs::File::open(parent)?.sync_all()?;

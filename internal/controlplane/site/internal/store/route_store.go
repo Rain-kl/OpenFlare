@@ -26,6 +26,23 @@ var (
 	ErrZoneDomainNotFound = errors.New("one or more zone domains do not exist")
 )
 
+// EnabledSite is the public identity of a configured route, never its origin or credentials.
+type EnabledSite struct {
+	ID       uint64
+	SiteName string
+}
+
+// ListEnabledSites reads at most limit enabled site identities from the primary.
+func ListEnabledSites(ctx context.Context, limit int) ([]EnabledSite, error) {
+	conn := db.DB(db.WithPrimaryReads(ctx))
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []EnabledSite
+	err := conn.Model(&proxyRouteRow{}).Select("id", "site_name").Where("enabled = ?", true).Order("id ASC").Limit(limit).Scan(&rows).Error
+	return rows, err
+}
+
 // ListProxyRoutes lists all proxy routes newest first.
 func ListProxyRoutes(ctx context.Context) ([]*ProxyRoute, error) {
 	conn := db.DB(ctx)

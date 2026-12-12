@@ -102,7 +102,7 @@ func computeHeartbeat(ctx context.Context, authNode *cpnode.OpenFlareNode, input
 	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
 		return nil, err
 	}
-	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
+	persistHeartbeatObservability(ctx, node, payload, *node.LastSeenAt)
 	recordComputeMetrics(ctx, node, payload.ComputeMetrics, *node.LastSeenAt)
 	if err := cpcompute.RecordComputeHeartbeatEdgeStates(ctx, node.ID, input.ConnectedRelays, *node.LastSeenAt); err != nil {
 		logger.ErrorF(ctx, "persist compute relay heartbeat for node %s: %v", node.NodeID, err)

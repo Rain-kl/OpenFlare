@@ -168,17 +168,67 @@ func ActiveCertificateDigests(snapshotJSON, supportFilesJSON string) (map[uint]s
 	return digests, nil
 }
 
-// PublishedPagesProjects extracts the Pages project scope from a site snapshot.
-func PublishedPagesProjects(snapshotJSON string) (map[uint]struct{}, error) {
+// SiteIndex contains only the routing and Pages identities, never the full
+// configuration, its secrets or the contents of the matching requests.
+type SiteIndex struct {
+	PagesProjects map[uint]struct{}
+	routes        map[string]uint64
+}
+
+// IndexPublishedSites compiles both lookups from a single immutable release.
+func IndexPublishedSites(snapshotJSON string) (*SiteIndex, error) {
 	var snapshot Document
 	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
 		return nil, err
 	}
-	projects := make(map[uint]struct{})
+	index := &SiteIndex{PagesProjects: make(map[uint]struct{}), routes: make(map[string]uint64)}
 	for _, route := range snapshot.Routes {
-		if route.Enabled && route.PagesDeployment != nil && route.PagesDeployment.ProjectID != 0 {
-			projects[route.PagesDeployment.ProjectID] = struct{}{}
+		if !route.Enabled {
+			continue
+		}
+		if route.PagesDeployment != nil && route.PagesDeployment.ProjectID != 0 {
+			index.PagesProjects[route.PagesDeployment.ProjectID] = struct{}{}
+		}
+		for _, domain := range route.Domains {
+			key := siteHost(domain)
+			if key == "" {
+				continue
+			}
+			id := uint64(route.ID)
+			if previous, exists := index.routes[key]; exists && previous != id {
+				// Ambiguity must not pick an owner by array order, nor fall
+				// through to a less specific wildcard.
+				id = 0
+			}
+			index.routes[key] = id
 		}
 	}
-	return projects, nil
+	return index, nil
+}
+
+// RouteID follows the Edge exact and one-label wildcard precedence.
+// Zero covers unclaimed, ambiguous and malformed names.
+func (index *SiteIndex) RouteID(host string) uint64 {
+	key := siteHost(host)
+	if key == "" || strings.ContainsAny(key, "*:/") || strings.Contains(key, "..") {
+		return 0
+	}
+	if id, found := index.routes[key]; found {
+		return id
+	}
+	label, suffix, found := strings.Cut(key, ".")
+	if !found || label == "" || suffix == "" {
+		return 0
+	}
+	return index.routes["*."+suffix]
+}
+
+func siteHost(host string) string {
+	host = strings.TrimRight(strings.TrimSpace(host), ".")
+	for i := range len(host) {
+		if host[i] <= ' ' || host[i] >= 0x7f {
+			return ""
+		}
+	}
+	return strings.ToLower(host)
 }

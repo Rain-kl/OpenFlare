@@ -1,3 +1,4 @@
+use super::detail::{DetailCache, DetailState};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,7 +15,7 @@ use std::{
         Arc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore},
@@ -31,13 +32,40 @@ const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 const WAF_QUEUE_CAPACITY: usize = 256;
 const WAF_QUEUE_BYTES: usize = 2 * 1024 * 1024;
 const BATCH_SIZE: usize = 256;
+const HEARTBEAT_BATCHES: usize = 64;
+// Leave room for the controller to add site and region fields.
+const BATCH_TARGET_BYTES: usize = 128 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteMatch {
+    pub route_id: u64,
+    pub release_sequence: i64,
+    pub payload_checksum: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAccessLog {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub http_method: String,
+    // A factual state only. The projection itself is never persisted here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) detail_state: Option<DetailState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_match: Option<SiteMatch>,
     pub logged_at_unix: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged_at_unix_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_us: Option<i64>,
     pub remote_addr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_addr: Option<std::net::IpAddr>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forwarded_client_ip: bool,
     pub host: String,
     pub path: String,
     pub user_agent: String,
@@ -60,20 +88,33 @@ pub struct NodeAccessLog {
     pub tls_handshake_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waf: Option<crate::policy::WafAudit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detections: Option<crate::policy::DetectionBatch>,
 }
 
 impl NodeAccessLog {
     fn heap_bytes(&self) -> usize {
-        self.remote_addr.capacity()
+        self.request_id.capacity()
+            + self.http_method.capacity()
+            + self
+                .site_match
+                .as_ref()
+                .map_or(0, |site| site.payload_checksum.capacity())
+            + self.remote_addr.capacity()
             + self.host.capacity()
             + self.path.capacity()
             + self.user_agent.capacity()
             + self.cache_status.capacity()
             + self.waf.as_ref().map_or(0, |waf| waf.heap_bytes())
+            + self
+                .detections
+                .as_ref()
+                .map_or(0, |batch| batch.heap_bytes())
     }
 }
 
 pub struct AccessLogBuffer {
+    pub(crate) details: Arc<DetailCache>,
     sender: mpsc::Sender<QueuedLog>,
     budget: Arc<Semaphore>,
     waf_sender: mpsc::Sender<QueuedLog>,
@@ -91,8 +132,9 @@ pub struct AccessLogWriter {
     shutdown: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AccessLogSpool {
+    pub(crate) details: Arc<DetailCache>,
     state_dir: PathBuf,
 }
 
@@ -102,9 +144,19 @@ pub struct LogEntry<Log = NodeAccessLog> {
     pub log: Log,
 }
 
+/// Frozen before transmission: neither new records nor WAF-first compaction
+/// may change a batch's identity, order or membership on retry.
+#[derive(Serialize, Deserialize)]
+pub struct AccessBatch {
+    pub batch_id: String,
+    pub issued_at: u64,
+    pub entries: Vec<LogEntry>,
+}
+
 impl AccessLogBuffer {
     pub fn start(spool: AccessLogSpool) -> Result<(Self, AccessLogWriter)> {
-        let (buffer, receiver, waf_receiver) = Self::channel(QUEUE_CAPACITY, QUEUE_BYTES);
+        let (mut buffer, receiver, waf_receiver) = Self::channel(QUEUE_CAPACITY, QUEUE_BYTES);
+        buffer.details = spool.details.clone();
         let (stop, shutdown) = oneshot::channel();
         let dropped = buffer.dropped.clone();
         let dropped_waf = buffer.dropped_waf.clone();
@@ -139,6 +191,7 @@ impl AccessLogBuffer {
         let (sender, receiver) = mpsc::channel(capacity);
         let (waf_sender, waf_receiver) = mpsc::channel(WAF_QUEUE_CAPACITY);
         let buffer = Self {
+            details: Arc::default(),
             sender,
             budget: Arc::new(Semaphore::new(bytes)),
             waf_sender,
@@ -153,7 +206,15 @@ impl AccessLogBuffer {
         self.sender.capacity() > 0
     }
 
-    pub fn push(&self, log: NodeAccessLog) {
+    pub fn push(&self, mut log: NodeAccessLog) {
+        // Sanitize only new admissions. Existing frozen batches must replay
+        // byte-for-byte, even if produced by a previous version.
+        if let Some(i) = log.path.find(['?', '#']) {
+            log.path.truncate(i);
+        }
+        if let Some(audit) = &mut log.waf {
+            audit.request = None;
+        }
         // Security decisions have a separately bounded queue so a burst of
         // routine access logs cannot silently evict an active WAF audit.
         let security = log.waf.is_some();
@@ -219,7 +280,10 @@ async fn write_logs(
             }
             // Report queue saturation even during continuous WAF traffic;
             // prioritizing reads over this clock would starve error reports.
-            _ = report_clock.tick() => disk_failures.report(&dropped, &dropped_waf),
+            _ = report_clock.tick() => {
+                spool.details.expire();
+                disk_failures.report(&dropped, &dropped_waf);
+            },
             log = waf_receiver.recv(), if waf_open => {
                 match log {
                     Some(log) => batch.push(log),
@@ -294,6 +358,7 @@ fn flush(spool: &AccessLogSpool, batch: &mut Vec<QueuedLog>, failures: &mut Disk
 impl AccessLogSpool {
     pub fn persistent(state_dir: impl Into<PathBuf>) -> Self {
         Self {
+            details: Arc::default(),
             state_dir: state_dir.into(),
         }
     }
@@ -424,39 +489,117 @@ impl AccessLogSpool {
         Ok(())
     }
 
-    pub fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
-        let bytes = {
-            let _lock = self.lock()?;
-            self.read()?
-        };
+    #[cfg(test)]
+    fn peek(&self, limit: usize) -> Result<Vec<LogEntry>> {
+        Ok(self
+            .selected(limit)?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect())
+    }
+
+    fn selected(&self, limit: usize) -> Result<Vec<(LogEntry, usize)>> {
+        let bytes = self.read()?;
         let mut security = Vec::new();
         let mut routine = Vec::new();
-        for entry in lines(&bytes).filter_map(|line| serde_json::from_slice::<LogEntry>(line).ok())
-        {
+        for line in lines(&bytes) {
+            let Ok(entry) = serde_json::from_slice::<LogEntry>(line) else {
+                continue;
+            };
             if entry.log.waf.is_some() {
-                security.push(entry);
+                security.push((entry, line.len()));
+                if security.len() == limit {
+                    break;
+                }
             } else if routine.len() < limit {
-                routine.push(entry);
+                routine.push((entry, line.len()));
             }
         }
         Ok(security.into_iter().chain(routine).take(limit).collect())
     }
 
-    pub fn commit(&self, acknowledged: Vec<u128>) -> Result<()> {
-        if acknowledged.is_empty() {
-            return Ok(());
+    fn inflight(&self) -> PathBuf {
+        self.state_dir.join("access-logs.inflight.json")
+    }
+
+    fn pending(&self) -> Result<Vec<AccessBatch>> {
+        let bytes = match std::fs::read(self.inflight()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let batches: Vec<AccessBatch> =
+            serde_json::from_slice(&bytes).context("decode frozen access log batches")?;
+        let mut ids = HashSet::new();
+        anyhow::ensure!(
+            batches.len() <= HEARTBEAT_BATCHES
+                && batches.iter().all(|batch| !batch.batch_id.is_empty()
+                    && ids.insert(&batch.batch_id)
+                    && !batch.entries.is_empty()
+                    && batch.entries.len() <= BATCH_SIZE),
+            "invalid frozen access log batches"
+        );
+        Ok(batches)
+    }
+
+    pub fn deliveries(&self, limit: usize) -> Result<Vec<AccessBatch>> {
+        let _lock = self.lock()?;
+        let mut pending = self.pending()?;
+        if !pending.is_empty() {
+            return Ok(pending);
         }
+        let mut selected = self.selected(limit)?.into_iter().peekable();
+        let issued_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        while pending.len() < HEARTBEAT_BATCHES && selected.peek().is_some() {
+            let mut entries = Vec::new();
+            let mut bytes = 0;
+            // A single long record travels alone. Splitting it would break
+            // request identity; an unsuccessful delivery stays in the spool.
+            while let Some((entry, size)) = selected.next_if(|(_, size)| {
+                entries.len() < BATCH_SIZE && (bytes == 0 || bytes + size <= BATCH_TARGET_BYTES)
+            }) {
+                entries.push(entry);
+                bytes += size;
+            }
+            pending.push(AccessBatch {
+                batch_id: crate::telemetry::new_log_id(),
+                issued_at,
+                entries,
+            });
+        }
+        if !pending.is_empty() {
+            crate::config::persist_private_json(&self.inflight(), &pending)?;
+        }
+        Ok(pending)
+    }
+
+    pub fn commit(&self, batch_ids: Vec<String>) -> Result<()> {
         #[derive(Deserialize)]
         struct EntryId {
             id: u128,
         }
-        let acknowledged: HashSet<_> = acknowledged.into_iter().collect();
         let _lock = self.lock()?;
+        let mut pending = self.pending()?;
+        let mut acknowledged = HashSet::new();
+        pending.retain(|batch| {
+            if !batch_ids.contains(&batch.batch_id) {
+                return true;
+            }
+            acknowledged.extend(batch.entries.iter().map(|entry| entry.id));
+            false
+        });
+        if acknowledged.is_empty() {
+            return Ok(());
+        }
         let bytes = self.read()?;
         self.replace_lines(lines(&bytes).filter(|line| {
             serde_json::from_slice::<EntryId>(line)
                 .is_ok_and(|entry| !acknowledged.contains(&entry.id))
-        }))
+        }))?;
+        // Persist the spool rename first. A crash between renames will replay
+        // the old batch ID, never resubmit its entries under a new identity.
+        File::open(&self.state_dir)?.sync_all()?;
+        crate::config::persist_private_json(&self.inflight(), &pending)
     }
 }
 
@@ -477,8 +620,16 @@ mod tests {
 
     fn log(path: &str) -> NodeAccessLog {
         NodeAccessLog {
+            request_id: String::new(),
+            detail_state: None,
+            http_method: String::new(),
+            site_match: None,
             logged_at_unix: 100,
+            logged_at_unix_us: None,
+            started_at_unix_us: None,
             remote_addr: "192.0.2.1".into(),
+            peer_addr: None,
+            forwarded_client_ip: false,
             host: "example.com".into(),
             path: path.into(),
             user_agent: "curl/8".into(),
@@ -494,7 +645,64 @@ mod tests {
             tcp_segs_out: None,
             tls_handshake_ms: None,
             waf: None,
+            detections: None,
         }
+    }
+
+    #[test]
+    fn request_id_survives_retry_and_coexists_with_legacy_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let mut identified = log("/current");
+        identified.request_id = "000000000000000000000000000000ab".into();
+        identified.started_at_unix_us = Some(99_999_999);
+        identified.logged_at_unix_us = Some(100_000_123);
+        identified.peer_addr = Some("2001:db8::1".parse().unwrap());
+        identified.forwarded_client_ip = true;
+        identified.http_method = "PATCH".into();
+        let original_bytes = identified.heap_bytes();
+        identified.site_match = Some(SiteMatch {
+            route_id: 51,
+            release_sequence: 101,
+            payload_checksum: "af".repeat(32),
+        });
+        assert_eq!(identified.heap_bytes(), original_bytes + 64);
+        spool.write_batch([&log("/legacy"), &identified]).unwrap();
+        let batch = spool.peek(2).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(serde_json::to_value(&batch[0].log)
+            .unwrap()
+            .get("request_id")
+            .is_none());
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let retry = reopened.peek(2).unwrap();
+        assert_eq!(retry[1].id, batch[1].id);
+        assert!(retry[0].log.site_match.is_none());
+        assert!(retry[0].log.http_method.is_empty());
+        assert!(serde_json::to_value(&retry[0].log)
+            .unwrap()
+            .get("http_method")
+            .is_none());
+        assert_eq!(retry[1].log.http_method, "PATCH");
+        assert_eq!(retry[0].log.peer_addr, None);
+        assert!(!retry[0].log.forwarded_client_ip);
+        assert_eq!(retry[1].log.peer_addr, identified.peer_addr);
+        assert!(retry[1].log.forwarded_client_ip);
+        assert_eq!(retry[0].log.logged_at_unix_us, None);
+        assert_eq!(retry[0].log.started_at_unix_us, None);
+        assert_eq!(retry[1].log.started_at_unix_us, Some(99_999_999));
+        assert_eq!(retry[1].log.logged_at_unix_us, Some(100_000_123));
+        let site = retry[1].log.site_match.as_ref().unwrap();
+        assert_eq!((site.route_id, site.release_sequence), (51, 101));
+        assert_eq!(site.payload_checksum, "af".repeat(32));
+        assert_eq!(
+            serde_json::to_value(&retry[1].log).unwrap()["request_id"],
+            identified.request_id
+        );
+        let delivery = reopened.deliveries(2).unwrap().pop().unwrap();
+        assert_eq!(delivery.entries[1].id, batch[1].id);
+        reopened.commit(vec![delivery.batch_id]).unwrap();
+        assert!(reopened.peek(2).unwrap().is_empty());
     }
 
     #[test]
@@ -505,7 +713,7 @@ mod tests {
         buffer.push(log("/first"));
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         let first = loop {
-            if let Some(entry) = spool.peek(1).unwrap().pop() {
+            if let Some(entry) = spool.deliveries(1).unwrap().pop() {
                 break entry;
             }
             assert!(
@@ -514,23 +722,101 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(first.log.path, "/first");
+        assert_eq!(first.entries[0].log.path, "/first");
         for index in 0..=BATCH_SIZE {
             buffer.push(log(&format!("/next-{index}")));
         }
         drop(writer);
 
         let reopened = AccessLogSpool::persistent(state_dir.path());
-        reopened.commit(vec![first.id]).unwrap();
+        reopened.commit(vec![first.batch_id]).unwrap();
         let remaining = reopened.peek(MAX_ENTRIES).unwrap();
         assert_eq!(remaining.len(), BATCH_SIZE + 1);
         for (index, entry) in remaining.iter().enumerate() {
             assert_eq!(entry.log.path, format!("/next-{index}"));
         }
+        let deliveries = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(deliveries.len(), 2);
         reopened
-            .commit(remaining.into_iter().map(|entry| entry.id).collect())
+            .commit(deliveries.into_iter().map(|batch| batch.batch_id).collect())
             .unwrap();
         assert!(reopened.peek(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn frozen_batches_survive_restart_partial_receipts_and_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let row = log("/pending");
+        spool
+            .write_batch(std::iter::repeat_n(&row, BATCH_SIZE + 1))
+            .unwrap();
+        let sent = spool.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_ne!(sent[0].batch_id, sent[1].batch_id);
+        let metadata = std::fs::metadata(spool.inflight()).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        let large = log(&"x".repeat(4096));
+        for _ in 0..5 {
+            spool
+                .write_batch(std::iter::repeat_n(&large, BATCH_SIZE))
+                .unwrap();
+        }
+        spool.write_batch([&blocked("/new")]).unwrap();
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let retry = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&sent).unwrap(),
+            serde_json::to_vec(&retry).unwrap()
+        );
+        let ack = sent[0].batch_id.clone();
+        reopened.commit(vec![ack.clone(), ack.clone()]).unwrap();
+        reopened.commit(vec![ack, "other".into()]).unwrap();
+        let remaining = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&sent[1..]).unwrap(),
+            serde_json::to_vec(&remaining).unwrap()
+        );
+        reopened.commit(vec![sent[1].batch_id.clone()]).unwrap();
+        let next = reopened.deliveries(MAX_ENTRIES).unwrap();
+        assert_eq!(next[0].entries[0].log.path, "/new");
+        assert!(next
+            .iter()
+            .flat_map(|b| &b.entries)
+            .all(|e| e.log.path != "/pending"));
+    }
+
+    #[test]
+    fn spool_sizes_batches_before_freezing_without_dropping_long_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let normal = log(&"a".repeat(BATCH_TARGET_BYTES / 3));
+        let long = log(&"b".repeat(BATCH_TARGET_BYTES));
+        spool
+            .write_batch([&normal, &normal, &normal, &long, &normal])
+            .unwrap();
+        let groups = spool.deliveries(5).unwrap();
+        assert_eq!(
+            groups.iter().map(|b| b.entries.len()).collect::<Vec<_>>(),
+            [2, 1, 1, 1]
+        );
+        assert_eq!(groups[2].entries[0].log.path, long.path);
+        spool
+            .commit(groups.into_iter().map(|b| b.batch_id).collect())
+            .unwrap();
+        assert!(spool.peek(5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn corrupt_inflight_file_does_not_reissue_pending_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        spool.write_batch([&log("/original")]).unwrap();
+        let sent = spool.deliveries(1).unwrap();
+        std::fs::write(spool.inflight(), b"[").unwrap();
+        assert!(spool.deliveries(1).is_err());
+        assert!(spool.commit(vec![sent[0].batch_id.clone()]).is_err());
+        assert_eq!(spool.peek(1).unwrap()[0].log.path, "/original");
     }
 
     #[test]
@@ -570,8 +856,127 @@ mod tests {
             rules: Vec::new(),
             request: None,
             scef: None,
+            detections: Default::default(),
         });
         entry
+    }
+
+    #[test]
+    fn attachment_limits_apply_to_encoded_heartbeat_and_count() {
+        use crate::telemetry::detail::{BodyState, HeaderField, Projection};
+        for (fields, expected) in [(0, 32), (100, 0)] {
+            let cache = DetailCache::default();
+            cache.refresh(Some("security_v1"));
+            let mut group = AccessBatch {
+                batch_id: crate::telemetry::new_log_id(),
+                issued_at: 100,
+                entries: Vec::new(),
+            };
+            for id in 1..=45 {
+                let mut row = blocked("/sample");
+                row.request_id = format!("{id:032x}");
+                row.detail_state = Some(cache.capture(&row.request_id, || {
+                    Projection {
+                        headers: (0..fields)
+                            .map(|_| HeaderField {
+                                name: "x".repeat(120),
+                                value: None,
+                            })
+                            .collect(),
+                        headers_truncated: false,
+                        body_state: BodyState::Absent,
+                        body: None,
+                    }
+                }));
+                group.entries.push(LogEntry { id, log: row });
+            }
+            let pending = [group];
+            let selected = cache.take(&pending);
+            if expected > 0 {
+                assert_eq!(selected.len(), expected);
+            } else {
+                assert!((1..32).contains(&selected.len()));
+            }
+            assert!(serde_json::to_vec(&selected).unwrap().len() <= 256 * 1024);
+            assert!(cache.take(&pending).is_empty());
+        }
+    }
+
+    #[test]
+    fn attachment_is_volatile_and_never_changes_the_fixed_batch() {
+        use crate::telemetry::detail::{BodyState, Projection};
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let (buffer, writer) = AccessLogBuffer::start(spool.clone()).unwrap();
+        spool.details.refresh(Some("security_v1"));
+        let mut row = blocked("/sample?local=PRIVATE");
+        row.request_id = crate::telemetry::new_log_id();
+        row.waf.as_mut().unwrap().request = Some(openflare_security::audit::RequestPreview {
+            message: "PRIVATE".into(),
+            truncated: false,
+            body_omitted: false,
+        });
+        row.detail_state = Some(buffer.details.capture(&row.request_id, || Projection {
+            headers: vec![],
+            headers_truncated: false,
+            body_state: BodyState::Projected,
+            body: Some(r#"{"page":"734"}"#.into()),
+        }));
+        buffer.push(row);
+        drop(writer);
+        let pending = spool.deliveries(1).unwrap();
+        let before = serde_json::to_vec(&pending).unwrap();
+        for file in [spool.path(), spool.inflight()] {
+            let data = std::fs::read_to_string(file).unwrap();
+            assert!(!data.contains("PRIVATE") && !data.contains("page"));
+            assert!(data.contains("collected"));
+        }
+        let details = spool.details.take(&pending);
+        assert_eq!(details.len(), 1);
+        let wire = serde_json::to_value(&details[0]).unwrap();
+        assert_eq!(wire["batch_id"], pending[0].batch_id);
+        assert_eq!(wire["request_id"], pending[0].entries[0].log.request_id);
+        assert!(wire["body"].as_str().unwrap().contains("734"));
+        assert!(spool.details.take(&pending).is_empty());
+        let restarted = AccessLogSpool::persistent(dir.path());
+        let retry = restarted.deliveries(1).unwrap();
+        assert_eq!(serde_json::to_vec(&retry).unwrap(), before);
+        assert!(restarted.details.take(&retry).is_empty());
+    }
+
+    #[test]
+    fn detection_events_share_one_request_and_survive_spool_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(dir.path());
+        let mut record = blocked("/synthetic");
+        record.request_id = crate::telemetry::new_log_id();
+        let waf = record.waf.as_mut().unwrap();
+        waf.rules = [1, 2]
+            .into_iter()
+            .map(|id| openflare_security::audit::RuleMatch {
+                id,
+                category: "fixture".into(),
+                message: "fixture".into(),
+                level: "observe".into(),
+            })
+            .collect();
+        let events = waf.take_detections();
+        let baseline = record.heap_bytes();
+        record.detections = Some(events);
+        assert!(record.heap_bytes() > baseline);
+        spool.write_batch([&record]).unwrap();
+        let reopened = AccessLogSpool::persistent(dir.path());
+        let batch = reopened.peek(10).unwrap();
+        assert_eq!(batch.len(), 1);
+        let replay = &batch[0].log;
+        assert_eq!(replay.request_id, record.request_id);
+        assert_eq!(replay.detections, record.detections);
+        let wire = serde_json::to_value(replay).unwrap();
+        let events = wire["detections"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_ne!(events[0]["event_id"], events[1]["event_id"]);
+        assert_ne!(events[0]["event_id"], wire["request_id"]);
+        assert!(wire["waf"].get("detections").is_none());
     }
 
     #[test]
@@ -631,10 +1036,11 @@ mod tests {
         spool
             .write_batch([&log("/old-normal"), &blocked("/urgent-waf")])
             .unwrap();
-        let first = spool.peek(1).unwrap();
+        let delivery = spool.deliveries(1).unwrap().pop().unwrap();
+        let first = delivery.entries;
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].log.path, "/urgent-waf");
-        spool.commit(vec![first[0].id]).unwrap();
+        spool.commit(vec![delivery.batch_id]).unwrap();
         let next = spool.peek(1).unwrap();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].log.path, "/old-normal");
@@ -651,11 +1057,12 @@ mod tests {
                 .write_batch(std::iter::repeat_n(&routine, BATCH_SIZE))
                 .unwrap();
         }
-        let urgent = spool.peek(1).unwrap();
+        let delivery = spool.deliveries(1).unwrap().pop().unwrap();
+        let urgent = delivery.entries;
         assert_eq!(urgent.len(), 1);
         assert_eq!(urgent[0].log.path, "/security-incident");
         assert!(urgent[0].log.waf.is_some());
-        spool.commit(vec![urgent[0].id]).unwrap();
+        spool.commit(vec![delivery.batch_id]).unwrap();
         assert!(spool
             .peek(MAX_ENTRIES)
             .unwrap()

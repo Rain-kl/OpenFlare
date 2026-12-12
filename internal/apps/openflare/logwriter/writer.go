@@ -52,6 +52,7 @@ var (
 	dnsMetricSnapshotWriter     *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
 	nodeAccessLogWriter         *batchwriter.Writer[analyticsmodel.NodeAccessLog]
 
+	deliveryWriter      *accessWorker
 	metricSnapshotDedup *dedupSet
 )
 
@@ -111,17 +112,18 @@ func Init(ctx context.Context) {
 		computeMetricSnapshotWriter.Start(ctx)
 		nodeAccessLogWriter.Start(ctx)
 
+		deliveryWriter = startAccessWorker(ctx, accessFlushEvery, logstore.CommitAccessDelivery)
 		wireModelInsertHooks()
 	})
 }
 
 // Stop drains all OpenFlare ClickHouse writers.
 func Stop(ctx context.Context) error {
+	firstErr := deliveryWriter.stop(ctx)
 	if !running() {
-		return nil
+		return firstErr
 	}
 
-	var firstErr error
 	for _, writer := range []batchStopper{
 		metricSnapshotWriter,
 		pingRecordWriter,
@@ -149,6 +151,7 @@ func WriterStats() []batchwriter.Stats {
 		dnsMetricSnapshotWriter,
 		computeMetricSnapshotWriter,
 		nodeAccessLogWriter,
+		deliveryWriter,
 	}
 	out := make([]batchwriter.Stats, 0, len(writers))
 	for _, w := range writers {
@@ -293,7 +296,7 @@ func withFlushRetries[T any](flush batchwriter.FlushFunc[T]) batchwriter.FlushFu
 			if err == nil {
 				return nil
 			}
-			if attempt == flushAttempts || errors.Is(err, context.DeadlineExceeded) {
+			if attempt == flushAttempts || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, logstore.ErrRequestCommitUnknown) {
 				break
 			}
 			select {
@@ -317,7 +320,10 @@ func wireModelInsertHooks() {
 		},
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
-		QueueNodeAccessLogs: QueueNodeAccessLogs,
+		QueueNodeAccessLogs:   QueueNodeAccessLogs,
+		QueueAccessDelivery:   deliveryWriter.publish,
+		QueueAccessReadback:   deliveryWriter.readback,
+		PendingAccessDelivery: deliveryWriter.pending,
 	})
 }
 
@@ -332,7 +338,7 @@ func newActiveStoreFlusher[T any](insert func(*logstore.Store, context.Context, 
 			err := logstore.WriteActive(ctx, func(ctx context.Context, store *logstore.Store) error {
 				return insert(store, ctx, rows)
 			})
-			if !errors.Is(err, logstore.ErrMigrating) {
+			if !errors.Is(err, logstore.ErrMigrating) || errors.Is(err, logstore.ErrRequestCommitUnknown) {
 				return err
 			}
 			select {

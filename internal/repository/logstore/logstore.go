@@ -17,8 +17,21 @@ import (
 // ErrMigrating 表示日志数据库正在迁移，当前禁止写入。
 var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 
+// ErrRequestCommitUnknown means that some evidence or request rows may already
+// have committed. Reconcile identities before replaying, never retry blindly.
+var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation")
+
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	// The caller must authorize a unique request before opening its attachment.
+	OpenRequestDetail(ctx context.Context, parent *model.OpenFlareAccessLog) (*analyticsmodel.RequestProjection, error)
+	BatchInsertRequestDetails(ctx context.Context, rows []analyticsmodel.RequestDetail) error
+	DeleteExpiredRequestDetails(ctx context.Context, now time.Time) (int64, error)
+	CheckRequestDetailsEmpty(ctx context.Context) error
+
+	// RequestIDByEvent returns a lookup key only. Callers must reapply all
+	// request filters and permissions; an event ID never confers access.
+	RequestIDByEvent(ctx context.Context, eventID string) (string, error)
 	// CheckAccessLogExport verifies raw paging keys before the separate hourly transfer.
 	CheckAccessLogExport(ctx context.Context, now time.Time) error
 	// InsertBatch 为写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
@@ -30,12 +43,15 @@ type AccessLogStore interface {
 
 	List(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]*model.OpenFlareAccessLog, error)
 	Count(ctx context.Context, query model.OpenFlareAccessLogQuery) (int64, int64, int64, error)
+	SiteObservations(ctx context.Context, until time.Time, limit int) ([]model.SiteObservations, error)
+	SecurityIncidents(ctx context.Context, query model.IncidentQuery) ([]model.SecurityIncident, error)
 	AttackEvents(ctx context.Context, query model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]model.OpenFlareAttackEvent, int64, error)
 	RegionCounts(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareAccessLogRegionCount, error)
 	BucketAggregates(ctx context.Context, filter model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]analyticsmodel.NodeAccessLogBucketAggregate, error)
 	CountBuckets(ctx context.Context, filter model.OpenFlareAccessLogQuery, bucketSeconds int64) (int64, error)
 	BucketDimensions(ctx context.Context, filter model.OpenFlareAccessLogQuery, column string, bucketSeconds int64) ([]analyticsmodel.NodeAccessLogBucketDimension, error)
 	IPAggregates(ctx context.Context, filter model.OpenFlareAccessLogQuery, exactRemoteAddr bool) ([]analyticsmodel.NodeAccessLogIPAggregate, error)
+	ProfileRanks(ctx context.Context, filter model.OpenFlareAccessLogQuery, dimension string) ([]analyticsmodel.ProfileRank, error)
 	IPSummaries(ctx context.Context, filter model.OpenFlareAccessLogQuery, recentSince time.Time) ([]analyticsmodel.NodeAccessLogIPSummary, error)
 	CountIPSummaries(ctx context.Context, filter model.OpenFlareAccessLogQuery) (int64, error)
 	WAFIPAggregates(ctx context.Context, filter model.OpenFlareAccessLogQuery) ([]analyticsmodel.NodeAccessLogWAFIPAggregate, error)

@@ -56,8 +56,12 @@ func nodeAccessLogValueColumn(column string) (string, bool) {
 }
 
 // buildNodeAccessLogFilterParts 拼装 GORM 节点访问日志过滤条件（无任何条件时返回空串与 nil）。
-func buildNodeAccessLogFilterParts(f analyticsmodel.NodeAccessLogFilter) (string, []any) {
-	return buildNodeAccessLogFilterWithDialect(f, gormNodeAccessLogFilterDialect)
+func buildNodeAccessLogFilterParts(db *gorm.DB, f analyticsmodel.NodeAccessLogFilter) (string, []any) {
+	d := gormNodeAccessLogFilterDialect
+	if f.RemoteAddrRange != nil {
+		d.database = db.Name()
+	}
+	return buildNodeAccessLogFilterWithDialect(f, d)
 }
 
 // applyNodeAccessLogFilter 应用 GORM 节点访问日志过滤条件（与 CH 语义对齐）。
@@ -66,7 +70,7 @@ func applyNodeAccessLogFilter(q *gorm.DB, f analyticsmodel.NodeAccessLogFilter) 
 		f.Since = ceilLogMicrosecond(f.Since)
 		f.Until = ceilLogMicrosecond(f.Until)
 	}
-	cond, args := buildNodeAccessLogFilterParts(f)
+	cond, args := buildNodeAccessLogFilterParts(q, f)
 	if cond == "" {
 		return q
 	}

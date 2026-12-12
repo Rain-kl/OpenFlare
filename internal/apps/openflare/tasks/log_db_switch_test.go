@@ -37,6 +37,8 @@ func newLogDBSwitchDB(t *testing.T) *gorm.DB {
 	require.NoError(t, gdb.AutoMigrate(
 		&model.SystemConfig{},
 		&analyticsmodel.NodeAccessLog{},
+		&analyticsmodel.RequestSecurityEvent{},
+		&analyticsmodel.RequestDetail{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},
@@ -314,6 +316,33 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	cfg, err := settings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Value)
+}
+
+func TestLogDBSwitchPreservesPendingDetails(t *testing.T) {
+	logstore.ResetForTest()
+	t.Cleanup(logstore.ResetForTest)
+	gdb := newLogDBSwitchDB(t)
+	db.SetDB(gdb)
+	t.Cleanup(func() { db.SetDB(nil) })
+	ctx := t.Context()
+	item := analyticsmodel.RequestDetail{AccessLogID: 51, LoggedAt: time.Now().UTC(), ExpiresAtUnixUs: time.Now().Add(time.Hour).UnixMicro()}
+	require.NoError(t, gdb.Create(&item).Error)
+	err := copyFrozenLogs(ctx, targetSQLite, targetClickHouse)
+	require.ErrorIs(t, err, logstore.ErrRequestDetailsPending)
+	require.ErrorContains(t, err, "source")
+	require.ErrorContains(t, err, "live=true, expired=false")
+	target, err := logstore.BuildForMigration(ctx, targetSQLite)
+	require.NoError(t, err)
+	err = checkSwitchDetails(ctx, target.AccessLogs, true)
+	require.ErrorContains(t, err, "select a clean migrated target")
+	require.NotContains(t, err.Error(), "wait")
+	require.NoError(t, gdb.Model(&item).UpdateColumn("expires_at_unix_us", time.Now().Add(-time.Minute).UnixMicro()).Error)
+	err = checkSwitchDetails(ctx, target.AccessLogs, true)
+	require.ErrorContains(t, err, "live=false, expired=true")
+	require.ErrorContains(t, err, "select a clean migrated target")
+	var count int64
+	require.NoError(t, gdb.Model(&analyticsmodel.RequestDetail{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
 }
 
 func TestLogDBSwitchStopsBeforeCopyingSubMicrosecondAudit(t *testing.T) {

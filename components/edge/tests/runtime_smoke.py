@@ -333,13 +333,9 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
         "level": "enabled",
     }
     assert observed_audit["rules"][0] == {**blocked_audit["rules"][0], "level": "observe"}
-    preview = blocked_audit["request"]
-    head, body = preview["message"].split("\r\n\r\n", 1)
-    assert head.startswith("POST /waf-body-fixture?view=summary&%61pi_key=[REDACTED] HTTP/1.1\r\n")
-    assert "x-api-key: [REDACTED]" in head
-    assert json.loads(body) == {"template": "{% sample %}", "user": {"password": "[REDACTED]"}}
-    assert not preview["truncated"] and not preview["body_omitted"]
-    assert observed_audit["request"]["message"].startswith("POST /waf-body-fixture HTTP/2.0\r\n")
+    # The normal log contract never carries a raw request preview.
+    assert "request" not in blocked_audit and "request" not in observed_audit
+    assert all(not h.get("access_log_details") for h in server.heartbeats)
     ordinary_log = next(
         row
         for heartbeat in server.heartbeats
@@ -369,13 +365,13 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
                 for heartbeat in server.heartbeats
                 for row in heartbeat.get("access_logs", [])
                 if row["host"] == "strict.edge.test"
-                and row.get("waf", {}).get("request", {}).get("message", "").startswith("POST /waf-body-fixture?deferred=1 ")
+                and row.get("waf", {}).get("inspection_failure_reason") == "body_truncated"
             ),
             None,
         )
     )
     assert deferred_audit["action"] == "blocked"
-    assert deferred_audit["request"]["truncated"]
+    assert "request" not in deferred_audit
     assert deferred_audit["inspection_status"] == "partial"
     assert deferred_audit["inspection_failure_reason"] == "body_truncated"
     assert deferred_audit["score_complete"] is False

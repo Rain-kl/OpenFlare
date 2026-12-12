@@ -39,16 +39,17 @@
       "responses": "响应页面",
       "waf": "WAF",
       "attackProtection": "攻击防护",
-      "attackLogs": "攻击日志",
+      "attackLogs": "攻击事件",
       "ipGroups": "IP 组",
       "securitySettings": "全局设置",
       "pages": "Pages",
       "compute": "边缘计算",
       "computeInstances": "实例管理",
       "computeApplications": "应用管理",
-      "accessLogs": "访问日志",
+      "accessLogs": "请求日志",
       "performance": "性能策略",
-      "applyLogs": "应用日志"
+      "applyLogs": "应用日志",
+      "ipProfiles": "IP 画像"
     },
     "groups": {
       "admin": "管理",
@@ -58,7 +59,8 @@
       "networkTools": "网络工具",
       "security": "安全性",
       "websites": "网站管理",
-      "dns": "DNS 管理"
+      "dns": "DNS 管理",
+      "threatIntel": "威胁情报"
     },
     "user": {
       "adminRole": "系统管理员",
@@ -151,7 +153,9 @@
         "databaseDesc": "监控数据库表大小、分页浏览物理表内容并支持交互式 SQL（仅管理员）",
         "pushDesc": "配置与下发邮件、Lark 和 Telegram 渠道通知推送（仅管理员）",
         "securityAuditDesc": "查看 CLI 与 MCP 的写入、请求失败和幂等重放记录。",
-        "logsDesc": "查看系统日志与后台异步任务执行日志（仅管理员）"
+        "logsDesc": "查看系统日志与后台异步任务执行日志（仅管理员）",
+        "attackLogsDesc": "查看站点安全态势与连续命中的请求",
+        "ipProfilesDesc": "按地址或 CIDR 搜索风险画像与访问统计"
       }
     },
     "error": {

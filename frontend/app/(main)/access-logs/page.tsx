@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +32,7 @@ import {
   IpTab,
   type IpTabTimeMode,
 } from './components/ip-tab';
+import { RequestWorkbench } from './components/request-workbench';
 import { OverviewTab } from './components/overview-tab';
 
 const emptyDraft: SearchDraft = {
@@ -50,6 +52,15 @@ function resolveTab(value: string | null): AccessLogTab {
 }
 
 function AccessLogsPageContent() {
+  const params = useSearchParams();
+  if (params.has('tab')) return <LegacyAccessLogs />;
+  return (
+    <RequestWorkbench key={params.toString()} initial={params.toString()} />
+  );
+}
+
+function LegacyAccessLogs() {
+  const ti = useTranslations('requestDesk');
   const t = useTranslations('accessLogs');
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -83,9 +94,7 @@ function AccessLogsPageContent() {
 
   const handleTabChange = (value: string) => {
     const next = resolveTab(value);
-    router.replace(
-      next === 'overview' ? '/access-logs' : `/access-logs?tab=${next}`,
-    );
+    router.replace(`/access-logs?tab=${next}`);
   };
 
   const overviewQuery = useQuery({
@@ -221,6 +230,9 @@ function AccessLogsPageContent() {
         description={t('subtitle')}
         actions={
           <>
+            <Button variant='outline' size='sm' asChild>
+              <Link href='/access-logs'>{ti('title')}</Link>
+            </Button>
             <Button
               variant='outline'
               size='sm'

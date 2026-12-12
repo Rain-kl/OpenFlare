@@ -200,5 +200,11 @@ func (s *gormLogStore) DropExpiredPartitions(ctx context.Context, cutoff time.Ti
 	if err := s.ensureWritable(ctx); err != nil {
 		return err
 	}
-	return pruneMonthlyPartitions(s.db.WithContext(ctx), analyticsmodel.NodeAccessLog{}.TableName(), cutoff, false)
+	if err := pruneMonthlyPartitions(s.db.WithContext(ctx), analyticsmodel.NodeAccessLog{}.TableName(), cutoff, false); err != nil {
+		return err
+	}
+	if err := pruneMonthlyPartitions(s.db.WithContext(ctx), analyticsmodel.RequestSecurityEvent{}.TableName(), cutoff, false); err != nil {
+		return err
+	}
+	return pruneMonthlyPartitions(s.db.WithContext(ctx), analyticsmodel.RequestDetail{}.TableName(), cutoff, false)
 }

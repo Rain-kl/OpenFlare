@@ -4,6 +4,7 @@
 package logstore
 
 import (
+	"context"
 	"sync"
 
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -11,7 +12,10 @@ import (
 
 // AccessLogHooks 节点访问日志异步入队回调（由 logwriter 装配）。
 type AccessLogHooks struct {
-	QueueNodeAccessLogs func(logs []analyticsmodel.NodeAccessLog)
+	QueueNodeAccessLogs   func(logs []analyticsmodel.NodeAccessLog)
+	PendingAccessDelivery func(AccessDelivery) (bool, error)
+	QueueAccessDelivery   func(context.Context, AccessDelivery, []analyticsmodel.NodeAccessLog) error
+	QueueAccessReadback   func(context.Context, AccessDelivery, []analyticsmodel.NodeAccessLog) error
 }
 
 // ObservabilityHooks 可观测异步入队回调（由 logwriter 装配）。

@@ -853,6 +853,165 @@ export interface AccessLogList {
   total_ip: number;
 }
 
+export interface RequestFilters
+  extends Omit<AccessLogFilters, 'sort_by' | 'sort_order'> {
+  request_id?: string;
+  event_id?: string;
+  site_route_id?: string;
+  exact_host?: string;
+  http_method?: string;
+  waf_action?: 'all' | 'none' | 'blocked' | 'observed';
+  detail_state?:
+    | 'available'
+    | 'collected'
+    | 'disabled'
+    | 'not_observed'
+    | 'over_limit';
+  rule_id?: number;
+  trend?: boolean;
+}
+
+export interface IPProfileFilters {
+  remote_addr?: string;
+  waf_action?: 'all' | 'blocked' | 'observed';
+  p?: number;
+  page_size?: number;
+  hours?: number;
+  until?: string;
+}
+export interface IPProfile extends AccessLogIPSummaryItem {
+  groups?: { id: number; name: string }[];
+  assessment: {
+    status: 'scored' | 'pending' | 'insufficient' | 'unavailable';
+    score: number | null;
+    confidence: number | null;
+    model_version?: string;
+    assessed_at?: string;
+  };
+}
+export interface IPProfilePage
+  extends Pick<
+    AccessLogIPSummaryList,
+    'page' | 'page_size' | 'total_ip' | 'has_more'
+  > {
+  items: IPProfile[];
+  since: string;
+  until: string;
+}
+export interface IPProfileStats {
+  remote_addr: string;
+  since: string;
+  until: string;
+  requests: number;
+  server_errors: number;
+  bytes_in: number;
+  bytes_out: number;
+  unique_hosts: number;
+  unique_paths: number;
+  top_hosts: { value: string; requests: number }[];
+  top_paths: { value: string; requests: number }[];
+  trend: NonNullable<RequestPage['trend']>;
+  bucket_seconds: number;
+}
+export interface IncidentFilters {
+  state?: 'ongoing' | 'ended';
+  hours?: number;
+  until?: string;
+  p?: number;
+  page_size?: number;
+}
+export interface SecurityIncident {
+  site_route_id: string;
+  host: string;
+  remote_addr: string;
+  region: string;
+  first: string;
+  last: string;
+  until: string;
+  ongoing: boolean;
+  requests: number;
+  blocked: number;
+  detection_count: number;
+  detections_truncated: boolean;
+}
+interface SecurityPage {
+  as_of: string;
+  gap_seconds: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+}
+export interface IncidentPage extends SecurityPage {
+  items: SecurityIncident[];
+  since: string;
+  until: string;
+}
+export interface SitePosturePage extends SecurityPage {
+  sites: number;
+  active_sites: number;
+  quiet_sites: number;
+  ongoing: number;
+  blocked: number;
+  outside_roster: number;
+  items: {
+    site_route_id: string;
+    name: string;
+    ongoing: number;
+    blocked: number;
+    requests: number;
+    last?: string;
+  }[];
+}
+
+export interface RequestSummary extends AccessLogItem {
+  request_id?: string;
+  http_method?: string;
+  started_at_unix_us?: number;
+  client_ip_source?: string;
+  peer_addr?: string;
+  site_route_id?: string;
+  waf_action?: string;
+  detail_state?: Exclude<RequestFilters['detail_state'], 'available'>;
+  detection_count: number;
+  detections_truncated: boolean;
+  detections?: {
+    event_id: string;
+    ordinal: number;
+    flow_id: string;
+    flow_node_id: string;
+    reason: string;
+    attack_group_id?: string;
+    rule_id?: number;
+    rule_level?: string;
+  }[];
+  decision?: {
+    actual_action?: string;
+    display_score?: number;
+    score_complete?: boolean;
+    raw_units?: number;
+    raw_block_boundary?: number;
+    family_contributions?: { family_id: string; units: number }[];
+  };
+}
+
+export interface RequestPage extends Omit<AccessLogList, 'items'> {
+  items: RequestSummary[];
+  trend?: { at: string; requests: number; security_hits: number }[];
+  bucket_seconds?: number;
+}
+
+export interface RequestDetail {
+  headers: { name: string; value: string | null }[] | null;
+  headers_truncated: boolean;
+  body_state:
+    | 'absent'
+    | 'not_observed'
+    | 'over_limit'
+    | 'withheld'
+    | 'projected';
+  body: string | null;
+}
+
 export interface FoldedAccessLogFilters extends AccessLogFilters {
   fold_minutes: 3 | 5;
 }
@@ -1222,11 +1381,14 @@ export type WAFIPGroupType = 'manual' | 'automatic' | 'subscription';
 export type WAFIPGroupSubscriptionFormat = 'text' | 'json';
 
 export interface WAFIPGroupExtIP {
+  score?: number;
+  confidence?: number;
   ip: string;
   captured_at: string;
 }
 
 export interface WAFIPGroup {
+  builtin_key?: string;
   id: number;
   name: string;
   type: WAFIPGroupType;

@@ -5,6 +5,8 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -256,6 +258,8 @@ type NodePayload struct {
 	Profile                  *NodeSystemProfile                 `json:"profile,omitempty"`
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
 	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
+	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches,omitempty"`
+	AccessLogDetails         *AccessLogDetails                  `json:"access_log_details,omitempty" swaggertype:"array,object"` // Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.
 	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
 	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
 	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
@@ -385,8 +389,96 @@ type NodeMetricSnapshot struct {
 	UptimeSeconds     int64   `json:"uptime_seconds,omitempty"`
 }
 
+// SiteMatch identifies the route selected by the reporting edge, not its owner.
+// The control plane must verify it against that release before attributing a log.
+type SiteMatch struct {
+	RouteID         uint64 `json:"route_id"`
+	ReleaseSequence int64  `json:"release_sequence"`
+	PayloadChecksum string `json:"payload_checksum"`
+}
+
+// ValidLogID checks nonzero 128-bit identifiers from Edge telemetry.
+func ValidLogID(id string) bool {
+	const encodedLength = 32
+	if len(id) != encodedLength || id == "00000000000000000000000000000000" {
+		return false
+	}
+	for _, ch := range id {
+		if ch < '0' || (ch > '9' && ch < 'a') || ch > 'f' {
+			return false
+		}
+	}
+	return true
+}
+
+// AccessLogBatch is an immutable set of Edge log records. Digest is always
+// derived locally from the received object, before enrichment and redaction.
+type AccessLogBatch struct {
+	BatchID  string          `json:"batch_id"`
+	IssuedAt int64           `json:"issued_at"`
+	Logs     []NodeAccessLog `json:"logs"`
+	Digest   string          `json:"-"`
+}
+
+// UnmarshalJSON includes unknown fields in the fingerprint across rolling
+// upgrades. A peer cannot submit its own fingerprint in place of the payload.
+func (b *AccessLogBatch) UnmarshalJSON(data []byte) error {
+	type wire AccessLogBatch
+	var value wire
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	digest := sha256.Sum256(data)
+	value.Digest = hex.EncodeToString(digest[:])
+	*b = AccessLogBatch(value)
+	return nil
+}
+
+// DetailCapture is the Edge observation, never proof of a stored attachment.
+// Ignore unsupported or malformed markers without rejecting the entire batch.
+type DetailCapture string
+
+// Detail capture states reported by current Edge nodes.
+const (
+	DetailDisabled    DetailCapture = "disabled"
+	DetailNotObserved DetailCapture = "not_observed"
+	DetailCollected   DetailCapture = "collected"
+	DetailOverLimit   DetailCapture = "over_limit"
+)
+
+// UnmarshalJSON leaves unrecognized observations in the legacy (unknown) state.
+func (state *DetailCapture) UnmarshalJSON(data []byte) error {
+	*state = ""
+	var marker string
+	if json.Unmarshal(data, &marker) == nil {
+		switch candidate := DetailCapture(marker); candidate {
+		case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
+			*state = candidate
+		}
+	}
+	return nil
+}
+
+// HTTPMethod is optional on legacy batches. Invalid metadata does not
+// discard the rest of the original request.
+type HTTPMethod string
+
+// UnmarshalJSON prevents custom verbs from becoming free-form log storage.
+func (m *HTTPMethod) UnmarshalJSON(data []byte) error {
+	*m = ""
+	var value string
+	if len(data) <= 64 && json.Unmarshal(data, &value) == nil && value != "" {
+		if !analytics.ValidHTTPMethod(value) {
+			value = "OTHER"
+		}
+		*m = HTTPMethod(value)
+	}
+	return nil
+}
+
 // NodeAccessLog is an access log entry from agent (L1 business fact).
 type NodeAccessLog struct {
+	RequestID      string    `json:"request_id,omitempty"` // 32 lowercase hex digits, absent on legacy entries.
 	LoggedAtUnix   int64     `json:"logged_at_unix"`
 	RemoteAddr     string    `json:"remote_addr"`
 	Host           string    `json:"host"`
@@ -404,6 +496,15 @@ type NodeAccessLog struct {
 	TCPSegsOut     uint32    `json:"tcp_segs_out,omitempty"`
 	TLSHandshakeMs uint32    `json:"tls_handshake_ms,omitempty"`
 	WAF            *WAFAudit `json:"waf,omitempty"`
+
+	PeerAddr          string          `json:"peer_addr,omitempty"`
+	ForwardedClientIP bool            `json:"forwarded_client_ip,omitempty"`
+	StartedAtUnixUs   int64           `json:"started_at_unix_us,omitempty"`
+	LoggedAtUnixUs    int64           `json:"logged_at_unix_us,omitempty"`
+	SiteMatch         *SiteMatch      `json:"site_match,omitempty"`
+	Detections        *DetectionBatch `json:"detections,omitempty"`
+	HTTPMethod        HTTPMethod      `json:"http_method,omitempty"`
+	DetailState       DetailCapture   `json:"detail_state,omitempty"`
 }
 
 // BufferedObservabilityRecord is a buffered observability record (facts only).

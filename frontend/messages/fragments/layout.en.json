@@ -39,16 +39,17 @@
       "responses": "Response Pages",
       "waf": "WAF",
       "attackProtection": "Attack Protection",
-      "attackLogs": "Attack Logs",
+      "attackLogs": "Attack events",
       "ipGroups": "IP Groups",
       "securitySettings": "Global Settings",
       "pages": "Pages",
       "compute": "Compute",
       "computeInstances": "Instances",
       "computeApplications": "Applications",
-      "accessLogs": "Access Logs",
+      "accessLogs": "Request logs",
       "performance": "Performance policies",
-      "applyLogs": "Apply Logs"
+      "applyLogs": "Apply Logs",
+      "ipProfiles": "IP profiles"
     },
     "groups": {
       "admin": "Admin",
@@ -58,7 +59,8 @@
       "networkTools": "Network Tools",
       "security": "Security",
       "websites": "Websites",
-      "dns": "DNS"
+      "dns": "DNS",
+      "threatIntel": "Threat intelligence"
     },
     "user": {
       "adminRole": "Administrator",
@@ -151,7 +153,9 @@
         "databaseDesc": "Monitor table size, browse physical tables, and run interactive SQL (admin only)",
         "pushDesc": "Configure email, Lark, and Telegram notification channels (admin only)",
         "securityAuditDesc": "Review CLI and MCP writes, failed requests, and idempotent replays.",
-        "logsDesc": "View system logs and background task execution logs (admin only)"
+        "logsDesc": "View system logs and background task execution logs (admin only)",
+        "attackLogsDesc": "Inspect site security and consecutive matches",
+        "ipProfilesDesc": "Search IP profiles and traffic by address or CIDR"
       }
     },
     "error": {

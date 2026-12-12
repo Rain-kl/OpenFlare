@@ -42,6 +42,7 @@ const (
 func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func()) {
 	t.Helper()
 	// Initialize GORM in-memory SQLite
+	require.NoError(t, db.RegisterSQLiteAddressKey())
 	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
@@ -352,6 +353,8 @@ func getSeedConfigsPart2() []model.SystemConfig {
 			Type:        configTypeBusiness,
 			Description: "ClickHouse 日志保留天数",
 		},
+		{Key: model.ConfigKeyRequestDetailCaptureEnabled, Value: configValueFalse, Type: configTypeBusiness, Description: "保存安全命中请求的受限详情（默认关闭）"},
+		{Key: model.ConfigKeyRequestDetailRetentionDays, Value: "3", Type: configTypeBusiness, Description: "新请求详情保留天数（1 至 30 天）"},
 		{
 			Key:         model.ConfigKeyNetworkQualityEnabled,
 			Value:       configValueFalse,

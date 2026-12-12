@@ -10,6 +10,15 @@ import type {
   AccessLogIPTrend,
   AccessLogIPTrendFilters,
   AccessLogList,
+  IPProfileFilters,
+  IPProfilePage,
+  IPProfileStats,
+  IncidentFilters,
+  IncidentPage,
+  SitePosturePage,
+  RequestDetail,
+  RequestFilters,
+  RequestPage,
   AccessLogOverview,
   AccessLogOverviewFilters,
   FoldedAccessLogFilters,
@@ -37,6 +46,44 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
+
+  static ipProfiles(filters: IPProfileFilters): Promise<IPProfilePage> {
+    return this.get<IPProfilePage>('/ip-profiles', buildSearchParams(filters));
+  }
+  static ipStats(
+    filters: Pick<IPProfileFilters, 'waf_action'> & {
+      remote_addr: string;
+      hours: number;
+      until: string;
+    },
+  ): Promise<IPProfileStats> {
+    return this.get<IPProfileStats>(
+      '/ip-profiles/stats',
+      buildSearchParams(filters),
+    );
+  }
+
+  static incidents(filters: IncidentFilters = {}): Promise<IncidentPage> {
+    return this.get<IncidentPage>('/incidents', buildSearchParams(filters));
+  }
+  static sitePosture(
+    filters: Pick<IncidentFilters, 'p' | 'page_size'> = {},
+  ): Promise<SitePosturePage> {
+    return this.get<SitePosturePage>(
+      '/site-posture',
+      buildSearchParams(filters),
+    );
+  }
+
+  static searchRequests(filters: RequestFilters = {}): Promise<RequestPage> {
+    return this.get<RequestPage>('/requests', buildSearchParams(filters));
+  }
+
+  static inspectDetail(requestId: string): Promise<RequestDetail> {
+    return this.get<RequestDetail>(
+      '/' + encodeURIComponent(requestId) + '/detail',
+    );
+  }
 
   static list(filters: AccessLogFilters = {}): Promise<AccessLogList> {
     return this.get<AccessLogList>('/', buildSearchParams(filters));

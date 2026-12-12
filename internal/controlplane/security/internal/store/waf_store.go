@@ -168,6 +168,18 @@ func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 	return groups, nil
 }
 
+// EnabledIPGroupMembers returns only the fields needed to label observed IPs.
+func EnabledIPGroupMembers(ctx context.Context) ([]WAFIPGroup, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var groups []WAFIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Select("id", "name", "ip_list").
+		Where("enabled = ?", true).Order("id").Find(&groups).Error
+	return groups, err
+}
+
 // ListWAFIPGroupsByIDs returns IP groups matching the supplied IDs.
 func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
 	if len(ids) == 0 {
@@ -182,6 +194,20 @@ func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error
 		return nil, err
 	}
 	return groups, nil
+}
+
+// RiskGroupKey identifies the single group owned by the assessment pipeline.
+const RiskGroupKey = "high_risk"
+
+// RiskIPGroup reads the assessment policy without loading unrelated subscriptions.
+func RiskIPGroup(ctx context.Context) (*WAFIPGroup, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var group WAFIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Where("builtin_key = ?", RiskGroupKey).First(&group).Error
+	return &group, err
 }
 
 // GetWAFIPGroupByID returns one IP group by primary key.
@@ -212,7 +238,22 @@ func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID).Updates(map[string]any{
+	query := conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID)
+	if group.BuiltinKey == RiskGroupKey {
+		// Compare the live policy in the same write. Never restore fields from
+		// a snapshot read before a concurrent assessment.
+		return query.Where("(enabled <> ? OR auto_config <> ?)", group.Enabled, group.AutoConfig).
+			Select("Enabled", "AutoConfig", "IPList", "ExtIPs", "LastSyncStatus", "LastSyncMessage").
+			Updates(wafIPGroupRow{Enabled: group.Enabled, AutoConfig: group.AutoConfig, IPList: "[]", ExtIPs: "[]"}).Error
+	}
+	if group.BuiltinKey != "" {
+		// Official subscriptions only expose scheduling controls. A changed
+		// schedule is due on the next tick; never write back old members.
+		return query.Where("(enabled <> ? OR sync_interval_minutes <> ?)", group.Enabled, group.SyncIntervalMinutes).
+			Select("Enabled", "SyncIntervalMinutes", "NextSyncAt").
+			Updates(wafIPGroupRow{Enabled: group.Enabled, SyncIntervalMinutes: group.SyncIntervalMinutes}).Error
+	}
+	return query.Updates(map[string]any{
 		colName:                     group.Name,
 		colType:                     group.Type,
 		colEnabled:                  group.Enabled,
@@ -237,8 +278,8 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	}
 	var groups []*WAFIPGroup
 	err := conn.Model(&wafIPGroupRow{}).Where(
-		"enabled = ? AND (type = ? OR (type = ? AND subscription_url <> '')) AND (next_sync_at IS NULL OR next_sync_at <= ?)",
-		true, "automatic", "subscription", now,
+		"enabled = ? AND builtin_key <> ? AND (type = ? OR (type = ? AND subscription_url <> '')) AND (next_sync_at IS NULL OR next_sync_at <= ?)",
+		true, RiskGroupKey, "automatic", "subscription", now,
 	).Order("id asc").Find(&groups).Error
 	return groups, err
 }
@@ -249,7 +290,16 @@ func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID).Updates(map[string]any{
+	query := conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID)
+	if group.BuiltinKey != "" {
+		// Do not let an older sync or a previous policy replace a newer snapshot.
+		query = query.Where("enabled = ? AND auto_config = ? AND sync_interval_minutes = ? AND (last_synced_at IS NULL OR last_synced_at < ?)",
+			true, group.AutoConfig, group.SyncIntervalMinutes, group.LastSyncedAt)
+	}
+	if group.LastSyncStatus == "failed" {
+		query = query.Omit("ip_list", "ext_ips")
+	}
+	return query.Updates(map[string]any{
 		"ip_list":             group.IPList,
 		"ext_ips":             group.ExtIPs,
 		"last_synced_at":      group.LastSyncedAt,

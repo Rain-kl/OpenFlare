@@ -14,7 +14,6 @@ import {
   Network,
   Radar,
   Route,
-  ScrollText,
   Server,
   Settings,
   ShieldAlert,
@@ -32,6 +31,7 @@ export interface OpenFlareNavItem {
 }
 
 export interface OpenFlareNavSubItem {
+  adminOnly?: boolean;
   titleKey: string;
   url: string;
   childUrls?: string[];
@@ -100,10 +100,31 @@ export const openflareSecurityNavGroup: OpenFlareNavGroup = {
   items: [
     { titleKey: 'waf', url: '/waf' },
     { titleKey: 'attackProtection', url: '/attack-protection' },
-    { titleKey: 'ipGroups', url: '/ip-groups' },
     { titleKey: 'securitySettings', url: '/security-settings' },
   ],
 };
+
+/** 威胁情报：保留旧入口 URL 与逐项展示设置。 */
+export const openflareThreatIntelNavGroup: OpenFlareNavGroup = {
+  titleKey: 'threatIntel',
+  icon: ShieldAlert,
+  items: [
+    { titleKey: 'attackLogs', url: '/attack-logs' },
+    { titleKey: 'accessLogs', url: '/access-logs' },
+    { titleKey: 'ipProfiles', url: '/ip-profiles', adminOnly: true },
+    { titleKey: 'ipGroups', url: '/ip-groups' },
+  ],
+};
+
+export function visibleGroupItems(
+  group: OpenFlareNavGroup,
+  display: Record<string, boolean>,
+  admin: boolean,
+) {
+  return group.items.filter(
+    (item) => display[item.url] !== false && (!item.adminOnly || admin),
+  );
+}
 
 /** 网站管理折叠组 */
 export const openflareWebsiteNavGroup: OpenFlareNavGroup = {
@@ -184,18 +205,7 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
   { kind: 'group', ...openflareDNSNavGroup },
   { kind: 'group', ...openflareNetworkToolsNavGroup },
   { kind: 'group', ...openflareSecurityNavGroup },
-  {
-    kind: 'item',
-    titleKey: 'attackLogs',
-    url: '/attack-logs',
-    icon: ShieldAlert,
-  },
-  {
-    kind: 'item',
-    titleKey: 'accessLogs',
-    url: '/access-logs',
-    icon: ScrollText,
-  },
+  { kind: 'group', ...openflareThreatIntelNavGroup },
   { kind: 'item', titleKey: 'performance', url: '/performance', icon: Gauge },
 ];
 

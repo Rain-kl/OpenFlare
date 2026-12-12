@@ -31,6 +31,7 @@ import (
 )
 
 const (
+	ipGroupSyncSuccess             = "success"
 	maxWAFIPGroupSubscriptionBytes = 2 * 1024 * 1024
 	ipGroupSubscriptionTimeout     = 15 * time.Second
 )
@@ -158,6 +159,9 @@ func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 	if group == nil {
 		return nil, gorm.ErrRecordNotFound
 	}
+	if group.BuiltinKey == cpsecurity.RiskGroupKey {
+		return nil, &RuleValidationError{Err: errors.New("risk group updates only after assessment")}
+	}
 	switch group.Type {
 	case wafIPGroupTypeSubscription:
 		return syncIPGroupSubscription(ctx, group, now)
@@ -169,12 +173,15 @@ func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 }
 
 func syncIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
-	content, err := downloadIPGroupSubscription(ctx, group.SubscriptionURL)
+	if group.BuiltinKey != "" && !group.Enabled {
+		return nil, &RuleValidationError{Err: errors.New("enable the official subscription before synchronizing")}
+	}
+	content, err := downloadIPGroupSubscription(ctx, group)
 	if err != nil {
 		recordIPGroupSyncFailure(ctx, group, now, err)
 		return nil, err
 	}
-	ips, err := parseIPGroupSubscription(content, group.SubscriptionFormat, group.SubscriptionMappingRule)
+	ips, err := parseGroupFeed(group, content)
 	if err != nil {
 		recordIPGroupSyncFailure(ctx, group, now, err)
 		return nil, err
@@ -184,15 +191,18 @@ func syncIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 		return nil, err
 	}
 	nextSyncAt := now.Add(time.Duration(group.SyncIntervalMinutes) * time.Minute)
+	previousMembers := group.IPList
 	group.IPList = string(ipListJSON)
 	group.LastSyncedAt = &now
 	group.NextSyncAt = &nextSyncAt
-	group.LastSyncStatus = "success"
+	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Synchronization completed; %d IP addresses or ranges", len(ips))
 	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	if previousMembers != group.IPList {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
 	view, err := GetIPGroup(ctx, group.ID)
 	if err != nil {
 		return nil, err
@@ -280,7 +290,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 	group.ExtIPs = string(extIPsJSON)
 	group.LastSyncedAt = &now
 	group.NextSyncAt = &nextSyncAt
-	group.LastSyncStatus = "success"
+	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Automatic rules completed; matched %d IPs, currently active %d IPs", len(ips), len(finalIPs))
 	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
@@ -422,7 +432,8 @@ func normalizeIPLiteral(value string) (string, bool) {
 
 var ipGroupSubscriptionClient = artifactfetch.NewPublicClient(ipGroupSubscriptionTimeout, true)
 
-func downloadIPGroupSubscription(ctx context.Context, rawURL string) ([]byte, error) {
+func downloadIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup) ([]byte, error) {
+	rawURL := group.SubscriptionURL
 	if err := validateSubscriptionURL(rawURL); err != nil {
 		return nil, err
 	}
@@ -433,12 +444,17 @@ func downloadIPGroupSubscription(ctx context.Context, rawURL string) ([]byte, er
 	if req.URL.User != nil || req.URL.Fragment != "" {
 		return nil, errors.New("invalid subscription URL")
 	}
-	resp, err := ipGroupSubscriptionClient.Do(req) //nolint:gosec // transport and redirects only allow public addresses
+	client := *ipGroupSubscriptionClient
+	if group.BuiltinKey != "" {
+		// Provider URLs are pinned by migration; a redirect is a source change.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	resp, err := client.Do(req) //nolint:gosec // transport and redirects only allow public addresses
 	if err != nil {
 		return nil, errors.New("failed to download subscription")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || (group.BuiltinKey != "" && resp.StatusCode != http.StatusOK) {
 		return nil, fmt.Errorf("subscription returned status code %d", resp.StatusCode)
 	}
 	var buffer bytes.Buffer

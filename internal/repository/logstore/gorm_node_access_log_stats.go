@@ -172,7 +172,7 @@ func (s *gormLogStore) IPSummaries(ctx context.Context, query model.OpenFlareAcc
 	// region 子查询携带与外层完全相同的过滤条件（复用 buildNodeAccessLogFilterParts），
 	// 只取窗口内该 IP 最近一条：避免每个 IP 组全分区扫最新（可命中 (remote_addr, logged_at DESC)
 	// 索引并分区裁剪）；cond 为空时省略 AND。
-	cond, condArgs := buildNodeAccessLogFilterParts(f)
+	cond, condArgs := buildNodeAccessLogFilterParts(s.db, f)
 	regionExpr := `(SELECT t2.region FROM of_node_access_logs t2 WHERE t2.remote_addr = of_node_access_logs.remote_addr`
 	if cond != "" {
 		regionExpr += " AND " + cond
@@ -323,19 +323,11 @@ func (s *gormLogStore) mergeWAFIPStatusAndHostCounts(ctx context.Context, f anal
 func (s *gormLogStore) IPTrend(ctx context.Context, query model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]analyticsmodel.NodeAccessLogIPTrend, error) {
 	f := toNodeAccessLogFilter(query)
 	expr := timeBucketSQL(s.db, "logged_at", bucketSeconds)
-	type row struct {
-		BucketEpoch  int64
-		RequestCount int64
-	}
-	var rows []row
+	rows := []analyticsmodel.NodeAccessLogIPTrend{}
 	q := applyNodeAccessLogFilter(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), f)
-	q = q.Select(expr + " AS bucket_epoch, COUNT(*) AS request_count")
+	q = q.Select(expr + " AS bucket_epoch, COUNT(*) AS request_count, COUNT(CASE WHEN waf_action <> '' THEN 1 END) AS security_hits")
 	if err := q.Group(expr).Order("bucket_epoch ASC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]analyticsmodel.NodeAccessLogIPTrend, len(rows))
-	for i, r := range rows {
-		out[i] = analyticsmodel.NodeAccessLogIPTrend{BucketEpoch: r.BucketEpoch, RequestCount: r.RequestCount}
-	}
-	return out, nil
+	return rows, nil
 }

@@ -16,7 +16,7 @@ use crate::{
     policy::{self, RateLimiter},
     protocol::config::TunnelEdgeRelayEndpoint,
     runtime::{performance::LivePolicy, tunnel_routing::LiveTunnelRouting},
-    telemetry::{AccessLogBuffer, NodeAccessLog},
+    telemetry::{AccessLogBuffer, NodeAccessLog, SiteMatch},
 };
 use async_trait::async_trait;
 use pingora::{
@@ -35,10 +35,15 @@ use std::{
 
 #[derive(Debug)]
 pub struct RequestLogContext {
+    request_id: String,
+    http_method: &'static str,
+    site_match: Option<SiteMatch>,
     started_at: Instant,
+    started_at_unix_us: Option<i64>,
     host: String,
     path: String,
-    remote_addr: String,
+    peer_addr: Option<std::net::IpAddr>,
+    forwarded_client_ip: bool,
     user_agent: String,
     snapshot: Option<Arc<AppliedConfig>>,
     upstream_index: usize,
@@ -65,16 +70,22 @@ pub struct RequestLogContext {
     permit: Option<policy::RequestPermit>,
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
+    detail_state: Option<crate::telemetry::detail::DetailState>,
     waf_responded: bool,
 }
 
 impl Default for RequestLogContext {
     fn default() -> Self {
         Self {
+            request_id: String::new(),
+            http_method: "",
+            site_match: None,
             started_at: Instant::now(),
+            started_at_unix_us: None,
             host: String::new(),
             path: String::new(),
-            remote_addr: String::new(),
+            peer_addr: None,
+            forwarded_client_ip: false,
             user_agent: String::new(),
             snapshot: None,
             upstream_index: 0,
@@ -101,13 +112,54 @@ impl Default for RequestLogContext {
             permit: None,
             pow_cookie: None,
             waf: None,
+            detail_state: None,
             waf_responded: false,
         }
     }
 }
 
+fn unix_micros_now() -> Option<i64> {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(elapsed.as_micros()).ok()
+}
+
 impl RequestLogContext {
-    fn new(session: &Session, host: &str) -> Self {
+    fn new(session: &Session, host: Option<&str>) -> Self {
+        // Only the external request owns a log record. Never adopt a client header
+        // as its identity, including one copied into a cache revalidation request.
+        let peer_addr = session
+            .as_downstream()
+            .client_addr()
+            .and_then(|addr| addr.as_inet())
+            .map(|addr| policy::normalize_ip(addr.ip()));
+        let initial = Self {
+            started_at_unix_us: unix_micros_now(),
+            // Observe the original verb before any upstream rewrite. Never
+            // persist arbitrary extension tokens as long-lived metadata.
+            http_method: match session.req_header().method {
+                http::Method::GET => "GET",
+                http::Method::HEAD => "HEAD",
+                http::Method::POST => "POST",
+                http::Method::PUT => "PUT",
+                http::Method::PATCH => "PATCH",
+                http::Method::DELETE => "DELETE",
+                http::Method::CONNECT => "CONNECT",
+                http::Method::OPTIONS => "OPTIONS",
+                http::Method::TRACE => "TRACE",
+                _ => "OTHER",
+            },
+            peer_addr,
+            remote_ip: peer_addr.map(|ip| ip.to_string()).unwrap_or_default(),
+            request_id: if session.as_downstream().is_subrequest() {
+                String::new()
+            } else {
+                crate::telemetry::new_log_id()
+            },
+            ..Self::default()
+        };
+        let Some(host) = host else {
+            return initial;
+        };
         let req = session.req_header();
         let path = req.uri.path_and_query().map_or("", |value| value.as_str());
         let header_bytes = req
@@ -117,25 +169,19 @@ impl RequestLogContext {
             .sum::<usize>();
         Self {
             host: host.to_owned(),
-            path: path.to_owned(),
+            path: req.uri.path().to_owned(),
             request_header_bytes: header_bytes + req.method.as_str().len() + path.len() + 14,
             https: session
                 .as_downstream()
                 .digest()
                 .is_some_and(|digest| digest.ssl_digest.is_some()),
-            remote_addr: session
-                .as_downstream()
-                .client_addr()
-                .and_then(|addr| addr.as_inet())
-                .map(|addr| policy::normalize_ip(addr.ip()).to_string())
-                .unwrap_or_default(),
             user_agent: req
                 .headers
                 .get("user-agent")
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default()
                 .to_owned(),
-            ..Self::default()
+            ..initial
         }
     }
 }
@@ -603,13 +649,7 @@ impl ProxyHttp for ProxyService {
             .map(|response| response.status.as_u16())
             .unwrap_or_default();
         let downstream = session.as_downstream();
-        let waf = ctx.waf.take();
-        let mut path = std::mem::take(&mut ctx.path);
-        if waf.is_some() {
-            if let Some(query_start) = path.find('?') {
-                path.truncate(query_start);
-            }
-        }
+        let mut waf = ctx.waf.take();
         let (
             tcp_rtt_us,
             tcp_min_rtt_us,
@@ -622,14 +662,25 @@ impl ProxyHttp for ProxyService {
         } else {
             (None, None, None, None, None, None)
         };
+        // Derive legacy seconds and precise UTC time from the same clock read.
+        // Keep using the monotonic clock for elapsed request time.
+        let logged_at_unix_us = unix_micros_now();
         let log = NodeAccessLog {
-            logged_at_unix: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|value| value.as_secs() as i64)
-                .unwrap_or_default(),
-            remote_addr: std::mem::take(&mut ctx.remote_addr),
+            request_id: std::mem::take(&mut ctx.request_id),
+            http_method: ctx.http_method.to_owned(),
+            site_match: ctx.site_match.take(),
+            logged_at_unix: logged_at_unix_us.unwrap_or_default() / 1_000_000,
+            logged_at_unix_us,
+            started_at_unix_us: ctx.started_at_unix_us,
+            remote_addr: std::mem::take(&mut ctx.remote_ip),
+            peer_addr: ctx.peer_addr,
+            forwarded_client_ip: ctx.forwarded_client_ip,
             host: std::mem::take(&mut ctx.host),
-            path,
+            path: std::mem::take(&mut ctx.path),
+            detail_state: Some(
+                ctx.detail_state
+                    .unwrap_or_else(|| self.access_logs.details.inactive_state()),
+            ),
             user_agent: std::mem::take(&mut ctx.user_agent),
             cache_status: ctx
                 .pages_cache_status
@@ -645,6 +696,7 @@ impl ProxyHttp for ProxyService {
             tcp_retrans,
             tcp_segs_out,
             tls_handshake_ms,
+            detections: waf.as_mut().map(policy::WafAudit::take_detections),
             waf,
         };
         self.access_logs.push(log);

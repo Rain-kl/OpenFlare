@@ -12,7 +12,20 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
+
+func TestUnknownRequestCommitIsNotRetried(t *testing.T) {
+	t.Parallel()
+	var calls int
+	flush := withFlushRetries(func(context.Context, []analyticsmodel.NodeAccessLog) error {
+		calls++
+		return errors.Join(logstore.ErrRequestCommitUnknown, errors.New("interrupted"))
+	})
+	if err := flush(t.Context(), []analyticsmodel.NodeAccessLog{{}}); !errors.Is(err, logstore.ErrRequestCommitUnknown) || calls != 1 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}
 
 func TestDedupSetMarkIfNew(t *testing.T) {
 	t.Parallel()

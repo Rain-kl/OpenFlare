@@ -157,6 +157,7 @@ pub struct AttackRuleCatalog {
 #[derive(Debug, Clone)]
 pub struct AttackInspectionResult {
     pub matches: Vec<RuleMatch>,
+    pub matches_truncated: bool,
     pub blocked: bool,
     pub raw_units: u64,
     pub raw_block_boundary: u64,
@@ -270,11 +271,14 @@ impl AttackDetector {
                 b.id,
             ))
         });
-        entries.truncate(16);
+        const MATCH_LIMIT: usize = 16;
+        let matches_truncated = entries.len() > MATCH_LIMIT;
+        entries.truncate(MATCH_LIMIT);
         let matches = entries.into_iter().map(|(rule, _)| rule).collect();
 
         Ok(AttackInspectionResult {
             matches,
+            matches_truncated,
             blocked: assessment.actual_action == Decision::Block,
             raw_units: assessment.raw_units,
             raw_block_boundary: assessment.raw_block_boundary,

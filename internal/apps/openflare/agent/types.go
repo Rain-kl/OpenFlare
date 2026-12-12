@@ -27,10 +27,12 @@ type RegistrationResponseDocs struct {
 
 // HeartbeatResponse is the heartbeat handler result.
 type HeartbeatResponse struct {
-	Config          *protocol.ConfigManifest             `json:"config"`
-	Node            *cpnode.OpenFlareNode                `json:"node"`
-	AgentSettings   *protocol.AgentSettings              `json:"agent_settings"`
-	ComputeReleases *[]cpcompute.Release                 `json:"compute_releases,omitempty"`
-	ComputeRoutes   *[]protocol.ComputeRemoteRoute       `json:"compute_routes,omitempty"`
-	ComputeProbes   *[]protocol.ComputeConnectivityProbe `json:"compute_probes,omitempty"`
+	AccessDetailScope string                               `json:"access_detail_scope,omitempty"` // security_v1 permits filtered security attachments for at most 30 seconds; absent revokes.
+	AccessLogReceipts []string                             `json:"access_log_receipts,omitempty"`
+	Config            *protocol.ConfigManifest             `json:"config"`
+	Node              *cpnode.OpenFlareNode                `json:"node"`
+	AgentSettings     *protocol.AgentSettings              `json:"agent_settings"`
+	ComputeReleases   *[]cpcompute.Release                 `json:"compute_releases,omitempty"`
+	ComputeRoutes     *[]protocol.ComputeRemoteRoute       `json:"compute_routes,omitempty"`
+	ComputeProbes     *[]protocol.ComputeConnectivityProbe `json:"compute_probes,omitempty"`
 }

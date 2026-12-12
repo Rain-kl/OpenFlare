@@ -241,6 +241,22 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.console-pages',
   },
   {
+    id: 'console-attack-logs',
+    titleKey: 'nav.attackLogs',
+    descriptionKey: 'search.items.attackLogsDesc',
+    url: '/attack-logs',
+    category: 'admin',
+    keywordKey: 'search.keywords.console-attack-logs',
+  },
+  {
+    id: 'console-ip-profiles',
+    titleKey: 'nav.ipProfiles',
+    descriptionKey: 'search.items.ipProfilesDesc',
+    url: '/ip-profiles',
+    category: 'admin',
+    keywordKey: 'search.keywords.console-ip-profiles',
+  },
+  {
     id: 'console-access-logs',
     titleKey: 'nav.accessLogs',
     descriptionKey: 'search.items.accessLogsDesc',

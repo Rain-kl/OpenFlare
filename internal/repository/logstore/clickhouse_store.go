@@ -95,10 +95,14 @@ func (s *clickhouseLogStore) ensureWritable(ctx context.Context) error {
 
 // ListForMigration 按 id 升序分页读取（迁移复制用）：直接查询 CH 原生表。
 func (s *clickhouseLogStore) ListForMigration(ctx context.Context, afterID uint64, limit int) ([]analyticsmodel.NodeAccessLog, error) {
-	return chListForMigration(ctx, afterID, limit,
+	rows, err := chListForMigration(ctx, afterID, limit,
 		analyticsmodel.NodeAccessLog{}.TableName(),
 		analyticsmodel.NodeAccessLog{}.InsertColumns(),
 		scanNodeAccessLogRows)
+	if err == nil {
+		err = hydrateRequestEvents(ctx, s, rows)
+	}
+	return rows, err
 }
 
 // MigrationRange 返回 of_node_access_logs.logged_at 的最小/最大值（空表返回零值）。

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"sync"
 	"time"
 
@@ -97,6 +98,17 @@ func PullSitePayload(ctx context.Context, sequence int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	payload, err := verifiedSitePayload(release)
+	if err != nil {
+		return "", err
+	}
+	if release.ReleaseSequence != sequence {
+		return "", ErrSiteReleaseChanged
+	}
+	return payload, nil
+}
+
+func verifiedSitePayload(release *SiteRelease) (string, error) {
 	if release.PayloadChecksum == "" {
 		return "", errors.New("no active configuration version")
 	}
@@ -108,33 +120,74 @@ func PullSitePayload(ctx context.Context, sequence int64) (string, error) {
 	if hex.EncodeToString(digest[:]) != release.PayloadChecksum {
 		return "", errors.New("published edge snapshot checksum does not match")
 	}
-	if release.ReleaseSequence != sequence {
-		return "", ErrSiteReleaseChanged
-	}
 	return payload, nil
 }
 
-var pagesScope struct {
+// SiteScope is an immutable site lookup for one publication. A confirmed route
+// is a property of the request and does not confer any tenant permissions.
+type SiteScope struct {
+	meta            protocol.ActiveConfigMeta
+	index           *edgeconfig.SiteIndex
+	verificationErr error
+}
+
+var publishedSites struct {
 	sync.Mutex
-	version, checksum string
-	projects          map[uint]struct{}
+	current *SiteScope
+}
+
+// Confirms reports whether the claimed route was the enabled match in this
+// exact release. Never relabel history by applying today's routes to old logs.
+func (s *SiteScope) Confirms(host string, match *protocol.SiteMatch) bool {
+	return s != nil && match != nil && match.RouteID > 0 && match.RouteID <= math.MaxInt64 &&
+		match.ReleaseSequence > 0 && match.ReleaseSequence == s.meta.ReleaseSequence &&
+		len(match.PayloadChecksum) == sha256.Size*2 && match.PayloadChecksum == s.meta.PayloadChecksum &&
+		s.index.RouteID(host) == match.RouteID
+}
+
+// ActiveSiteScope takes the release identity from the primary, never from the agent.
+func ActiveSiteScope(ctx context.Context) (*SiteScope, error) {
+	meta, err := ActiveSiteMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := publishedSiteScope(ctx, meta)
+	if err != nil {
+		return nil, err
+	}
+	if scope.verificationErr != nil {
+		return nil, scope.verificationErr
+	}
+	return scope, nil
 }
 
 // PublishedPagesProjects returns the Pages project IDs authorized by an immutable site release.
 func PublishedPagesProjects(ctx context.Context, meta *protocol.ActiveConfigMeta) (map[uint]struct{}, error) {
-	pagesScope.Lock()
-	defer pagesScope.Unlock()
-	if pagesScope.version == meta.Version && pagesScope.checksum == meta.PayloadChecksum && pagesScope.projects != nil {
-		return pagesScope.projects, nil
-	}
-	release, err := SiteReleaseByVersion(ctx, meta.Version)
+	scope, err := publishedSiteScope(ctx, meta)
 	if err != nil {
 		return nil, err
 	}
-	projects, err := edgeconfig.PublishedPagesProjects(release.SnapshotJSON)
+	return scope.index.PagesProjects, nil
+}
+
+func publishedSiteScope(ctx context.Context, meta *protocol.ActiveConfigMeta) (*SiteScope, error) {
+	publishedSites.Lock()
+	defer publishedSites.Unlock()
+	if current := publishedSites.current; current != nil && current.meta == *meta {
+		return current, nil
+	}
+	release, err := SiteReleaseByVersion(db.WithPrimaryReads(ctx), meta.Version)
 	if err != nil {
 		return nil, err
 	}
-	pagesScope.version, pagesScope.checksum, pagesScope.projects = meta.Version, meta.PayloadChecksum, projects
-	return projects, nil
+	if release.ActiveConfigMeta != *meta {
+		return nil, ErrSiteReleaseChanged
+	}
+	index, err := edgeconfig.IndexPublishedSites(release.SnapshotJSON)
+	if err != nil {
+		return nil, err
+	}
+	_, verificationErr := verifiedSitePayload(release)
+	publishedSites.current = &SiteScope{meta: *meta, index: index, verificationErr: verificationErr}
+	return publishedSites.current, nil
 }

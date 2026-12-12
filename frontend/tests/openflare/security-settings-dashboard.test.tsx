@@ -13,13 +13,15 @@ import {
   isOpenFlareConsoleRoute,
   openflareSecurityNavGroup,
   openflareSidebarNav,
+  openflareThreatIntelNavGroup,
+  visibleGroupItems,
 } from '@/lib/navigation/openflare-nav';
 import { OptionService, ZoneService } from '@/lib/services/openflare';
 import type {
   DashboardOverviewCompact,
   DashboardPressureCompact,
 } from '@/lib/services/openflare/types';
-import { searchData } from '@/lib/utils/search-data';
+import { searchData, searchItems } from '@/lib/utils/search-data';
 import zhCN from '@/messages/zh-CN.json';
 
 const { authStateMock } = vi.hoisted(() => ({
@@ -200,7 +202,6 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     expect(openflareSecurityNavGroup.items).toEqual([
       { titleKey: 'waf', url: '/waf' },
       { titleKey: 'attackProtection', url: '/attack-protection' },
-      { titleKey: 'ipGroups', url: '/ip-groups' },
       { titleKey: 'securitySettings', url: '/security-settings' },
     ]);
     expect(
@@ -218,21 +219,49 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     ).toBe(true);
   });
 
-  it('places attack logs above access logs in sidebar navigation', () => {
-    const logItemIndexes = openflareSidebarNav.flatMap((entry, index) => {
-      if (
-        entry.kind === 'item' &&
-        ['attackLogs', 'accessLogs'].includes(entry.titleKey)
-      ) {
-        return [{ titleKey: entry.titleKey, index }];
-      }
-      return [];
-    });
-
-    expect(logItemIndexes).toEqual([
-      { titleKey: 'attackLogs', index: logItemIndexes[0].index },
-      { titleKey: 'accessLogs', index: logItemIndexes[0].index + 1 },
-    ]);
+  it('keeps each investigation URL unique, honors menu visibility and gates new admin entries', () => {
+    const routes = [
+      '/attack-logs',
+      '/access-logs',
+      '/ip-profiles',
+      '/ip-groups',
+    ];
+    const nav = openflareSidebarNav.flatMap((entry) =>
+      entry.kind === 'group' ? entry.items.map((x) => x.url) : [entry.url],
+    );
+    expect(nav.filter((path) => routes.includes(path))).toEqual(routes);
+    for (const path of routes) {
+      expect(isNavGroupActive(path, openflareThreatIntelNavGroup)).toBe(true);
+      expect(isNavGroupActive(path, openflareSecurityNavGroup)).toBe(false);
+      expect(isOpenFlareConsoleRoute(path)).toBe(true);
+    }
+    expect(
+      visibleGroupItems(
+        openflareThreatIntelNavGroup,
+        { '/attack-logs': false },
+        true,
+      ).map((x) => x.url),
+    ).toEqual(routes.slice(1));
+    expect(
+      visibleGroupItems(openflareThreatIntelNavGroup, {}, false).map(
+        (x) => x.url,
+      ),
+    ).toEqual(routes.filter((x) => x !== '/ip-profiles'));
+    expect(
+      visibleGroupItems(
+        openflareThreatIntelNavGroup,
+        Object.fromEntries(routes.map((url) => [url, false])),
+        true,
+      ),
+    ).toEqual([]);
+    for (const url of ['/ip-profiles', '/attack-logs']) {
+      expect(searchItems('', false, (k) => k).some((x) => x.url === url)).toBe(
+        false,
+      );
+      expect(
+        searchItems('', true, (k) => k).filter((x) => x.url === url),
+      ).toHaveLength(1);
+    }
   });
 
   it('places request pressure below 24h request trend and RPS rankings above traffic & capacity trend on dashboard', async () => {

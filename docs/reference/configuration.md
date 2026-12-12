@@ -293,6 +293,8 @@ OpenFlare 边缘参数与回源策略主要通过控制台「性能策略」统�
 | `log_retention_days_postgres` | `int` | PostgreSQL 访问日志保留天数 | `30` |
 | `log_retention_days_sqlite` | `int` | SQLite 访问日志保留天数 | `30` |
 | `log_retention_days_clickhouse` | `int` | ClickHouse 访问日志保留天数 | `30` |
+| `request_detail_capture_enabled` | `bool` | 保存安全命中请求的受限详情，限管理员会话修改 | `false` |
+| `request_detail_retention_days` | `int` | 新请求详情保留天数（1 至 30），后续更改不延长已有详情期限 | `3` |
 | `metric_retention_days` | `int` | 节点性能指标（CPU/内存/磁盘/网络）保留天数（三库共用） | `3` |
 | `ofc_policy` | `json` | OFC 互联拓扑自适应策略（当前仅 `adaptive_topology`），**内部受保护，仅管理 API 写入** | `{}` |
 

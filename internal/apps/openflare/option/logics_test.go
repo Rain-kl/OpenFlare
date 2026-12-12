@@ -85,6 +85,16 @@ func TestUpdateOptionPersistsToSystemConfig(t *testing.T) {
 	assert.Equal(t, "mmdb", config.Value)
 }
 
+func TestRequestDetailOptionsRequireAdminSettings(t *testing.T) {
+	cleanup := setupOptionTestDB(t)
+	defer cleanup()
+	for _, key := range []string{model.ConfigKeyRequestDetailCaptureEnabled, model.ConfigKeyRequestDetailRetentionDays} {
+		v := OpenFlareOption{Key: key, Value: "true"}
+		require.Error(t, UpdateSafeBusinessOptions(t.Context(), []OpenFlareOption{v}))
+		require.Error(t, updateOption(t.Context(), v))
+	}
+}
+
 func TestUpdateRejectsUnknownOptionKey(t *testing.T) {
 	cleanup := setupOptionTestDB(t)
 	defer cleanup()

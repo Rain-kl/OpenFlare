@@ -89,6 +89,12 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 	{
 		httpx.RegisterCollection(accessLogRoute, "GET", observability.GetAccessLogsHandler)
 		accessLogRoute.GET("/overview", observability.GetAccessLogOverviewHandler)
+		accessLogRoute.GET("/:request_id/detail", oauth.DisallowTokenAuth(), observability.GetRequestDetailHandler)
+		accessLogRoute.GET("/ip-profiles", oauth.DisallowTokenAuth(), observability.IPProfilesHandler)
+		accessLogRoute.GET("/ip-profiles/stats", oauth.DisallowTokenAuth(), observability.IPProfileStatsHandler)
+		accessLogRoute.GET("/site-posture", oauth.DisallowTokenAuth(), observability.SitePostureHandler)
+		accessLogRoute.GET("/incidents", oauth.DisallowTokenAuth(), observability.SecurityIncidentsHandler)
+		accessLogRoute.GET("/requests", oauth.DisallowTokenAuth(), observability.SearchRequestsHandler)
 		accessLogRoute.GET("/folds", observability.GetFoldedAccessLogsHandler)
 		accessLogRoute.GET("/folds/ip-summary", observability.GetFoldedAccessLogIPsHandler)
 		accessLogRoute.GET("/ip-summary", observability.GetAccessLogIPSummariesHandler)

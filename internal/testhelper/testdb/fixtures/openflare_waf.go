@@ -26,6 +26,7 @@ func (OpenFlareWAFRuleGroup) TableName() string {
 
 // OpenFlareWAFIPGroup stores a WAF IP group.
 type OpenFlareWAFIPGroup struct {
+	BuiltinKey              string     `json:"builtin_key,omitempty" gorm:"not null;default:''"`
 	ID                      uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name                    string     `json:"name" gorm:"size:255;not null"`
 	Type                    string     `json:"type" gorm:"size:32;not null;index"`

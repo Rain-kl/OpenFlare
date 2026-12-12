@@ -26,6 +26,9 @@ func InstallHourSchema(t *testing.T, db *gorm.DB) {
 	if db.Migrator().HasTable("of_node_access_logs") && !db.Migrator().HasTable("of_access_hour_store") {
 		files = append(files, "202612120010_align_access_hour_storage.sql", "202612120011_initialize_access_hour_source.sql")
 	}
+	if db.Migrator().HasTable("of_node_access_logs") && !db.Migrator().HasTable("w_access_delivery_receipts") {
+		files = append(files, "202612120033_access_delivery_receipts.sql")
+	}
 	if db.Migrator().HasTable("of_node_metric_snapshots") && !db.Migrator().HasTable("of_node_capacity_hours") {
 		files = append(files, "202612120020_create_node_capacity_hours.sql")
 	}
