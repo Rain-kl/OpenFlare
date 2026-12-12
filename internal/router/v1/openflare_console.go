@@ -10,6 +10,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/apply_log"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dashboard"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/option"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
@@ -90,6 +91,7 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 		httpx.RegisterCollection(accessLogRoute, "GET", observability.GetAccessLogsHandler)
 		accessLogRoute.GET("/overview", observability.GetAccessLogOverviewHandler)
 		accessLogRoute.GET("/:request_id/detail", oauth.DisallowTokenAuth(), observability.GetRequestDetailHandler)
+		accessLogRoute.GET("/intelligence", oauth.DisallowTokenAuth(), observability.IntelligenceHandler(logwriter.IntelligenceRuntime))
 		accessLogRoute.GET("/ip-profiles", oauth.DisallowTokenAuth(), observability.IPProfilesHandler)
 		accessLogRoute.GET("/ip-profiles/stats", oauth.DisallowTokenAuth(), observability.IPProfileStatsHandler)
 		accessLogRoute.GET("/temporal-evidence", oauth.DisallowTokenAuth(), observability.TemporalEvidenceHandler)

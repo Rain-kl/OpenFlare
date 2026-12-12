@@ -24,7 +24,7 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 			{Reason: "attack_protection", RuleID: &rule, RuleLevel: "hard_block"},
 		},
 	}
-	s, ok := projectRequest(&r)
+	s, ok := ProjectRequest(&r)
 	require.True(t, ok)
 	require.Equal(t, RequestSignal{NodeID: r.NodeID, Host: "test.example", SiteRouteID: 8, IP: netip.MustParseAddr("192.0.2.4"), RequestID: r.RequestID, StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: 403, AttackRule: true}, s)
 	for _, mutate := range []func(*m.NodeAccessLog){
@@ -39,7 +39,7 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 	} {
 		x := r
 		mutate(&x)
-		_, ok := projectRequest(&x)
+		_, ok := ProjectRequest(&x)
 		require.False(t, ok)
 	}
 	for _, mutate := range []func(*m.NodeAccessLog){
@@ -53,7 +53,7 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 	} {
 		x := r
 		mutate(&x)
-		s, ok := projectRequest(&x)
+		s, ok := ProjectRequest(&x)
 		require.True(t, ok)
 		require.False(t, s.AttackRule)
 	}

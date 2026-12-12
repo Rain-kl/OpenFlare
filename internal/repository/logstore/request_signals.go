@@ -30,6 +30,7 @@ type RequestSignal struct {
 type RequestSignals struct {
 	input   chan RequestSignal
 	dropped atomic.Uint64
+	paused  atomic.Bool
 }
 
 // NewRequestSignals sets the maximum number of queued request summaries.
@@ -43,12 +44,15 @@ func (q *RequestSignals) Input() <-chan RequestSignal { return q.input }
 // Dropped counts signals missed due to a full queue, not failed log writes.
 func (q *RequestSignals) Dropped() uint64 { return q.dropped.Load() }
 
+// Pause stops accepting live summaries while the detector is disabled.
+func (q *RequestSignals) Pause(paused bool) { q.paused.Store(paused) }
+
 func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
-	if q == nil {
+	if q == nil || q.paused.Load() {
 		return
 	}
 	for i := range rows {
-		s, ok := projectRequest(&rows[i])
+		s, ok := ProjectRequest(&rows[i])
 		if !ok {
 			continue
 		}
@@ -60,7 +64,8 @@ func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
 	}
 }
 
-func projectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
+// ProjectRequest applies the same identity and evidence checks to live and stored requests.
+func ProjectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
 	const maxHostLen, maxNodeLen = 253, 64
 	if r.NodeID == "" || len(r.NodeID) > maxNodeLen {
 		return RequestSignal{}, false

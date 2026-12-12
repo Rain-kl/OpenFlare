@@ -1,0 +1,213 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package security
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/riskreplay"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+)
+
+const (
+	reviewWindow   = 30 * 24 * time.Hour
+	reconcileEvery = 24 * time.Hour
+)
+
+// AnalyzeNextPage recomputes each changed address from retained evidence.
+// A daily sweep also picks up lower IDs committed late and expired evidence.
+func AnalyzeNextPage(ctx context.Context) (bool, int, error) {
+	p, err := store.LoadProgress(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	st, err := logstore.Active(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	backend, err := st.Status.ActiveDatabase(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	now := time.Now().UTC()
+	if p.Backend != backend {
+		p = store.IntelligenceProgress{ID: p.ID, Revision: p.Revision, Backend: backend}
+	}
+	if p.ThroughID == 0 {
+		var prune int64
+		if now.Sub(time.UnixMicro(p.RefreshedUs)) >= reconcileEvery {
+			p.AfterID = 0
+			p.RefreshedUs = now.UnixMicro()
+			prune = now.Add(-reviewWindow).UnixMicro()
+		}
+		high, n, err := st.AccessLogs.AssessmentWindow(ctx, p.AfterID, now.Add(-reviewWindow))
+		if err != nil {
+			return false, 0, err
+		}
+		if n == 0 && prune == 0 {
+			return false, 0, nil
+		}
+		p.ThroughID, p.Total, p.Processed, p.StartedUs = high, n, 0, now.UnixMicro()
+		return n > 0, 0, store.PublishAssessments(ctx, p, nil, prune)
+	}
+	since := time.UnixMicro(p.StartedUs).UTC().Add(-reviewWindow)
+	ips, err := st.AccessLogs.AssessmentSources(ctx, p.AfterID, p.ThroughID, p.LastIP, since)
+	if err != nil {
+		return false, 0, err
+	}
+	rows, consumed, err := assessSources(ctx, st.AccessLogs, ips, p.ThroughID, since)
+	if err != nil {
+		return false, 0, err
+	}
+	if consumed > 0 {
+		p.LastIP = ips[consumed-1]
+		p.Processed += int64(consumed)
+	}
+	if consumed == 0 || p.Processed >= p.Total {
+		p.AfterID, p.ThroughID, p.LastIP, p.Total = p.ThroughID, 0, "", p.Processed
+	}
+	return p.ThroughID != 0, consumed, store.PublishAssessments(ctx, p, rows, 0)
+}
+
+// Commit a bounded prefix even when every address on this page is busy.
+// Only the final single-source query may truncate its observation window.
+func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []string, high uint64, since time.Time) ([]store.AssessmentRow, int, error) {
+	for len(ips) > 0 {
+		keys := make([]string, 0, len(ips))
+		for _, raw := range ips {
+			ip, err := netip.ParseAddr(raw)
+			if err != nil || ip.Zone() != "" {
+				continue
+			}
+			keys = append(keys, raw)
+			if ip.Is4() {
+				keys = append(keys, "::ffff:"+raw)
+			}
+			if ip.Is4In6() {
+				keys = append(keys, ip.Unmap().String())
+			}
+		}
+		if len(keys) == 0 {
+			return nil, len(ips), nil
+		}
+		requests, err := logs.AssessmentRequests(ctx, keys, high, since, len(ips) == 1)
+		if errors.Is(err, logstore.ErrAssessmentPageFull) {
+			ips = ips[:len(ips)/2]
+			continue
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		rows, err := scoreRequests(requests)
+		return rows, len(ips), err
+	}
+	return nil, 0, nil
+}
+
+func scoreRequests(requests []m.NodeAccessLog) ([]store.AssessmentRow, error) {
+	var out []store.AssessmentRow
+	now := time.Now().UTC().UnixMicro()
+	plan := riskreplay.Plan{Deployment: "local", AsOf: now, Window: reviewWindow.Microseconds(), Gap: model.IncidentGap.Microseconds()}
+	observed := make(map[netip.Addr]int)
+	facts := make([]riskreplay.Fact, 0, len(requests))
+	for i := range requests {
+		r := &requests[i]
+		ip, err := netip.ParseAddr(r.RemoteAddr)
+		if err != nil || r.LoggedAt.UnixMicro() > now {
+			continue
+		}
+		observed[ip.Unmap()]++
+		s, ok := logstore.ProjectRequest(r)
+		if !ok || r.DetectionsTruncated != 0 {
+			continue
+		}
+		kind := "ordinary"
+		if s.AttackRule {
+			kind = "effective_attack_rule"
+		}
+		facts = append(facts, riskreplay.Fact{Deployment: plan.Deployment, IP: s.IP, Site: s.SiteRouteID, CanonicalHost: s.Host,
+			Origin: r.ClientIPSource, Started: s.StartedAtUnixUs, Available: now, RequestID: s.RequestID, Kind: kind, Version: r.SitePayloadChecksum})
+	}
+	report, err := riskreplay.Build(plan, facts)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range report.Ranking {
+		out = append(out, store.AssessmentRow{RemoteAddr: c.IP.String(), AssessedUs: now, Observed: observed[c.IP], Eligible: c.Requests, Episodes: c.Episodes, LastHitUs: c.Last, ModelVersion: report.Model})
+		delete(observed, c.IP)
+	}
+	for ip, n := range observed {
+		out = append(out, store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, Observed: n, ModelVersion: report.Model})
+	}
+	return out, nil
+}
+
+// Review is an observed episode count, never a calibrated probability.
+type Review struct {
+	IP           string     `json:"remote_addr"`
+	Score        int        `json:"score"`
+	Episodes     int        `json:"episodes"`
+	Eligible     int        `json:"eligible"`
+	Observed     int        `json:"observed"`
+	ModelVersion string     `json:"model_version"`
+	AssessedAt   time.Time  `json:"assessed_at"`
+	LastHit      *time.Time `json:"last_hit,omitempty"`
+}
+
+func review(r store.AssessmentRow) Review {
+	const maxScore = 100
+	v := Review{IP: r.RemoteAddr, Score: min(maxScore, r.Episodes), Episodes: r.Episodes, Eligible: r.Eligible, Observed: r.Observed, ModelVersion: r.ModelVersion, AssessedAt: time.UnixMicro(r.AssessedUs).UTC()}
+	if r.LastHitUs > 0 {
+		at := time.UnixMicro(r.LastHitUs).UTC()
+		v.LastHit = &at
+	}
+	return v
+}
+
+// ReadReviews loads one authorized page as of the provided cutoff.
+func ReadReviews(ctx context.Context, ips []netip.Addr, asOf time.Time) (map[netip.Addr]Review, error) {
+	keys := make([]string, len(ips))
+	for i, ip := range ips {
+		keys[i] = ip.Unmap().String()
+	}
+	rows, err := store.Assessments(ctx, keys, asOf.UnixMicro())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[netip.Addr]Review, len(rows))
+	for _, r := range rows {
+		if ip, err := netip.ParseAddr(r.RemoteAddr); err == nil {
+			out[ip] = review(r)
+		}
+	}
+	return out, nil
+}
+
+// AnalysisProgress reports the current or most recently completed sweep.
+type AnalysisProgress struct {
+	Processing bool     `json:"processing"`
+	Processed  int64    `json:"processed"`
+	Total      int64    `json:"total"`
+	Findings   []Review `json:"findings"`
+}
+
+// ReadProgress retrieves the checkpoint and ten most recent affected sources.
+func ReadProgress(ctx context.Context) (AnalysisProgress, error) {
+	p, err := store.LoadProgress(ctx)
+	if err != nil {
+		return AnalysisProgress{}, err
+	}
+	rows, err := store.LatestFindings(ctx, time.Now().Add(-reviewWindow).UnixMicro())
+	v := AnalysisProgress{Processing: p.ThroughID != 0, Processed: p.Processed, Total: p.Total, Findings: make([]Review, 0, len(rows))}
+	for _, r := range rows {
+		v.Findings = append(v.Findings, review(r))
+	}
+	return v, err
+}

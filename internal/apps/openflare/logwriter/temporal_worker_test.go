@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -24,6 +25,7 @@ import (
 func TestTemporalWorkerUnavailable(t *testing.T) {
 	// The scenario loader needs a writable temporary directory. A failed
 	// startup must not appear healthy just because the output queue started.
+	testdb.OpenMigratedSQLite(t)
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, missing)
@@ -33,11 +35,7 @@ func TestTemporalWorkerUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	w := startTemporalWorker(t.Context(), out)
 	defer func() { require.NoError(t, w.stop(t.Context())) }()
-	select {
-	case <-w.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("detector did not report failed initialization")
-	}
+	require.Eventually(t, w.scoring.Load, 3*time.Second, 10*time.Millisecond)
 	require.False(t, w.Stats().Running)
 }
 
@@ -67,6 +65,7 @@ func exerciseTemporalWorker(t *testing.T, dialect string) {
 	require.NoError(t, err)
 	w := startTemporalWorker(ctx, out)
 	defer func() { _ = w.stop(ctx) }()
+	require.Eventually(t, func() bool { return w.Stats().Running }, 3*time.Second, 10*time.Millisecond)
 	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: w.signals})
 	now = time.Now().UTC().Truncate(time.Microsecond)
@@ -89,6 +88,16 @@ func exerciseTemporalWorker(t *testing.T, dialect string) {
 	}
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
 
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyIntelligenceEngineEnabled, "false"))
+	require.Eventually(t, func() bool { return !w.Stats().Running && !w.scoring.Load() }, 5*time.Second, 50*time.Millisecond)
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyIntelligenceEngineEnabled, "true"))
+	require.Eventually(t, func() bool {
+		if !w.Stats().Running || !w.scoring.Load() {
+			return false
+		}
+		progress, err := security.ReadProgress(ctx)
+		return err == nil && progress.Processed == 1 && !progress.Processing
+	}, 8*time.Second, 50*time.Millisecond)
 	require.NoError(t, w.stop(ctx))
 	require.False(t, w.Stats().Running)
 	require.Empty(t, began)

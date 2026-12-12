@@ -18,6 +18,7 @@ import (
 	obs "github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -69,14 +70,14 @@ func investigationFixture(t *testing.T, dialect string, conn *gorm.DB) (*cpnode.
 	require.NoError(t, active.AccessLogs.EnsurePartitions(ctx, now.Add(-time.Minute), now))
 	const body = `{
       "access_log_batches":[{"batch_id":"%s","issued_at":%d,"logs":[{
-        "request_id":"%s","logged_at_unix":%d,"remote_addr":"192.0.2.18","host":"example.test","path":"/page?PRIVATE","http_method":"GET","status_code":200,"detail_state":"collected",
+        "request_id":"%s","logged_at_unix":%d,"started_at_unix_us":%d,"peer_addr":"192.0.2.18","remote_addr":"192.0.2.18","host":"example.test","path":"/page?PRIVATE","http_method":"GET","status_code":200,"detail_state":"collected",
         "waf":{"action":"observed"},"site_match":{"route_id":2,"release_sequence":9,"payload_checksum":"%s"},
         "detections":{"events":[{"event_id":"%s","flow_id":1,"reason":"rule"},{"event_id":"%s","flow_id":2,"reason":"rule"}]}
       }]}],
       "access_log_details":[{"batch_id":"%s","request_id":"%s","headers":[{"name":"cookie","value":null}],"body_state":"absent"}]
     }`
 	data := protocol.NodePayload{Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
-	wire := fmt.Sprintf(body, caseBatch, now.Unix(), caseRequest, now.Add(-time.Minute).Unix(), digest, caseEvent, caseOtherEvent, caseBatch, caseRequest)
+	wire := fmt.Sprintf(body, caseBatch, now.Unix(), caseRequest, now.Add(-time.Minute).Unix(), now.Add(-time.Minute).UnixMicro(), digest, caseEvent, caseOtherEvent, caseBatch, caseRequest)
 	require.NoError(t, json.Unmarshal([]byte(wire), &data))
 	return edge, data
 }
@@ -89,6 +90,7 @@ func investigationReader(t *testing.T, user *identity.User) func(string, int) ma
 	group.GET("/requests", obs.SearchRequestsHandler)
 	group.GET("/incidents", obs.SecurityIncidentsHandler)
 	group.GET("/ip-profiles", obs.IPProfilesHandler)
+	group.GET("/intelligence", obs.IntelligenceHandler(IntelligenceRuntime))
 	group.GET("/ip-profiles/stats", obs.IPProfileStatsHandler)
 	group.GET("/:request_id/detail", obs.GetRequestDetailHandler)
 	return func(url string, code int) map[string]any {
@@ -152,6 +154,20 @@ func exerciseInvestigationHandoff(t *testing.T, dialect string, conn *gorm.DB) {
 	ip := onlyInvestigationRow(t, get("/ip-profiles?remote_addr=192.0.2.0/24", http.StatusOK))
 	require.EqualValues(t, 1, ip["total_requests"])
 	require.Equal(t, map[string]any{"status": "pending", "score": nil, "confidence": nil}, ip["assessment"])
+	for _, wantMore := range []bool{true, false} {
+		more, _, err := security.AnalyzeNextPage(ctx)
+		require.NoError(t, err)
+		require.Equal(t, wantMore, more)
+	}
+	scored := onlyInvestigationRow(t, get("/ip-profiles?remote_addr=192.0.2.18", http.StatusOK))["assessment"].(map[string]any)
+	require.Equal(t, "scored", scored["status"])
+	require.EqualValues(t, 0, scored["score"])
+	require.EqualValues(t, 1, scored["confidence"])
+	status := get("/intelligence", http.StatusOK)
+	require.EqualValues(t, 1, status["processed"])
+	require.Equal(t, true, status["capture"])
+	require.Equal(t, dialect, status["database"])
+	require.Len(t, status["tables"], 4)
 	stats := get("/ip-profiles/stats?remote_addr=192.0.2.18", http.StatusOK)
 	require.EqualValues(t, 1, stats["requests"])
 	detail := get("/"+caseRequest+"/detail", http.StatusOK)
