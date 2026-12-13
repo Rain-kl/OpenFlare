@@ -17,12 +17,11 @@ impl ProxyService {
         if session.as_downstream().is_subrequest() {
             return Ok(());
         }
-        let Some(snapshot) = ctx.snapshot.as_ref() else {
+        let Some(matched) = &ctx.matched else {
             return Ok(());
         };
-        let Some(route) = snapshot.route_for_host(&ctx.host) else {
-            return Ok(());
-        };
+        let route = matched.route();
+        let snapshot = matched.snapshot();
         if let Some(port) = self.http3_port.filter(|_| {
             ctx.https && route.enable_https && route.enable_http2
                 && self.http3_ready.as_ref().is_some_and(|ready|
@@ -125,14 +124,10 @@ impl ProxyService {
         };
         if status > 0 && session.as_downstream().response_written().is_none() {
             let page = ctx
-                .snapshot
+                .matched
                 .as_ref()
-                .filter(|snapshot| {
-                    snapshot
-                        .route_for_host(&ctx.host)
-                        .is_some_and(|route| !route.is_pages())
-                })
-                .and_then(|snapshot| snapshot.config.origin_error_page.as_ref())
+                .filter(|matched| !matched.route().is_pages())
+                .and_then(|matched| matched.snapshot().config.origin_error_page.as_ref())
                 .filter(|page| !page.get_only);
             let result = if let Some(body) = page.and_then(|page| {
                 origin_error_body(

@@ -1,5 +1,6 @@
 mod ofc;
 
+use crate::config::MatchedRoute;
 use crate::protocol::config::{CachePolicy, CustomHeader, RouteCache};
 use crate::runtime::performance::{Cache, LivePolicy};
 use async_trait::async_trait;
@@ -85,28 +86,49 @@ impl EdgeCache {
         );
     }
 
-    pub(super) fn notify_write(
+    pub(super) fn invalidate_after_response(
         &self,
-        route: u64,
+        session: &Session,
+        response: &ResponseHeader,
+        matched: &MatchedRoute,
         host: &str,
-        request: &RequestHeader,
-        path_is_cacheable: bool,
+        changed_vary: bool,
     ) {
-        self.notify_write_target(route, host, raw_request_target(request), path_is_cacheable);
-    }
+        let route = matched.route();
+        let Some(cache) = route.cache.as_ref().filter(|_| !route.is_pages()) else {
+            return;
+        };
+        let request = session.req_header();
+        let wrote = !request.method.is_safe()
+            && (response.status.is_success() || response.status.is_redirection());
+        let invalidate_current = changed_vary
+            || (session.cache.enabled()
+                && session.cache.maybe_cache_meta().is_some()
+                && response_forbids_caching(response));
+        if !wrote && !invalidate_current {
+            return;
+        }
 
-    pub(super) fn notify_write_target(
-        &self,
-        route: u64,
-        host: &str,
-        target: &[u8],
-        path_is_cacheable: bool,
-    ) {
-        self.storage.notify_write(
-            route,
-            resource_id_for_target(route, host, target),
-            path_is_cacheable,
+        let policy = matched.snapshot().config.cache.as_ref();
+        let cacheable = |path: &str| {
+            policy.is_some_and(|policy| path_matches(cache, &policy.static_extensions, path))
+        };
+        let notify = |target: &[u8], eligible| {
+            let id = resource_id_for_target(route.id, host, target);
+            self.storage.notify_write(route.id, id, eligible);
+        };
+        notify(
+            raw_request_target(request),
+            invalidate_current || cacheable(request.uri.path()),
         );
+        if wrote {
+            for target in invalidation_targets(request, response, host) {
+                let path = std::str::from_utf8(&target)
+                    .ok()
+                    .map(|s| s.split('?').next().unwrap_or(s));
+                notify(&target, path.is_some_and(cacheable));
+            }
+        }
     }
 
     pub(super) fn enable(
@@ -218,7 +240,7 @@ pub(super) fn request_prohibits_stale(request: &RequestHeader) -> bool {
         || CacheControl::from_req_headers(request).is_some_and(|control| control.no_store())
 }
 
-pub(super) fn response_forbids_caching(response: &ResponseHeader) -> bool {
+fn response_forbids_caching(response: &ResponseHeader) -> bool {
     if response.headers.contains_key(header::SET_COOKIE)
         || response.headers.get_all(header::VARY).iter().any(|value| {
             value
@@ -280,10 +302,6 @@ fn suffix_matches(path: &str, rules: &[String]) -> bool {
                 .iter()
                 .any(|rule| extension.eq_ignore_ascii_case(rule.trim_start_matches('.')))
         })
-}
-
-pub(super) fn path_matches_route(policy: &CachePolicy, route: &RouteCache, path: &str) -> bool {
-    path_matches(route, &policy.static_extensions, path)
 }
 
 fn has_dot_dot_segment(path: &str) -> bool {
@@ -355,7 +373,7 @@ fn first_range_block(request: &RequestHeader) -> usize {
         .unwrap_or(0)
 }
 
-pub(super) fn invalidation_targets(
+fn invalidation_targets(
     request: &RequestHeader,
     response: &ResponseHeader,
     host: &str,

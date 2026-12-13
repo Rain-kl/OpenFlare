@@ -98,7 +98,7 @@ impl ProxyService {
             let _ = session.respond_error(400).await;
             return Ok(true);
         };
-        let Some(route) = config.route_for_host(&host) else {
+        let Some(matched) = config.bind_route(&host) else {
             let status = config.config.default_server_return_status;
             if status == 444 {
                 return Err(Error::new(ConnectionClosed));
@@ -110,7 +110,7 @@ impl ProxyService {
         // Use the actual route choice, never the release active at heartbeat time.
         if !session.as_downstream().is_subrequest() {
             ctx.site_match = Some(super::SiteMatch {
-                route_id: route.id,
+                route_id: matched.route().id,
                 release_sequence: config.release_sequence,
                 payload_checksum: config.payload_checksum.clone(),
             });
@@ -127,7 +127,7 @@ impl ProxyService {
             session.respond_error(503).await?;
             return Ok(true);
         }
-        ctx.snapshot = Some(Arc::clone(&config));
+        let route = ctx.matched.insert(matched).route();
         if route.is_compute() {
             ctx.compute_release = route.compute_project_id.and_then(|project| {
                 self.compute_routes
@@ -1198,7 +1198,7 @@ mod tests {
                 path: "/v1/chat/completions".into(),
                 https: true,
                 request_limit,
-                snapshot: Some(snapshot),
+                matched: snapshot.bind_route("ai.example.test"),
                 ..Default::default()
             };
 
