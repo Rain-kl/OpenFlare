@@ -13,7 +13,7 @@ import (
 
 func TestRequestIPRangeSQLBindsAllUserValues(t *testing.T) {
 	for _, engine := range []string{dbNameSQLite, dbNamePostgres, dbNameClickHouse} {
-		for _, prefix := range []string{"198.51.100.124/29", "2001:db8:592::1/61", "::ffff:198.51.100.124/125"} {
+		for _, prefix := range []string{"198.51.100.124/32", "198.51.100.124/29", "2001:db8:592::1/61", "::ffff:198.51.100.124/125"} {
 			sql, bound := requestIPRangePredicate(engine, netip.MustParsePrefix(prefix))
 			require.NotEmpty(t, bound)
 			require.Equal(t, len(bound), strings.Count(sql, "?"))

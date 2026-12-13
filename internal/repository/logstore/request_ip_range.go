@@ -54,6 +54,13 @@ func requestIPRangePredicate(dialect string, input netip.Prefix) (string, []any)
 	case dbNameSQLite:
 		return "of_request_ip_key(remote_addr) BETWEEN ? AND ?", []any{iputil.AddressKey(a), iputil.AddressKey(rangeLast(p))}
 	case dbNamePostgres:
+		if a.Is4() && p.IsSingleIP() {
+			// Plain IPv4 has one strict spelling. A historical IPv4-mapped
+			// IPv6 spelling starts with a compressed colon or a zero hextet.
+			// Keep this cheap prefilter outside the guarded cast so an index
+			// can seek the few candidate prefixes instead of parsing each row.
+			return `(remote_addr = ? OR ((remote_addr LIKE ':%' OR remote_addr LIKE '0%:%') AND CASE WHEN remote_addr COLLATE "C" ~ ? THEN remote_addr::inet = ?::inet ELSE false END))`, []any{a.String(), requestHostRE, netip.AddrFrom16(a.As16()).String()}
+		}
 		var match string
 		args := []any{requestHostRE, p.String()}
 		if a.Is4() {

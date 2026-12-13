@@ -85,6 +85,7 @@ func TestRequestSearch(t *testing.T) {
 			{Name: "Network", Type: "subscription", SubscriptionURL: "https://example.test/PRIVATE", IPList: `["192.0.2.0/29","192.0.2.1"]`},
 			{Name: "Mapped", Type: "manual", IPList: `["::ffff:192.0.2.1"]`},
 			{Name: "Disabled", Type: "automatic", IPList: `["192.0.2.0/24"]`},
+			{Name: "Empty legacy group", Type: "manual", IPList: "  "},
 		}
 		require.NoError(t, db.Create(&groups).Error)
 		require.NoError(t, db.Model(&groups[2]).Update("enabled", false).Error)
@@ -123,7 +124,13 @@ func TestRequestSearch(t *testing.T) {
 		require.EqualValues(t, 2, profiles("remote_addr=192.0.2.0/24", http.StatusOK).TotalIP)
 		require.EqualValues(t, 1, profiles("remote_addr=192.0.2.0/29", http.StatusOK).TotalIP)
 		profiles("remote_addr=192.0.2.0/33", http.StatusBadRequest)
-		only := profiles("remote_addr=192.0.2.1", http.StatusOK)
+		only := profiles("remote_addr=192.0.2.1&hours=720&p=0&page_size=10", http.StatusOK)
+		require.EqualValues(t, 1, only.TotalIP)
+		require.False(t, only.HasMore)
+		next := profiles("remote_addr=192.0.2.1&hours=720&p=1&page_size=10&until="+only.Until.Format(time.RFC3339Nano), http.StatusOK)
+		require.Equal(t, only.TotalIP, next.TotalIP)
+		require.Equal(t, only.Since, next.Since)
+		require.Empty(t, next.Items)
 		require.Len(t, only.Items, 1)
 		require.Equal(t, "192.0.2.1", only.Items[0].RemoteAddr)
 		require.EqualValues(t, 1, only.Items[0].Success2xxCount)
