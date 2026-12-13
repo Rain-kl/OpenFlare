@@ -48116,6 +48116,26 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_topology.NodeTag"
+                    }
+                }
+            }
+        },
+        "apps_openflare_topology.NodeTag": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tag_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -51679,6 +51699,26 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tag_id": {
+                    "type": "integer"
                 }
             }
         },

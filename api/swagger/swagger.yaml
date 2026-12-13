@@ -8130,6 +8130,19 @@ definitions:
         type: string
       status:
         type: string
+      tags:
+        items:
+          $ref: '#/definitions/apps_openflare_topology.NodeTag'
+        type: array
+    type: object
+  apps_openflare_topology.NodeTag:
+    properties:
+      kind:
+        type: string
+      name:
+        type: string
+      tag_id:
+        type: integer
     type: object
   apps_openflare_topology.Snapshot:
     properties:
@@ -10492,6 +10505,19 @@ definitions:
         type: string
       status:
         type: string
+      tags:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag'
+        type: array
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag:
+    properties:
+      kind:
+        type: string
+      name:
+        type: string
+      tag_id:
+        type: integer
     type: object
   github_com_Rain-kl_OpenFlare_internal_apps_openflare_tunnel.TunnelAttachmentView:
     properties:
