@@ -42,6 +42,35 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 		_, ok := ProjectRequest(&x)
 		require.False(t, ok)
 	}
+	for _, tc := range []struct {
+		level  string
+		proof  *bool
+		status int32
+		want   bool
+	}{
+		{"essential", new(true), 400, true},
+		{"balanced", new(true), 403, true},
+		{"strict", new(true), 599, true},
+		{"balanced", nil, 403, false},
+		{"balanced", new(false), 403, false},
+		{"balanced", new(true), 0, false},
+		{"balanced", new(true), 200, false},
+		{"balanced", new(true), 600, false},
+		{"observe", new(true), 403, false},
+		{"enabled", nil, 403, true},
+	} {
+		x := r
+		x.StatusCode = tc.status
+		e := x.SecurityEvents[0]
+		e.RuleLevel, e.EffectiveAttackRule = tc.level, tc.proof
+		x.SecurityEvents = []m.RequestSecurityEvent{e}
+		live, ok := ProjectRequest(&x)
+		require.True(t, ok)
+		history, ok := ProjectStored(&x)
+		require.True(t, ok)
+		require.Equal(t, tc.want, live.AttackRule)
+		require.Equal(t, live, history)
+	}
 	for _, mutate := range []func(*m.NodeAccessLog){
 		func(x *m.NodeAccessLog) { x.WAFAction = "observed" },
 		func(x *m.NodeAccessLog) { x.DetectionsTruncated = 1 },

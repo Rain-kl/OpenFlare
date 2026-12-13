@@ -459,3 +459,55 @@ func TestBuildNodeAccessLogRecordsPreservesWAFDecisionAndStripsQuery(t *testing.
 	require.Nil(t, decoded.Request)
 	require.NotEmpty(t, audit.Request.Message, "projecting a summary must not mutate the incoming batch")
 }
+
+func TestPresetBlockRequiresCompleteMatchingPrimary(t *testing.T) {
+	const wire = `{"request_id":"11111111111111111111111111111111","status_code":403,
+		"waf":{"action":"blocked","reason":"attack_protection","flow_id":7,"flow_node_id":"first","attack_group_id":9,
+		"rules":[{"id":71,"level":"balanced"}],"inspection_status":"complete","score_complete":true,
+		"actual_action":"block","candidate_decision":"block","decision_branch":"scoring","raw_units":70,"raw_block_boundary":70},
+		"detections":{"truncated":false,"events":[{"event_id":"22222222222222222222222222222222","flow_id":7,"flow_node_id":"first",
+		"reason":"attack_protection","attack_group_id":9,"rule_id":71,"rule_level":"balanced","effective_attack_rule":true}]}}`
+	for name, edit := range map[string]func(*protocol.WAFAudit, *protocol.DetectionBatch){
+		"valid":               func(_ *protocol.WAFAudit, _ *protocol.DetectionBatch) {},
+		"old":                 func(_ *protocol.WAFAudit, b *protocol.DetectionBatch) { b.Events[0].EffectiveAttackRule = nil },
+		"denied":              func(_ *protocol.WAFAudit, b *protocol.DetectionBatch) { b.Events[0].EffectiveAttackRule = new(false) },
+		"partial":             func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.InspectionStatus = "partial" },
+		"unchecked":           func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.InspectionStatus = "" },
+		"incomplete":          func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.ScoreComplete = new(false) },
+		"unknown":             func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.ScoreComplete = nil },
+		"conflicting failure": func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.InspectionFailureReason = "unavailable" },
+		"no boundary":         func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.RawBlockBoundary = 0 },
+		"policy":              func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.DecisionBranch = "failure_policy" },
+		"pass":                func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.ActualAction = "pass" },
+		"no candidate":        func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.CandidateDecision = "" },
+		"observe":             func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.Action = "observed" },
+		"below":               func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.RawUnits-- },
+		"no rules":            func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.Rules = nil },
+		"rule":                func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.Rules[0].ID++ },
+		"level":               func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.Rules[0].Level = "strict" },
+		"other node":          func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.FlowNodeID = "second" },
+		"other flow":          func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.FlowID++ },
+		"other group":         func(a *protocol.WAFAudit, _ *protocol.DetectionBatch) { a.AttackGroupID++ },
+		"truncated":           func(_ *protocol.WAFAudit, b *protocol.DetectionBatch) { b.Truncated = true },
+		"duplicate":           func(_ *protocol.WAFAudit, b *protocol.DetectionBatch) { b.Events = append(b.Events, b.Events[0]) },
+		"secondary": func(_ *protocol.WAFAudit, b *protocol.DetectionBatch) {
+			b.Events = append([]protocol.DetectionEvent{{EventID: strings.Repeat("3", 32), Reason: "policy"}}, b.Events...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var item protocol.NodeAccessLog
+			require.NoError(t, json.Unmarshal([]byte(wire), &item))
+			edit(item.WAF, item.Detections)
+			rows, err := projectTestLogs(t.Context(), &cpnode.OpenFlareNode{NodeID: "test-edge"}, []protocol.NodeAccessLog{item}, time.Now())
+			require.NoError(t, err)
+			require.NotEmpty(t, rows[0].SecurityEvents)
+			for i, event := range rows[0].SecurityEvents {
+				if name == "valid" && i == 0 {
+					require.Equal(t, new(true), event.EffectiveAttackRule)
+				} else {
+					require.Nil(t, event.EffectiveAttackRule)
+				}
+			}
+		})
+	}
+}

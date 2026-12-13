@@ -15,7 +15,7 @@ func (s *clickhouseLogStore) insertRequestEvents(ctx context.Context, events []m
 	return chBatchInsert(ctx, s, m.RequestSecurityEvent{}.BatchInsertSQL(), len(events), func(batch driver.Batch, _ time.Time) error {
 		for _, e := range events {
 			if err := batch.Append(e.EventID, e.AccessLogID, e.RequestID, e.NodeID, e.LoggedAt, e.Ordinal, e.FlowID, e.FlowNodeID,
-				e.Reason, e.AttackGroupID, e.RuleID, e.RuleLevel); err != nil {
+				e.Reason, e.AttackGroupID, e.RuleID, e.RuleLevel, e.EffectiveAttackRule); err != nil {
 				return err
 			}
 		}
@@ -49,7 +49,7 @@ func readCHRequestEvents(ctx context.Context, ids []uint64, eventIDs []string, l
 	for rows.Next() {
 		var e m.RequestSecurityEvent
 		if err := rows.Scan(&e.EventID, &e.AccessLogID, &e.RequestID, &e.NodeID, &e.LoggedAt, &e.Ordinal, &e.FlowID, &e.FlowNodeID,
-			&e.Reason, &e.AttackGroupID, &e.RuleID, &e.RuleLevel); err != nil {
+			&e.Reason, &e.AttackGroupID, &e.RuleID, &e.RuleLevel, &e.EffectiveAttackRule); err != nil {
 			return nil, err
 		}
 		result = append(result, e)

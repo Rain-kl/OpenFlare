@@ -52,7 +52,7 @@ func serializeWAFAudit(audit *protocol.WAFAudit) (string, string, error) {
 
 // Keep the Edge order. Malformed observations never suppress the request,
 // change the WAF decision or cause a whole telemetry batch to be rejected.
-func attachDetectionEvents(record *model.OpenFlareAccessLog, batch *protocol.DetectionBatch) {
+func attachDetectionEvents(record *model.OpenFlareAccessLog, batch *protocol.DetectionBatch, audit *protocol.WAFAudit) {
 	if batch == nil || record.WAFAction == "" {
 		return
 	}
@@ -85,6 +85,29 @@ func attachDetectionEvents(record *model.OpenFlareAccessLog, batch *protocol.Det
 		record.SecurityEvents = append(record.SecurityEvents, event)
 		record.DetectionCount++
 	}
+	// Only the first event can describe the final block. A dropped sibling
+	// also invalidates the proof, so wait until the whole batch is checked.
+	if record.DetectionCount > 0 && record.DetectionsTruncated == 0 && confirmsPresetBlock(audit, &batch.Events[0]) {
+		record.SecurityEvents[0].EffectiveAttackRule = batch.Events[0].EffectiveAttackRule
+	}
+}
+
+func completeScoringBlock(a *protocol.WAFAudit) bool {
+	return a != nil && a.Action == "blocked" && a.Reason == "attack_protection" &&
+		a.InspectionStatus == "complete" && a.InspectionFailureReason == "" && a.ScoreComplete != nil && *a.ScoreComplete &&
+		a.ActualAction == "block" && a.CandidateDecision == "block" && a.DecisionBranch == "scoring" &&
+		a.RawBlockBoundary > 0 && a.RawUnits >= a.RawBlockBoundary
+}
+
+func confirmsPresetBlock(a *protocol.WAFAudit, e *protocol.DetectionEvent) bool {
+	if e.EffectiveAttackRule == nil || !*e.EffectiveAttackRule || !completeScoringBlock(a) || len(a.Rules) == 0 {
+		return false
+	}
+	first := a.Rules[0]
+	return e.Reason == a.Reason && e.FlowID == uint64(a.FlowID) && e.FlowNodeID == a.FlowNodeID &&
+		(e.AttackGroupID == nil && a.AttackGroupID == 0 || e.AttackGroupID != nil && *e.AttackGroupID == uint64(a.AttackGroupID)) &&
+		e.RuleID != nil && first.ID != 0 && uint(*e.RuleID) == first.ID && e.RuleLevel == first.Level &&
+		analytics.IsAttackPreset(e.RuleLevel)
 }
 
 func validDetection(e *protocol.DetectionEvent) bool {

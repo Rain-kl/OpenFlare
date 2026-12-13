@@ -23,6 +23,13 @@ type RequestSecurityEvent struct {
 	AttackGroupID *int64    `gorm:"column:attack_group_id"`
 	RuleID        *uint32   `gorm:"column:rule_id"`
 	RuleLevel     string    `gorm:"column:rule_level"`
+	// Omit missing evidence from the receipt projection of frozen older batches.
+	EffectiveAttackRule *bool `json:",omitempty" gorm:"column:effective_attack_rule"`
+}
+
+// IsAttackPreset distinguishes preset labels from per-rule overrides.
+func IsAttackPreset(level string) bool {
+	return level == "essential" || level == "balanced" || level == "strict"
 }
 
 // TableName returns the physical evidence table.
@@ -32,7 +39,7 @@ func (RequestSecurityEvent) TableName() string {
 
 // InsertColumns defines the column order for native inserts and scans.
 func (RequestSecurityEvent) InsertColumns() string {
-	return "event_id, access_log_id, request_id, node_id, logged_at, ordinal, flow_id, flow_node_id, reason, attack_group_id, rule_id, rule_level"
+	return "event_id, access_log_id, request_id, node_id, logged_at, ordinal, flow_id, flow_node_id, reason, attack_group_id, rule_id, rule_level, effective_attack_rule"
 }
 
 // BatchInsertSQL returns the native batch writer prefix.

@@ -214,7 +214,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string, scope func() *publication.SiteScope) {
 	if protocol.ValidLogID(item.RequestID) {
 		record.RequestID = item.RequestID
-		attachDetectionEvents(record, item.Detections)
+		attachDetectionEvents(record, item.Detections, item.WAF)
 		record.HTTPMethod = string(item.HTTPMethod)
 		if item.DetailState != protocol.DetailCollected || record.WAFAction != "" {
 			record.DetailState = string(item.DetailState)

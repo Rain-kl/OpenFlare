@@ -180,6 +180,7 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.Len(t, hours, 1)
 	require.EqualValues(t, 2, hours[0].RequestCount)
 	checkOptionalDetails(t, st.AccessLogs, node)
+	checkPresetDelivery(t, st.AccessLogs, node)
 	require.NoError(t, logstore.BeginMigration(ctx))
 	require.NoError(t, logstore.FinishMigration(ctx, ""))
 }
@@ -280,4 +281,45 @@ func TestAssessmentRequestLookahead(t *testing.T) {
 		require.EqualValues(t, limit+1, page[0].ID)
 		require.EqualValues(t, 2, page[limit-1].ID)
 	})
+}
+
+// The same proof must survive the first-commit signal, delayed reads and lost ACKs.
+func checkPresetDelivery(t *testing.T, store logstore.AccessLogStore, node string) {
+	t.Helper()
+	ctx := t.Context()
+	d, rows := deliveryFixture(node + "-preset")
+	proofs := []*bool{nil, new(true)}
+	now := rows[0].LoggedAt
+	for i := range rows {
+		r := &rows[i]
+		r.RemoteAddr, r.PeerAddr, r.ClientIPSource = "192.0.2.98", "192.0.2.98", "peer"
+		r.StartedAtUnixUs = now.UnixMicro()
+		r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum = 7, 2, d.Digest
+		r.WAFAction, r.StatusCode, r.DetectionCount = "blocked", 403, 1
+		r.SecurityEvents = []m.RequestSecurityEvent{{EventID: fmt.Sprintf("%032x", now.UnixNano()+int64(i)), RuleID: new(uint32(71)), RuleLevel: "balanced", Reason: "attack_protection", EffectiveAttackRule: proofs[i]}}
+	}
+	signals := logstore.NewRequestSignals(4)
+	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: signals})
+	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
+	require.NoError(t, store.EnsurePartitions(ctx, now, now))
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	require.Len(t, signals.Input(), 2)
+	live := map[string]logstore.RequestSignal{}
+	for _, r := range rows {
+		s := <-signals.Input()
+		require.Equal(t, r.RequestID, s.RequestID)
+		require.Equal(t, r.SecurityEvents[0].EffectiveAttackRule != nil, s.AttackRule)
+		live[s.RequestID] = s
+	}
+	page, err := store.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	for i := range page {
+		s, ok := logstore.ProjectStored(&page[i])
+		require.True(t, ok)
+		require.Equal(t, live[s.RequestID], s)
+		require.Equal(t, proofs[1-i], page[i].SecurityEvents[0].EffectiveAttackRule)
+		require.Empty(t, page[i].WAFAudit)
+	}
 }

@@ -72,6 +72,8 @@ type DetectionEvent struct {
 	AttackGroupID *uint64 `json:"attack_group_id,omitempty"`
 	RuleID        *uint32 `json:"rule_id,omitempty"`
 	RuleLevel     string  `json:"rule_level,omitempty"`
+	// Positive evidence for a complete primary preset block, never a client assertion.
+	EffectiveAttackRule *bool `json:"effective_attack_rule,omitempty"`
 }
 
 // WAFRuleMatch is the identifying metadata for a matching attack protection rule.
