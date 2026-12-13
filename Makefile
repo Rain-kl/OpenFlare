@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check third-party-licenses third-party-licenses-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns test-components build-all
+.PHONY: swagger license license-check third-party-licenses third-party-licenses-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns check-rust-locks test-components build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -104,7 +104,10 @@ build-dns:
 test-dns:
 	cargo test --manifest-path components/dns/Cargo.toml --locked
 
-test-components: test-security test-edge test-compute test-tunnel test-dns
+check-rust-locks:
+	python3 tools/lint/check_rust_locks.py
+
+test-components: check-rust-locks test-security test-edge test-compute test-tunnel test-dns
 
 build-all: build-backend build-edge build-compute build-flared build-dns
 

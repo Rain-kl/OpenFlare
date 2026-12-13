@@ -38,6 +38,8 @@ GitHub Actions、Docker Compose 与 `make cross-build` 走同一个 Dockerfile �
 
 删除 `components/shared/{compute-call,rathole-client}/Cargo.lock` 与 `components/shared/probe/.gitignore`，新增统一的 `components/shared/.gitignore`（忽略 `target/` 与 `Cargo.lock`），由下游二进制工作区统一锁版本。
 
+`make check-rust-locks` 在本地读取各组件的 `Cargo.lock`，比较同一注册表、同名、同一主次版本的稳定补丁。它也是 `make test-components` 的前置检查。单个组件的 `cargo test --locked` 只能保证当前锁文件可用，发现不了其他组件漏升。检查保留[独立发布目录](../architecture/2026-11-25-repository-layout.md)，不合并工作区、不自动改版本。不同主次版本、预发行、`0.0.x`、Git 和路径依赖不参与比较。
+
 ### 模块名迁移
 
 `github.com/Rain-kl/Wavelet` → `github.com/Rain-kl/OpenFlare`：更新 `go.mod`、全仓非历史 `.go` 源文件、`docker/Dockerfile{,.backend,.cross}`、发布工作流 `-ldflags`、Issue 模板、活跃 `.agents/skills/` 与 `docs/{,en/}design/index.md`。**保留历史 dated notes 与数据库迁移 SQL 中的 Wavelet 历史词条**。重新生成 `api/swagger/{docs.go,swagger.json,swagger.yaml}` 并校验 `internal/automationcontract/catalog.json` 零漂移。
@@ -56,6 +58,8 @@ GitHub Actions、Docker Compose 与 `make cross-build` 走同一个 Dockerfile �
 
 收益：Go 版本只有 `go.mod` 一个来源；PR 有可执行的 Go/前端/Tunnel 门禁；仓库卫生规则可读；模块名与项目名一致。
 
-代价：`go-toolchain.sh` 成为所有 Docker 构建的前置步骤，任何镜像调整都要确保它被执行；`--new-from-rev` 意味着存量问题会长期存在，只有新增代码被约束。
+代价：本地锁文件检查需要 Python 3.11+。同一版本线存在上游精确锁定时，检查仍列出差异，需按[依赖更新说明](../../../../CONTRIBUTING.md#依赖更新)核对。
+
+`go-toolchain.sh` 成为所有 Docker 构建的前置步骤，任何镜像调整都要确保它被执行；`--new-from-rev` 意味着存量问题会长期存在，只有新增代码被约束。
 
 验证：`go build ./...`、`tools/lint/update_go_license.sh --check`、`go run ./tools/codegen/generate-automation-catalog -check`、`node tools/codegen/generate-attack-rule-ids.mjs --check`、`golangci-lint run --new-from-rev=HEAD`（0 issues）、`go test -race -count=1 ./...`（97 个 Go 包）、`make test-components`、前端 `check:i18n`（6,487 keys / 3 locales）+ `format:check` + `tsc` + `eslint` + Vitest（85 文件 / 410 用例）、所有 workflow/action/compose YAML 解析通过。

@@ -13,7 +13,7 @@ Scope:
 
 Not covered: build toolchains, the Go standard library, software shipped by the operating system or the container base image, and dependencies used only for development or testing.
 
-1,221 third-party components in total: 208 Go modules, 719 Rust crates, 294 npm packages.
+1,264 third-party components in total: 259 Go modules, 700 Rust crates, 305 npm packages.
 
 ## License distribution
 
@@ -21,15 +21,15 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 
 | License | Components |
 | :--- | ---: |
-| MIT | 883 |
-| Apache-2.0 | 634 |
-| BSD-3-Clause | 54 |
-| ISC | 44 |
+| MIT | 888 |
+| Apache-2.0 | 646 |
+| BSD-3-Clause | 59 |
+| ISC | 46 |
 | Unicode-3.0 | 20 |
 | BSD-2-Clause | 14 |
 | Unlicense | 9 |
-| Zlib | 7 |
-| MPL-2.0 | 6 |
+| MPL-2.0 | 7 |
+| Zlib | 6 |
 | MIT-0 | 5 |
 | 0BSD | 4 |
 | CC0-1.0 | 4 |
@@ -38,13 +38,17 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | Artistic-2.0 | 1 |
 | CC-BY-4.0 | 1 |
 | GPL-2.0-only | 1 |
+| LGPL-3.0-or-later | 1 |
 | OFL-1.1 | 1 |
 
 ## Go modules
 
 | Module | Version | License |
 | :--- | :--- | :--- |
+| `ariga.io/atlas` | v1.4.0 | Apache-2.0 |
+| `entgo.io/ent` | v0.14.6 | Apache-2.0 |
 | `filippo.io/edwards25519` | v1.2.0 | BSD-3-Clause |
+| `github.com/agext/levenshtein` | v1.2.3 | Apache-2.0 |
 | `github.com/alibabacloud-go/alibabacloud-gateway-spi` | v0.0.5 | Apache-2.0 |
 | `github.com/alibabacloud-go/alidns-20150109/v5` | v5.6.1 | Apache-2.0 |
 | `github.com/alibabacloud-go/darabonba-openapi/v2` | v2.2.4 | Apache-2.0 |
@@ -54,121 +58,161 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `github.com/aliyun/alibabacloud-oss-go-sdk-v2` | v1.5.3 | Apache-2.0 |
 | `github.com/aliyun/credentials-go` | v1.4.7 | Apache-2.0 |
 | `github.com/andybalholm/brotli` | v1.2.7 | MIT |
+| `github.com/apparentlymart/go-textseg/v15` | v15.0.0 | Apache-2.0 |
 | `github.com/asaskevich/govalidator` | v0.0.0-20230301143203-a9d515a09cc2 | MIT |
-| `github.com/aws/aws-sdk-go-v2` | v1.43.4 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream` | v1.7.16 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/config` | v1.32.35 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/credentials` | v1.19.34 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/feature/ec2/imds` | v1.18.35 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/internal/configsources` | v1.4.35 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/internal/endpoints/v2` | v2.7.35 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/internal/v4a` | v1.4.36 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding` | v1.13.15 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/internal/checksum` | v1.9.28 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/internal/presigned-url` | v1.13.35 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/internal/s3shared` | v1.19.36 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/s3` | v1.106.5 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/signin` | v1.5.4 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/sso` | v1.33.4 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/ssooidc` | v1.38.4 | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/service/sts` | v1.45.4 | Apache-2.0 |
-| `github.com/aws/smithy-go` | v1.27.6 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2` | v1.48.0 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream` | v1.7.27 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/config` | v1.33.21 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/credentials` | v1.21.3 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/feature/ec2/imds` | v1.20.9 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/internal/configsources` | v1.5.12 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/internal/endpoints/v2` | v2.8.12 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/internal/v4a` | v1.5.12 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding` | v1.13.25 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/internal/checksum` | v1.11.13 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/internal/presigned-url` | v1.14.12 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/internal/s3shared` | v1.20.12 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/s3` | v1.116.0 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/signin` | v1.14.0 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/sso` | v1.39.5 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/ssooidc` | v1.44.5 | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/service/sts` | v1.53.0 | Apache-2.0 |
+| `github.com/aws/smithy-go` | v1.28.9 | Apache-2.0 |
+| `github.com/beevik/etree` | v1.8.1 | BSD-2-Clause |
+| `github.com/beorn7/perks` | v1.0.1 | MIT |
+| `github.com/bluele/gcache` | v0.0.2 | MIT |
+| `github.com/bmatcuk/doublestar` | v1.3.4 | MIT |
 | `github.com/bodgit/plumbing` | v1.3.0 | BSD-3-Clause |
 | `github.com/bodgit/sevenzip` | v1.6.5 | BSD-3-Clause |
 | `github.com/bodgit/windows` | v1.0.1 | BSD-3-Clause |
 | `github.com/boj/redistore` | v1.4.2 | MIT |
+| `github.com/buger/jsonparser` | v1.6.1 | MIT |
 | `github.com/bwmarrin/snowflake` | v0.3.0 | BSD-2-Clause |
 | `github.com/cenkalti/backoff/v5` | v5.0.3 | MIT |
 | `github.com/cespare/xxhash/v2` | v2.3.0 | MIT |
 | `github.com/clbanning/mxj/v2` | v2.7.0 | MIT |
 | `github.com/ClickHouse/ch-go` | v0.74.0 | Apache-2.0 |
 | `github.com/ClickHouse/clickhouse-go/v2` | v2.48.0 | Apache-2.0 |
+| `github.com/corazawaf/coraza/v3` | v3.8.1 | Apache-2.0 |
+| `github.com/corazawaf/libinjection-go` | v0.3.7 | BSD-3-Clause |
 | `github.com/coreos/go-oidc/v3` | v3.20.0 | Apache-2.0 |
 | `github.com/cristalhq/jwt/v4` | v4.0.2 | MIT |
+| `github.com/crowdsecurity/crowdsec` | v1.8.3 | MIT |
+| `github.com/crowdsecurity/go-cs-lib` | v0.0.25 | MIT |
+| `github.com/davecgh/go-spew` | v1.1.2-0.20180830191138-d8f796af33cc | ISC |
 | `github.com/deepteams/webp` | v1.2.7 | BSD-3-Clause |
 | `github.com/dgraph-io/ristretto` | v1.0.0 | Apache-2.0 |
 | `github.com/dgraph-io/ristretto/v2` | v2.4.2 | Apache-2.0 |
-| `github.com/dustin/go-humanize` | v1.0.1 | MIT |
-| `github.com/expr-lang/expr` | v1.17.8 | MIT |
+| `github.com/dustin/go-humanize` | v1.1.0 | MIT |
+| `github.com/expr-lang/expr` | v1.18.1 | MIT |
 | `github.com/felixge/httpsnoop` | v1.1.0 | MIT |
 | `github.com/fsnotify/fsnotify` | v1.10.1 | BSD-3-Clause |
 | `github.com/gabriel-vasile/mimetype` | v1.4.15 | MIT |
 | `github.com/gin-contrib/sessions` | v1.1.0 | MIT |
 | `github.com/gin-contrib/sse` | v1.1.1 | MIT |
 | `github.com/gin-gonic/gin` | v1.12.0 | MIT |
-| `github.com/glebarez/go-sqlite` | v1.23.0 | BSD-3-Clause |
-| `github.com/glebarez/sqlite` | v1.11.0 | MIT |
 | `github.com/go-acme/lego/v4` | v4.35.2 | MIT |
+| `github.com/go-co-op/gocron/v2` | v2.23.2 | MIT |
 | `github.com/go-faster/city` | v1.0.1 | MIT |
 | `github.com/go-faster/errors` | v0.8.0 | BSD-3-Clause |
 | `github.com/go-jose/go-jose/v3` | v3.0.5 | Apache-2.0 |
 | `github.com/go-jose/go-jose/v4` | v4.1.6 | Apache-2.0 |
 | `github.com/go-logr/logr` | v1.4.4 | Apache-2.0 |
 | `github.com/go-logr/stdr` | v1.2.2 | Apache-2.0 |
-| `github.com/go-openapi/jsonpointer` | v1.0.0 | Apache-2.0 |
-| `github.com/go-openapi/jsonreference` | v1.0.0 | Apache-2.0 |
-| `github.com/go-openapi/spec` | v0.22.9 | Apache-2.0 |
-| `github.com/go-openapi/swag/conv` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/jsonutils` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/loading` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/pools` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/stringutils` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/typeutils` | v0.28.0 | Apache-2.0 |
-| `github.com/go-openapi/swag/yamlutils` | v0.28.0 | Apache-2.0 |
+| `github.com/go-openapi/analysis` | v1.0.2 | Apache-2.0 |
+| `github.com/go-openapi/errors` | v0.22.9 | Apache-2.0 |
+| `github.com/go-openapi/inflect` | v0.21.5 | Apache-2.0 |
+| `github.com/go-openapi/jsonpointer` | v1.0.2 | Apache-2.0 |
+| `github.com/go-openapi/jsonreference` | v1.0.3 | Apache-2.0 |
+| `github.com/go-openapi/loads` | v0.25.4 | Apache-2.0 |
+| `github.com/go-openapi/spec` | v1.0.1 | Apache-2.0 |
+| `github.com/go-openapi/strfmt` | v0.27.4 | Apache-2.0 |
+| `github.com/go-openapi/swag` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/cmdutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/conv` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/fileutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/jsonutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/loading` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/mangling` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/netutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/pools` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/stringutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/typeutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/swag/yamlutils` | v0.29.2 | Apache-2.0 |
+| `github.com/go-openapi/validate` | v1.0.3 | Apache-2.0 |
 | `github.com/go-playground/locales` | v0.14.1 | MIT |
 | `github.com/go-playground/universal-translator` | v0.18.1 | MIT |
 | `github.com/go-playground/validator/v10` | v10.30.3 | MIT |
-| `github.com/go-sql-driver/mysql` | v1.10.0 | MPL-2.0 |
+| `github.com/go-sql-driver/mysql` | v1.10.2 | MPL-2.0 |
 | `github.com/go-viper/mapstructure/v2` | v2.5.0 | MIT |
 | `github.com/gobuffalo/pop/v6` | v6.1.1 | MIT |
 | `github.com/goccy/go-yaml` | v1.19.2 | MIT |
+| `github.com/godbus/dbus/v5` | v5.2.2 | BSD-2-Clause |
 | `github.com/gofrs/flock` | v0.13.2 | BSD-3-Clause |
 | `github.com/gogo/protobuf` | v1.3.2 | BSD-3-Clause |
+| `github.com/golang-jwt/jwt/v4` | v4.5.2 | MIT |
 | `github.com/golang/mock` | v1.6.0 | Apache-2.0 |
 | `github.com/gomodule/redigo` | v1.9.3 | Apache-2.0 |
 | `github.com/google/btree` | v1.1.3 | Apache-2.0 |
+| `github.com/google/go-cmp` | v0.7.0 | BSD-3-Clause |
+| `github.com/google/go-querystring` | v1.2.0 | BSD-3-Clause |
 | `github.com/google/jsonschema-go` | v0.4.3 | MIT |
 | `github.com/google/uuid` | v1.6.0 | BSD-3-Clause |
+| `github.com/goombaio/namegenerator` | v0.0.0-20181006234301-989e774b106e | Apache-2.0 |
 | `github.com/gorilla/context` | v1.1.2 | BSD-3-Clause |
 | `github.com/gorilla/securecookie` | v1.1.2 | BSD-3-Clause |
 | `github.com/gorilla/sessions` | v1.4.0 | BSD-3-Clause |
-| `github.com/gorilla/websocket` | v1.5.3 | BSD-2-Clause |
+| `github.com/gorilla/websocket` | v1.5.4-0.20250319132907-e064f32e3674 | BSD-2-Clause |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.30.0 | BSD-3-Clause |
 | `github.com/hashicorp/go-cleanhttp` | v0.5.2 | MPL-2.0 |
 | `github.com/hashicorp/go-retryablehttp` | v0.7.8 | MPL-2.0 |
 | `github.com/hashicorp/go-version` | v1.9.0 | MPL-2.0 |
 | `github.com/hashicorp/golang-lru/v2` | v2.0.7 | MPL-2.0 |
+| `github.com/hashicorp/hcl/v2` | v2.24.0 | MPL-2.0 |
 | `github.com/hibiken/asynq` | v0.26.0 | MIT |
 | `github.com/jackc/pgpassfile` | v1.0.0 | MIT |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | MIT |
-| `github.com/jackc/pgx/v5` | v5.10.0 | MIT |
-| `github.com/jackc/puddle/v2` | v2.2.2 | MIT |
+| `github.com/jackc/pgx/v5` | v5.13.0 | MIT |
+| `github.com/jackc/puddle/v2` | v2.2.3 | MIT |
 | `github.com/jinzhu/inflection` | v1.0.0 | MIT |
 | `github.com/jinzhu/now` | v1.1.5 | MIT |
+| `github.com/jonboulle/clockwork` | v0.5.0 | Apache-2.0 |
 | `github.com/json-iterator/go` | v1.1.13-0.20220915233716-71ac16282d12 | MIT |
 | `github.com/klauspost/compress` | v1.20.2 | Apache-2.0 |
 | `github.com/KyleBanks/depth` | v1.2.1 | MIT |
 | `github.com/leodido/go-urn` | v1.5.0 | MIT |
+| `github.com/libtnb/sqlite` | v1.2.2 | MIT |
+| `github.com/Masterminds/semver/v3` | v3.5.0 | MIT |
 | `github.com/mattn/go-isatty` | v0.0.24 | MIT |
+| `github.com/mattn/go-sqlite3` | v1.14.32 | MIT |
 | `github.com/maypok86/otter/v2` | v2.3.0 | Apache-2.0 |
 | `github.com/mfridman/interpolate` | v0.0.2 | MIT |
 | `github.com/miekg/dns` | v1.1.72 | BSD-3-Clause |
+| `github.com/mitchellh/go-wordwrap` | v1.0.1 | MIT |
 | `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | Apache-2.0 |
 | `github.com/modern-go/concurrent` | v0.0.0-20180306012644-bacd9c7ef1dd | Apache-2.0 |
 | `github.com/modern-go/reflect2` | v1.0.3-0.20250322232337-35a7c28c31ee | Apache-2.0 |
 | `github.com/mohae/deepcopy` | v0.0.0-20170929034955-c48cc78d4826 | MIT |
-| `github.com/ncruces/go-strftime` | v1.0.0 | MIT |
+| `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | BSD-3-Clause |
+| `github.com/oklog/ulid/v2` | v2.1.2 | Apache-2.0 |
 | `github.com/openzipkin/zipkin-go` | v0.4.3 | Apache-2.0 |
 | `github.com/ory/fosite` | v0.49.0 | Apache-2.0 |
 | `github.com/ory/go-convenience` | v0.1.0 | MIT |
 | `github.com/ory/x` | v0.0.665 | Apache-2.0 |
+| `github.com/oschwald/geoip2-golang` | v1.13.0 | ISC |
 | `github.com/oschwald/maxminddb-golang` | v1.13.1 | ISC |
+| `github.com/pandatix/go-abnf` | v0.5.5 | MIT |
 | `github.com/paulmach/orb` | v0.13.0 | MIT |
 | `github.com/pelletier/go-toml/v2` | v2.4.3 | MIT |
+| `github.com/petar-dambovaliev/aho-corasick` | v0.0.0-20250424160509-463d218d4745 | MIT |
 | `github.com/peterbourgon/diskv/v3` | v3.0.1 | MIT |
 | `github.com/pierrec/lz4/v4` | v4.1.28 | BSD-3-Clause |
 | `github.com/pkg/errors` | v0.9.1 | BSD-2-Clause |
 | `github.com/pressly/goose/v3` | v3.27.3 | MIT |
+| `github.com/prometheus/client_golang` | v1.25.0 | Apache-2.0 |
+| `github.com/prometheus/client_model` | v0.6.3 | Apache-2.0 |
+| `github.com/prometheus/common` | v0.74.0 | Apache-2.0 |
+| `github.com/prometheus/procfs` | v0.22.0 | Apache-2.0 |
 | `github.com/quic-go/qpack` | v0.6.0 | MIT |
 | `github.com/quic-go/quic-go` | v0.61.0 | MIT |
 | `github.com/redis/go-redis/extra/rediscmd/v9` | v9.22.0 | BSD-2-Clause |
@@ -181,8 +225,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `github.com/segmentio/asm` | v1.2.1 | MIT-0 |
 | `github.com/segmentio/encoding` | v0.5.4 | MIT |
 | `github.com/sethvargo/go-retry` | v0.4.0 | Apache-2.0 |
+| `github.com/shirou/gopsutil/v4` | v4.26.10 | BSD-3-Clause |
 | `github.com/shopspring/decimal` | v1.4.0 | MIT |
-| `github.com/sirupsen/logrus` | v1.9.4 | MIT |
+| `github.com/sirupsen/logrus` | v1.10.2 | MIT |
 | `github.com/spf13/afero` | v1.15.0 | Apache-2.0 |
 | `github.com/spf13/cast` | v1.10.0 | MIT |
 | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 |
@@ -200,8 +245,12 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `github.com/tjfoc/gmsm` | v1.4.1 | Apache-2.0 |
 | `github.com/ugorji/go/codec` | v1.3.2 | MIT |
 | `github.com/ulikunitz/xz` | v0.5.16 | BSD-2-Clause |
+| `github.com/umahmood/haversine` | v0.0.0-20151105152445-808ab04add26 | MIT |
+| `github.com/wasilibs/go-re2` | v1.13.0 | MIT |
 | `github.com/yosida95/uritemplate/v3` | v3.0.2 | BSD-3-Clause |
 | `github.com/zalando/go-keyring` | v0.2.8 | MIT |
+| `github.com/zclconf/go-cty` | v1.18.0 | MIT |
+| `github.com/zclconf/go-cty-yaml` | v1.2.0 | Apache-2.0 |
 | `go.mongodb.org/mongo-driver/v2` | v2.8.0 | Apache-2.0 |
 | `go.opentelemetry.io/auto/sdk` | v1.2.1 | Apache-2.0 |
 | `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin` | v0.70.0 | Apache-2.0 |
@@ -224,34 +273,37 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `go.uber.org/atomic` | v1.11.0 | MIT |
 | `go.uber.org/multierr` | v1.11.0 | MIT |
 | `go.uber.org/zap` | v1.28.0 | MIT |
-| `go.yaml.in/yaml/v3` | v3.0.5 | Apache-2.0 |
+| `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 |
 | `go4.org` | v0.0.0-20260112195520-a5071408f32f | Apache-2.0 |
-| `golang.org/x/crypto` | v0.58.0 | BSD-3-Clause |
+| `golang.org/x/crypto` | v0.59.0 | BSD-3-Clause |
 | `golang.org/x/image` | v0.45.0 | BSD-3-Clause |
-| `golang.org/x/mod` | v0.41.0 | BSD-3-Clause |
-| `golang.org/x/net` | v0.62.0 | BSD-3-Clause |
-| `golang.org/x/oauth2` | v0.36.0 | BSD-3-Clause |
-| `golang.org/x/sync` | v0.24.0 | BSD-3-Clause |
-| `golang.org/x/sys` | v0.49.0 | BSD-3-Clause |
-| `golang.org/x/text` | v0.43.0 | BSD-3-Clause |
+| `golang.org/x/mod` | v0.43.0 | BSD-3-Clause |
+| `golang.org/x/net` | v0.63.0 | BSD-3-Clause |
+| `golang.org/x/oauth2` | v0.38.0 | BSD-3-Clause |
+| `golang.org/x/sync` | v0.25.0 | BSD-3-Clause |
+| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause |
+| `golang.org/x/text` | v0.44.0 | BSD-3-Clause |
 | `golang.org/x/time` | v0.15.0 | BSD-3-Clause |
-| `golang.org/x/tools` | v0.51.0 | BSD-3-Clause |
-| `google.golang.org/genproto/googleapis/api` | v0.0.0-20260803160001-6ac0973c030d | Apache-2.0 |
-| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260803160001-6ac0973c030d | Apache-2.0 |
-| `google.golang.org/grpc` | v1.83.2 | Apache-2.0 |
-| `google.golang.org/protobuf` | v1.36.11 | BSD-3-Clause |
+| `golang.org/x/tools` | v0.52.0 | BSD-3-Clause |
+| `gonum.org/v1/gonum` | v0.17.0 | BSD-3-Clause |
+| `google.golang.org/genproto/googleapis/api` | v0.0.0-20260817212433-ac3dfec99bb1 | Apache-2.0 |
+| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260817212433-ac3dfec99bb1 | Apache-2.0 |
+| `google.golang.org/grpc` | v1.85.0 | Apache-2.0 |
+| `google.golang.org/protobuf` | v1.36.12 | BSD-3-Clause |
 | `gopkg.in/ini.v1` | v1.67.1 | Apache-2.0 |
 | `gopkg.in/natefinch/lumberjack.v2` | v2.2.1 | MIT |
+| `gopkg.in/yaml.v2` | v2.4.0 | Apache-2.0 |
+| `gopkg.in/yaml.v3` | v3.0.1 | Apache-2.0 |
 | `gorm.io/driver/clickhouse` | v0.7.0 | MIT |
 | `gorm.io/driver/mysql` | v1.6.0 | MIT |
 | `gorm.io/driver/postgres` | v1.6.2 | MIT |
 | `gorm.io/gorm` | v1.31.2 | MIT |
 | `gorm.io/plugin/dbresolver` | v1.6.2 | MIT |
 | `gorm.io/plugin/opentelemetry` | v0.1.16 | MIT |
-| `modernc.org/libc` | v1.74.4 | BSD-2-Clause |
+| `modernc.org/libc` | v1.80.1 | BSD-2-Clause |
 | `modernc.org/mathutil` | v1.7.1 | BSD-2-Clause |
-| `modernc.org/memory` | v1.11.0 | BSD-2-Clause |
-| `modernc.org/sqlite` | v1.56.0 | BSD-3-Clause |
+| `modernc.org/memory` | v1.12.1 | BSD-2-Clause |
+| `modernc.org/sqlite` | v1.63.0 | BSD-3-Clause |
 
 ## Rust crates
 
@@ -264,7 +316,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `aes-gcm` | 0.10.3 | Apache-2.0 OR MIT |
 | `ahash` | 0.8.14 | MIT OR Apache-2.0 |
 | `ahash` | 0.7.9 | MIT OR Apache-2.0 |
-| `ahash` | 0.8.12 | MIT OR Apache-2.0 |
 | `aho-corasick` | 1.1.5 | Unlicense OR MIT |
 | `alloc-no-stdlib` | 2.0.4 | BSD-3-Clause |
 | `alloc-stdlib` | 0.2.4 | BSD-3-Clause |
@@ -274,7 +325,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `anstyle` | 1.0.14 | MIT OR Apache-2.0 |
 | `anstyle-parse` | 1.0.0 | MIT OR Apache-2.0 |
 | `anstyle-query` | 1.1.5 | MIT OR Apache-2.0 |
-| `anyhow` | 1.0.104 | MIT OR Apache-2.0 |
 | `anyhow` | 1.0.105 | MIT OR Apache-2.0 |
 | `ar_archive_writer` | 0.5.5 | Apache-2.0 WITH LLVM-exception |
 | `arbitrary` | 1.5.0 | MIT OR Apache-2.0 |
@@ -334,9 +384,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `caps` | 0.5.6 | MIT OR Apache-2.0 |
 | `castaway` | 0.2.4 | MIT |
 | `cbc` | 0.1.2 | MIT OR Apache-2.0 |
-| `cc` | 1.11.2 | MIT OR Apache-2.0 |
-| `cc` | 1.12.0 | MIT OR Apache-2.0 |
 | `cc` | 1.11.3 | MIT OR Apache-2.0 |
+| `cc` | 1.12.0 | MIT OR Apache-2.0 |
 | `cexpr` | 0.6.0 | Apache-2.0 OR MIT |
 | `cfg_aliases` | 0.2.2 | MIT |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
@@ -348,13 +397,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `cipher` | 0.4.4 | MIT OR Apache-2.0 |
 | `clang-sys` | 1.9.1 | Apache-2.0 |
 | `clap` | 3.2.25 | MIT OR Apache-2.0 |
-| `clap` | 4.6.8 | MIT OR Apache-2.0 |
 | `clap` | 4.6.10 | MIT OR Apache-2.0 |
-| `clap` | 4.6.9 | MIT OR Apache-2.0 |
-| `clap_builder` | 4.6.7 | MIT OR Apache-2.0 |
 | `clap_builder` | 4.6.10 | MIT OR Apache-2.0 |
 | `clap_derive` | 3.2.25 | MIT OR Apache-2.0 |
-| `clap_derive` | 4.6.8 | MIT OR Apache-2.0 |
 | `clap_derive` | 4.6.9 | MIT OR Apache-2.0 |
 | `clap_lex` | 0.2.4 | MIT OR Apache-2.0 |
 | `clap_lex` | 1.1.2 | MIT OR Apache-2.0 |
@@ -369,9 +414,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `const-oid` | 0.9.6 | Apache-2.0 OR MIT |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT |
 | `const-random` | 0.1.20 | MIT OR Apache-2.0 |
-| `const-random` | 0.1.18 | MIT OR Apache-2.0 |
 | `const-random-macro` | 0.1.18 | MIT OR Apache-2.0 |
-| `const-random-macro` | 0.1.16 | MIT OR Apache-2.0 |
 | `constant_time_eq` | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | `convert_case` | 0.8.0 | MIT |
 | `core_detect` | 1.0.0 | MIT OR Apache-2.0 |
@@ -393,7 +436,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `cranelift-srcgen` | 0.135.10 | Apache-2.0 WITH LLVM-exception |
 | `crc` | 3.4.0 | MIT OR Apache-2.0 |
 | `crc-catalog` | 2.5.0 | MIT OR Apache-2.0 |
-| `crc32fast` | 1.5.5 | MIT OR Apache-2.0 |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 |
 | `critical-section` | 1.2.0 | MIT OR Apache-2.0 |
 | `crossbeam-channel` | 0.5.17 | MIT OR Apache-2.0 |
@@ -443,7 +485,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `fdlimit` | 0.2.1 | Apache-2.0 |
 | `filetime` | 0.2.30 | MIT OR Apache-2.0 |
 | `filetime_creation` | 0.2.0 | MIT OR Apache-2.0 |
-| `find-msvc-tools` | 0.1.15 | MIT OR Apache-2.0 |
 | `find-msvc-tools` | 0.1.16 | MIT OR Apache-2.0 |
 | `fixedbitset` | 0.5.9 | MIT OR Apache-2.0 |
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 |
@@ -454,7 +495,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `foldhash` | 0.1.5 | Zlib |
 | `foreign-types` | 0.3.2 | MIT OR Apache-2.0 |
 | `foreign-types-shared` | 0.1.1 | MIT OR Apache-2.0 |
-| `form_urlencoded` | 1.2.2 | MIT OR Apache-2.0 |
 | `form_urlencoded` | 1.2.3 | MIT OR Apache-2.0 |
 | `fraction` | 0.15.4 | MIT OR Apache-2.0 |
 | `from_variant` | 3.0.0 | Apache-2.0 |
@@ -480,14 +520,12 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `gimli` | 0.33.0 | MIT OR Apache-2.0 |
 | `git2` | 0.16.1 | MIT OR Apache-2.0 |
 | `glob` | 0.3.4 | MIT OR Apache-2.0 |
-| `h2` | 0.4.20 | MIT |
 | `h2` | 0.4.21 | MIT |
 | `h3` | 0.0.8 | MIT |
 | `h3-quinn` | 0.0.10 | MIT |
 | `hashbrown` | 0.12.3 | MIT OR Apache-2.0 |
-| `hashbrown` | 0.17.1 | MIT OR Apache-2.0 |
-| `hashbrown` | 0.16.1 | MIT OR Apache-2.0 |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 |
+| `hashbrown` | 0.16.1 | MIT OR Apache-2.0 |
 | `hashbrown` | 0.14.5 | MIT OR Apache-2.0 |
 | `hashbrown` | 0.15.5 | MIT OR Apache-2.0 |
 | `hdrhistogram` | 7.6.0 | MIT OR Apache-2.0 |
@@ -497,7 +535,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `hickory-net` | 0.26.4 | MIT OR Apache-2.0 |
 | `hickory-proto` | 0.26.4 | MIT OR Apache-2.0 |
 | `hickory-server` | 0.26.4 | MIT OR Apache-2.0 |
-| `hipstr` | 0.8.0 | MIT OR Apache-2.0 |
+| `hipstr` | 0.8.2 | MIT OR Apache-2.0 |
 | `hmac` | 0.12.1 | MIT OR Apache-2.0 |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 |
 | `hstr` | 3.0.6 | Apache-2.0 |
@@ -645,8 +683,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `phf_shared` | 0.13.1 | MIT |
 | `pin-project` | 1.2.0 | Apache-2.0 OR MIT |
 | `pin-project-internal` | 1.2.0 | Apache-2.0 OR MIT |
-| `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT |
-| `pin-project-lite` | 0.2.18 | Apache-2.0 OR MIT |
+| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT |
 | `pingora` | 0.9.1 | Apache-2.0 |
 | `pingora-cache` | 0.9.1 | Apache-2.0 |
 | `pingora-core` | 0.9.1 | Apache-2.0 |
@@ -760,9 +797,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 |
 | `seq-macro` | 0.3.6 | MIT OR Apache-2.0 |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 |
 | `serde_derive_internals` | 0.29.1 | MIT OR Apache-2.0 |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
 | `serde_path_to_error` | 0.1.20 | MIT OR Apache-2.0 |
@@ -774,7 +811,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `sha1` | 0.10.7 | MIT OR Apache-2.0 |
 | `sha1` | 0.11.0 | MIT OR Apache-2.0 |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 |
-| `sha2` | 0.11.2 | MIT OR Apache-2.0 |
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 |
 | `sharded-slab` | 0.1.7 | MIT |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 |
 | `shlex` | 1.3.0 | MIT OR Apache-2.0 |
@@ -905,7 +942,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `universal-hash` | 0.5.1 | MIT OR Apache-2.0 |
 | `unsafe-libyaml` | 0.2.11 | MIT |
 | `untrusted` | 0.9.0 | ISC |
-| `url` | 2.5.8 | MIT OR Apache-2.0 |
 | `url` | 2.5.9 | MIT OR Apache-2.0 |
 | `utf_types` | 1.0.0 | Apache-2.0 OR MIT |
 | `utf-8` | 0.7.6 | MIT OR Apache-2.0 |
@@ -957,9 +993,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `zen-tmpl` | 2.1.8 | MIT |
 | `zen-types` | 2.1.8 | MIT |
 | `zentinel-modsec` | 0.17.0 | Apache-2.0 |
-| `zerocopy` | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
-| `zerocopy` | 0.8.64 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | `zerofrom` | 0.1.8 | Unicode-3.0 |
 | `zerofrom-derive` | 0.1.8 | Unicode-3.0 |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT |
@@ -969,7 +1003,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `zerovec-derive` | 0.11.7 | Unicode-3.0 |
 | `zip` | 9.2.3 | MIT |
 | `zip` | 9.8.2 | MIT |
-| `zlib-rs` | 0.6.8 | Zlib |
 | `zlib-rs` | 0.6.9 | Zlib |
 | `zmij` | 1.0.23 | MIT |
 | `zopfli` | 0.8.4 | Apache-2.0 |
@@ -1027,6 +1060,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@formatjs/intl-localematcher` | 0.8.13 | MIT |
 | `@hookform/resolvers` | 5.7.1 | MIT |
 | `@img/colour` | 1.1.0 | MIT |
+| `@img/sharp-libvips-linux-x64` | 1.3.4 | LGPL-3.0-or-later |
+| `@img/sharp-linux-x64` | 0.35.5 | Apache-2.0 |
 | `@jridgewell/gen-mapping` | 0.3.13 | MIT |
 | `@jridgewell/remapping` | 2.3.5 | MIT |
 | `@jridgewell/resolve-uri` | 3.1.2 | MIT |
@@ -1040,7 +1075,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@lezer/lr` | 1.4.10 | MIT |
 | `@marijn/find-cluster-break` | 1.0.2 | MIT |
 | `@next/env` | 16.4.6 | MIT |
+| `@next/swc-linux-x64-gnu` | 16.4.6 | MIT |
 | `@parcel/watcher` | 2.6.0 | MIT |
+| `@parcel/watcher-linux-x64-glibc` | 2.6.0 | MIT |
 | `@radix-ui/number` | 1.1.3 | MIT |
 | `@radix-ui/primitive` | 1.1.7 | MIT |
 | `@radix-ui/react-accessible-icon` | 1.1.15 | MIT |
@@ -1106,6 +1143,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@standard-schema/spec` | 1.1.0 | MIT |
 | `@standard-schema/utils` | 0.3.0 | MIT |
 | `@swc/core` | 1.16.0 | Apache-2.0 |
+| `@swc/core-linux-x64-gnu` | 1.16.0 | Apache-2.0 AND MIT |
 | `@swc/counter` | 0.1.3 | Apache-2.0 |
 | `@swc/helpers` | 0.5.23 | Apache-2.0 |
 | `@swc/types` | 0.1.28 | Apache-2.0 |
@@ -1130,6 +1168,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@types/d3-timer` | 3.0.2 | MIT |
 | `@types/d3-transition` | 3.0.9 | MIT |
 | `@types/d3-zoom` | 3.0.8 | MIT |
+| `@types/node` | 26.1.2 | MIT |
+| `@types/react` | 19.2.18 | MIT |
+| `@types/react-dom` | 19.2.4 | MIT |
 | `@types/use-sync-external-store` | 0.0.6 | MIT |
 | `@uiw/codemirror-extensions-basic-setup` | 4.25.11 | MIT |
 | `@uiw/react-codemirror` | 4.25.11 | MIT |
@@ -1154,6 +1195,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `convert-source-map` | 2.0.0 | MIT |
 | `country-region-data` | 4.1.0 | MIT |
 | `crelt` | 1.0.6 | MIT |
+| `csstype` | 3.2.3 | MIT |
 | `d3-array` | 3.2.4 | ISC |
 | `d3-color` | 3.1.0 | ISC |
 | `d3-dispatch` | 3.0.1 | ISC |
@@ -1264,6 +1306,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `tiny-invariant` | 1.3.3 | MIT |
 | `tslib` | 2.8.1 | 0BSD |
 | `tslib` | 2.3.0 | 0BSD |
+| `typescript` | 6.0.3 | Apache-2.0 |
+| `undici-types` | 8.3.0 | MIT |
 | `update-browserslist-db` | 1.2.3 | MIT |
 | `use-callback-ref` | 1.3.3 | MIT |
 | `use-intl` | 4.13.6 | MIT |
@@ -1309,7 +1353,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### Apache-2.0
 
-Applies to 634 components.
+Applies to 646 components.
 
 ```text
 Apache License
@@ -1537,6 +1581,16 @@ This product includes software developed at
 The Apache Software Foundation (https://www.apache.org/).
 ```
 
+Components: `github.com/agext/levenshtein`
+
+```text
+Alrux Go EXTensions (AGExt) - package levenshtein
+Copyright 2016 ALRUX Inc.
+
+This product includes software developed at ALRUX Inc.
+(http://www.alrux.com/).
+```
+
 Components: `github.com/aws/aws-sdk-go-v2`
 
 ```text
@@ -1559,6 +1613,41 @@ Copyright 2014 CoreOS, Inc
 
 This product includes software developed at CoreOS, Inc.
 (http://www.coreos.com/).
+```
+
+Components: `github.com/go-openapi/inflect`
+
+```text
+Copyright 2015-2025 go-swagger maintainers
+
+// SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
+// SPDX-License-Identifier: Apache-2.0
+
+This software library, github.com/go-openapi/jsonpointer, includes software developed
+by the go-swagger and go-openapi maintainers ("go-swagger maintainers").
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this software except in compliance with the License.
+
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0.
+
+This software is copied from, derived from, and inspired by other original software products.
+It ships with copies of other software which license terms are recalled below.
+
+The original software was authored by Chris Farmiloe at https://bitbucket.org/pkg/inflect under a MIT License.
+
+ghttps://bitbucket.org/pkg/inflect
+===========================
+
+Copyright (c) 2011 Chris Farmiloe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 Components: `github.com/go-openapi/jsonpointer`
@@ -1649,7 +1738,86 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Components: `go.yaml.in/yaml/v3`
+Components: `github.com/prometheus/client_golang`
+
+```text
+Prometheus instrumentation library for Go applications
+Copyright 2012-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+
+The following components are included in this product:
+
+perks - a fork of https://github.com/bmizerany/perks
+https://github.com/beorn7/perks
+Copyright 2013-2015 Blake Mizerany, Björn Rabenstein
+See https://github.com/beorn7/perks/blob/master/README.md for license details.
+
+Go support for Protocol Buffers - Google's data interchange format
+http://github.com/golang/protobuf/
+Copyright 2010 The Go Authors
+See source code for license details.
+```
+
+Components: `github.com/prometheus/client_model`
+
+```text
+Data model artifacts for Prometheus.
+Copyright 2012-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+```
+
+Components: `github.com/prometheus/common`
+
+```text
+Common libraries shared by Prometheus Go components.
+Copyright 2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+```
+
+Components: `github.com/prometheus/procfs`
+
+```text
+procfs provides functions to retrieve system, kernel and process
+metrics from the pseudo-filesystem proc.
+
+Copyright 2014-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+```
+
+Components: `github.com/zclconf/go-cty-yaml`
+
+```text
+This package is derived from gopkg.in/yaml.v2, which is copyright
+2011-2016 Canonical Ltd.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Includes mechanical ports of code from libyaml, distributed under its original
+license. See LICENSE.libyaml for more information.
+
+Modifications for cty interfacing copyright 2019 Martin Atkins, and
+distributed under the same license terms.
+```
+
+Components: `go.yaml.in/yaml/v3`, `gopkg.in/yaml.v2`, `gopkg.in/yaml.v3`
 
 ```text
 Copyright 2011-2016 Canonical Ltd.
@@ -1730,6 +1898,7 @@ Copyright notices:
 - Copyright (c) 2013 The github.com/redis/go-redis Authors.
 - Copyright (c) 2013 The Gorilla WebSocket Authors. All rights reserved.
 - Copyright (C) 2013-2016, Yann Collet.
+- Copyright (c) 2013, Georg Reinke (<guelfey at gmail dot com>), Google
 - Copyright (c) 2014 The mathutil Authors. All rights reserved.
 - Copyright (c) 2014-2022  Ulrich Kunitz
 - Copyright (c) 2015, Dave Cheney <dave@cheney.net>
@@ -1737,6 +1906,7 @@ Copyright notices:
 - Copyright (c) 2017 The Libc Authors. All rights reserved.
 - Copyright (c) 2017 The Memory Authors. All rights reserved.
 - Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+- Copyright 2015-2024 Brett Vickers. All rights reserved.
 - Copyright 2019 The Fuchsia Authors.
 - copyright notice, this list of conditions and the following disclaimer
 
@@ -1770,7 +1940,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### BSD-3-Clause
 
-Applies to 54 components.
+Applies to 59 components.
 
 Copyright notices:
 
@@ -1780,14 +1950,17 @@ Copyright notices:
 - Copyright (c) 2009,2014 Google Inc. All rights reserved.
 - Copyright (c) 2010, Google Inc. All rights reserved.
 - Copyright (c) 2011, Evan Shaw <edsrzf@gmail.com>
+- Copyright (c) 2011, Open Knowledge Foundation Ltd.
 - Copyright (c) 2012 Alex Ogier. All rights reserved.
 - Copyright (c) 2012 Dominik Honnef
 - Copyright (c) 2012 The Go Authors. All rights reserved.
 - Copyright (c) 2012-2023 The Gorilla web toolkit authors. All rights reserved.
+- Copyright (c) 2013 Google. All rights reserved.
 - Copyright (c) 2013, Julien Schmidt
 - Copyright (c) 2013, Jyun-Yan You
 - Copyright (c) 2013, The GoGo Authors. All rights reserved.
 - Copyright (c) 2014, Studio B12 GmbH
+- Copyright (c) 2014, WAKAYAMA Shirou
 - Copyright (c) 2015-2020, Tim Heckman
 - Copyright (c) 2015, Gengo, Inc.
 - Copyright (c) 2015, Pierre Curto
@@ -1797,6 +1970,7 @@ Copyright notices:
 - Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 - Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
 - Copyright (C) 2016, Kohei YOSHIDA <https://yosida95.com/>. All rights reserved.
+- Copyright (c) 2017 The Go Authors. All rights reserved.
 - Copyright (c) 2017 The Sqlite Authors. All rights reserved.
 - Copyright (c) 2017, Baidu Inc.
 - Copyright (c) 2017, SeatGeek
@@ -1806,6 +1980,7 @@ Copyright notices:
 - Copyright (c) 2019, Sébastien Crozet
 - Copyright (c) 2020, Matt Dainty
 - Copyright (c) 2021, LinkTed
+- Copyright (c) 2022-Present, Coraza
 - Copyright (c) 2023 The Gorilla Authors. All rights reserved.
 - Copyright (c) 2023, Oath Inc.
 - Copyright (c) 2024 The Gorilla Authors. All rights reserved.
@@ -1823,6 +1998,7 @@ Copyright notices:
 - Copyright © 2017-2018 Arm Limited
 - Copyright © fsnotify Authors. All rights reserved.
 - Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+- Copyright ©2013 The Gonum Authors. All rights reserved.
 - Copyright 2001 Robert Penner
 - Copyright 2009 The Go Authors.
 - Copyright 2009 The Go Authors. All rights reserved. Use of this source code
@@ -2831,10 +3007,11 @@ Public License instead of this License.
 
 ### ISC
 
-Applies to 44 components.
+Applies to 46 components.
 
 Copyright notices:
 
+- Copyright (c) 2012-2016 Dave Collins <dave@davec.name>
 - Copyright (c) 2013-present Cole Bemis
 - Copyright (c) 2015, Dominic Tobias (https://github.com/dominictobias)
 - Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com>
@@ -2871,13 +3048,20 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
+### LGPL-3.0-or-later
+
+Applies to 1 component.
+
+The full text of this license is not shipped with the component sources. See the SPDX license list: https://spdx.org/licenses/
+
 ### MIT
 
-Applies to 883 components.
+Applies to 888 components.
 
 Copyright notices:
 
 - Copyright (c) 2005-2008  Dustin Sallings <dustin@spy.net>
+- Copyright (c) 2006 Kirill Simonov
 - Copyright (c) 2006-2009 Graydon Hoare
 - Copyright (c) 2009-2013 Mozilla Foundation
 - Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
@@ -2886,6 +3070,7 @@ Copyright notices:
 - Copyright (c) 2011 Heather Arthur <fayearthur@gmail.com>
 - Copyright (c) 2011-2012 Peter Bourgon
 - Copyright (c) 2011-2016 Heather Arthur <fayearthur@gmail.com>.
+- Copyright (c) 2012 Dave Grijalva
 - Copyright (c) 2012 Felix Geisendörfer (felix@debuggable.com) and contributors
 - Copyright (c) 2012 Heather Arthur
 - Copyright (C) 2012 Rob Figueiredo
@@ -2896,6 +3081,7 @@ Copyright notices:
 - Copyright (c) 2012-2020 Ugorji Nwoke.
 - Copyright (c) 2012-2021 Charles Banning <clbanning@gmail.com>.  All rights reserved.
 - Copyright (c) 2013 Alif Rachmawadi
+- Copyright (C) 2013 Blake Mizerany
 - Copyright (c) 2013 Brian Jones
 - Copyright (c) 2013 Mitchell Hashimoto
 - Copyright (c) 2013 Oguz Bilgic
@@ -2905,11 +3091,13 @@ Copyright notices:
 - Copyright (c) 2013-2021 Jack Christensen
 - Copyright (c) 2013-2025 The rust-url developers
 - Copyright (c) 2013-NOW  Jinzhu <wosmvp@gmail.com>
+- Copyright (c) 2013-NOW Jinzhu <wosmvp@gmail.com>
 - Copyright (c) 2013-present  Jinzhu <wosmvp@gmail.com>
 - Copyright (c) 2014 Adam Hathcock
 - Copyright (c) 2014 Alex Crichton
 - Copyright (c) 2014 Arnout Kazemier
 - Copyright (c) 2014 Benjamin Sago
+- Copyright (c) 2014 Bob Matcuk
 - Copyright (c) 2014 Carl Lerche and other MIO contributors
 - Copyright (c) 2014 Cenk Altı
 - Copyright (c) 2014 Chris Wong
@@ -2917,6 +3105,7 @@ Copyright notices:
 - Copyright (c) 2014 Jonathan Ong <me@jongleberry.com>
 - Copyright (c) 2014 Manuel Martínez-Almeida
 - Copyright (c) 2014 Mathijs van de Nes
+- Copyright (c) 2014 Mitchell Hashimoto
 - Copyright (c) 2014 Nate Finch
 - Copyright (c) 2014 Paho Lurie-Gregg
 - Copyright (c) 2014 Sean McArthur
@@ -2926,6 +3115,7 @@ Copyright notices:
 - Copyright (c) 2014 The Rust Project Developers
 - Copyright (c) 2014 Ty Overby
 - Copyright (c) 2014 Y. T. CHUNG
+- Copyright (c) 2014 Yasuhiro Matsumoto
 - Copyright (c) 2014-2015 Douglas Christopher Wilson
 - Copyright (c) 2014-2016, Jon Schlinkert
 - Copyright (c) 2014-2017 Buildkite Pty Ltd
@@ -2933,6 +3123,7 @@ Copyright notices:
 - Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca>
 - Copyright (c) 2014-2017, Jon Schlinkert.
 - Copyright (c) 2014-2019 Geoffroy Couprie
+- Copyright (C) 2014-2019, Matt Butcher and Matt Farina
 - Copyright (c) 2014-2020 Alex Saskevich
 - Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 - Copyright (c) 2014-2025 Alex Crichton and Contributors
@@ -2943,6 +3134,7 @@ Copyright notices:
 - Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - Copyright (c) 2014-present, Facebook, Inc. (ONLY ./src/helpers/regenerator* files)
 - Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
+- Copyright (c) 2014, 辣椒面
 - Copyright (c) 2015
 - Copyright (c) 2015 - Jinzhu
 - Copyright (c) 2015 Alice Maz
@@ -2963,6 +3155,7 @@ Copyright notices:
 - Copyright (c) 2015 The Gimli Developers
 - Copyright (c) 2015 The Hickory DNS Developers
 - Copyright (c) 2015 The Rust Project Developers
+- Copyright (c) 2015 Usman Mahmood
 - Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
 - Copyright (c) 2015-2017
 - Copyright (c) 2015-2017 Sebastian Erhart
@@ -2998,6 +3191,7 @@ Copyright notices:
 - Copyright (c) 2016 Jordan Harband
 - Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 - Copyright (c) 2016 json-iterator
+- Copyright (c) 2016 Leonid Bugaev
 - Copyright (c) 2016 Martin Carton
 - Copyright (c) 2016 Martin Geisler
 - Copyright (c) 2016 Paul Mason
@@ -3047,6 +3241,7 @@ Copyright notices:
 - Copyright (c) 2017 http-rs authors
 - Copyright (c) 2017 Ilya Kantor
 - Copyright (c) 2017 Jim McGrath
+- Copyright (c) 2017 Jun Kimura
 - Copyright (c) 2017 Kyle Banks
 - Copyright (c) 2017 Michel Weststrate
 - Copyright (c) 2017 Nikolai Vazquez
@@ -3060,6 +3255,7 @@ Copyright notices:
 - Copyright (c) 2017 The Tokio Authors
 - Copyright (c) 2017 Thomas Bahn and contributors
 - Copyright (c) 2017 tokio-jsonrpc developers
+- Copyright (c) 2017-2018 Fredrik Nicol
 - Copyright (c) 2017-2018 Sergio Benitez
 - Copyright (c) 2017-2020 Google Inc.
 - Copyright (c) 2017-2020 The Rust Project Developers
@@ -3067,6 +3263,7 @@ Copyright notices:
 - Copyright (c) 2017-2024 Ludovic Fernandez
 - Copyright (c) 2017-2024 oyvindln
 - Copyright (c) 2017-2025 RustCrypto Developers
+- Copyright (c) 2017-2026 Martin Atkins and various other contributors
 - Copyright (c) 2017-present Devon Govett
 - Copyright (c) 2017-present, Jon Schlinkert.
 - Copyright (c) 2018 Akash Kurdekar
@@ -3167,6 +3364,7 @@ Copyright notices:
 - Copyright (c) 2020 Tania Batieva
 - Copyright (c) 2020 Vercel, Inc.
 - Copyright (c) 2020-2022 The RustCrypto Project Developers
+- Copyright (c) 2020-2023 Crowdsec
 - Copyright (c) 2020-2023 The RustCrypto Project Developers
 - Copyright (c) 2020-2025 The RustCrypto Project Developers
 - Copyright (c) 2020-2026 Dmitry Dygalo
@@ -3174,11 +3372,13 @@ Copyright notices:
 - Copyright (c) 2020-NOW  Daniel <daniel.thekurniadi@gmail.com>
 - Copyright (c) 2021 - 2023 Thomas Pelletier
 - Copyright (c) 2021 Dany Castillo
+- Copyright (c) 2021 golang-jwt maintainers
 - Copyright (c) 2021 Inspect JS
 - Copyright (c) 2021 Jake McGinty
 - Copyright (c) 2021 Marc-Antoine Perennou
 - Copyright (c) 2021 Oliver Giersch
 - Copyright (c) 2021 Parker Timmerman
+- Copyright (c) 2021 Petar Dambovaliev
 - Copyright (c) 2021 RustCrypto Developers
 - Copyright (c) 2021 Sasha Koss and Lesha Koss https://kossnocorp.mit-license.org
 - Copyright (c) 2021 Stephen M. Coakley
@@ -3186,6 +3386,7 @@ Copyright notices:
 - Copyright (c) 2021 The RustCrypto Project Developers
 - Copyright (c) 2021-2022 The Nushell Project Developers
 - Copyright (c) 2021-2023 The RustCrypto Project Developers
+- Copyright (c) 2021-2024 glebarez
 - Copyright (c) 2021-2025 The RustCrypto Project Developers
 - Copyright (c) 2021-2026 RustCrypto Developers
 - Copyright (c) 2021-present Floating UI contributors
@@ -3199,13 +3400,13 @@ Copyright notices:
 - Copyright (c) 2022 Ibraheem Ahmed
 - Copyright (c) 2022 Jordan Harband
 - Copyright (c) 2022 Nugine
-- Copyright (c) 2022 Nuno Cruces
 - Copyright (c) 2022 Paco Coursey
 - Copyright (c) 2022 Scott Godwin
 - Copyright (c) 2022 Steven Fackler
 - Copyright (c) 2022 The critical-section authors
 - Copyright (c) 2022 The embedded-io authors
 - Copyright (c) 2022 The RustCrypto Project Developers
+- Copyright (c) 2022 wasilibs authors
 - Copyright (c) 2022 WorkOS
 - Copyright (c) 2022 zstone12
 - Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -3220,6 +3421,7 @@ Copyright notices:
 - Copyright (c) 2023 The Rust Project Developers
 - Copyright (c) 2023-2025 Sean McArthur
 - Copyright (c) 2023-2026 Yegor Bugayenko
+- Copyright (c) 2024 Alex Garcia
 - Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - Copyright (c) 2024 Colin McDonnell
 - Copyright (c) 2024 ECMAScript Shims
@@ -3227,6 +3429,7 @@ Copyright notices:
 - Copyright (c) 2024 Jacob Pratt et al.
 - Copyright (c) 2024 Jan Amann
 - Copyright (c) 2024 Jordan Harband
+- Copyright (c) 2024 Lucas TESSON - PandatiX <lucastesson@protonmail.com>
 - Copyright (c) 2024 Scallop Ye
 - Copyright (c) 2024 The lru-slab Developers
 - Copyright (c) 2024 Viva Republica, Inc.
@@ -3239,12 +3442,14 @@ Copyright notices:
 - Copyright (c) 2025 rutrum
 - Copyright (c) 2025 Vercel, Inc.
 - Copyright (c) 2025-2026 The RustCrypto Project Developers
+- Copyright (c) 2026-now TreeNewBee
 - Copyright (c) Facebook, Inc. and its affiliates.
 - Copyright (c) Individual contributors
 - Copyright (c) Jacob Pratt
 - Copyright (c) Jacob Pratt et al.
 - Copyright (c) Jordan Harband and contributors
 - Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
+- Copyright (c) Matteo Collina and Undici contributors
 - Copyright (c) Meta Platforms, Inc. and affiliates.
 - Copyright (c) Microsoft Corporation.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
@@ -3255,29 +3460,7 @@ Copyright notices:
 - Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 - Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com>
 - Copyright © 2005-2013 Rich Felker
-- Copyright © 2018, Simonas Kazlauskas
-- Copyright © 2024 Sasha Koss
-- Copyright © Jorge Bucaran <<https://jorgebucaran.com>>
-- Copyright <YEAR> <COPYRIGHT HOLDER>
-- Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
-- Copyright 2013 Andrey Sitnik <andrey@sitnik.es>
-- Copyright 2013 Thorsten Lorenz.
-- Copyright 2013-2014 RAD Game Tools and Valve Software
-- Copyright 2014 Andrey Sitnik <andrey@sitnik.es> and other contributors
-- Copyright 2014–present Olivier Lalonde <olalonde@gmail.com>, James Talmage <james@talmage.io>, Ruben Verborgh
-- Copyright 2015 The Fancy Regex Authors.
-- Copyright 2016 Nika Layzell
-- Copyright 2017 Andrey Sitnik <andrey@sitnik.ru>
-- Copyright 2017 Juniper Networks, Inc.
-- Copyright 2017-2023 Eira Fransham.
-- Copyright 2018 Developers of the Rand project
-- Copyright 2018 Logan Smyth <loganfsmyth@gmail.com>
-- Copyright 2018 Parity Technologies (UK) Ltd.
-- Copyright 2019 Justin Ridgewell <jridgewell@google.com>
-- Copyright 2019 Marten Seemann
-- Copyright 2020 Developers of the ipnetwork project
-- Copyright 2022 Andrey Sitnik <andrey@sitnik.ru> and other contributors
-- Remaining 11 notices omitted; see the original license file of each component.
+- Remaining 33 notices omitted; see the original license file of each component.
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -3337,7 +3520,7 @@ SOFTWARE.
 
 ### MPL-2.0
 
-Applies to 6 components.
+Applies to 7 components.
 
 ```text
 Mozilla Public License Version 2.0
@@ -3900,7 +4083,7 @@ For more information, please refer to <http://unlicense.org/>
 
 ### Zlib
 
-Applies to 7 components.
+Applies to 6 components.
 
 Copyright notices:
 
