@@ -5,8 +5,6 @@
     "analytics": "流量统计与维护",
     "columns": "管理列",
     "refresh": "刷新",
-    "save": "复制筛选链接",
-    "saved": "已复制当前筛选链接",
     "copyFailed": "复制失败",
     "copy": "复制标识",
     "copied": "已复制",
@@ -79,14 +77,12 @@
     "body": "请求体",
     "evidence": "安全证据",
     "loadFailed": "请求记录读取失败",
-    "trend": "请求与安全命中趋势",
     "allRequests": "全部请求",
     "hits": "安全命中",
     "methodPath": "方法 / 路径",
     "totals": "{n} 条请求 · {ips} 个 IP · 第 {page} 页",
     "prev": "上一页",
     "next": "下一页",
-    "empty": "当前时段没有请求",
-    "pick": "选择一条请求查看详情"
+    "empty": "当前时段没有请求"
   }
 }
