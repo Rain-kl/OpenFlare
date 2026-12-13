@@ -44,7 +44,8 @@ class InspectOrigin(Controller):
                 self.answer(b"slow-origin-ok")
             return
         if self.path == "/cookies":
-            self.answer(self.headers.get("Cookie", "").encode())
+            labels = ", ".join(self.headers.get_all("X-App-Label", []))
+            self.answer(self.headers.get("Cookie", "").encode(), headers=(("X-App-Labels", labels),))
             return
         if self.path == "/set-cookies":
             self.answer(b"cookies", headers=(("Set-Cookie", "a=1; Path=/"),
@@ -344,8 +345,11 @@ def main(edge_binary: str, h3_binary: str):
                     assert "/length-zero-early" not in origin.post_attempts
                     print("PASS HTTP/3 rejects excess DATA for Content-Length: 0 before request FIN", flush=True)
                     print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
-                    cookies = probe(path="/cookies", headers=["cookie: first=1", "cookie: second=2"])
+                    cookies = probe(path="/cookies", headers=[
+                        "cookie: first=1", "x-app-label: blue", "cookie: second=2", "x-app-label: green",
+                    ])
                     assert cookies["body"] == "first=1; second=2", cookies
+                    assert cookies["headers"]["x-app-labels"] == "blue, green", cookies
                     multi = probe(path="/set-cookies")
                     assert multi["status"] == 200 and multi["set_cookies"] == [
                         "a=1; Path=/", "b=2; HttpOnly"], multi

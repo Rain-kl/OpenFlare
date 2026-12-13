@@ -695,7 +695,7 @@ async fn forward(
         effective_size.map(|size| size as usize),
         buffer,
         Arc::clone(&context.spool_slots),
-    )?;
+    );
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
     let _flush_guard = session.deferred_flush_guard();
