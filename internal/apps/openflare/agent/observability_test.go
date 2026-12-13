@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -229,6 +231,41 @@ func TestBuildNodeAccessLogRecordsKeepsOnlySupportedRequestContext(t *testing.T)
 	require.Equal(t, id, records[4].RequestID)
 	require.Equal(t, "trusted_proxy", records[4].ClientIPSource)
 	require.Equal(t, forwarded.PeerAddr, records[4].PeerAddr)
+}
+
+type echoAccessGeoIP struct{ fakeGeoIPProvider }
+
+func (*echoAccessGeoIP) GetGeoInfo(ip net.IP) (*pkggeoip.GeoInfo, error) {
+	return &pkggeoip.GeoInfo{Name: ip.String()}, nil
+}
+
+func TestAccessLogGeoUsesClientWithoutChangingWireAddress(t *testing.T) {
+	previous := sharedAccessLogGeoInstance
+	sharedAccessLogGeoInstance = &echoAccessGeoIP{}
+	t.Cleanup(func() { sharedAccessLogGeoInstance = previous })
+
+	const direct = " [::ffff:192.0.2.1]:443 "
+	logs := []protocol.NodeAccessLog{
+		{RemoteAddr: direct, PeerAddr: direct},
+		{RemoteAddr: "[2001:db8::2]:80", PeerAddr: "192.0.2.7", ForwardedClientIP: true},
+		{RemoteAddr: "invalid", PeerAddr: "invalid"},
+		{PeerAddr: "192.0.2.1", ForwardedClientIP: true},
+	}
+	rows, err := projectTestLogs(t.Context(), &cpnode.OpenFlareNode{NodeID: "edge"}, logs, time.Now())
+	require.NoError(t, err)
+	require.Len(t, rows, len(logs))
+	require.Equal(t, "[::ffff:192.0.2.1]:443", rows[0].RemoteAddr)
+	require.Equal(t, "192.0.2.1", rows[0].Region)
+	require.Equal(t, "192.0.2.1", rows[0].PeerAddr)
+	require.Equal(t, "peer", rows[0].ClientIPSource)
+	require.Equal(t, "2001:db8::2", rows[1].Region)
+	require.Equal(t, "192.0.2.7", rows[1].PeerAddr)
+	require.Equal(t, "trusted_proxy", rows[1].ClientIPSource)
+	for _, row := range rows[2:] {
+		require.Empty(t, row.Region)
+		require.Empty(t, row.PeerAddr)
+		require.Empty(t, row.ClientIPSource)
+	}
 }
 
 func TestBuildNodeAccessLogRecordsConfirmsPublishedSite(t *testing.T) {

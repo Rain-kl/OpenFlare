@@ -149,7 +149,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 		bytesSent := max(item.BytesSent, 0)
 		requestLength := max(item.RequestLength, 0)
 		requestTimeMs := max(item.RequestTimeMs, 0)
-		normalizedIP := normalizeAccessLogIP(item.RemoteAddr)
+		normalizedIP, remoteIP := normalizeAccessLogIP(item.RemoteAddr)
 		var clientASN uint32
 		var clientCountry, clientRegion, ipFamily, geoSource string
 		var clientLat, clientLon *float64
@@ -170,7 +170,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 			NodeID:        nodeID,
 			LoggedAt:      accessLogTime(item, reportedAt),
 			RemoteAddr:    strings.TrimSpace(item.RemoteAddr),
-			Region:        resolveAccessLogRegion(ctx, item.RemoteAddr),
+			Region:        resolveAccessLogRegion(ctx, remoteIP),
 			Host:          strings.TrimSpace(item.Host),
 			Path:          truncateForDatabase(path, pathLimit),
 			WAFAction:     wafAction,
@@ -228,8 +228,14 @@ func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeA
 	if item.StartedAtUnixUs > 0 && item.StartedAtUnixUs <= record.LoggedAt.UnixMicro() {
 		record.StartedAtUnixUs = item.StartedAtUnixUs
 	}
-	peer := normalizeAccessLogIP(item.PeerAddr)
-	if peer == "" || clientIP == "" || (!item.ForwardedClientIP && peer != clientIP) {
+	if clientIP == "" {
+		return
+	}
+	peer := clientIP
+	if item.PeerAddr != item.RemoteAddr {
+		peer, _ = normalizeAccessLogIP(item.PeerAddr)
+	}
+	if peer == "" || (!item.ForwardedClientIP && peer != clientIP) {
 		return
 	}
 	record.PeerAddr = peer
