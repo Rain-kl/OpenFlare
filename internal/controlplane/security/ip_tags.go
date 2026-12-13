@@ -5,7 +5,6 @@ package security
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -44,8 +43,8 @@ func IPGroupTags(ctx context.Context, addresses []string) ([][]IPGroupTag, error
 		return nil, err
 	}
 	for _, group := range groups {
-		var members []string
-		if err := json.Unmarshal([]byte(group.IPList), &members); err != nil {
+		members, err := DecodeWAFIPList(group.IPList)
+		if err != nil {
 			return nil, fmt.Errorf("read IP group %d members: %w", group.ID, err)
 		}
 		for _, member := range members {

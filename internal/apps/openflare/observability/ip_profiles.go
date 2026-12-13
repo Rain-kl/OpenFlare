@@ -125,6 +125,7 @@ func IPProfilesHandler(c *gin.Context) {
 	defer cancel()
 	rows, total, err := cpobs.IPProfiles(ctx, q, reviewReader{})
 	if err != nil {
+		logger.ErrorF(ctx, "[Observability] read IP profiles: %v", err)
 		response.AbortWithError(c, http.StatusServiceUnavailable, "IP profiles unavailable")
 		return
 	}

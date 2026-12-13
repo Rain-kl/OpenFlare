@@ -5,6 +5,7 @@ package observability
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/netip"
 	"time"
@@ -54,15 +55,15 @@ type IPProfile struct {
 func IPProfiles(ctx context.Context, q model.OpenFlareAccessLogQuery, reader IPAssessmentReader) ([]IPProfile, int64, error) {
 	st, err := logstore.Active(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("select active log store: %w", err)
 	}
 	rows, err := st.AccessLogs.IPSummaries(ctx, q, time.Time{})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("read IP summaries: %w", err)
 	}
 	total, err := st.AccessLogs.CountIPSummaries(ctx, q)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("count IP summaries: %w", err)
 	}
 	return attachAssessments(ctx, rows, q.Until, reader), total, nil
 }
