@@ -325,13 +325,23 @@ func CleanupAccessHours(ctx context.Context, s *Store, now time.Time) (int64, er
 	}
 }
 
+// Every batch increments the same total and locally owned counters.
+var accessHourConflict = func() string {
+	updates := strings.Split(hourFields, ",")
+	for i, col := range updates {
+		updates[i] = col + "=of_access_log_hourly." + col + "+excluded." + col
+	}
+	return " ON CONFLICT(node_id,hour,host) DO UPDATE SET " + strings.Join(updates, ",")
+}()
+
 // Aggregate once per batch inside the detail transaction. Stable lock order
 // avoids deadlocks between PostgreSQL writers touching overlapping buckets.
 func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) error {
 	floor := retainedHour(now)
 	const bindings = 11
 	totals := make(map[hourKey][4]int64)
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		k := hourKey{row.LoggedAt.UTC().Truncate(time.Hour).Unix(), row.NodeID, row.Host}
 		if k.Sec < floor {
 			continue
@@ -351,16 +361,17 @@ func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) e
 	if len(totals) == 0 {
 		return nil
 	}
-	updates := strings.Split(hourFields, ",")
-	for i, col := range updates {
-		updates[i] = col + "=of_access_log_hourly." + col + "+excluded." + col
-	}
-	for keys := range slices.Chunk(slices.SortedFunc(maps.Keys(totals), cmpKey), portableBindLimit/bindings) {
-		args := make([]any, 0, len(keys)*bindings)
-		for _, k := range keys {
-			var hour any = k.Sec
-			if isPostgresDialect(tx) {
+	keys := slices.AppendSeq(make([]hourKey, 0, len(totals)), maps.Keys(totals))
+	slices.SortFunc(keys, cmpKey)
+	postgres := isPostgresDialect(tx)
+	for chunk := range slices.Chunk(keys, portableBindLimit/bindings) {
+		args := make([]any, 0, len(chunk)*bindings)
+		for _, k := range chunk {
+			var hour any
+			if postgres {
 				hour = time.Unix(k.Sec, 0).UTC()
+			} else {
+				hour = k.Sec
 			}
 			args = append(args, k.Node, hour, k.Host)
 			c := totals[k]
@@ -370,7 +381,7 @@ func accumulateAccessHours(tx *gorm.DB, rows []m.NodeAccessLog, now time.Time) e
 				}
 			}
 		}
-		q := "INSERT INTO of_access_log_hourly(node_id,hour,host," + hourFields + ") VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,?,?,?,?,?,?,?,?,?),", len(keys)), ",") + " ON CONFLICT(node_id,hour,host) DO UPDATE SET " + strings.Join(updates, ",")
+		q := "INSERT INTO of_access_log_hourly(node_id,hour,host," + hourFields + ") VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,?,?,?,?,?,?,?,?,?),", len(chunk)), ",") + accessHourConflict
 		if err := tx.Exec(q, args...).Error; err != nil {
 			return err
 		}

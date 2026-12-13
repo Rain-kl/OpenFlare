@@ -1179,9 +1179,22 @@ func TestGormListAccessLogHourly(t *testing.T) {
 		{ID: 3, NodeID: "n1", LoggedAt: base.Add(20 * time.Minute), Host: "b.example.com", StatusCode: 404, BytesSent: 300, RequestLength: 30},
 		{ID: 4, NodeID: "n1", LoggedAt: base.Add(time.Hour), Host: "a.example.com", StatusCode: 200, BytesSent: 400, RequestLength: 40},
 		{ID: 5, NodeID: "n2", LoggedAt: base, Host: "c.example.com", StatusCode: 200, BytesSent: 999, RequestLength: 99},
+		{ID: 6, NodeID: "n1", LoggedAt: base.Add(45 * time.Minute), Host: "a.example.com", StatusCode: 502, BytesSent: 50, RequestLength: 5},
 	}
-	if err := s.BatchInsertNodeAccessLogs(ctx, rows); err != nil {
-		t.Fatalf("insert: %v", err)
+	// Aggregate the first host within one batch, then increment it in another.
+	for _, batch := range [][]analyticsmodel.NodeAccessLog{rows[:5], rows[5:]} {
+		if err := s.BatchInsertNodeAccessLogs(ctx, batch); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+
+	// With no imported history, local ownership must match the totals.
+	var mismatches int64
+	err := s.db.Table("of_access_log_hourly").Where(
+		"request_count <> owned_request_count OR error_count <> owned_error_count OR bytes_sent <> owned_bytes_sent OR request_length <> owned_request_length",
+	).Count(&mismatches).Error
+	if err != nil || mismatches != 0 {
+		t.Fatalf("local counters: %d mismatches, err=%v", mismatches, err)
 	}
 
 	got, err := s.ListAccessLogHourly(ctx, "n1", base)
@@ -1192,7 +1205,7 @@ func TestGormListAccessLogHourly(t *testing.T) {
 		t.Fatalf("got %d rows, want 3: %+v", len(got), got)
 	}
 	want := []analyticsmodel.AccessLogHourly{
-		{NodeID: "n1", Hour: base, Host: "a.example.com", RequestCount: 2, ErrorCount: 1, BytesSent: 300, RequestLength: 30},
+		{NodeID: "n1", Hour: base, Host: "a.example.com", RequestCount: 3, ErrorCount: 2, BytesSent: 350, RequestLength: 35},
 		{NodeID: "n1", Hour: base, Host: "b.example.com", RequestCount: 1, ErrorCount: 0, BytesSent: 300, RequestLength: 30},
 		{NodeID: "n1", Hour: base.Add(time.Hour), Host: "a.example.com", RequestCount: 1, ErrorCount: 0, BytesSent: 400, RequestLength: 40},
 	}
