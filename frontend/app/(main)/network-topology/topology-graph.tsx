@@ -10,6 +10,7 @@ import {
   BaseEdge,
   ControlButton,
   Controls,
+  EdgeLabelRenderer,
   MiniMap,
   Handle,
   Position,
@@ -35,9 +36,17 @@ import {
   topologyProtocol,
   topologyRtt,
 } from './topology-display';
-import { linkPorts, parallelLanes, topologyCurve } from './topology-link-path';
+import {
+  linkPorts,
+  parallelLanes,
+  topologyCurve,
+  topologyLabelAnchors,
+} from './topology-link-path';
 type GraphNode = Node<{ item: TopologyNode }, 'topologyNode'>;
-type GraphEdge = Edge<{ lane: number }, 'topologyLink'>;
+type GraphEdge = Edge<
+  { lane: number; anchor?: number; dimmed: boolean },
+  'topologyLink'
+>;
 type Positions = Record<string, XYPosition>;
 const positionKey = 'openflare:network-topology:positions';
 const nodeWidth = 192;
@@ -59,20 +68,29 @@ function loadPositions(): Positions {
 }
 
 function TopologyGraphEdge(props: EdgeProps<GraphEdge>) {
-  const [path, x, y] = topologyCurve(props, props.data?.lane ?? 0);
+  const [path, x, y] = topologyCurve(
+    props,
+    props.data?.lane ?? 0,
+    props.data?.anchor,
+  );
   return (
-    <BaseEdge
-      id={props.id}
-      path={path}
-      style={props.style}
-      label={props.label}
-      labelX={x}
-      labelY={y}
-      labelStyle={props.labelStyle}
-      labelBgStyle={props.labelBgStyle}
-      labelBgPadding={[4, 2]}
-      labelBgBorderRadius={4}
-    />
+    <>
+      <BaseEdge id={props.id} path={path} style={props.style} />
+      {props.label && (
+        <EdgeLabelRenderer>
+          <span
+            aria-hidden='true'
+            className={cn(
+              'topology-rtt absolute rounded bg-card px-1 py-0.5 text-[11px] leading-none tabular-nums whitespace-nowrap text-card-foreground',
+              props.data?.dimmed && 'text-muted-foreground/50',
+            )}
+            style={{ left: x, top: y, transform: 'translate(-50%, -50%)' }}
+          >
+            {props.label}
+          </span>
+        </EdgeLabelRenderer>
+      )}
+    </>
   );
 }
 
@@ -135,7 +153,11 @@ const nodeTypes = { topologyNode: TopologyGraphNode };
 const edgeTypes = { topologyLink: TopologyGraphEdge };
 const minZoom = 0.16;
 
-const fitOptions = { padding: 0.14, minZoom, maxZoom: 1 };
+const fitOptions = {
+  padding: { top: '56px', bottom: '52px', x: '32px' },
+  minZoom,
+  maxZoom: 1,
+} as const;
 
 function TopologyControls({
   scopeKey,
@@ -225,49 +247,82 @@ export function TopologyGraph({
     });
   };
   const layoutNodes = useMemo(() => {
-    const edgeCount = inventory.filter((item) => item.kind === 'edge').length;
+    const visible = inventory.filter((item) => visibleIds.has(item.id));
+    const edgeCount = visible.filter((item) => item.kind === 'edge').length;
+    const leafCount = visible.filter(
+      (item) => item.kind === 'compute' || item.kind === 'connector',
+    ).length;
+    const rowGap = 124;
+    const center = ((Math.max(edgeCount, leafCount, 1) - 1) * rowGap) / 2;
     let edgeRow = 0,
       leafRow = 0;
-    return inventory.flatMap((item): GraphNode[] => {
-      const row =
-        item.kind === 'edge'
-          ? edgeRow++
-          : item.kind === 'controller'
-            ? 0
-            : leafRow++;
-      if (!visibleIds.has(item.id)) return [];
+    return visible.map((item): GraphNode => {
+      const position = { x: 0, y: center };
+      if (item.kind === 'edge') {
+        position.x = 320;
+        position.y += (edgeRow++ - (edgeCount - 1) / 2) * rowGap;
+      } else if (item.kind !== 'controller') {
+        position.x = 760;
+        position.y += (leafRow++ - (leafCount - 1) / 2) * rowGap;
+      }
+      return {
+        id: item.id,
+        type: 'topologyNode',
+        position: layout.positions[item.id] ?? position,
+        width: nodeWidth,
+        height: item.access ? 88 : 68,
+        data: { item },
+        ariaLabel: [
+          item.name,
+          t(`kind.${item.kind}`),
+          item.status === 'offline' ? t('status.offline') : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    });
+  }, [inventory, layout.positions, t, visibleIds]);
+  const { positionedLinks, anchors } = useMemo(() => {
+    const boxes = layoutNodes.map(({ id, position, width, height }) => ({
+      id,
+      ...position,
+      width: width ?? nodeWidth,
+      height: height ?? 68,
+    }));
+    const byId = new Map(boxes.map((box) => [box.id, box]));
+    const lanes = parallelLanes(links);
+    const positionedLinks = links.flatMap((link) => {
+      const source = byId.get(link.source);
+      const target = byId.get(link.target);
+      if (!source || !target) return [];
+      const [from, to] = linkPorts(source, target);
       return [
         {
-          id: item.id,
-          type: 'topologyNode',
-          position: layout.positions[item.id] ?? {
-            x:
-              item.kind === 'controller'
-                ? 0
-                : item.kind === 'edge'
-                  ? 320 + (row % 2) * 80
-                  : 740 + (row % 2) * 68,
-            y:
-              item.kind === 'controller'
-                ? Math.max(0, (edgeCount - 1) * 69 + 10)
-                : row * 138 + (item.kind === 'edge' ? 0 : 47),
+          link,
+          from,
+          to,
+          id: link.id,
+          lane: lanes.get(link.id) ?? 0,
+          text: link.rtt_ms == null ? '' : topologyRtt(t, link.rtt_ms),
+          curve: {
+            sourcePosition: from,
+            targetPosition: to,
+            sourceX: source.x + (from === Position.Right ? source.width : 0),
+            targetX: target.x + (to === Position.Right ? target.width : 0),
+            sourceY: source.y + source.height / 2,
+            targetY: target.y + target.height / 2,
           },
-          width: nodeWidth,
-          height: item.access ? 88 : 68,
-          data: { item },
-          ariaLabel: [
-            item.name,
-            t(`kind.${item.kind}`),
-            item.status === 'offline' ? t('status.offline') : null,
-          ]
-            .filter(Boolean)
-            .join(' · '),
         },
       ];
     });
-  }, [inventory, layout.positions, t, visibleIds]);
-  const byId = new Map(layoutNodes.map((node) => [node.id, node.position]));
-  const lanes = useMemo(() => parallelLanes(links), [links]);
+    return {
+      positionedLinks,
+      anchors: topologyLabelAnchors(
+        positionedLinks.filter((link) => link.text),
+        boxes,
+      ),
+    };
+  }, [layoutNodes, links, t]);
 
   const relatedLinks = new Set<string>();
   const relatedNodes = new Set(
@@ -289,39 +344,34 @@ export function TopologyGraph({
     selected: node.id === selectedId,
     style: { opacity: focusing && !relatedNodes.has(node.id) ? 0.45 : 1 },
   }));
-  const edges = links.flatMap((link): GraphEdge[] => {
-    const source = byId.get(link.source),
-      target = byId.get(link.target);
-    if (!source || !target) return [];
-    const [from, to] = linkPorts(source, target);
+  const edges = positionedLinks.map(
+    ({ link, from, to, lane, text }): GraphEdge => {
+      const anchor = anchors.get(link.id);
+      const selected = link.id === selectedLinkId;
+      const focused = relatedLinks.has(link.id);
 
-    const selected = link.id === selectedLinkId;
-    const focused = relatedLinks.has(link.id);
-
-    const heartbeat = link.protocol === 'heartbeat';
-    const protocol = topologyProtocol(t, link.protocol);
-    const state = t(`status.${link.status}`);
-    const label =
-      link.rtt_ms == null
-        ? [protocol, state].filter(Boolean).join(' · ')
-        : `${protocol} · ${topologyRtt(t, link.rtt_ms)}`;
-    const stroke = heartbeat
-      ? 'var(--color-muted-foreground)'
-      : {
-          connected: 'var(--color-success)',
-          failed: 'var(--color-destructive)',
-          candidate: 'var(--color-warning)',
-          stale: 'var(--color-warning)',
-        }[link.status];
-    return [
-      {
+      const heartbeat = link.protocol === 'heartbeat';
+      const protocol = topologyProtocol(t, link.protocol);
+      const state = t(`status.${link.status}`);
+      const label = text
+        ? `${protocol} · ${text}`
+        : [protocol, state].filter(Boolean).join(' · ');
+      const stroke = heartbeat
+        ? 'var(--color-muted-foreground)'
+        : {
+            connected: 'var(--color-success)',
+            failed: 'var(--color-destructive)',
+            candidate: 'var(--color-warning)',
+            stale: 'var(--color-warning)',
+          }[link.status];
+      return {
         id: link.id,
         sourceHandle: from + '-source',
         targetHandle: to + '-target',
         source: link.source,
         target: link.target,
         type: 'topologyLink',
-        data: { lane: lanes.get(link.id) ?? 0 },
+        data: { lane, anchor, dimmed: focusing && !focused },
         selected,
         zIndex: selected ? 2 : focused ? 1 : 0,
         ariaLabel: `${topologyPath(link, names)} · ${label}`,
@@ -337,18 +387,14 @@ export function TopologyGraph({
                 ? '6 4'
                 : '2 4',
         },
-        label: link.rtt_ms == null ? undefined : topologyRtt(t, link.rtt_ms),
-        labelStyle: { fill: 'var(--foreground)', fontSize: 11 },
-        labelBgStyle: { fill: 'var(--card)', fillOpacity: 1 },
-        labelBgPadding: [5, 3],
-        labelBgBorderRadius: 4,
-      },
-    ];
-  });
+        label: text && (selected || anchor != null) ? text : undefined,
+      };
+    },
+  );
 
   return (
     <div
-      className='h-[clamp(22rem,calc(100svh-20rem),58rem)] w-full overflow-hidden bg-muted/20'
+      className='absolute inset-0 overflow-hidden bg-muted/20'
       onKeyDown={(event) => {
         if (event.key === 'Escape') onClearSelection();
       }}

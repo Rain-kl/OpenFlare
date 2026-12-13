@@ -243,7 +243,7 @@ export function TopologyWorkspace() {
       className={cn(
         'min-w-0 rounded-lg border bg-card text-card-foreground focus-visible:outline-2 focus-visible:outline-ring',
         view === 'graph'
-          ? 'absolute top-2 right-2 z-10 max-h-[calc(100%-1rem)] w-[min(21rem,calc(100%-1rem))] overflow-y-auto overscroll-contain shadow-md'
+          ? 'absolute right-2 bottom-2 z-20 max-h-[45%] w-56 max-w-[calc(100%-1rem)] overflow-y-auto overscroll-contain shadow-md lg:top-2 lg:bottom-auto lg:max-h-[calc(100%-1rem)]'
           : 'scroll-mt-5 border-dashed',
       )}
     >
@@ -259,7 +259,7 @@ export function TopologyWorkspace() {
     </aside>
   );
   return (
-    <PageContainer className='gap-4'>
+    <PageContainer compact fillViewport={view === 'graph'} className='gap-3'>
       <PageHeader
         title={t('title')}
         icon={Workflow}
@@ -286,106 +286,127 @@ export function TopologyWorkspace() {
         />
       )}
       {snapshot && (
-        <>
-          <Tabs value={view} onValueChange={setView} className='min-w-0 gap-3'>
-            <div className='min-w-0 border-b border-dashed'>
-              <TabsList
-                ref={tabs}
-                variant='line'
-                aria-label={t('views')}
-                className='max-w-full justify-start gap-1 px-0 sm:gap-3'
-              >
-                <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
-                <TabsTrigger value='nodes'>{t('list')}</TabsTrigger>
-                <TabsTrigger value='links'>{t('links')}</TabsTrigger>
-              </TabsList>
-            </div>
-            <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
-              <div className='flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto'>
-                <SearchInput
-                  value={search}
-                  onValueChange={setSearch}
-                  aria-label={t('search')}
-                  placeholder={t('search')}
-                  className='w-full sm:w-64'
-                />
-                <Select value={kind} onValueChange={setKind}>
-                  <SelectTrigger
-                    aria-label={t('filterKind')}
-                    className='w-fit min-w-28'
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='all'>{t('allNodes')}</SelectItem>
-                    {nodeKinds.map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {t(`kind.${value}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+        <Tabs
+          value={view}
+          onValueChange={setView}
+          className='min-h-0 min-w-0 flex-1 gap-2'
+        >
+          <div className='min-w-0 border-b border-dashed'>
+            <TabsList
+              ref={tabs}
+              variant='line'
+              aria-label={t('views')}
+              className='max-w-full justify-start gap-1 px-0 sm:gap-3'
+            >
+              <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
+              <TabsTrigger value='nodes'>{t('list')}</TabsTrigger>
+              <TabsTrigger value='links'>{t('links')}</TabsTrigger>
+            </TabsList>
+          </div>
+          <div
+            className={cn(
+              'relative min-w-0',
+              view === 'graph' && 'flex min-h-80 flex-1 flex-col',
+            )}
+          >
             <div
               className={cn(
-                'grid min-w-0 items-start gap-3',
+                'flex min-w-0 items-center gap-2',
+                view === 'graph'
+                  ? 'absolute inset-x-2 top-2 z-10 sm:right-auto'
+                  : 'mb-2',
+              )}
+            >
+              <SearchInput
+                value={search}
+                onValueChange={setSearch}
+                aria-label={t('search')}
+                placeholder={t('search')}
+                containerClassName='min-w-0 flex-1 sm:flex-none'
+              />
+              <Select value={kind} onValueChange={setKind}>
+                <SelectTrigger
+                  aria-label={t('filterKind')}
+                  className='w-fit min-w-0 max-w-[45%] bg-background'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='all'>{t('allNodes')}</SelectItem>
+                  {nodeKinds.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {t(`kind.${value}`)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <TabsContent
+              value='graph'
+              className='min-h-0 data-[state=active]:flex data-[state=active]:flex-col'
+            >
+              <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-dashed bg-card'>
+                {scope.matches.length ? (
+                  <>
+                    <div className='relative min-h-0 flex-1'>
+                      <TopologyGraph
+                        inventory={inventory}
+                        visibleIds={scope.graphIds}
+                        links={scope.links}
+                        names={names}
+                        selectedId={selected?.id}
+                        selectedLinkId={selectedLink?.id}
+                        onClearSelection={clearSelection}
+                        onSelectNode={selectNode}
+                        onSelectLink={selectLink}
+                      />
+                      {inspection}
+                    </div>
+                    <div className='flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed px-3 py-2 text-xs text-muted-foreground'>
+                      {[
+                        ['border-t-2 border-success', t('status.connected')],
+                        [
+                          'border-t-2 border-dashed border-destructive',
+                          t('status.failed'),
+                        ],
+                        [
+                          'border-t-2 border-dotted border-warning',
+                          t('unverifiedLinks'),
+                        ],
+                        ['border-t border-muted-foreground', t('heartbeat')],
+                      ].map(([style, label]) => (
+                        <span
+                          key={label}
+                          className='inline-flex items-center gap-1.5'
+                        >
+                          <span
+                            className={cn('w-5', style)}
+                            aria-hidden='true'
+                          />
+                          {label}
+                        </span>
+                      ))}
+                      <span className='ml-auto tabular-nums'>
+                        {t('nodeCount', { count: scope.graphIds.size })}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className='grid flex-1 place-items-center px-3 pt-14'>
+                    {empty}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+            <div
+              className={cn(
+                view === 'graph' ? 'hidden' : 'grid min-w-0 items-start gap-3',
                 view !== 'graph' &&
                   inspectionId &&
                   'lg:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)]',
               )}
             >
               <div className='min-w-0'>
-                <TabsContent value='graph'>
-                  {scope.matches.length ? (
-                    <div className='overflow-hidden rounded-lg border border-dashed bg-card'>
-                      <div className='relative'>
-                        <TopologyGraph
-                          inventory={inventory}
-                          visibleIds={scope.graphIds}
-                          links={scope.links}
-                          names={names}
-                          selectedId={selected?.id}
-                          selectedLinkId={selectedLink?.id}
-                          onClearSelection={clearSelection}
-                          onSelectNode={selectNode}
-                          onSelectLink={selectLink}
-                        />
-                        {inspection}
-                      </div>
-                      <div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed px-3 py-2.5 text-xs text-muted-foreground'>
-                        {[
-                          ['border-t-2 border-success', t('status.connected')],
-                          [
-                            'border-t-2 border-dashed border-destructive',
-                            t('status.failed'),
-                          ],
-                          [
-                            'border-t-2 border-dotted border-warning',
-                            t('unverifiedLinks'),
-                          ],
-                          ['border-t border-muted-foreground', t('heartbeat')],
-                        ].map(([style, label]) => (
-                          <span
-                            key={label}
-                            className='inline-flex items-center gap-1.5'
-                          >
-                            <span
-                              className={cn('w-5', style)}
-                              aria-hidden='true'
-                            />
-                            {label}
-                          </span>
-                        ))}
-                        <span className='ml-auto tabular-nums'>
-                          {t('nodeCount', { count: scope.graphIds.size })}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    empty
-                  )}
-                </TabsContent>
                 <TabsContent value='nodes'>
                   {scope.matches.length ? (
                     <TopologyNodeTable
@@ -412,8 +433,8 @@ export function TopologyWorkspace() {
               </div>
               {view !== 'graph' && inspection}
             </div>
-          </Tabs>
-        </>
+          </div>
+        </Tabs>
       )}
     </PageContainer>
   );

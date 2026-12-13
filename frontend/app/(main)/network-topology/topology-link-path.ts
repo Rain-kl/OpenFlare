@@ -1,5 +1,4 @@
 import {
-  getBezierPath,
   Position,
   type GetBezierPathParams,
   type XYPosition,
@@ -31,7 +30,11 @@ export function parallelLanes(links: TopologyLink[]) {
   return lanes;
 }
 
-export function topologyCurve(params: GetBezierPathParams, lane: number) {
+export function topologyCurve(
+  params: GetBezierPathParams,
+  lane: number,
+  along = 0.5,
+) {
   const {
     sourceX: sx,
     sourceY: sy,
@@ -40,7 +43,6 @@ export function topologyCurve(params: GetBezierPathParams, lane: number) {
     sourcePosition,
     targetPosition,
   } = params;
-  if (!lane && sourcePosition !== targetPosition) return getBezierPath(params);
   const reach = Math.max(
     sourcePosition === targetPosition ? 150 : 60,
     Math.min(180, Math.abs(tx - sx) * 0.38 + Math.abs(ty - sy) * 0.25),
@@ -52,9 +54,63 @@ export function topologyCurve(params: GetBezierPathParams, lane: number) {
     dy = same ? 0 : lane * 36;
   const c1 = { x: sx + side(sourcePosition) * reach + dx, y: sy + dy };
   const c2 = { x: tx + side(targetPosition) * reach + dx, y: ty + dy };
+  const back = 1 - along;
+  const point = (start: number, first: number, second: number, end: number) =>
+    back ** 3 * start +
+    3 * back ** 2 * along * first +
+    3 * back * along ** 2 * second +
+    along ** 3 * end;
   return [
     `M${sx},${sy} C${c1.x},${c1.y} ${c2.x},${c2.y} ${tx},${ty}`,
-    (sx + 3 * c1.x + 3 * c2.x + tx) / 8,
-    (sy + 3 * c1.y + 3 * c2.y + ty) / 8,
+    point(sx, c1.x, c2.x, tx),
+    point(sy, c1.y, c2.y, ty),
   ] as const;
+}
+
+// Prefer the center; use closer samples near dense crossings before giving up.
+const labelSamples = [
+  0.5,
+  ...Array.from({ length: 11 }, (_, i) => {
+    const offset = (i + 1) * 0.04;
+    return [0.5 - offset, 0.5 + offset];
+  }).flat(),
+];
+
+type Box = XYPosition & { width: number; height: number };
+
+export function topologyLabelAnchors(
+  labels: {
+    id: string;
+    curve: GetBezierPathParams;
+    lane: number;
+    text: string;
+  }[],
+  nodeBoxes: Box[],
+) {
+  const anchors = new Map<string, number>();
+  const occupied = [...nodeBoxes];
+  for (const { id, curve, lane, text } of labels) {
+    // Same graph units as the SVG's 11px RTT font, with room for its background.
+    const width = text.length * 7 + 16;
+    const height = 24;
+    for (const along of labelSamples) {
+      const [, x, y] = topologyCurve(curve, lane, along);
+      const left = x - width / 2;
+      const top = y - height / 2;
+      if (
+        occupied.some(
+          (box) =>
+            left < box.x + box.width &&
+            left + width > box.x &&
+            top < box.y + box.height &&
+            top + height > box.y,
+        )
+      )
+        continue;
+      occupied.push({ x: left, y: top, width, height });
+      anchors.set(id, along);
+      break;
+    }
+  }
+  return anchors;
 }

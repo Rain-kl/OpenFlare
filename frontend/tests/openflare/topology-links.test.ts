@@ -4,6 +4,7 @@ import {
   linkPorts,
   parallelLanes,
   topologyCurve,
+  topologyLabelAnchors,
 } from '@/app/(main)/network-topology/topology-link-path';
 import type { TopologyLink } from '@/lib/services/openflare';
 const observed = (
@@ -64,5 +65,31 @@ describe('topology link geometry', () => {
       topologyCurve(peer, 0.5)[1] - topologyCurve(peer, -0.5)[1],
     ).toBeGreaterThan(55);
     expect(topologyCurve(p, 0)[0]).toContain('C');
+  });
+  it('spreads RTT labels along their curves without covering a card', () => {
+    const curve = {
+      sourceX: 0,
+      sourceY: 30,
+      sourcePosition: Position.Right,
+      targetX: 280,
+      targetY: 30,
+      targetPosition: Position.Left,
+    };
+    const labels = [
+      { id: 'one', text: '0 ms', curve, lane: 0 },
+      { id: 'two', text: '125 ms', curve, lane: 0 },
+    ];
+    const anchors = topologyLabelAnchors(labels, [
+      { x: 115, y: 0, width: 50, height: 68 },
+    ]);
+    const first = anchors.get('one');
+    const second = anchors.get('two');
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    const [, firstX] = topologyCurve(curve, 0, first);
+    const [, secondX] = topologyCurve(curve, 0, second);
+    expect(Math.abs(firstX - secondX)).toBeGreaterThan(51);
+    expect(Math.abs(firstX - 140)).toBeGreaterThan(47);
+    expect(Math.abs(secondX - 140)).toBeGreaterThan(54);
   });
 });
