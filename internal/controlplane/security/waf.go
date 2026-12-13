@@ -6,6 +6,8 @@ package security
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
@@ -66,6 +68,24 @@ func SetWAFSiteRuleGroup(ctx context.Context, routeID, groupID uint, bind bool) 
 		}
 		return store.SetWAFSiteRuleGroupInTx(txCtx, routeID, groupID, bind)
 	})
+}
+
+// DecodeWAFIPList reads stored members in their original order.
+func DecodeWAFIPList(raw string) ([]string, error) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return []string{}, nil
+	}
+	// Writers store compact JSON. Use its separators only as a capacity
+	// hint; json.Unmarshal still handles whitespace, escapes and errors.
+	var items []string
+	if separators := strings.Count(text, `","`); separators > 0 {
+		items = make([]string, 0, separators+1)
+	}
+	if err := json.Unmarshal([]byte(text), &items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 // ListWAFIPGroups returns all IP groups.

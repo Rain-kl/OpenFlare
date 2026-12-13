@@ -165,9 +165,9 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 		if group == nil {
 			return nil, fmt.Errorf("IP group %d was not found", id)
 		}
-		ipList, decodeErr := decodeIPList(group.IPList)
+		ipList, decodeErr := cpsecurity.DecodeWAFIPList(group.IPList)
 		if decodeErr != nil {
-			return nil, decodeErr
+			return nil, errors.New("ip_list payload is invalid")
 		}
 		snapshots = append(snapshots, edgeconfig.WAFIPGroup{
 			ID:      group.ID,
@@ -181,16 +181,4 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 		return nil, err
 	}
 	return snapshots, nil
-}
-
-func decodeIPList(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var items []string
-	if err := json.Unmarshal([]byte(text), &items); err != nil {
-		return nil, errors.New("ip_list payload is invalid")
-	}
-	return items, nil
 }

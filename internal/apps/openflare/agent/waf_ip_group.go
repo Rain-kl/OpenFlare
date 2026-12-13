@@ -65,7 +65,7 @@ func activeWAFIPGroups(ctx context.Context) (map[string]protocol.WAFIPGroup, err
 }
 
 func buildAgentWAFIPGroup(group *cpsecurity.WAFIPGroup) (protocol.WAFIPGroup, error) {
-	ips, err := decodeWAFIPGroupStringList(group.IPList)
+	ips, err := cpsecurity.DecodeWAFIPList(group.IPList)
 	if err != nil {
 		return protocol.WAFIPGroup{}, err
 	}
@@ -171,16 +171,4 @@ func parseActiveConfigSnapshot(snapshotJSON string) (*activeConfigSnapshot, erro
 		snapshot.WAF.RuleGroups = []edgeconfig.WAFRuleGroup{}
 	}
 	return &snapshot, nil
-}
-
-func decodeWAFIPGroupStringList(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var items []string
-	if err := json.Unmarshal([]byte(text), &items); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

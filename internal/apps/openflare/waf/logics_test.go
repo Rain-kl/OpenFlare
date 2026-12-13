@@ -83,6 +83,33 @@ func TestUpdateIPGroupPrunesAutomaticExtIPs(t *testing.T) {
 	assert.Equal(t, "203.0.113.10", updated.ExtIPs[0].IP)
 }
 
+func TestIPGroupViewAndSnapshotMembers(t *testing.T) {
+	t.Cleanup(setupWAFTestDB(t))
+	ctx := t.Context()
+	group := &cpsecurity.WAFIPGroup{
+		Name: "members", Type: "manual", Enabled: true,
+		IPList: `["2001:db8::2","192.0.2.1", "2001:db8::\u0032"]`,
+	}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, group))
+	ids := map[uint]struct{}{group.ID: {}}
+	want := []string{"2001:db8::2", "192.0.2.1", "2001:db8::2"}
+	view, err := buildIPGroupView(group, 0)
+	require.NoError(t, err)
+	require.Equal(t, want, view.IPList)
+	groups, err := buildSnapshotWAFIPGroups(ctx, ids)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, want, groups[0].IPList)
+
+	group.IPList = `["192.0.2.1","192.0.2.2",3]`
+	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, group))
+	_, err = buildIPGroupView(group, 0)
+	require.ErrorAs(t, err, new(*json.UnmarshalTypeError))
+	groups, err = buildSnapshotWAFIPGroups(ctx, ids)
+	require.EqualError(t, err, "ip_list payload is invalid")
+	require.Nil(t, groups)
+}
+
 func TestSnapshotBatchReadsReferencedIPGroups(t *testing.T) {
 	t.Cleanup(setupWAFTestDB(t))
 	ctx := context.Background()
