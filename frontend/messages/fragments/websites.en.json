@@ -107,7 +107,7 @@
     "certificateMismatch": "The selected certificate does not cover {domain}. HTTPS connections may fail."
   },
   "certificates": {
-    "title": "Certificates",
+    "title": "TLS Certificates",
     "refresh": "Refresh certificates",
     "importCert": "Import certificate",
     "applyTitle": "Apply for certificate",
@@ -239,6 +239,61 @@
       "remarkTooLong": "Remark cannot exceed 255 characters",
       "primaryDomainRequired": "Enter a primary domain",
       "dnsAccountRequired": "Select a DNS account"
+    },
+    "desk": {
+      "description": "Manage TLS certificates for edge sites, including validity, ACME renewal, and manual imports.",
+      "sources": "ACME {acme} · Imported {upload}",
+      "safeWindow": "More than 30 days remaining",
+      "nearest": "{name} · {days}d left",
+      "noUpcoming": "No certificates due soon",
+      "noIssues": "No issuance or renewal errors",
+      "search": "Search certificate, domain, or note…",
+      "allSources": "All sources",
+      "allStates": "All statuses",
+      "schedule": "View renewal schedule",
+      "noMatch": "No matching certificates",
+      "days": "{n}d left",
+      "manualRenew": "Manual renewal",
+      "autoOn": "Auto-renewal on",
+      "autoOff": "Auto-renewal off",
+      "footer": "{n} certificates · Select a row to preview details and domains",
+      "page": "Page {page} of {total}",
+      "prev": "Previous page",
+      "next": "Next page",
+      "preview": "Certificate preview",
+      "viewPem": "View PEM / private key",
+      "acmeAccount": "ACME account",
+      "renewalPolicy": "Renewal policy",
+      "window": "Renewal checks start with less than 7 days remaining",
+      "san": "Covered domains (SAN · {n})",
+      "bound": "{n} linked site domains",
+      "noSan": "No issued DNS names available",
+      "metrics": {
+        "all": "All certificates",
+        "valid": "Valid",
+        "expiring": "Expiring (≤30 days)",
+        "failed": "Issuance / renewal errors"
+      },
+      "states": {
+        "valid": "Valid",
+        "expiring": "Expiring soon",
+        "expired": "Expired",
+        "scheduled": "Not yet valid",
+        "applying": "Issuing",
+        "renewing": "Renewing",
+        "failed": "Issuance / renewal failed",
+        "unknown": "Validity unknown",
+        "converting": "Converting to ACME"
+      },
+      "columns": {
+        "domain": "Certificate / domains",
+        "state": "Status",
+        "source": "Source and renewal",
+        "remaining": "Validity and time left",
+        "remark": "Note",
+        "actions": "Actions"
+      },
+      "eligibleFrom": "Eligible for renewal checks from {date}. Execution follows the task schedule."
     }
   },
   "dnsAccounts": {

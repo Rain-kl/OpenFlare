@@ -7972,6 +7972,51 @@ definitions:
       skip_dns:
         type: boolean
     type: object
+  apps_openflare_tls.CertificateDetailView:
+    properties:
+      acme_account_id:
+        type: integer
+      apply_message:
+        type: string
+      apply_status:
+        type: string
+      auto_renew:
+        type: boolean
+      created_at:
+        type: string
+      disable_cname:
+        type: boolean
+      dns_account_id:
+        type: integer
+      dns1:
+        type: string
+      dns2:
+        type: string
+      id:
+        type: integer
+      key_algorithm:
+        type: string
+      linked_domains:
+        type: integer
+      name:
+        type: string
+      not_after:
+        type: string
+      not_before:
+        type: string
+      other_domains:
+        type: string
+      primary_domain:
+        type: string
+      provider:
+        type: string
+      remark:
+        type: string
+      skip_dns:
+        type: boolean
+      updated_at:
+        type: string
+    type: object
   apps_openflare_tls.CertificateInput:
     properties:
       cert_pem:
@@ -8010,6 +8055,8 @@ definitions:
       id:
         type: integer
       key_algorithm:
+        type: string
+      leaf_key_algorithm:
         type: string
       name:
         type: string
@@ -32184,7 +32231,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.TLSCertificate'
+                  $ref: '#/definitions/apps_openflare_tls.CertificateDetailView'
               type: object
         "400":
           description: 参数错误

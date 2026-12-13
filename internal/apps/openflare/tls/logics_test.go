@@ -95,6 +95,11 @@ func TestDeleteCertificateRejectsZoneDomainReference(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
 	require.NoError(t, db.DB(ctx).Create(&fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com", CertID: &certificate.ID}).Error)
 
+	preview, err := certificatePreview(ctx, certificate.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, preview.LinkedDomains)
+	assert.Empty(t, preview.CertPEM)
+	assert.Empty(t, preview.KeyPEM)
 	err = DeleteCertificate(ctx, certificate.ID)
 	require.EqualError(t, err, errCertificateDeleteReferenced)
 }
@@ -149,6 +154,7 @@ func TestCreateCertificateEncryptsPrivateKey(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Empty(t, items[0].PrimaryDomain)
 	assert.Equal(t, dnsNames, items[0].DNSNames)
+	assert.Equal(t, "RSA 2048", items[0].LeafKeyAlgorithm)
 	body, err := json.Marshal(items[0])
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"dns_names":["secure.example.com","*.example.net"]`)

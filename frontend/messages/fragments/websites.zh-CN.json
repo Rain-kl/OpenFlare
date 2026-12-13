@@ -107,7 +107,7 @@
     "certificateMismatch": "所选证书未覆盖域名 {domain}，HTTPS 访问可能失败。"
   },
   "certificates": {
-    "title": "证书",
+    "title": "TLS 证书",
     "refresh": "刷新证书",
     "importCert": "导入证书",
     "applyTitle": "申请证书",
@@ -239,6 +239,61 @@
       "remarkTooLong": "备注不能超过 255 个字符",
       "primaryDomainRequired": "请输入主域名",
       "dnsAccountRequired": "请选择 DNS 账号"
+    },
+    "desk": {
+      "description": "统一管理边缘站点的 TLS 证书，查看有效期、ACME 自动续期和手动导入的证书。",
+      "sources": "ACME {acme} · 手动导入 {upload}",
+      "safeWindow": "有效期超过 30 天",
+      "nearest": "{name} · 剩余 {days} 天",
+      "noUpcoming": "没有即将过期的证书",
+      "noIssues": "无签发或续期错误",
+      "search": "搜索证书名、覆盖域名或备注…",
+      "allSources": "全部来源",
+      "allStates": "全部状态",
+      "schedule": "查看自动续期计划",
+      "noMatch": "没有符合条件的证书",
+      "days": "剩 {n} 天",
+      "manualRenew": "需手动更新",
+      "autoOn": "自动续期已开启",
+      "autoOff": "自动续期已关闭",
+      "footer": "共 {n} 张证书 · 点击行查看详情与覆盖域名",
+      "page": "第 {page} / {total} 页",
+      "prev": "上一页",
+      "next": "下一页",
+      "preview": "证书预览",
+      "viewPem": "查看 PEM / 密钥",
+      "acmeAccount": "ACME 账号",
+      "renewalPolicy": "续期策略",
+      "window": "到期前不足 7 天时由续期任务检查",
+      "san": "覆盖域名（SAN · {n}）",
+      "bound": "已关联 {n} 个站点域名",
+      "noSan": "暂无已签发的 DNS 域名",
+      "metrics": {
+        "all": "全部证书",
+        "valid": "正常有效",
+        "expiring": "即将过期（≤30 天）",
+        "failed": "签发 / 续期异常"
+      },
+      "states": {
+        "valid": "有效",
+        "expiring": "即将过期",
+        "expired": "已过期",
+        "scheduled": "尚未生效",
+        "applying": "签发中",
+        "renewing": "续期中",
+        "failed": "签发 / 续期失败",
+        "unknown": "有效期未知",
+        "converting": "转换为 ACME 中"
+      },
+      "columns": {
+        "domain": "证书 / 覆盖域名",
+        "state": "状态",
+        "source": "来源与续期",
+        "remaining": "有效期与剩余",
+        "remark": "备注",
+        "actions": "操作"
+      },
+      "eligibleFrom": "自 {date} 起进入续期检查窗口，实际执行时间以任务计划为准。"
     }
   },
   "dnsAccounts": {

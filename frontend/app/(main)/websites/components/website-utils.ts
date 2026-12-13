@@ -46,11 +46,11 @@ export function getCertificateStatus(
   const diffMs = expiresAt - Date.now();
   const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
 
-  if (Number.isNaN(expiresAt)) {
+  if (Number.isNaN(expiresAt) || certificate.not_after?.startsWith('0001-')) {
     return { label: t('certStatus.unknownExpiry'), tone: 'warning' };
   }
 
-  if (days < 0) {
+  if (diffMs <= 0) {
     return { label: t('certStatus.expired'), tone: 'danger' };
   }
 

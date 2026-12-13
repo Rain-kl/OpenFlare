@@ -5,7 +5,10 @@ package tls
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +20,7 @@ import (
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -77,7 +81,8 @@ type AcmeAccountView = cpcert.AcmeAccount // @name model.AcmeAccount
 // CertificateListItem 包含已签发证书中的 DNS 名称。
 type CertificateListItem struct {
 	cpcert.TLSCertificate
-	DNSNames []string `json:"dns_names"`
+	DNSNames         []string `json:"dns_names"`
+	LeafKeyAlgorithm string   `json:"leaf_key_algorithm,omitempty"`
 }
 
 // ListCertificates 列出全部证书（不含 PEM）。
@@ -99,12 +104,43 @@ func ListCertificates(ctx context.Context) ([]CertificateListItem, error) {
 				logger.WarnF(ctx, "[TLS] could not read DNS names for certificate %d: %v", certificate.ID, err)
 			} else {
 				item.DNSNames = append(item.DNSNames, leaf.DNSNames...)
+				item.LeafKeyAlgorithm = publicKeyLabel(leaf)
 				item.NotBefore, item.NotAfter = leaf.NotBefore, leaf.NotAfter
 			}
 		}
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// publicKeyLabel describes the actual issued public key, including imported certificates.
+func publicKeyLabel(leaf *x509.Certificate) string {
+	switch key := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		return fmt.Sprintf("RSA %d", key.N.BitLen())
+	case *ecdsa.PublicKey:
+		return "ECDSA " + key.Curve.Params().Name
+	default:
+		return leaf.PublicKeyAlgorithm.String()
+	}
+}
+
+// CertificateDetailView contains certificate metadata and the number of referencing site domains.
+type CertificateDetailView struct {
+	CertificateView
+	LinkedDomains int64 `json:"linked_domains"`
+}
+
+func certificatePreview(ctx context.Context, id uint) (*CertificateDetailView, error) {
+	cert, err := GetCertificate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	count, err := cpsite.CountZoneDomainsByCertificateID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &CertificateDetailView{CertificateView: *sanitizeCertificateForResponse(cert), LinkedDomains: count}, nil
 }
 
 // GetCertificate 获取证书详情（不含 PEM）。

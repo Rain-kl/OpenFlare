@@ -1866,10 +1866,12 @@ export interface TlsCertificateItem {
 }
 
 export interface TlsCertificateListItem extends TlsCertificateItem {
+  leaf_key_algorithm?: string;
   dns_names: string[];
 }
 
 export interface TlsCertificateDetailItem extends TlsCertificateItem {
+  linked_domains?: number;
   cert_pem?: never;
   key_pem?: never;
 }

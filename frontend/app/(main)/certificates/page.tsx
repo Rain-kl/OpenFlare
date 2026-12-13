@@ -2,42 +2,28 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { Eye, FileKey, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { FileKey, Plus, RefreshCw, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
   ConfirmDialog,
-  EmptyStateWithBorder,
   ErrorInline,
-  ListActionButton,
-  ListActions,
   LoadingStateWithBorder,
   PageContainer,
   PageHeader,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import type { TlsCertificateItem } from '@/lib/services/openflare';
 import { TlsCertificateService } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { CertificateConsole } from './certificate-console';
 
 import { CertificateApplyDialog } from '../websites/components/certificate-apply-dialog';
 import { CertificateDetailDialog } from '../websites/components/certificate-detail-dialog';
 import { CertificateEditorDialog } from '../websites/components/certificate-editor-dialog';
 import { CertificateImportDialog } from '../websites/components/certificate-import-dialog';
-import { WebsiteStatusBadge } from '../websites/components/status-badge';
 import { useTranslations } from 'next-intl';
 
-import {
-  getCertificateStatus,
-  getErrorMessage,
-} from '../websites/components/website-utils';
+import { getErrorMessage } from '../websites/components/website-utils';
 
 const certificatesQueryKey = ['openflare', 'tls-certificates'];
 
@@ -106,12 +92,13 @@ export default function CertificatesPage() {
       <PageHeader
         icon={FileKey}
         title={t('title')}
+        description={t('desk.description')}
         actions={
           <>
             <Button
               variant='outline'
               size='sm'
-              className='h-7 text-xs'
+              className='shrink-0'
               onClick={() =>
                 void queryClient.invalidateQueries({
                   queryKey: certificatesQueryKey,
@@ -122,16 +109,16 @@ export default function CertificatesPage() {
               {t('refresh')}
             </Button>
             <Button
-              variant='secondary'
+              variant='outline'
               size='sm'
-              className='h-7 text-xs'
+              className='shrink-0'
               onClick={() => setImportOpen(true)}
             >
-              {t('importCert')}
+              <Upload className='size-3.5' /> {t('importCert')}
             </Button>
             <Button
               size='sm'
-              className='h-7 text-xs'
+              className='shrink-0'
               onClick={() => setApplyOpen(true)}
             >
               <Plus className='size-3.5 mr-1' />
@@ -141,138 +128,29 @@ export default function CertificatesPage() {
         }
       />
 
-      <Card className='border-dashed shadow-none'>
-        <CardHeader className='pb-3'>
-          <CardTitle className='text-base font-semibold'>
-            {t('listTitle')}
-          </CardTitle>
-          <CardDescription>{t('listDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {certificatesQuery.isLoading ? (
-            <LoadingStateWithBorder
-              icon={FileKey}
-              description={t('loadingList')}
-            />
-          ) : certificatesQuery.isError ? (
-            <div className='p-8 border border-dashed rounded-lg'>
-              <ErrorInline
-                message={getErrorMessage(
-                  certificatesQuery.error,
-                  t('requestFailed'),
-                )}
-                onRetry={() => void certificatesQuery.refetch()}
-                className='justify-center'
-              />
-            </div>
-          ) : certificates.length === 0 ? (
-            <EmptyStateWithBorder icon={FileKey} description={t('emptyList')} />
-          ) : (
-            <div className='space-y-3'>
-              {certificates.map((certificate) => {
-                const status = getCertificateStatus(certificate, t);
-
-                return (
-                  <div
-                    key={certificate.id}
-                    className='rounded-lg border border-dashed bg-card px-4 py-3'
-                  >
-                    <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-                      <div className='space-y-2'>
-                        <div className='flex flex-wrap items-center gap-2'>
-                          <p className='text-sm font-semibold'>
-                            {certificate.name}
-                          </p>
-                          <WebsiteStatusBadge
-                            label={status.label}
-                            tone={status.tone}
-                          />
-                        </div>
-                        <div className='text-xs leading-5 text-muted-foreground space-y-0.5'>
-                          <p>
-                            {t('notBeforeLabel', {
-                              value: formatDateTime(certificate.not_before),
-                            })}
-                          </p>
-                          <p>
-                            {t('notAfterLabel', {
-                              value: formatDateTime(certificate.not_after),
-                            })}
-                          </p>
-                          <p>
-                            {t('sourceLabel', {
-                              value:
-                                certificate.provider === 'acme'
-                                  ? t('sourceAcme')
-                                  : t('sourceUpload'),
-                            })}
-                          </p>
-                          {certificate.apply_status === 'applying' ? (
-                            <p className='text-info'>
-                              {t('statusLabel', {
-                                value:
-                                  certificate.provider === 'upload'
-                                    ? t('converting')
-                                    : t('applying'),
-                              })}
-                            </p>
-                          ) : null}
-                          {certificate.apply_status === 'error' ? (
-                            <p className='text-destructive'>
-                              {t('statusError', {
-                                value:
-                                  certificate.provider === 'upload'
-                                    ? t('convertFailed')
-                                    : t('applyFailed'),
-                                message: certificate.apply_message,
-                              })}
-                            </p>
-                          ) : null}
-                          <p>
-                            {t('remarkLabel', {
-                              value: certificate.remark || t('noRemark'),
-                            })}
-                          </p>
-                        </div>
-                      </div>
-
-                      <ListActions align='end' className='shrink-0'>
-                        <ListActionButton
-                          icon={Eye}
-                          label={t('view')}
-                          onClick={() => {
-                            setSelectedCertificateId(certificate.id);
-                            setDetailOpen(true);
-                          }}
-                        />
-                        <ListActionButton
-                          icon={Pencil}
-                          label={t('edit')}
-                          onClick={() => handleOpenEditor(certificate)}
-                        />
-                        {certificate.provider === 'acme' ? (
-                          <ListActionButton
-                            icon={RefreshCw}
-                            label={t('renew')}
-                            loading={renewMutation.isPending}
-                            onClick={() => renewMutation.mutate(certificate.id)}
-                          />
-                        ) : null}
-                        <ListActionButton
-                          icon={Trash2}
-                          label={t('delete')}
-                          tone='destructive'
-                          onClick={() => setDeleteTarget(certificate)}
-                        />
-                      </ListActions>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {certificatesQuery.isPending ? (
+        <LoadingStateWithBorder icon={FileKey} description={t('loadingList')} />
+      ) : certificatesQuery.isError ? (
+        <ErrorInline
+          message={getErrorMessage(certificatesQuery.error, t('requestFailed'))}
+          onRetry={() => void certificatesQuery.refetch()}
+        />
+      ) : (
+        <CertificateConsole
+          asOf={certificatesQuery.dataUpdatedAt}
+          certificates={certificates}
+          onView={(item) => {
+            setSelectedCertificateId(item.id);
+            setDetailOpen(true);
+          }}
+          onEdit={handleOpenEditor}
+          onRenew={(item) => renewMutation.mutate(item.id)}
+          renewingId={
+            renewMutation.isPending ? renewMutation.variables : undefined
+          }
+          onDelete={setDeleteTarget}
+        />
+      )}
 
       <CertificateImportDialog
         open={importOpen}

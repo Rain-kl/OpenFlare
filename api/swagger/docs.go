@@ -29709,7 +29709,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.TLSCertificate"
+                                            "$ref": "#/definitions/apps_openflare_tls.CertificateDetailView"
                                         }
                                     }
                                 }
@@ -47878,6 +47878,74 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_tls.CertificateDetailView": {
+            "type": "object",
+            "properties": {
+                "acme_account_id": {
+                    "type": "integer"
+                },
+                "apply_message": {
+                    "type": "string"
+                },
+                "apply_status": {
+                    "type": "string"
+                },
+                "auto_renew": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "disable_cname": {
+                    "type": "boolean"
+                },
+                "dns1": {
+                    "type": "string"
+                },
+                "dns2": {
+                    "type": "string"
+                },
+                "dns_account_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "key_algorithm": {
+                    "type": "string"
+                },
+                "linked_domains": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "not_after": {
+                    "type": "string"
+                },
+                "not_before": {
+                    "type": "string"
+                },
+                "other_domains": {
+                    "type": "string"
+                },
+                "primary_domain": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "remark": {
+                    "type": "string"
+                },
+                "skip_dns": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_tls.CertificateInput": {
             "type": "object",
             "properties": {
@@ -47935,6 +48003,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "key_algorithm": {
+                    "type": "string"
+                },
+                "leaf_key_algorithm": {
                     "type": "string"
                 },
                 "name": {

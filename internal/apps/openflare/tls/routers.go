@@ -39,7 +39,7 @@ func GetCertificates(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
-// @Success 200 {object} response.Any{data=CertificateView} "证书详情"
+// @Success 200 {object} response.Any{data=CertificateDetailView} "证书详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -50,7 +50,7 @@ func GetCertificateDetail(c *gin.Context) {
 	if !ok {
 		return
 	}
-	certificate, err := GetCertificate(c.Request.Context(), id)
+	certificate, err := certificatePreview(c.Request.Context(), id)
 	if handleLogicError(c, err) {
 		return
 	}
