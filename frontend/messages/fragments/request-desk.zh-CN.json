@@ -1,7 +1,7 @@
 {
   "requestDesk": {
     "title": "请求日志",
-    "subtitle": "按请求查看访问记录和安全命中。新日志批量写入后显示。",
+    "subtitle": "按请求查看访问记录和安全命中。",
     "analytics": "旧版界面",
     "columns": "管理列",
     "refresh": "刷新",
@@ -25,7 +25,7 @@
     "request_id": "请求 ID",
     "event_id": "检测事件 ID",
     "all": "任意安全命中",
-    "none": "无记录动作",
+    "none": "通过",
     "blocked": "已拦截",
     "observed": "仅观察",
     "available": "仅有详情",

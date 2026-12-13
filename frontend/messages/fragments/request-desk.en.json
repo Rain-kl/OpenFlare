@@ -1,7 +1,7 @@
 {
   "requestDesk": {
     "title": "Request logs",
-    "subtitle": "Inspect traffic and security hits by request. New entries appear after each batch is written.",
+    "subtitle": "Inspect traffic and security hits by request.",
     "analytics": "Legacy view",
     "columns": "Columns",
     "refresh": "Refresh",
@@ -25,7 +25,7 @@
     "request_id": "Request ID",
     "event_id": "Detection ID",
     "all": "Any security hit",
-    "none": "No action recorded",
+    "none": "Passed",
     "blocked": "Blocked",
     "observed": "Observed",
     "available": "With details",
