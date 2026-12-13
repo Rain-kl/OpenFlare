@@ -61,15 +61,12 @@ func CertificatePEMDigest(certPEM string) string {
 // Encode encodes an immutable published snapshot for a node.
 // Only public certificate chains are embedded; private keys are fetched separately in memory.
 func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
-	var snapshot Document
-	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
-		return "", fmt.Errorf("decode shared edge snapshot: %w", err)
+	raw := json.RawMessage(snapshotJSON)
+	snapshot, files, err := decodeRelease(raw, supportFilesJSON)
+	if err != nil {
+		return "", err
 	}
-	var files []SupportFile
-	if err := json.Unmarshal([]byte(supportFilesJSON), &files); err != nil {
-		return "", fmt.Errorf("decode shared edge assets: %w", err)
-	}
-	assets, err := sharedEdgeAssets(snapshot, files)
+	assets, err := sharedEdgeAssets(snapshot, supportFilesByPath(files))
 	if err != nil {
 		return "", err
 	}
@@ -80,16 +77,32 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 	data, err := json.Marshal(Envelope{
 		SchemaVersion: 1, ContractVersion: ContractVersion,
 		RequiredCapabilities: capabilities,
-		Snapshot:             json.RawMessage(snapshotJSON), Assets: assets,
+		Snapshot:             raw, Assets: assets,
 	})
 	return string(data), err
 }
 
-func sharedEdgeAssets(snapshot Document, files []SupportFile) (Assets, error) {
+func decodeRelease(raw json.RawMessage, supportFilesJSON string) (*Document, []SupportFile, error) {
+	var snapshot Document
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return nil, nil, fmt.Errorf("decode shared edge snapshot: %w", err)
+	}
+	var files []SupportFile
+	if err := json.Unmarshal([]byte(supportFilesJSON), &files); err != nil {
+		return nil, nil, fmt.Errorf("decode shared edge assets: %w", err)
+	}
+	return &snapshot, files, nil
+}
+
+func supportFilesByPath(files []SupportFile) map[string]string {
 	byPath := make(map[string]string, len(files))
 	for _, file := range files {
 		byPath[file.Path] = file.Content
 	}
+	return byPath
+}
+
+func sharedEdgeAssets(snapshot *Document, byPath map[string]string) (Assets, error) {
 	assets := Assets{
 		Certificates:             make(map[string]CertificateAsset),
 		StaticCacheExtensions:    snapshot.Settings.CacheStaticExtensions,
@@ -133,18 +146,11 @@ func sharedEdgeAssets(snapshot Document, files []SupportFile) (Assets, error) {
 // ActiveCertificateDigests returns certificate IDs and public PEM SHA-256 digests
 // referenced by enabled HTTPS routes in a published release.
 func ActiveCertificateDigests(snapshotJSON, supportFilesJSON string) (map[uint]string, error) {
-	var snapshot Document
-	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
-		return nil, fmt.Errorf("decode shared edge snapshot: %w", err)
+	snapshot, files, err := decodeRelease(json.RawMessage(snapshotJSON), supportFilesJSON)
+	if err != nil {
+		return nil, err
 	}
-	var files []SupportFile
-	if err := json.Unmarshal([]byte(supportFilesJSON), &files); err != nil {
-		return nil, fmt.Errorf("decode shared edge assets: %w", err)
-	}
-	byPath := make(map[string]string, len(files))
-	for _, file := range files {
-		byPath[file.Path] = file.Content
-	}
+	byPath := supportFilesByPath(files)
 	digests := make(map[uint]string)
 	for _, route := range snapshot.Routes {
 		if !route.Enabled || !route.EnableHTTPS {
