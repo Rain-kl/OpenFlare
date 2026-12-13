@@ -321,7 +321,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
         actions={
           <>
             <Button asChild size='sm' variant='outline'>
-              <Link href='/access-logs?tab=overview'>{t('analytics')}</Link>
+              <Link href='/access-logs?tab=list'>{t('analytics')}</Link>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

@@ -265,6 +265,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.console-ip-profiles',
   },
   {
+    id: 'console-access-overview',
+    titleKey: 'nav.accessOverview',
+    descriptionKey: 'search.items.accessOverviewDesc',
+    url: '/access-overview',
+    category: 'admin',
+    keywordKey: 'search.keywords.console-access-overview',
+  },
+  {
     id: 'console-access-logs',
     titleKey: 'nav.accessLogs',
     descriptionKey: 'search.items.accessLogsDesc',

@@ -614,7 +614,6 @@
     "subtitle": "View traffic overview, IP details, and request logs.",
     "refresh": "Refresh",
     "cleanup": "Clean up logs",
-    "tabOverview": "Overview",
     "tabIps": "IPs",
     "tabList": "Logs",
     "cleaned": "Cleaned up {count} logs",

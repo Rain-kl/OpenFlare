@@ -221,6 +221,7 @@ describe('Security menu split, dashboard layout, and global settings', () => {
 
   it('keeps each investigation URL unique, honors menu visibility and gates new admin entries', () => {
     const routes = [
+      '/access-overview',
       '/attack-logs',
       '/access-logs',
       '/ip-profiles',
@@ -242,14 +243,19 @@ describe('Security menu split, dashboard layout, and global settings', () => {
         { '/attack-logs': false },
         true,
       ).map((x) => x.url),
-    ).toEqual(routes.slice(1));
+    ).toEqual(routes.filter((url) => url !== '/attack-logs'));
     expect(
       visibleGroupItems(openflareThreatIntelNavGroup, {}, false).map(
         (x) => x.url,
       ),
     ).toEqual(
       routes.filter(
-        (x) => x !== '/ip-profiles' && x !== '/intelligence-settings',
+        (x) =>
+          ![
+            '/access-overview',
+            '/ip-profiles',
+            '/intelligence-settings',
+          ].includes(x),
       ),
     );
     expect(
@@ -260,6 +266,7 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       ),
     ).toEqual([]);
     for (const url of [
+      '/access-overview',
       '/ip-profiles',
       '/attack-logs',
       '/intelligence-settings',

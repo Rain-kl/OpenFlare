@@ -109,6 +109,7 @@ export const openflareThreatIntelNavGroup: OpenFlareNavGroup = {
   titleKey: 'threatIntel',
   icon: ShieldAlert,
   items: [
+    { titleKey: 'accessOverview', url: '/access-overview', adminOnly: true },
     { titleKey: 'attackLogs', url: '/attack-logs' },
     { titleKey: 'accessLogs', url: '/access-logs' },
     { titleKey: 'ipProfiles', url: '/ip-profiles', adminOnly: true },

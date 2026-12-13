@@ -614,7 +614,6 @@
     "subtitle": "查看访问概览、IP 明细与请求日志。",
     "refresh": "刷新",
     "cleanup": "清理日志",
-    "tabOverview": "概览",
     "tabIps": "IP 明细",
     "tabList": "日志明细",
     "cleaned": "已清理 {count} 条日志",

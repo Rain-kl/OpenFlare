@@ -1,5 +1,4 @@
 import { getFormattingLocale } from '@/i18n/format';
-export type AccessLogTab = 'overview' | 'ips' | 'list';
 
 export type SearchDraft = {
   nodeId: string;
