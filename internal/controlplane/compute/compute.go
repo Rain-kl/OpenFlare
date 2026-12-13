@@ -504,7 +504,8 @@ func ListMetricProjects(ctx context.Context, executorID uint, deploymentIDs []ui
 	return store.ComputeMetricProjects(ctx, executorID, deploymentIDs)
 }
 
-// ListRoutingSnapshot loads Compute targets and serving ready replicas for ownerID.
+// ListRoutingSnapshot returns targets and ready serving replicas in project and region order.
+// Replicas within a region are ordered by executor ID.
 func ListRoutingSnapshot(ctx context.Context, ownerID uint64, now time.Time) (RoutingSnapshot, error) {
 	targetRows, err := store.ListRoutingTargets(ctx, ownerID)
 	if err != nil {

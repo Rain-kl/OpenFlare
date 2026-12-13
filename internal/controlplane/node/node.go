@@ -267,7 +267,7 @@ func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, s
 	return out, nil
 }
 
-// ListOnlineComputeNodesForProbes returns online same-host Compute executors for connectivity probing.
+// ListOnlineComputeNodesForProbes returns online same-host Compute executors in node ID order.
 func ListOnlineComputeNodesForProbes(ctx context.Context, ownerID uint64, excludeNodeID uint, hostFingerprint string, since time.Time) ([]ProbeEndpoint, error) {
 	targetHost := strings.TrimSpace(hostFingerprint)
 	if targetHost == "" {

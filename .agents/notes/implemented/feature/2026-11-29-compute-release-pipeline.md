@@ -28,6 +28,8 @@ Compute 的发布最初把"现役版本"存在应用行上（`pending_deployment
 
 [Edge 心跳](../simplification/2026-12-12-edge-heartbeat-protocol.md)与历史部署迁移验收都走 `BuildRollingComputeRouting`。`ListRoutingSnapshot(ctx, ownerID, now)` 从 `of_compute_targets` 读取各区域的目标版本，从 `of_compute_replicas` 读取每个副本实际就绪的版本。主区域（`region_id = 0`）也按区域发布，切换目标时保留仍在服务的旧版本副本。
 
+查询顺序也是发布契约的一部分：目标按项目、区域排序，副本在同一区域内再按执行器 ID 排序，探针按节点 ID 排序。控制面按此顺序过滤并合并相邻副本；若调整查询或并行取数，须先恢复这个顺序，否则同一项目的同一区域可能被拆成多条路由。
+
 ### 滚动、排空与回收
 
 实例为目标包上报就绪后，主控在同一事务中停止给该实例的旧包签发新调用；其他实例继续服务其已就绪包；旧包保留到已签发调用的授权到期。Edge 用副本的**实际包 ID** 构造调用授权与请求头；滚动部署期间跳过 Compute 响应缓存。

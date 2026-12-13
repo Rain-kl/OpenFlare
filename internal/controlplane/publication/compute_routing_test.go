@@ -263,3 +263,69 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.False(t, directive.RelayRequired)
 	})
 }
+
+func TestComputeRoutingOrdersRegionsAndOmitsUnreachableGroups(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		now := time.Now().UTC()
+		until := now.Add(time.Minute)
+		create := func(row any) {
+			t.Helper()
+			require.NoError(t, conn.Create(row).Error)
+		}
+		const owner, west = 42, 92
+		create(&fixtures.OpenFlareNodeTag{ID: west, OwnerUserID: owner, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"})
+		for _, id := range []uint{88, 77, 66, 55, 44, 33} {
+			node := fixtures.OpenFlareNode{
+				ID: id, OwnerUserID: owner, NodeID: fmt.Sprintf("node-%d", id), Engine: cpnode.EnginePingora,
+				NodeType: cpnode.ComputeNodeType, AccessToken: fmt.Sprintf("fixture-%032d", id), LastSeenAt: &now,
+				HostFingerprint: "same-host", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
+			}
+			switch id {
+			case 55:
+				node.NodeType = cpnode.EdgeNodeType
+			case 44:
+				node.HostFingerprint = "unreachable"
+			}
+			create(&node)
+			if id == 88 || id == 66 {
+				create(&fixtures.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: west})
+			}
+		}
+		for _, project := range []uint{22, 11} {
+			create(&fixtures.ComputeProject{ID: project, OwnerUserID: owner, Name: fmt.Sprintf("app-%d", project)})
+		}
+		// Deployment and insertion order differ from the published project/region order.
+		for i, g := range []struct {
+			project, region uint
+			nodes           []uint
+		}{{22, west, []uint{88}}, {11, 0, []uint{77, 55, 33}}, {22, 0, []uint{44}}, {11, west, []uint{88, 66}}} {
+			dep := uint(i + 100)
+			create(&fixtures.ComputeDeployment{ID: dep, ProjectID: g.project, UploadID: uint64(dep), Runtime: "wasi-http"})
+			create(&fixtures.ComputeTarget{ProjectID: g.project, DeploymentID: dep, RegionID: g.region, Revision: 2})
+			create(&fixtures.ProxyRoute{SiteName: fmt.Sprintf("app-%d.example", dep), UpstreamType: "compute",
+				ComputeProjectID: &g.project, ComputeRegionID: g.region, Enabled: true})
+			for _, id := range g.nodes {
+				create(&fixtures.ComputePreparation{DeploymentID: dep, ExecutorNodeID: id, RegionID: g.region, Serving: true, ReadyUntil: &until})
+			}
+		}
+
+		edge := cpnode.EdgeRoutingContext{ID: 55, NodeID: "node-55", OwnerUserID: owner, HostFingerprint: "same-host"}
+		releases, routes, probes, err := BuildRollingComputeRouting(t.Context(), edge)
+		require.NoError(t, err)
+		require.Len(t, releases, 4)
+		require.Len(t, routes, 3)
+		require.Equal(t, uint(101), routes[0].LocalDeployment)
+		var got [][3]uint
+		for _, route := range routes {
+			for _, replica := range route.Replicas {
+				got = append(got, [3]uint{route.ProjectID, route.RegionID, replica.NodeID})
+			}
+		}
+		require.Equal(t, [][3]uint{{11, 0, 33}, {11, 0, 77}, {11, west, 66}, {11, west, 88}, {22, west, 88}}, got)
+		var probeIDs []uint
+		for _, probe := range probes {
+			probeIDs = append(probeIDs, probe.NodeID)
+		}
+		require.Equal(t, []uint{33, 66, 77, 88}, probeIDs)
+	})
+}
