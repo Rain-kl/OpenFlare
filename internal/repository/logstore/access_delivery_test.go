@@ -131,7 +131,7 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.EqualValues(t, 1, signals.Dropped())
 	// The same two requests must remain distinct when read back for assessment.
 	// Equal timestamps order by descending ID; only a bounded path prefix is needed.
-	page, err := st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
+	page, _, err := st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
 	require.NoError(t, err)
 	require.Len(t, page, len(rows))
 	for i, got := range page {
@@ -156,7 +156,7 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	counts, err = st.AccessLogs.AssessmentRequestCounts(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since)
 	require.NoError(t, err)
 	require.Empty(t, counts)
-	page, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
+	page, _, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
 	require.NoError(t, err)
 	require.Empty(t, page)
 	// Lose the ACK. A new queue admission may have different generated row IDs.
@@ -269,16 +269,18 @@ func TestAssessmentRequestLookahead(t *testing.T) {
 
 		// One extra row asks the worker to split the page. A single source
 		// keeps the newest rows, with id breaking the equal-time tie.
-		page, err := st.AccessLogs.AssessmentRequests(ctx, ips, limit, now, false)
+		page, truncated, err := st.AccessLogs.AssessmentRequests(ctx, ips, limit, now, false)
 		require.NoError(t, err)
 		require.Len(t, page, limit)
+		require.False(t, truncated)
 		require.EqualValues(t, 1, page[limit-1].ID)
-		_, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, false)
+		_, _, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, false)
 		require.ErrorIs(t, err, logstore.ErrAssessmentPageFull)
-		page, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, true)
+		page, truncated, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, true)
 		require.NoError(t, err)
 		require.Len(t, page, limit)
 		require.EqualValues(t, limit+1, page[0].ID)
+		require.True(t, truncated)
 		require.EqualValues(t, 2, page[limit-1].ID)
 	})
 }
@@ -312,7 +314,7 @@ func checkPresetDelivery(t *testing.T, store logstore.AccessLogStore, node strin
 		require.Equal(t, r.SecurityEvents[0].EffectiveAttackRule != nil, s.AttackRule)
 		live[s.RequestID] = s
 	}
-	page, err := store.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
+	page, _, err := store.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
 	for i := range page {

@@ -17,6 +17,7 @@
     "ipScope": "All observations for this IP in the selected period, regardless of action. Detections do not indicate a risk score.",
     "inspect": "View observations for {ip} on {host}",
     "scan": "Suspected path scan",
-    "unknownSite": "Unassigned site"
+    "unknownSite": "Unassigned site",
+    "webReview": "CrowdSec HTTP probing · For review"
   }
 }

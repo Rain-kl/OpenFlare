@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
@@ -83,7 +84,8 @@ func (w *pendingWindow) seal(now time.Time, send func(logstore.RequestSignal)) {
 
 // Run orders live, committed requests before dispatching them to the strategies.
 func Run(ctx context.Context, signals *logstore.RequestSignals, emit func(Evidence), ready func()) error {
-	detectors := strategies(ready)
+	var evictions atomic.Uint64
+	detectors := strategies(ready, func() { evictions.Add(1) })
 	err := detect(ctx, func(ctx context.Context, push func(logstore.RequestSignal)) error {
 		w := pendingWindow{seen: make(map[string]logstore.RequestSignal)}
 		ticker := time.NewTicker(time.Second)
@@ -101,6 +103,9 @@ func Run(ctx context.Context, signals *logstore.RequestSignals, emit func(Eviden
 			case now := <-ticker.C:
 				w.seal(now, push)
 				if now.After(reportAt) {
+					if n := evictions.Swap(0); n > 0 {
+						logger.WarnF(ctx, "[OpenFlare] temporal observations incomplete: %d tracked windows evicted for capacity", n)
+					}
 					missed := signals.Dropped() + w.missed
 					if missed != previous {
 						logger.WarnF(ctx, "[OpenFlare] temporal detector missed %d request summaries (capacity, conflicting identity or event time)", missed-previous)

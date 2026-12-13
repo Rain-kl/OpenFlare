@@ -87,3 +87,18 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 		require.False(t, s.AttackRule)
 	}
 }
+
+func TestHTTPPathProjection(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"/Catalog/A?item=25", "/Catalog/A"},
+		{"/docs/ABC#intro", "/docs/ABC"},
+		{"/" + strings.Repeat("A", 254), "/" + strings.Repeat("A", 254)},
+		{"/" + strings.Repeat("A", 255), ""},
+		{"/" + strings.Repeat("啊", 85), ""},
+		{"catalogue", ""},
+		{"/broken\xff", ""},
+	} {
+		_, got := candidatePath(&m.NodeAccessLog{StatusCode: 404, Path: tc.raw})
+		require.Equal(t, tc.want, got)
+	}
+}

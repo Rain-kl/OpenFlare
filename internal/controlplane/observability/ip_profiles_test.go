@@ -60,3 +60,21 @@ func TestIPAssessmentContract(t *testing.T) {
 	fake.Status = "pending"
 	require.Equal(t, IPAssessment{Status: "pending"}, validateAssessment(fake, now))
 }
+
+func TestReviewOnlyEvidenceCannotEnterGroup(t *testing.T) {
+	now := time.Now().UTC()
+	a := IPAssessment{Status: riskScored, Score: new(87), Confidence: new(1.0), AssessedAt: &now, ModelVersion: "test", ScanHits: 1}
+	require.False(t, a.Above(70, now))
+	a.UnattributedHits = new(1)
+	require.False(t, a.Above(70, now))
+	a.UnattributedHits = new(int)
+	require.True(t, a.Above(70, now))
+	a.WindowTruncated = true
+	require.False(t, a.Above(70, now))
+	a.WindowTruncated = false
+	a.LegacyHits = 1
+	require.False(t, a.Above(70, now))
+	a.Status = riskInsufficient
+	a.HTTPUnknown = 2
+	require.Equal(t, IPAssessment{Status: riskInsufficient, HTTPUnknown: 2}, validateAssessment(a, now))
+}

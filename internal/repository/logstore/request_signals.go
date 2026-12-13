@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
@@ -25,6 +26,9 @@ type RequestSignal struct {
 	AttackRule      bool
 	// Path is a bounded prefix without query or fragment. Never persisted in evidence.
 	Path string
+	// HTTPPath preserves case for distinct matching only when the entire
+	// path fits the common live and historical projection.
+	HTTPPath string
 	// Historical rows without a trustworthy identity are only used for aggregate review.
 	LegacyID uint64
 }
@@ -92,7 +96,7 @@ func project(r *m.NodeAccessLog, history bool) (RequestSignal, bool) {
 	if !validScope(r) || !validIdentity(r) {
 		return RequestSignal{}, false
 	}
-	s.Path = candidatePath(r)
+	s.Path, s.HTTPPath = candidatePath(r)
 	if s.RequestID == "" || s.StartedAtUnixUs == 0 || r.ClientIPSource == "" {
 		if !history || r.ID == 0 || s.Path == "" || r.LoggedAt.UnixMicro() <= 0 {
 			return RequestSignal{}, false
@@ -107,16 +111,22 @@ func project(r *m.NodeAccessLog, history bool) (RequestSignal, bool) {
 	return s, true
 }
 
-func candidatePath(r *m.NodeAccessLog) string {
+func candidatePath(r *m.NodeAccessLog) (string, string) {
 	const maxPath = 256
 	if r.StatusCode < 400 || r.StatusCode >= 500 {
-		return ""
+		return "", ""
 	}
 	path := r.Path[:min(len(r.Path), maxPath)]
 	if end := strings.IndexAny(path, "?#"); end >= 0 {
 		path = path[:end]
 	}
-	return strings.ToLower(strings.Clone(path))
+	path = strings.Clone(path)
+	normalized := strings.ToLower(path)
+	// The SQL projection cannot tell exact-boundary from truncated rows.
+	if len(path) >= maxPath || !strings.HasPrefix(path, "/") || !utf8.ValidString(path) {
+		return normalized, ""
+	}
+	return normalized, path
 }
 
 func validScope(r *m.NodeAccessLog) bool {

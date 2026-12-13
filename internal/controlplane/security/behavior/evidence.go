@@ -37,11 +37,20 @@ type Evidence struct {
 func reportMatches(event pipeline.Event, scope bucketScope) bool {
 	r := event.Overflow
 	a := r.Alert
-	if event.Type != pipeline.OVFLW || event.Whitelisted || r.Whitelisted || r.Reprocess || len(r.APIAlerts) != 1 || a == nil ||
-		a.Simulated == nil || *a.Simulated || a.Remediation || a.Source == nil || a.Source.IP != scope.ip.String() {
+	if event.Type != pipeline.OVFLW || event.Whitelisted || r.Whitelisted || len(r.APIAlerts) != 1 || a == nil ||
+		a.Simulated == nil || *a.Simulated || a.Source == nil || a.Source.IP != scope.ip.String() {
 		return false
 	}
-	return a.Scenario != nil && *a.Scenario == scope.scenario && a.ScenarioVersion != nil && *a.ScenarioVersion == scenarioVersion
+	// The pinned Hub scenario carries advisory flags. Keep its observation
+	// only: never replay its overflow and never translate it into an action.
+	if scope.scenario == HTTPProbe {
+		if scope.route == 0 || scope.version != probeVersion {
+			return false
+		}
+	} else if r.Reprocess || a.Remediation {
+		return false
+	}
+	return a.Scenario != nil && *a.Scenario == scope.scenario && a.ScenarioVersion != nil && *a.ScenarioVersion == scope.version
 }
 
 func normalize(event pipeline.Event, scope bucketScope) (Evidence, bool) {
@@ -60,7 +69,7 @@ func normalize(event pipeline.Event, scope bucketScope) (Evidence, bool) {
 	if err != nil || end.Before(start) || end.IsZero() {
 		return Evidence{}, false
 	}
-	e := Evidence{Host: scope.host, SiteRouteID: scope.route, IP: scope.ip, Scenario: scope.scenario, Version: scenarioVersion, StartedAt: start.UTC(), EndedAt: end.UTC(), Count: *a.EventsCount}
+	e := Evidence{Host: scope.host, SiteRouteID: scope.route, IP: scope.ip, Scenario: scope.scenario, Version: scope.version, StartedAt: start.UTC(), EndedAt: end.UTC(), Count: *a.EventsCount}
 	if !e.attachIDs(event) {
 		return Evidence{}, false
 	}

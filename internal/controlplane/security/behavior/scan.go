@@ -27,6 +27,7 @@ const (
 // Conservative review thresholds, not WAF rules. An unsuccessful request or
 // repeated retries of one URL alone cannot satisfy either condition.
 type scanPolicy struct {
+	evicted                          func()
 	window                           time.Duration
 	minProbes, minRejected, minPaths int
 }
@@ -76,6 +77,13 @@ type scanScope struct {
 	legacyNode string
 }
 
+func legacyNode(s logstore.RequestSignal) string {
+	if s.LegacyID != 0 {
+		return s.NodeID
+	}
+	return ""
+}
+
 type visit struct {
 	at       int64
 	id       string
@@ -123,15 +131,14 @@ func (p scanPolicy) Run(ctx context.Context, in <-chan logstore.RequestSignal, e
 			if !ok {
 				return nil
 			}
-			key := scanScope{site: s.SiteRouteID, host: s.Host, ip: s.IP}
-			if s.LegacyID != 0 {
-				key.legacyNode = s.NodeID
-			}
+			key := scanScope{site: s.SiteRouteID, host: s.Host, ip: s.IP, legacyNode: legacyNode(s)}
 			if s.LegacyID == 0 && s.StatusCode != 401 && (s.Path == "/" || probeFamily(s.Path) == "secrets") {
 				w, found := paired.Get(key)
 				if !found {
 					w = &pairWindow{}
-					paired.Add(key, w)
+					if paired.Add(key, w) && p.evicted != nil {
+						p.evicted()
+					}
 				}
 				if e, ok := p.observePair(w, s); ok {
 					emit(e)
@@ -143,7 +150,9 @@ func (p scanPolicy) Run(ctx context.Context, in <-chan logstore.RequestSignal, e
 			w, found := windows.Get(key)
 			if !found {
 				w = &scanWindow{}
-				windows.Add(key, w)
+				if windows.Add(key, w) && p.evicted != nil {
+					p.evicted()
+				}
 			}
 			if e, ok := p.observe(w, s); ok {
 				emit(e)
@@ -234,14 +243,15 @@ func ScanPeaks(rows []logstore.RequestSignal, scans []Evidence) map[netip.Addr]i
 	type source struct {
 		ip   netip.Addr
 		host string
+		site uint64
 	}
 	bySource := make(map[source][]*logstore.RequestSignal)
 	for _, e := range scans {
-		bySource[source{e.IP, e.Host}] = nil
+		bySource[source{e.IP, e.Host, e.SiteRouteID}] = nil
 	}
 	for i := range rows {
 		s := &rows[i]
-		k := source{s.IP, s.Host}
+		k := source{s.IP, s.Host, s.SiteRouteID}
 		if _, ok := bySource[k]; ok && s.LegacyID == 0 {
 			bySource[k] = append(bySource[k], s)
 		}
@@ -249,7 +259,7 @@ func ScanPeaks(rows []logstore.RequestSignal, scans []Evidence) map[netip.Addr]i
 	p := defaultScan()
 	peaks := make(map[netip.Addr]int)
 	for _, e := range scans {
-		observations := bySource[source{e.IP, e.Host}]
+		observations := bySource[source{e.IP, e.Host, e.SiteRouteID}]
 		start := e.EndedAt
 		if e.pairCount > 0 {
 			start = e.StartedAt
@@ -291,7 +301,7 @@ func (p scanPolicy) scanScore(e Evidence, observations []*logstore.RequestSignal
 	families := make(map[string]int)
 	confirmed := 0
 	for _, s := range observations {
-		if s.SiteRouteID != e.SiteRouteID || !p.Accept(*s) {
+		if !p.Accept(*s) {
 			continue
 		}
 		if s.SiteRouteID == 0 && s.StatusCode == 421 {

@@ -76,6 +76,24 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
           })}
         </p>
       )}
+      {a.window_truncated && (
+        <p className='text-xs text-muted-foreground'>{t('limited')}</p>
+      )}
+      {!!a.unattributed_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('unknownSite', { n: a.unattributed_hits })}
+        </p>
+      )}
+      {a.http_checked !== undefined && (
+        <p className='text-xs text-muted-foreground'>
+          {t('webReview', { count: a.http_checked, matches: a.http_hits ?? 0 })}
+        </p>
+      )}
+      {!!a.http_unknown && (
+        <p className='text-xs text-muted-foreground'>
+          {t('webMissing', { n: a.http_unknown })}
+        </p>
+      )}
       {!!a.scan_hits && (
         <p className='text-sm'>{t('scan', { n: a.scan_hits })}</p>
       )}

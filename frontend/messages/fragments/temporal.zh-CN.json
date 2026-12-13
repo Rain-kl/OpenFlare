@@ -17,6 +17,7 @@
     "ipScope": "当前时段内该 IP 的全部线索，不按防护动作筛选。检测结果不代表风险评分。",
     "inspect": "查看 {ip} 在 {host} 的时序线索",
     "scan": "疑似路径扫描",
-    "unknownSite": "未归属站点"
+    "unknownSite": "未归属站点",
+    "webReview": "CrowdSec 网页探测 · 仅线索"
   }
 }

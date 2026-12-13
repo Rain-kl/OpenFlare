@@ -22,6 +22,10 @@ import (
 	"gorm.io/gorm"
 )
 
+func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.AssessmentRow, error) {
+	return scoreRequestsAt(ctx, requests, time.Now().UTC().UnixMicro())
+}
+
 func TestIntelligenceBackfill(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
 		ctx := t.Context()
@@ -98,12 +102,12 @@ func (s *busySourceStore) AssessmentRequestCounts(_ context.Context, ips []strin
 	return map[string]uint64{ips[0]: logstore.AssessmentRequestLimit + 1}, s.countErr
 }
 
-func (s *busySourceStore) AssessmentRequests(_ context.Context, ips []string, _ uint64, _ time.Time, single bool) ([]m.NodeAccessLog, error) {
+func (s *busySourceStore) AssessmentRequests(_ context.Context, ips []string, _ uint64, _ time.Time, single bool) ([]m.NodeAccessLog, bool, error) {
 	s.calls++
 	if !single {
-		return nil, logstore.ErrAssessmentPageFull
+		return nil, false, logstore.ErrAssessmentPageFull
 	}
-	return []m.NodeAccessLog{{RemoteAddr: ips[0], LoggedAt: time.Now()}}, nil
+	return []m.NodeAccessLog{{RemoteAddr: ips[0], LoggedAt: time.Now()}}, true, nil
 }
 
 func TestBusySourceCommitsOnlyConsumedPrefix(t *testing.T) {
@@ -115,6 +119,7 @@ func TestBusySourceCommitsOnlyConsumedPrefix(t *testing.T) {
 		require.Equal(t, 1, n)
 		require.Len(t, rows, 1)
 		require.Equal(t, ips[0], rows[0].RemoteAddr)
+		require.True(t, rows[0].WindowTruncated)
 		ips = ips[n:]
 	}
 	require.Equal(t, 7, logs.calls)
@@ -317,7 +322,7 @@ func TestScanScoreRefresh(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, more)
 		require.Equal(t, 1, n)
-		check(time.Now(), "behavior-episodes/v4", 87)
+		check(time.Now(), "behavior-episodes/v5", 87)
 		check(now, "behavior-episodes/v2", 2)
 		after, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
@@ -355,6 +360,15 @@ func TestReviewSensitivePathIntensity(t *testing.T) {
 		extra[i].StatusCode = 200
 	}
 	check(slices.Concat(extra, rows), 41)
+	for i := range extra {
+		extra[i].SiteRouteID, extra[i].SiteReleaseSequence, extra[i].SitePayloadChecksum = 99, 1, strings.Repeat("b", 64)
+	}
+	check(slices.Concat(extra, rows), 83)
+	for i := range extra {
+		extra[i].SiteRouteID, extra[i].SiteReleaseSequence, extra[i].SitePayloadChecksum = 0, 0, ""
+		extra[i].StatusCode = 0
+	}
+	check(slices.Concat(extra, rows), 83)
 	for _, tc := range []struct {
 		name   string
 		change func(i int, r *m.NodeAccessLog)
@@ -382,4 +396,61 @@ func TestReviewSensitivePathIntensity(t *testing.T) {
 			check(changed, tc.want)
 		})
 	}
+}
+
+func TestReviewCoverageAndScope(t *testing.T) {
+	rows := scanReviewRows()[:13]
+	for i := range rows {
+		r := &rows[i]
+		r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum = 5, 2, strings.Repeat("a", 64)
+		r.StatusCode = 404
+		r.Path = fmt.Sprintf("/catalogue/%d", i)
+	}
+	check := func(input []m.NodeAccessLog) Review {
+		t.Helper()
+		got, err := scoreRequests(t.Context(), input)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		return review(got[0])
+	}
+	r := check(slices.Concat(rows, rows))
+	require.Equal(t, len(rows), r.Observed)
+	require.Equal(t, len(rows), *r.HTTPChecked)
+	require.Zero(t, r.HTTPUnknown)
+	require.Equal(t, 1, r.HTTPHits)
+	require.Zero(t, r.Score)
+	require.Zero(t, r.Episodes)
+	require.NotNil(t, r.LastHit)
+	for i := range rows {
+		rows[i].StatusCode = 0
+	}
+	r = check(slices.Concat(rows, rows))
+	require.Zero(t, *r.HTTPChecked)
+	require.Equal(t, len(rows), r.HTTPUnknown)
+	require.Zero(t, r.Eligible)
+	for i := range rows {
+		rows[i].StatusCode = 404
+	}
+	conflict := slices.Clone(rows)
+	for i := range conflict {
+		conflict[i].SiteReleaseSequence++
+	}
+	r = check(slices.Concat(rows, conflict))
+	require.Zero(t, r.Eligible)
+	require.Zero(t, *r.HTTPChecked)
+	require.Zero(t, r.HTTPHits)
+}
+
+func TestAssessmentBoundaryUsesFrozenSweep(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	rows := scanReviewRows()[:4]
+	for i, at := range []time.Time{now.Add(-reviewWindow - time.Microsecond), now.Add(-reviewWindow), now, now.Add(time.Microsecond)} {
+		rows[i].LoggedAt = at
+		rows[i].StartedAtUnixUs = at.UnixMicro()
+	}
+	got, err := scoreRequestsAt(t.Context(), rows, now.UnixMicro())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, 2, got[0].Eligible)
+	require.Greater(t, got[0].AssessedUs, now.UnixMicro())
 }

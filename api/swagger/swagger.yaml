@@ -10953,6 +10953,12 @@ definitions:
         type: integer
       episodes:
         type: integer
+      http_checked:
+        type: integer
+      http_hits:
+        type: integer
+      http_unknown:
+        type: integer
       legacy_hits:
         type: integer
       model_version:
@@ -10975,6 +10981,10 @@ definitions:
         - insufficient
         - unavailable
         type: string
+      unattributed_hits:
+        type: integer
+      window_truncated:
+        type: boolean
     type: object
   github_com_Rain-kl_OpenFlare_internal_controlplane_pages.DeploymentView:
     properties:
@@ -11114,6 +11124,12 @@ definitions:
         type: integer
       episodes:
         type: integer
+      http_checked:
+        type: integer
+      http_hits:
+        type: integer
+      http_unknown:
+        type: integer
       last_hit:
         type: string
       legacy_hits:
@@ -11132,6 +11148,10 @@ definitions:
         type: integer
       series_hits:
         type: integer
+      unattributed_hits:
+        type: integer
+      window_truncated:
+        type: boolean
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
     properties:

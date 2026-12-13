@@ -897,6 +897,11 @@ export interface IntelligenceStatus {
     scan_hits?: number;
     legacy_hits?: number;
     series_hits?: number;
+    http_checked?: number;
+    http_unknown?: number;
+    http_hits?: number;
+    unattributed_hits?: number;
+    window_truncated?: boolean;
     model_version: string;
     assessed_at: string;
     last_hit: string;
@@ -924,6 +929,11 @@ export interface IPProfile extends AccessLogIPSummaryItem {
     scan_hits?: number;
     legacy_hits?: number;
     series_hits?: number;
+    http_checked?: number;
+    http_unknown?: number;
+    http_hits?: number;
+    unattributed_hits?: number;
+    window_truncated?: boolean;
     eligible?: number;
     observed?: number;
   };

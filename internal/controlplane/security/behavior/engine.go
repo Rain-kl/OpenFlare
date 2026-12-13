@@ -35,9 +35,13 @@ type bucketScope struct {
 	ip       netip.Addr
 	scenario string
 	expires  time.Time
+	inputs   int
+	version  string
 }
 
 type engine struct {
+	evicted   func()
+	probe     *probeWindow
 	factories map[string]*leakybucket.BucketFactory
 	store     *leakybucket.BucketStore
 	results   <-chan pipeline.Event
@@ -49,22 +53,26 @@ type engine struct {
 // bucket UUIDs. Serialize only construction across live and replay workers.
 var bucketInit sync.Mutex
 
-// Upstream's loader takes filenames. Only the two embedded definitions are
-// staged here, never traffic, remote rules or user-supplied expressions.
-func loadEngine(emit func(Evidence)) (_ *engine, err error) {
+func loadEngine(emit func(Evidence)) (*engine, error) {
+	return loadScenarios(scenarios, scenarioVersion, emit)
+}
+
+// Only embedded definitions go through the file loader. Web rules get
+// independent bucket budgets, so a burst cannot displace WAF evidence.
+func loadScenarios(body, version string, emit func(Evidence)) (_ *engine, err error) {
 	f, err := os.CreateTemp("", "openflare-scenarios-*.yaml")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
-	_, err = f.WriteString(scenarios)
+	_, err = f.WriteString(body)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	item := &cwhub.Item{State: cwhub.ItemState{LocalPath: f.Name(), LocalVersion: scenarioVersion}}
+	item := &cwhub.Item{State: cwhub.ItemState{LocalPath: f.Name(), LocalVersion: version}}
 	bucketInit.Lock()
+	defer bucketInit.Unlock()
 	holders, results, err := leakybucket.LoadBuckets(&csconfig.CrowdsecServiceCfg{}, &cwhub.Hub{}, []*cwhub.Item{item}, false)
-	bucketInit.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +80,12 @@ func loadEngine(emit func(Evidence)) (_ *engine, err error) {
 	for i := range holders {
 		e.factories[holders[i].Spec.Name] = &holders[i]
 	}
-	if e.factories[attackSeries] == nil || e.factories[rateSeries] == nil {
+	if version == probeVersion {
+		e.probe, err = newProbeWindow(e.factories[HTTPProbe])
+		if err != nil {
+			return nil, err
+		}
+	} else if e.factories[attackSeries] == nil || e.factories[rateSeries] == nil {
 		return nil, errors.New("incomplete temporal scenario set")
 	}
 	return e, nil
@@ -86,26 +99,50 @@ func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 	if s.AttackRule {
 		scenario = attackSeries
 	}
-	factory := e.factories[scenario]
-	key := factory.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + s.Host + "/" + s.IP.String())
 	at := time.UnixMicro(s.StartedAtUnixUs).UTC()
 	evt := &pipeline.Event{Type: pipeline.LOG, ExpectMode: pipeline.TIMEMACHINE, Process: true, Time: at, MarshaledTime: at.Format(time.RFC3339Nano), Meta: map[string]string{"source_ip": s.IP.String(), "request_id": s.RequestID, "node_id": s.NodeID}}
+	group := s.Host + "/" + s.IP.String()
+	if e.probe != nil {
+		scenario = HTTPProbe
+		var err error
+		group, err = probeGroup(e.factories[scenario], s, evt)
+		if err != nil || group == "" {
+			return err == nil
+		}
+	}
+	factory := e.factories[scenario]
+	key := factory.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + group)
 	for ctx.Err() == nil {
 		if prior, ok := e.active[key]; ok && !at.Before(prior.expires) {
 			e.release(key)
 		}
-		if _, ok := e.active[key]; !ok && len(e.active) >= maxBuckets {
-			// Discard the earliest expiring scope instead of stopping all
-			// detectors when many distinct sources arrive in a burst.
-			e.release(e.earliest())
+		// The upstream distinct cache lives as long as its bucket. Bound
+		// even a continuous, slowly changing stream with no overflow.
+		_, active := e.active[key]
+		if e.probe != nil && e.probe.pending >= maxPending || !active && len(e.active) >= maxBuckets {
+			oldest := e.earliest()
+			if e.evicted != nil && at.Before(e.active[oldest].expires) {
+				e.evicted()
+			}
+			e.release(oldest)
 		}
 		bucket, err := e.bucket(ctx, key, factory)
 		if err != nil {
 			return false
 		}
-		e.active[key] = bucketScope{route: s.SiteRouteID, host: s.Host, ip: s.IP, scenario: scenario, expires: at.Add(bucket.Duration)}
+		scope, ok := e.active[key]
+		if !ok {
+			scope = bucketScope{route: s.SiteRouteID, host: s.Host, ip: s.IP, scenario: scenario, version: factory.Spec.ScenarioVersion}
+			e.active[key] = scope
+		}
 		select {
 		case bucket.In <- evt:
+			scope.inputs++
+			scope.expires = at.Add(bucket.Duration)
+			e.active[key] = scope
+			if e.probe != nil {
+				e.probe.pending++
+			}
 			return true
 		case result := <-e.results:
 			e.finish(result)
@@ -144,7 +181,10 @@ func (e *engine) finish(result pipeline.Event) {
 	}
 	delete(e.active, key)
 	e.store.Delete(key)
-	if evidence, ok := normalize(result, scope); ok {
+	if e.probe != nil {
+		e.probe.pending -= scope.inputs
+	}
+	if evidence, ok := normalize(result, scope); ok && (e.probe == nil || e.probe.accept(key, evidence.EndedAt)) {
 		e.emit(evidence)
 	}
 }

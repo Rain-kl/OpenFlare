@@ -238,6 +238,11 @@ it('shows scan intensity only for the selected assessment and keeps the episode 
           observed: 500,
           scan_hits: 2,
           scan_score: 87,
+          http_checked: 12,
+          http_hits: 1,
+          http_unknown: 3,
+          unattributed_hits: 2,
+          window_truncated: true,
           score: 87,
         },
       },
@@ -251,8 +256,17 @@ it('shows scan intensity only for the selected assessment and keeps the episode 
     .replace('{observed}', '500')
     .replace('{episodes}', '2');
   expect(screen.getByText(basis)).toBeVisible();
+  const checked = t.webReview
+    .replace('{count}', '12')
+    .replace('{matches}', '1');
+  expect(screen.getByText(checked)).toBeVisible();
+  expect(screen.getByText(t.webMissing.replace('{n}', '3'))).toBeVisible();
+  expect(screen.getByText(t.unknownSite.replace('{n}', '2'))).toBeVisible();
+  expect(screen.getByText(t.limited)).toBeVisible();
   await user.click(screen.getByText(scored.remote_addr));
   expect(screen.queryByText(explanation)).toBeNull();
+  expect(screen.queryByText(checked)).toBeNull();
+  expect(screen.queryByText(t.limited)).toBeNull();
 });
 it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {
   const user = userEvent.setup();

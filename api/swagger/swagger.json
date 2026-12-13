@@ -52369,6 +52369,15 @@
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
                 "legacy_hits": {
                     "type": "integer"
                 },
@@ -52399,6 +52408,12 @@
                         "insufficient",
                         "unavailable"
                     ]
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },
@@ -52612,6 +52627,15 @@
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
                 "last_hit": {
                     "type": "string"
                 },
@@ -52638,6 +52662,12 @@
                 },
                 "series_hits": {
                     "type": "integer"
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },

@@ -139,7 +139,7 @@ func scanAssessmentCounts(rows logRows) (map[string]uint64, error) {
 
 // Both drivers return assessmentColumns in the same order. Scan into one
 // projection per page; append copies the values before the next row.
-func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error) {
+func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, bool, error) {
 	defer func() { _ = rows.Close() }()
 	var out []m.NodeAccessLog
 	var r m.NodeAccessLog
@@ -150,66 +150,66 @@ func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error
 	}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(out) > AssessmentRequestLimit {
 		if !single {
-			return nil, ErrAssessmentPageFull
+			return nil, false, ErrAssessmentPageFull
 		}
-		out = out[:AssessmentRequestLimit]
+		return out[:AssessmentRequestLimit], true, nil
 	}
-	return out, nil
+	return out, false, nil
 }
 
-func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
+func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, bool, error) {
 	// Expose the fixed lookahead to PostgreSQL's generic plan. An unknown
 	// LIMIT can favor scanning in time order over looking up sparse sources.
 	query := assessmentQuery + "?" + assessmentRequestPage + strconv.Itoa(AssessmentRequestLimit+1)
 	rows, err := s.db.WithContext(ctx).Raw(query, ips, high, since).Rows()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	out, err := scanAssessmentRequests(rows, single)
+	out, truncated, err := scanAssessmentRequests(rows, single)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range out {
 		normalizeAccessLogTime(&out[i])
 	}
-	return out, hydrateRequestEvents(ctx, s, out)
+	return out, truncated, hydrateRequestEvents(ctx, s, out)
 }
 
-func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
+func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, bool, error) {
 	c, err := chConn()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	const query = assessmentQuery + chLogTimeParam + assessmentRequestPage + "?" + chExactReadSettings
 	rows, err := c.Query(ctx, query, ips, high, chLogTimeBoundary(since), AssessmentRequestLimit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	out, err := scanAssessmentRequests(rows, single)
+	out, truncated, err := scanAssessmentRequests(rows, single)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// An external insert may be visible before its controller receipt commits.
 	// Retry this page if it includes any unresolved delivery.
 	var manifests []string
 	if err = db.DB(db.WithPrimaryReads(ctx)).Model(&accessReceipt{}).Where("pending_ids IS NOT NULL").Pluck("pending_ids", &manifests).Error; err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(manifests) > 0 {
 		pending := make(map[uint64]bool)
 		for _, data := range manifests {
 			var reservation accessReservation
 			if err = json.Unmarshal([]byte(data), &reservation); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			for _, id := range reservation.IDs {
 				pending[id] = true
@@ -217,9 +217,9 @@ func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []strin
 		}
 		for i := range out {
 			if pending[out[i].ID] {
-				return nil, ErrRequestCommitUnknown
+				return nil, false, ErrRequestCommitUnknown
 			}
 		}
 	}
-	return out, hydrateRequestEvents(ctx, s, out)
+	return out, truncated, hydrateRequestEvents(ctx, s, out)
 }

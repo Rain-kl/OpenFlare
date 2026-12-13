@@ -19,14 +19,15 @@ function Finding({ item }: { item: TemporalObservation }) {
   const fmt = useFormatter();
   const stamp = (value: string) =>
     fmt.dateTime(new Date(value), { dateStyle: 'short', timeStyle: 'medium' });
-  const scenario =
-    item.scenario === 'openflare/repeated-429'
-      ? t('rate')
-      : item.scenario === 'openflare/repeated-attack-rule'
-        ? t('rule')
-        : item.scenario === 'openflare/path-scan'
-          ? t('scan')
-          : item.scenario;
+  const labels: Record<string, string> = {
+    'openflare/repeated-429': t('rate'),
+    'openflare/repeated-attack-rule': t('rule'),
+    'openflare/path-scan': t('scan'),
+    'crowdsecurity/http-probing': t('webReview'),
+  };
+  const scenario = Object.hasOwn(labels, item.scenario)
+    ? labels[item.scenario]
+    : item.scenario;
   return (
     <li className='min-w-0 space-y-1 py-2 text-xs'>
       <div className='flex flex-wrap items-center gap-2'>

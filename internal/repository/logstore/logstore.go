@@ -34,7 +34,8 @@ type AccessLogStore interface {
 	AssessmentWindow(context.Context, uint64, time.Time) (uint64, int64, error)
 	AssessmentSources(context.Context, uint64, uint64, string, time.Time) ([]string, error)
 	AssessmentRequestCounts(context.Context, []string, uint64, time.Time) (map[string]uint64, error)
-	AssessmentRequests(context.Context, []string, uint64, time.Time, bool) ([]analyticsmodel.NodeAccessLog, error)
+	// AssessmentRequests reports truncation only if the extra lookahead row exists.
+	AssessmentRequests(context.Context, []string, uint64, time.Time, bool) ([]analyticsmodel.NodeAccessLog, bool, error)
 	IntelligenceTables(context.Context) ([]string, error)
 	// Temporal evidence has its own identity and cannot change request totals or dispositions.
 	BatchInsertTemporal(context.Context, []analyticsmodel.TemporalEvidence) error

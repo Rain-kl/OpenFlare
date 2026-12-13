@@ -31,6 +31,10 @@ func (IntelligenceProgress) TableName() string { return "of_intelligence_progres
 // AssessmentRow stores a review version without raw requests.
 type AssessmentRow struct {
 	ScanHits, LegacyHits, SeriesHits int
+	HTTPChecked                      *int // nil on snapshots predating the Hub detector
+	HTTPUnknown, HTTPHits            int
+	UnattributedHits                 *int
+	WindowTruncated                  bool
 	ScanScore                        int
 	RemoteAddr                       string
 	AssessedUs                       int64
@@ -76,7 +80,7 @@ func Assessments(ctx context.Context, ips []string, until int64) ([]AssessmentRo
 func LatestFindings(ctx context.Context, since int64) ([]AssessmentRow, error) {
 	var rows []AssessmentRow
 	err := db.DB(ctx).Raw(`SELECT a.* FROM of_ip_assessments a
- WHERE a.episodes > 0 AND a.last_hit_us >= ? AND NOT EXISTS
+ WHERE (a.episodes > 0 OR a.http_hits > 0) AND a.last_hit_us >= ? AND NOT EXISTS
  (SELECT 1 FROM of_ip_assessments b WHERE b.remote_addr=a.remote_addr AND b.assessed_us>a.assessed_us)
  ORDER BY a.last_hit_us DESC, a.remote_addr LIMIT 10`, since).Scan(&rows).Error
 	return rows, err

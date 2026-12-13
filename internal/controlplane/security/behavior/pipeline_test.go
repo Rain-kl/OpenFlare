@@ -63,7 +63,7 @@ func TestPipelineConcurrentEngines(t *testing.T) {
 				push(s)
 			}
 			return ctx.Err()
-		}, func(e Evidence) { live = append(live, e.ID) }, strategies(func() { ready = true })...)
+		}, func(e Evidence) { live = append(live, e.ID) }, strategies(func() { ready = true }, func() {})...)
 	}()
 	require.NoError(t, Replay(ctx, rows, func(e Evidence) { history = append(history, e.ID) }))
 	require.NoError(t, <-finished)

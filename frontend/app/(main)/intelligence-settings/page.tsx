@@ -253,6 +253,16 @@ function Findings({ data }: { data: IntelligenceStatus }) {
                   >
                     {row.remote_addr}
                   </Link>
+                  {!!row.http_hits && (
+                    <div className='mt-1 text-xs text-muted-foreground'>
+                      {t('webReview', { n: row.http_hits })}
+                    </div>
+                  )}
+                  {row.window_truncated && (
+                    <div className='mt-1 text-xs text-muted-foreground'>
+                      {t('limited')}
+                    </div>
+                  )}
                   {!!row.scan_hits && (
                     <div className='mt-1 text-xs text-muted-foreground'>
                       {row.legacy_hits ? t('legacyScan') : t('scan')}

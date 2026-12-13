@@ -111,7 +111,7 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 		if len(ips) > 1 && observed > logstore.AssessmentRequestLimit {
 			continue
 		}
-		requests, err := logs.AssessmentRequests(ctx, keys, high, since, len(ips) == 1)
+		requests, truncated, err := logs.AssessmentRequests(ctx, keys, high, since, len(ips) == 1)
 		if errors.Is(err, logstore.ErrAssessmentPageFull) {
 			// Only a failed read needs a count. All remaining retries fit
 			// in the next prefix, and a single source can already truncate.
@@ -126,7 +126,10 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 		if err != nil {
 			return nil, 0, err
 		}
-		rows, err := scoreRequests(ctx, requests)
+		rows, err := scoreRequestsAt(ctx, requests, since.Add(reviewWindow).UnixMicro())
+		for i := range rows {
+			rows[i].WindowTruncated = truncated
+		}
 		return rows, len(ips), err
 	}
 	return nil, 0, nil
@@ -134,18 +137,23 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 
 // Review ranks observed activity, never a calibrated probability.
 type Review struct {
-	ScanScore    int        `json:"scan_score,omitempty"`
-	ScanHits     int        `json:"scan_hits,omitempty"`
-	LegacyHits   int        `json:"legacy_hits,omitempty"`
-	SeriesHits   int        `json:"series_hits,omitempty"`
-	IP           string     `json:"remote_addr"`
-	Score        int        `json:"score"`
-	Episodes     int        `json:"episodes"`
-	Eligible     int        `json:"eligible"`
-	Observed     int        `json:"observed"`
-	ModelVersion string     `json:"model_version"`
-	AssessedAt   time.Time  `json:"assessed_at"`
-	LastHit      *time.Time `json:"last_hit,omitempty"`
+	ScanScore        int        `json:"scan_score,omitempty"`
+	ScanHits         int        `json:"scan_hits,omitempty"`
+	LegacyHits       int        `json:"legacy_hits,omitempty"`
+	SeriesHits       int        `json:"series_hits,omitempty"`
+	HTTPChecked      *int       `json:"http_checked,omitempty"`
+	HTTPUnknown      int        `json:"http_unknown,omitempty"`
+	HTTPHits         int        `json:"http_hits,omitempty"`
+	UnattributedHits *int       `json:"unattributed_hits,omitempty"`
+	WindowTruncated  bool       `json:"window_truncated,omitempty"`
+	IP               string     `json:"remote_addr"`
+	Score            int        `json:"score"`
+	Episodes         int        `json:"episodes"`
+	Eligible         int        `json:"eligible"`
+	Observed         int        `json:"observed"`
+	ModelVersion     string     `json:"model_version"`
+	AssessedAt       time.Time  `json:"assessed_at"`
+	LastHit          *time.Time `json:"last_hit,omitempty"`
 }
 
 func review(r store.AssessmentRow) Review {
@@ -153,6 +161,7 @@ func review(r store.AssessmentRow) Review {
 	// Both measures describe the same requests. Never sum them.
 	v := Review{
 		ScanScore: r.ScanScore, ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits,
+		HTTPChecked: r.HTTPChecked, HTTPUnknown: r.HTTPUnknown, HTTPHits: r.HTTPHits, UnattributedHits: r.UnattributedHits, WindowTruncated: r.WindowTruncated,
 		IP: r.RemoteAddr, Score: min(maxScore, max(r.Episodes, r.ScanScore)), Episodes: r.Episodes,
 		Eligible: r.Eligible, Observed: r.Observed, ModelVersion: r.ModelVersion, AssessedAt: time.UnixMicro(r.AssessedUs).UTC(),
 	}

@@ -52376,6 +52376,15 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
                 "legacy_hits": {
                     "type": "integer"
                 },
@@ -52406,6 +52415,12 @@ const docTemplate = `{
                         "insufficient",
                         "unavailable"
                     ]
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },
@@ -52619,6 +52634,15 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
                 "last_hit": {
                     "type": "string"
                 },
@@ -52645,6 +52669,12 @@ const docTemplate = `{
                 },
                 "series_hits": {
                     "type": "integer"
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },

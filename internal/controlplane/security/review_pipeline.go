@@ -30,6 +30,7 @@ func reviewSignals(rows []m.NodeAccessLog, now int64, reviews map[netip.Addr]*st
 	type sample struct {
 		signal          logstore.RequestSignal
 		origin, version string
+		release         int64
 	}
 	type identity struct {
 		id  string
@@ -44,23 +45,35 @@ func reviewSignals(rows []m.NodeAccessLog, now int64, reviews map[netip.Addr]*st
 		}
 		ip = ip.Unmap()
 		if reviews[ip] == nil {
-			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, ModelVersion: "behavior-episodes/v4"}
+			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), HTTPChecked: new(int), UnattributedHits: new(int), ModelVersion: "behavior-episodes/v5"}
 		}
-		reviews[ip].Observed++
+		row := reviews[ip]
+		row.Observed++
+		// Candidates without a usable projection (including conflicted
+		// reports) stay unknown. Never count a missing status as a clean check.
+		candidate := behavior.ProbeCandidate(r.StatusCode) || r.StatusCode < 100 || r.StatusCode > 599
+		if candidate {
+			row.HTTPUnknown++
+		}
 		s, ok := logstore.ProjectStored(r)
-		if !ok || s.StartedAtUnixUs <= now-reviewWindow.Microseconds() {
+		if !ok || s.StartedAtUnixUs < now-reviewWindow.Microseconds() {
 			continue
 		}
 		key := identity{id: s.RequestID}
 		if key.id == "" {
 			key.row = s.LegacyID
 		}
-		x := sample{s, r.ClientIPSource, r.SitePayloadChecksum}
+		x := sample{s, r.ClientIPSource, r.SitePayloadChecksum, r.SiteReleaseSequence}
 		if prev, exists := seen[key]; exists {
 			if prev.signal.LegacyID == 0 && s.LegacyID == 0 {
 				prev.signal.NodeID = s.NodeID
 			}
-			if prev != x {
+			if prev == x {
+				row.Observed--
+				if candidate {
+					row.HTTPUnknown--
+				}
+			} else {
 				seen[key] = sample{}
 			}
 			continue
@@ -72,20 +85,27 @@ func reviewSignals(rows []m.NodeAccessLog, now int64, reviews map[netip.Addr]*st
 		if !x.signal.IP.IsValid() {
 			continue
 		}
-		if x.signal.LegacyID == 0 {
-			reviews[x.signal.IP].Eligible++
+		sig := x.signal
+		row := reviews[sig.IP]
+		// Preserve separately verified WAF evidence even without a response.
+		if !sig.AttackRule && (sig.StatusCode < 100 || sig.StatusCode > 599) {
+			continue
 		}
-		signals = append(signals, x.signal)
+		if behavior.CanInspectProbe(sig) {
+			(*row.HTTPChecked)++
+			row.HTTPUnknown--
+		}
+		if sig.LegacyID == 0 {
+			row.Eligible++
+		}
+		signals = append(signals, sig)
 	}
-	slices.SortFunc(signals, func(a, b logstore.RequestSignal) int {
-		return cmp.Or(cmp.Compare(a.StartedAtUnixUs, b.StartedAtUnixUs), cmp.Compare(a.RequestID, b.RequestID), cmp.Compare(a.LegacyID, b.LegacyID))
-	})
 	return signals
 }
 
-func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.AssessmentRow, error) {
+func scoreRequestsAt(ctx context.Context, requests []m.NodeAccessLog, cutoff int64) ([]store.AssessmentRow, error) {
 	reviews := make(map[netip.Addr]*store.AssessmentRow)
-	signals := reviewSignals(requests, time.Now().UTC().UnixMicro(), reviews)
+	signals := reviewSignals(requests, cutoff, reviews)
 	var hits []reviewHit
 	var scans []behavior.Evidence
 	for _, s := range signals {
@@ -97,6 +117,13 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 	// preserving the first availability of real-time findings.
 	err := behavior.Replay(ctx, signals, func(e behavior.Evidence) {
 		row := reviews[e.IP]
+		if e.Scenario == behavior.HTTPProbe {
+			// A catalogue change can produce many missing links. Retain the
+			// finding for review without treating it as a proven incident.
+			row.HTTPHits++
+			row.LastHitUs = max(row.LastHitUs, e.EndedAt.UnixMicro())
+			return
+		}
 		if e.Scenario != behavior.ScanScenario {
 			// Repeated WAF hits already contribute via primary decisions.
 			// Rate limiting alone is not evidence of malicious activity.
@@ -104,6 +131,9 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 			return
 		}
 		row.ScanHits++
+		if e.SiteRouteID == 0 {
+			(*row.UnattributedHits)++
+		}
 		if e.Unverified {
 			row.LegacyHits++
 		} else {
@@ -131,10 +161,13 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 			row.Episodes++
 		}
 		last[k] = hit.at
-		row.LastHitUs = hit.at
+		row.LastHitUs = max(row.LastHitUs, hit.at)
 	}
 	out := make([]store.AssessmentRow, 0, len(reviews))
+	// Record publication time separately from this sweep's event cutoff.
+	assessed := time.Now().UTC().UnixMicro()
 	for _, r := range reviews {
+		r.AssessedUs = assessed
 		out = append(out, *r)
 	}
 	return out, nil

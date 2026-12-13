@@ -25,18 +25,23 @@ const (
 // IPAssessment describes a model result, never the WAF score of one request.
 // Zero is a valid score; an absent assessment must keep both numbers nil.
 type IPAssessment struct {
-	ScanScore    int        `json:"scan_score,omitempty"`
-	ScanHits     int        `json:"scan_hits,omitempty"`
-	LegacyHits   int        `json:"legacy_hits,omitempty"`
-	SeriesHits   int        `json:"series_hits,omitempty"`
-	Episodes     *int       `json:"episodes,omitempty"`
-	Eligible     int        `json:"eligible,omitempty"`
-	Observed     int        `json:"observed,omitempty"`
-	Status       string     `json:"status" enums:"pending,scored,insufficient,unavailable"`
-	Score        *int       `json:"score" extensions:"x-nullable"`
-	Confidence   *float64   `json:"confidence" extensions:"x-nullable"`
-	ModelVersion string     `json:"model_version,omitempty"`
-	AssessedAt   *time.Time `json:"assessed_at,omitempty"`
+	ScanScore        int        `json:"scan_score,omitempty"`
+	ScanHits         int        `json:"scan_hits,omitempty"`
+	LegacyHits       int        `json:"legacy_hits,omitempty"`
+	SeriesHits       int        `json:"series_hits,omitempty"`
+	HTTPChecked      *int       `json:"http_checked,omitempty"`
+	HTTPUnknown      int        `json:"http_unknown,omitempty"`
+	HTTPHits         int        `json:"http_hits,omitempty"`
+	UnattributedHits *int       `json:"unattributed_hits,omitempty"`
+	WindowTruncated  bool       `json:"window_truncated,omitempty"`
+	Episodes         *int       `json:"episodes,omitempty"`
+	Eligible         int        `json:"eligible,omitempty"`
+	Observed         int        `json:"observed,omitempty"`
+	Status           string     `json:"status" enums:"pending,scored,insufficient,unavailable"`
+	Score            *int       `json:"score" extensions:"x-nullable"`
+	Confidence       *float64   `json:"confidence" extensions:"x-nullable"`
+	ModelVersion     string     `json:"model_version,omitempty"`
+	AssessedAt       *time.Time `json:"assessed_at,omitempty"`
 }
 
 // IPAssessmentReader resolves one page of authorized observations. The current
@@ -109,12 +114,20 @@ func attachAssessments(ctx context.Context, rows []m.NodeAccessLogIPSummary, asO
 // never matches, even when the administrator sets the threshold to zero.
 func (a IPAssessment) Above(threshold int, asOf time.Time) bool {
 	value := validateAssessment(a, asOf)
-	return value.LegacyHits == 0 && value.Score != nil && *value.Score > threshold
+	// Older profiles lack route coverage, and an unconfirmed match can be
+	// an obsolete publication as well as an unmatched host. Review only.
+	if value.ScanHits > 0 && (value.UnattributedHits == nil || *value.UnattributedHits != 0) {
+		return false
+	}
+	return value.LegacyHits == 0 && !value.WindowTruncated && value.Score != nil && *value.Score > threshold
 }
 
 func validateAssessment(a IPAssessment, asOf time.Time) IPAssessment {
-	if a.Status == riskPending || a.Status == riskInsufficient {
-		return IPAssessment{Status: a.Status}
+	if a.Status == riskPending {
+		return IPAssessment{Status: riskPending}
+	}
+	if a.Status == riskInsufficient {
+		return IPAssessment{Status: riskInsufficient, HTTPUnknown: a.HTTPUnknown, WindowTruncated: a.WindowTruncated}
 	}
 	const maxScore = 100
 	if a.Status != riskScored || a.ModelVersion == "" || a.AssessedAt == nil || a.AssessedAt.IsZero() || a.AssessedAt.After(asOf) ||
