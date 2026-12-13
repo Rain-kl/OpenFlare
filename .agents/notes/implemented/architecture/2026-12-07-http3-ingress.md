@@ -22,6 +22,10 @@ Pingora 0.9.1 没有原生 HTTP/3 下游监听器。要让 Edge 支持 H3 只有
 
 `tokio-quiche` 是维护者的建议而非硬性约束。普通 `tokio-quiche` 示例要求磁盘 PEM 私钥，与 Edge 的内存密钥环策略直接冲突；在未评估 `ConnectionHook::create_custom_ssl_context_builder` 的内存 SNI 回调前不换传输层。**不为换 QUIC 实现而引入文件系统私钥**。
 
+### 请求正文暂存
+
+声明长度不超过 64 KiB 或未声明长度的请求，会在进入 Pingora 前校验完整正文和 FIN。每份非空暂存正文用 `Bytes::from_owner` 持有对应的信号量许可。会话读完正文后，转发队列仍可能持有切片；最后一份切片释放时才归还额度。空正文校验完成后直接归还。请求并发许可仍覆盖响应写入和排空。
+
 ### 早期响应的暂存
 
 直接 session 最初有 origin body 数据竞争：`finish()` 自己排空了待处理的 H3 上传，把 DATA 从 Pingora 的正常双工泵里偷走，导致"32 MiB 早期响应成功但 8 MiB 上传不完整"。修正为**只让 Pingora 的 body pump 读 DATA**；自定义 session 在请求 FIN/trailers 验证前，把早期成功的 origin 响应暂存到匿名临时文件（每流上限 64 MiB，最多 4 个并发 spool），超过上限返回 503，迟到的 trailers 不能产生成功的 H3 响应。

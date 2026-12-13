@@ -75,3 +75,27 @@ fn h3_request_framing_rejects_conflicting_lengths_and_hop_headers() {
         Err(http::StatusCode::BAD_REQUEST)
     );
 }
+
+#[test]
+fn staging_budget_tracks_the_last_shared_body_slice() {
+    let pool = Arc::new(tokio::sync::Semaphore::new(STAGING_BUDGET));
+    let units = MAX_UNDECLARED_BODY / STAGING_UNIT;
+    let reserve = || Some(pool.clone().try_acquire_many_owned(units as u32).unwrap());
+
+    let data = vec![9; STAGING_UNIT + 1];
+    let start = data.as_ptr();
+    let mut body = finish_staging(data, reserve());
+    assert_eq!(body.as_ptr(), start);
+    let first = body.split_to(STAGING_UNIT);
+    let retained = first.clone();
+    drop(first);
+    drop(body);
+    assert_eq!(pool.available_permits(), STAGING_BUDGET - units);
+    drop(retained);
+    assert_eq!(pool.available_permits(), STAGING_BUDGET);
+
+    // A FIN with no DATA must not keep the undeclared-length reservation.
+    let empty = finish_staging(Vec::new(), reserve());
+    assert!(empty.is_empty());
+    assert_eq!(pool.available_permits(), STAGING_BUDGET);
+}
