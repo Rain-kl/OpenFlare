@@ -157,8 +157,11 @@ export class WafService extends OpenFlareBaseService {
     return this.get<WAFIPGroup[]>('/ip-groups');
   }
 
-  static async getIPGroup(id: number): Promise<WAFIPGroup> {
-    return this.get<WAFIPGroup>(`/ip-groups/${id}`);
+  static async getIPGroup(id: number, countries = false): Promise<WAFIPGroup> {
+    return this.get<WAFIPGroup>(
+      `/ip-groups/${id}`,
+      countries ? { include: 'countries' } : undefined,
+    );
   }
 
   static async createIPGroup(payload: WAFIPGroupPayload): Promise<WAFIPGroup> {

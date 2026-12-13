@@ -102,6 +102,7 @@ func ListIPGroupsHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "IP 组 ID"
+// @Param include query string false "传 countries 包含本地 GeoIP 数据库可确认的成员国家代码" Enums(countries)
 // @Success 200 {object} response.Any{data=waf.IPGroupView} "IP 组详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
@@ -113,7 +114,7 @@ func GetIPGroupHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	group, err := GetIPGroup(c.Request.Context(), id)
+	group, err := getIPGroup(c.Request.Context(), id, c.Query("include") == "countries")
 	if handleIPGroupError(c, err) {
 		return
 	}

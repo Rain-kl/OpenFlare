@@ -110,6 +110,22 @@ func TestIPGroupViewAndSnapshotMembers(t *testing.T) {
 	require.Nil(t, groups)
 }
 
+func TestIPGroupCountriesOptIn(t *testing.T) {
+	t.Cleanup(setupWAFTestDB(t))
+	ctx := t.Context()
+	group := &cpsecurity.WAFIPGroup{Name: "country opt-in", Type: "manual", Enabled: true, IPList: `["8.8.8.8","10.0.0.1"]`}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, group))
+	unexpanded, err := GetIPGroup(ctx, group.ID)
+	require.NoError(t, err)
+	require.Nil(t, unexpanded.MemberCountries)
+	expanded, err := getIPGroup(ctx, group.ID, true)
+	require.NoError(t, err)
+	require.NotNil(t, expanded.MemberCountries)
+	require.NotEmpty(t, (*expanded.MemberCountries)["8.8.8.8"])
+	require.NotContains(t, *expanded.MemberCountries, "10.0.0.1")
+	require.Equal(t, unexpanded.IPList, expanded.IPList)
+}
+
 func TestSnapshotBatchReadsReferencedIPGroups(t *testing.T) {
 	t.Cleanup(setupWAFTestDB(t))
 	ctx := context.Background()

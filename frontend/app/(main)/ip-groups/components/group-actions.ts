@@ -8,10 +8,10 @@ import { getErrorMessage } from '@/lib/utils';
 
 export const groupKey = ['openflare', 'waf', 'ip-groups'];
 
-export function useGroup(id: number) {
+export function useGroup(id: number, countries = false) {
   return useQuery({
-    queryKey: [...groupKey, id],
-    queryFn: () => WafService.getIPGroup(id),
+    queryKey: [...groupKey, id, countries],
+    queryFn: () => WafService.getIPGroup(id, countries),
     enabled: Number.isSafeInteger(id) && id > 0,
     retry: false,
   });

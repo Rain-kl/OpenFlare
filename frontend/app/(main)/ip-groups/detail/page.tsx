@@ -12,7 +12,6 @@ import { RequireAdminAuth } from '@/components/auth/require-auth';
 import {
   PageContainer,
   PageHeader,
-  SectionCard,
   ConfirmDialog,
   ErrorInline,
   LoadingStateWithBorder,
@@ -87,17 +86,19 @@ function Detail({
   return (
     <>
       <PageHeader title={group.name} badge={<GroupStatus group={group} />} />
-      <SectionCard
-        title={t('viewDialog.summary', {
-          type: t(`types.${group.type}`),
-          count: group.ip_list.length,
-        })}
-        description={t('intel.references', {
-          count: group.referenced_by_rule_count,
-        })}
-        contentClassName='space-y-3'
-      >
-        <div className='flex flex-wrap items-center gap-2'>
+      <section className='grid min-w-0 gap-x-4 gap-y-2 rounded-xl border border-dashed p-3 md:grid-cols-[minmax(0,1fr)_auto]'>
+        <div>
+          <h2 className='text-sm font-semibold'>
+            {t('viewDialog.summary', {
+              type: t(`types.${group.type}`),
+              count: group.ip_list.length,
+            })}
+          </h2>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {t('intel.references', { count: group.referenced_by_rule_count })}
+          </p>
+        </div>
+        <div className='flex flex-wrap items-start gap-1.5 md:justify-end'>
           <Button
             size='sm'
             variant='outline'
@@ -158,7 +159,7 @@ function Detail({
             </Button>
           )}
         </div>
-        <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums'>
+        <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums md:col-span-2 md:justify-end'>
           {group.last_synced_at && group.last_sync_status && (
             <span>
               {t('intel.last')}: {formatDateTime(group.last_synced_at)}
@@ -173,7 +174,7 @@ function Detail({
             {t('columns.updatedAt')}: {formatDateTime(group.updated_at)}
           </span>
         </div>
-      </SectionCard>
+      </section>
       <div className='grid min-w-0 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
         <MemberTable
           group={group}
@@ -225,7 +226,7 @@ function Detail({
 function FromQuery() {
   const t = useTranslations('ipGroups');
   const id = Number(useSearchParams().get('id'));
-  const group = useGroup(id);
+  const group = useGroup(id, true);
   return (
     <PageContainer>
       <Button variant='link' size='sm' className='w-fit px-0' asChild>

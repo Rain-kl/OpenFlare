@@ -319,7 +319,12 @@
       "exprHint": "Configure the lookback window, member lifetime and Expr conditions in JSON. Tests preview matches without changing members.",
       "summary": "Summary",
       "ipCounts": "IPv4 addresses: {v4} · IPv6 entries: {v6}",
-      "referenceTitle": "How references work"
+      "referenceTitle": "How references work",
+      "country": "Source country or region",
+      "allCountries": "All countries or regions",
+      "unknownCountry": "Unknown",
+      "countryUnavailable": "Country data unavailable",
+      "selectLoaded": "Select all displayed members"
     }
   },
   "securitySettings": {
