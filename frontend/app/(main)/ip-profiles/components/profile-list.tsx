@@ -3,7 +3,6 @@ import { useTranslations, useFormatter } from 'next-intl';
 import { ChevronRight } from 'lucide-react';
 import {
   ErrorInline,
-  StatusBadge,
   DataTableFrame,
   ListActions,
   ListActionButton,
@@ -16,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ProfileScore } from './profile-score';
 import { Button } from '@/components/ui/button';
 import { formatBytes } from '@/lib/utils/metrics';
 import type { IPProfilePage } from '@/lib/services/openflare';
@@ -151,14 +151,7 @@ export function ProfileList({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <StatusBadge
-                      tone={a.status === 'scored' ? 'info' : 'neutral'}
-                    >
-                      {a.status === 'scored' && a.score !== null
-                        ? a.score + ' · '
-                        : ''}
-                      {t(a.status)}
-                    </StatusBadge>
+                    <ProfileScore assessment={a} />
                   </TableCell>
                   <TableCell>
                     {fmt.number(row.total_requests)} /{' '}
