@@ -88,7 +88,14 @@ func TestIntelligenceBackfill(t *testing.T) {
 
 type busySourceStore struct {
 	logstore.AccessLogStore
-	calls int
+	calls    int
+	counted  []string
+	countErr error
+}
+
+func (s *busySourceStore) AssessmentRequestCounts(_ context.Context, ips []string, _ uint64, _ time.Time) (map[string]uint64, error) {
+	s.counted = append(s.counted, ips...)
+	return map[string]uint64{ips[0]: logstore.AssessmentRequestLimit + 1}, s.countErr
 }
 
 func (s *busySourceStore) AssessmentRequests(_ context.Context, ips []string, _ uint64, _ time.Time, single bool) ([]m.NodeAccessLog, error) {
@@ -110,7 +117,17 @@ func TestBusySourceCommitsOnlyConsumedPrefix(t *testing.T) {
 		require.Equal(t, ips[0], rows[0].RemoteAddr)
 		ips = ips[n:]
 	}
-	require.Equal(t, 8, logs.calls)
+	require.Equal(t, 7, logs.calls)
+	require.Equal(t, []string{"192.0.2.1", "192.0.2.2"}, logs.counted)
+}
+
+func TestAssessmentCountFailureDoesNotAdvance(t *testing.T) {
+	logs := &busySourceStore{countErr: context.Canceled}
+	ips := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"}
+	rows, n, err := assessSources(t.Context(), logs, ips, 4, time.Now().Add(-time.Hour))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, n)
+	require.Empty(t, rows)
 }
 
 func TestReviewStrategyIndependence(t *testing.T) {

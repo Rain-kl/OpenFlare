@@ -192,7 +192,7 @@ mod tests {
             site_name: "site".into(),
             domains: vec!["example.com".into()],
             domain_cert_ids: vec![0],
-            origin_url: String::new(),
+            origin_url: Default::default(),
             origin_host: String::new(),
             custom_headers: vec![],
             cache: None,
@@ -708,7 +708,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            pages_api_target(&deployment, "/api/users?x=1").unwrap(),
+            pages_api_target(&deployment, "/api/users?x=1")
+                .unwrap()
+                .as_str(),
             "https://api.example.com/v1/users?x=1"
         );
         assert!(pages_resolve(&deployment, Path::new("/tmp/pages"), "/../etc/passwd").is_none());

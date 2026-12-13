@@ -1,13 +1,18 @@
-use crate::protocol::config::{Config, PoWPageConfig, Route, WafIPGroup};
+use crate::protocol::config::{Config, PoWPageConfig, Route, UpstreamUrl, WafIPGroup};
 use anyhow::{bail, Context, Result};
 use pingora::tls::pkey::{PKey, Private};
 use pingora::tls::x509::X509;
+use rustls::{
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    sign::CertifiedKey,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 pub const CONTRACT_VERSION: i64 = 4;
 const PROXY_CAPABILITY: &str = "shared-snapshot-v1";
@@ -33,10 +38,17 @@ pub fn certificate_pem_digest(cert_pem: &str) -> String {
     format!("{:x}", Sha256::digest(normalized.as_bytes()))
 }
 
+// Secondary TLS representations share the lifetime of the installed private
+// key. They must not be attached to a persisted or still-referenced snapshot.
+pub(crate) struct InstalledKey {
+    pub openssl: PKey<Private>,
+    http3: OnceLock<Arc<CertifiedKey>>,
+}
+
 #[derive(Default)]
 struct KeyRingState {
     generation: u64,
-    keys: HashMap<(u64, String), PKey<Private>>,
+    keys: HashMap<(u64, String), Arc<InstalledKey>>,
 }
 
 /// Thread-safe in-memory store holding TLS private keys hydrated from the control plane.
@@ -58,9 +70,29 @@ impl CertificateKeyRing {
             .map_err(|_| anyhow::anyhow!("certificate key ring lock poisoned"))
     }
 
-    pub fn get(&self, cert_id: u64, expected_sha256: &str) -> Option<PKey<Private>> {
+    pub fn get(&self, cert_id: u64, expected_sha256: &str) -> Option<Arc<InstalledKey>> {
         let guard = self.inner.read().ok()?;
         guard.keys.get(&(cert_id, expected_sha256.to_ascii_lowercase())).cloned()
+    }
+
+    pub fn http3_key(&self, cert_id: u64, cert: &LoadedCertificate) -> Option<Arc<CertifiedKey>> {
+        let entry = self.get(cert_id, &cert.cert_sha256)?;
+        if let Some(key) = entry.http3.get() {
+            return Some(Arc::clone(key));
+        }
+        // Convert outside the ring lock. Only publish successful conversions.
+        let der = zeroize::Zeroizing::new(entry.openssl.private_key_to_pkcs8().ok()?);
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(der.as_slice()));
+        let signing_key = rustls::crypto::ring::sign::any_supported_type(&key).ok()?;
+        let mut chain = Vec::with_capacity(1 + cert.chain.len());
+        chain.push(CertificateDer::from(cert.cert.to_der().ok()?));
+        for intermediate in &cert.chain {
+            chain.push(CertificateDer::from(intermediate.to_der().ok()?));
+        }
+        let key = entry
+            .http3
+            .get_or_init(|| Arc::new(CertifiedKey::new(chain, signing_key)));
+        Some(Arc::clone(key))
     }
 
     pub fn missing_for(&self, config: &AppliedConfig) -> Vec<(u64, String)> {
@@ -94,7 +126,13 @@ impl CertificateKeyRing {
             guard.generation == generation,
             "TLS key hydration invalidated by key ring clear"
         );
-        guard.keys.insert((cert_id, cert.cert_sha256.clone()), key);
+        guard.keys.insert(
+            (cert_id, cert.cert_sha256.clone()),
+            Arc::new(InstalledKey {
+                openssl: key,
+                http3: OnceLock::new(),
+            }),
+        );
         Ok(())
     }
 
@@ -135,24 +173,102 @@ pub struct AppliedConfig {
     pub certificates: HashMap<u64, LoadedCertificate>,
     pub pages_releases: HashMap<u64, String>,
     pub(crate) cache_routes: Arc<HashMap<u64, String>>,
+    hosts: Arc<HostIndex>,
     upstream_cursors: Arc<HashMap<u64, std::sync::atomic::AtomicUsize>>,
 }
 
-/// The slot is meaningful only in the snapshot that selected it. Neither
-/// the slot nor the Arc can be replaced independently by request hooks.
-#[derive(Debug)]
+// Ordering is the matching contract: literal first, then last route, then
+// last domain in that route. The policy slot is fixed for a given route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct HostMatch {
+    literal: bool,
+    slot: usize,
+    domain: usize,
+    policy: usize,
+}
+
+impl HostMatch {
+    fn certificate_id(self, routes: &[Route]) -> Option<u64> {
+        let route = &routes[self.slot];
+        let id = route.domain_cert_ids[self.domain];
+        (route.enable_https && id != 0).then_some(id)
+    }
+}
+
+#[derive(Debug, Default)]
+struct HostIndex {
+    exact: HashMap<String, HostMatch>,
+    wildcard: HashMap<String, HostMatch>,
+}
+
+impl HostIndex {
+    fn compile(routes: &[Route]) -> Self {
+        let mut index = Self::default();
+        let mut policies = HashMap::new();
+        for (slot, route) in routes.iter().enumerate().filter(|(_, r)| r.enabled) {
+            // WAF uses the first enabled record for the ID, not the last host match.
+            let policy = *policies.entry(route.id).or_insert(slot);
+            for (domain, name) in route.domains.iter().enumerate() {
+                // Priority uses the original spelling; matching uses the normalized name.
+                let target = HostMatch {
+                    literal: !name.starts_with("*."),
+                    slot,
+                    domain,
+                    policy,
+                };
+                let normalized = normalize_host(name);
+                let best = match normalized.strip_prefix("*.") {
+                    Some(suffix) => index.wildcard.entry(suffix.to_owned()),
+                    None => index.exact.entry(normalized.into_owned()),
+                }
+                .or_insert(target);
+                *best = target.max(*best);
+            }
+        }
+        index
+    }
+
+    fn lookup(&self, host: &str) -> Option<HostMatch> {
+        let host = normalize_host(host);
+        let wildcard = host
+            .split_once('.')
+            .filter(|(label, _)| !label.is_empty())
+            .and_then(|(_, suffix)| self.wildcard.get(suffix));
+        self.exact.get(host.as_ref()).max(wildcard).copied()
+    }
+}
+
+fn normalize_host(value: &str) -> Cow<'_, str> {
+    let host = value.trim().trim_end_matches('.');
+    if host.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(host.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(host)
+    }
+}
+
+/// All slots are meaningful only in the snapshot that selected them.
+#[derive(Debug, Clone)]
 pub(crate) struct MatchedRoute {
     snapshot: Arc<AppliedConfig>,
-    slot: usize,
+    target: HostMatch,
 }
 
 impl MatchedRoute {
     pub fn route(&self) -> &Route {
-        &self.snapshot.config.routes[self.slot]
+        &self.snapshot.config.routes[self.target.slot]
     }
 
     pub fn snapshot(&self) -> &AppliedConfig {
         &self.snapshot
+    }
+
+    pub fn waf_route(&self) -> &Route {
+        &self.snapshot.config.routes[self.target.policy]
+    }
+
+    pub fn certificate_id(&self) -> Option<u64> {
+        self.target.certificate_id(&self.snapshot.config.routes)
     }
 }
 
@@ -199,11 +315,10 @@ impl AppliedConfig {
     }
 
     pub fn certificate_for_host(&self, host: &str) -> Option<(u64, &LoadedCertificate)> {
-        let route = self.route_for_host(host)?;
-        if !route.enable_https {
-            return None;
-        }
-        let cert_id = route.certificate_id_for_host(host)?;
+        let cert_id = self
+            .hosts
+            .lookup(host)?
+            .certificate_id(&self.config.routes)?;
         let cert = self.certificates.get(&cert_id)?;
         Some((cert_id, cert))
     }
@@ -223,15 +338,14 @@ impl AppliedConfig {
     }
 
     fn route_for_host(&self, host: &str) -> Option<&Route> {
-        let routes = &self.config.routes;
-        find_route_slot(routes, host).map(|slot| &routes[slot])
+        let target = self.hosts.lookup(host)?;
+        Some(&self.config.routes[target.slot])
     }
 
     pub fn bind_route(self: &Arc<Self>, host: &str) -> Option<MatchedRoute> {
-        let slot = find_route_slot(&self.config.routes, host)?;
         Some(MatchedRoute {
+            target: self.hosts.lookup(host)?,
             snapshot: Arc::clone(self),
-            slot,
         })
     }
 }
@@ -287,6 +401,7 @@ pub fn decode(
         release_sequence,
         payload_checksum: digest,
         payload_json: payload_json.to_owned(),
+        hosts: Arc::new(HostIndex::compile(&config.routes)),
         config,
         waf,
         certificates,
@@ -365,7 +480,7 @@ fn validate(config: &Config) -> Result<()> {
             crate::pages::validate(deployment)?;
         } else if !route.is_pages() && !route.is_tunnel() && !route.is_compute() {
             for upstream in route.upstreams() {
-                let url = url::Url::parse(&upstream).context("invalid upstream URL")?;
+                let url = upstream.parsed().context("invalid upstream URL")?;
                 if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
                     bail!("unsupported upstream transport on {}", route.display_name());
                 }
@@ -435,36 +550,6 @@ fn load_certificates(config: &Config) -> Result<HashMap<u64, LoadedCertificate>>
     Ok(certificates)
 }
 
-fn find_route_slot(routes: &[Route], host: &str) -> Option<usize> {
-    let host = normalize_host(host);
-    routes
-        .iter()
-        .enumerate()
-        .filter(|(_, route)| route.enabled)
-        .flat_map(|(slot, route)| route.domains.iter().map(move |domain| (slot, domain)))
-        .filter(|(_, domain)| domain_matches(domain, &host))
-        .max_by_key(|(_, domain)| !domain.starts_with("*."))
-        .map(|(slot, _)| slot)
-}
-
-fn domain_matches(domain: &str, host: &str) -> bool {
-    let domain = normalize_host(domain);
-    if domain == host {
-        return true;
-    }
-    let Some(prefix) = domain.strip_prefix("*.") else {
-        return false;
-    };
-    let Some((first, rest)) = host.split_once('.') else {
-        return false;
-    };
-    !first.is_empty() && rest == prefix
-}
-
-fn normalize_host(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -484,24 +569,12 @@ impl Route {
         }
     }
 
-    pub fn upstreams(&self) -> Vec<String> {
+    pub fn upstreams(&self) -> &[UpstreamUrl] {
         if self.upstreams.is_empty() {
-            vec![self.origin_url.clone()]
+            std::slice::from_ref(&self.origin_url)
         } else {
-            self.upstreams.clone()
+            &self.upstreams
         }
-    }
-
-    pub fn certificate_id_for_host(&self, host: &str) -> Option<u64> {
-        let normalized_host = normalize_host(host);
-        self.domains
-            .iter()
-            .enumerate()
-            .filter(|(_, domain)| domain_matches(domain, &normalized_host))
-            .max_by_key(|(_, domain)| !domain.starts_with("*."))
-            .map(|(index, _)| index)
-            .and_then(|index| self.domain_cert_ids.get(index).copied())
-            .filter(|id| *id != 0)
     }
 
     pub fn is_pages(&self) -> bool {
@@ -729,6 +802,33 @@ mod tests {
     }
 
     #[test]
+    fn upstream_validation_uses_the_pool_without_rewriting_the_wire_urls() {
+        let load = |body: &serde_json::Value| {
+            let payload = body.to_string();
+            let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
+            decode("v1", "checksum", 1, &digest, &payload)
+        };
+        let mut body: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        let route = &mut body["snapshot"]["routes"][0];
+        route["origin_url"] = serde_json::json!("path-only");
+        route["upstreams"] = serde_json::json!(["HTTP://Origin.Example:80"]);
+        let decoded = load(&body).unwrap();
+        let route = decoded.route_for_host("example.com").unwrap();
+        let url = route.upstreams()[0].parsed().unwrap();
+        assert_eq!(url.as_str(), "http://origin.example/");
+        let wire = serde_json::to_value(route).unwrap();
+        assert_eq!(
+            wire["upstreams"],
+            serde_json::json!(["HTTP://Origin.Example:80"])
+        );
+        assert_eq!(wire["origin_url"], "path-only");
+
+        body["snapshot"]["routes"][0]["upstreams"] = serde_json::Value::Null;
+        let error = load(&body).err().expect("invalid single origin");
+        assert_eq!(error.to_string(), "invalid upstream URL");
+    }
+
+    #[test]
     fn checks_payload_digest_before_decoding() {
         let payload = payload(0);
         let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
@@ -783,7 +883,6 @@ mod tests {
                 site_name: "wildcard".into(),
                 domains: vec!["*.example.com".into()],
                 domain_cert_ids: vec![10],
-                origin_url: "http://127.0.0.1:9080".into(),
                 origin_host: String::new(),
                 upstreams: vec![],
                 enabled: true,
@@ -797,7 +896,6 @@ mod tests {
                 site_name: "exact".into(),
                 domains: vec!["api.example.com".into()],
                 domain_cert_ids: vec![20],
-                origin_url: "http://127.0.0.1:9081".into(),
                 origin_host: String::new(),
                 upstreams: vec![],
                 enabled: true,
@@ -809,14 +907,69 @@ mod tests {
         ];
         let exact_first = [routes[1].clone(), routes[0].clone()];
         let wildcard_first = [routes[0].clone(), routes[1].clone()];
-        assert_eq!(find_route_slot(&exact_first, "api.example.com"), Some(0));
-        assert_eq!(find_route_slot(&wildcard_first, "a.example.com"), Some(0));
-        assert!(find_route_slot(&wildcard_first, "a.b.example.com").is_none());
-        assert_eq!(routes[0].certificate_id_for_host("a.example.com"), Some(10));
+        let index = HostIndex::compile(&exact_first);
+        let matched = index.lookup("API.EXAMPLE.COM.").unwrap();
+        assert_eq!(matched.slot, 0);
+        assert_eq!(matched.certificate_id(&exact_first), Some(20));
+        let index = HostIndex::compile(&wildcard_first);
+        let matched = index.lookup("a.example.com").unwrap();
+        assert_eq!(matched.slot, 0);
+        assert_eq!(matched.certificate_id(&wildcard_first), Some(10));
+        assert!(index.lookup("a.b.example.com").is_none());
+        assert!(index.lookup("example.com").is_none());
+        assert!(index.lookup(".example.com").is_none());
+    }
+
+    #[test]
+    fn same_site_keeps_last_matching_domain_and_its_own_certificate() {
+        let routes = [Route {
+            enabled: true,
+            enable_https: true,
+            domains: [
+                "*.Example.com.",
+                "www.example.com",
+                "WWW.EXAMPLE.COM.",
+                "*.example.com",
+            ]
+            .map(String::from)
+            .to_vec(),
+            domain_cert_ids: vec![1, 2, 0, 3],
+            ..Route::default()
+        }];
+        let index = HostIndex::compile(&routes);
+        // A more specific domain with no certificate never borrows the wildcard key.
         assert_eq!(
-            routes[1].certificate_id_for_host("api.example.com"),
-            Some(20)
+            index
+                .lookup("www.example.com")
+                .unwrap()
+                .certificate_id(&routes),
+            None
         );
+        assert_eq!(
+            index
+                .lookup("img.example.com")
+                .unwrap()
+                .certificate_id(&routes),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn domain_priority_uses_the_declared_spelling_before_normalization() {
+        let routes = [Route {
+            enabled: true,
+            enable_https: true,
+            domains: ["api.example.com", " *.Example.com. ", "*.example.com"]
+                .map(String::from)
+                .to_vec(),
+            domain_cert_ids: vec![1, 2, 3],
+            ..Route::default()
+        }];
+        let index = HostIndex::compile(&routes);
+        // Trimming is for comparison only. The old selector ranked the second
+        // entry as literal, so it wins both an equal-priority tie and a wildcard.
+        assert_eq!(index.lookup("api.example.com").unwrap().domain, 1);
+        assert_eq!(index.lookup("cdn.example.com").unwrap().domain, 1);
     }
 
     #[test]
@@ -853,6 +1006,30 @@ mod tests {
             (second.snapshot().release_sequence, second.route().id),
             (2, 3)
         );
+    }
+
+    #[test]
+    fn policy_keeps_first_enabled_binding_for_a_repeated_id() {
+        let mut doc: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        let route = doc["snapshot"]["routes"][0].clone();
+        doc["snapshot"]["routes"] = [(43, false), (15, true), (43, true), (43, true)]
+            .into_iter()
+            .map(|(id, enabled)| {
+                let mut entry = route.clone();
+                entry["id"] = id.into();
+                entry["enabled"] = enabled.into();
+                entry
+            })
+            .collect();
+        let json = doc.to_string();
+        let digest = hex::encode(Sha256::digest(json.as_bytes()));
+        let snapshot = Arc::new(decode("v1", "chk", 1, &digest, &json).unwrap());
+        let matched = snapshot.bind_route("example.com").unwrap();
+        assert!(std::ptr::eq(matched.route(), &snapshot.config.routes[3]));
+        assert!(std::ptr::eq(
+            matched.waf_route(),
+            &snapshot.config.routes[2]
+        ));
     }
 
     #[test]
@@ -972,20 +1149,32 @@ mod tests {
             .is_err());
         ring.install(generation, 10, loaded1, zeroize::Zeroizing::new(key1))
             .unwrap();
-        assert!(ring.get(10, &sha1).is_some());
+        assert!(ring.get(10, &sha1).unwrap().http3.get().is_none());
         assert!(ring.missing_for(&first).is_empty());
+        let first_key = ring.http3_key(10, loaded1).unwrap();
+        assert_eq!(first_key.cert[0].as_ref(), loaded1.cert.to_der().unwrap());
+        assert!(Arc::ptr_eq(
+            &first_key,
+            &ring.http3_key(10, loaded1).unwrap()
+        ));
+        let retired = Arc::downgrade(&first_key);
+        drop(first_key);
 
         // Digest rotation invalidates stale lookups and retains nothing old after retain_for.
         assert!(ring.get(10, &sha2).is_none());
         assert_eq!(ring.missing_for(&second), vec![(10, sha2.clone())]);
         ring.retain_for(&second);
         assert!(ring.is_empty());
+        assert!(ring.http3_key(10, loaded1).is_none());
+        assert!(retired.upgrade().is_none());
 
         let loaded2 = second.certificate_by_id(10).unwrap();
         ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2.clone()))
             .unwrap();
-        assert!(ring.get(10, &sha2).is_some());
+        let in_flight = ring.http3_key(10, loaded2).unwrap();
         ring.clear();
+        assert!(ring.http3_key(10, loaded2).is_none());
+        assert_eq!(Arc::strong_count(&in_flight), 1);
         assert!(ring.is_empty());
         assert!(ring.get(10, &sha2).is_none());
         assert!(ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2)).is_err());

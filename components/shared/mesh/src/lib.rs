@@ -20,14 +20,38 @@ pub use transport::{
     RpcRequest, RpcResponse, RpcRouter, TransportKind,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
+use bytes::Bytes;
+use prost::Message;
 use serde::Serialize;
 use std::{
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const DIRECTORY_LEASE: Duration = Duration::from_secs(60);
+const RELAY_INTENT_LEN: std::ops::RangeInclusive<usize> = 1..=4096;
+
+impl IncomingRelay {
+    /// Read under the stream's original deadline. The envelope fields share
+    /// storage from the same immutable frame that intermediate hops forward.
+    pub async fn read_envelope(&mut self) -> Result<(Bytes, SignedEnvelope)> {
+        let message = tokio::time::timeout_at(self.deadline, async {
+            let len = usize::from(self.recv.read_u16().await?);
+            ensure!(
+                RELAY_INTENT_LEN.contains(&len),
+                "invalid relay intent length"
+            );
+            let mut message = vec![0; len];
+            self.recv.read_exact(&mut message).await?;
+            Ok::<_, anyhow::Error>(Bytes::from(message))
+        })
+        .await??;
+        let envelope = SignedEnvelope::decode(message.clone())?;
+        Ok((message, envelope))
+    }
+}
 
 #[derive(Serialize)]
 pub struct Advertisement {
@@ -232,27 +256,46 @@ impl Mesh {
         res
     }
 
-    /// Opens a relay stream (`ComputeRelay` / `TunnelRelay`) over the target next hop's QUIC channel.
+    /// Opens the next hop's QUIC stream and forwards the exact signed intent.
     pub async fn open_relay(
         &self,
         first_hop: &str,
         channel: ChannelKind,
         prefix: u8,
+        message: &[u8],
         timeout: Duration,
     ) -> Result<RelayStream, MeshError> {
+        if !RELAY_INTENT_LEN.contains(&message.len()) {
+            return Err(MeshError::InvalidRoute(
+                "invalid relay intent length".into(),
+            ));
+        }
         let kind = self.config.transport_for(channel);
         let transport = self
             .transport(kind)
             .ok_or_else(|| MeshError::Unsupported("relay transport unavailable".to_owned()))?;
-        let res = transport.open_relay(first_hop, channel, prefix, timeout).await;
+        let res = transport
+            .open_relay(first_hop, channel, prefix, timeout)
+            .await;
         if let Err(MeshError::PeerDisconnected(_) | MeshError::Timeout) = &res {
             self.quality.record_failure(first_hop, kind);
         }
-        res
+        let mut relay = res?;
+        relay
+            .send
+            .write_u16(message.len() as u16)
+            .await
+            .context("write relay intent length")?;
+        relay
+            .send
+            .write_all(message)
+            .await
+            .context("write relay intent")?;
+        Ok(relay)
     }
 
-    pub fn sign_envelope<T: Serialize>(&self, payload: &T) -> Result<SignedEnvelope> {
-        SignedEnvelope::sign(&self.identity(), payload)
+    pub fn sign_envelope<T: Serialize>(&self, payload: &T) -> Result<Vec<u8>> {
+        Ok(SignedEnvelope::sign(&self.identity(), payload)?.encode_to_vec())
     }
 
     pub fn verify_and_advance(
@@ -448,7 +491,16 @@ pub fn peer_entry_for_test(target: &Mesh) -> Result<PeerEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytes::Bytes;
+
+    #[test]
+    fn binary_relay_versions_are_distinct_from_json_and_cache() {
+        for channel in ChannelKind::all() {
+            assert_eq!(ChannelKind::from_alpn(channel.alpn()), Some(channel));
+        }
+        assert_eq!(ChannelKind::CacheRpc.alpn(), b"openflare-mesh-cache-v1");
+        assert_eq!(ChannelKind::from_alpn(b"openflare-mesh-compute-v1"), None);
+        assert_eq!(ChannelKind::from_alpn(b"openflare-mesh-tunnel-v1"), None);
+    }
 
     struct EchoRpc;
 

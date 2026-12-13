@@ -2,7 +2,7 @@ use crate::runtime::tunnel_ingress::TunnelIngress;
 use anyhow::{ensure, Context, Result};
 use openflare_mesh::{
     proxy_quic_bidirectional, random_nonce, Capability, ChannelKind, IncomingRelay, Mesh,
-    RelayStream, RouteCandidate, RouteFilter, RouteHeader, SignedEnvelope,
+    RouteCandidate, RouteFilter, RouteHeader,
 };
 use pingora::{
     connectors::L4Connect,
@@ -31,7 +31,6 @@ use tokio::{
 };
 
 pub(crate) const STREAM_PREFIX: u8 = 4;
-const MAX_INTENT: usize = 4096;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(1);
 const RELAY_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const RELAY_MAX_LIFETIME: Duration = Duration::from_secs(3600);
@@ -57,31 +56,18 @@ impl Ingress {
         }
     }
 
-    pub(crate) async fn serve(&self, mesh: &Mesh, relay: IncomingRelay) -> Result<()> {
+    pub(crate) async fn serve(&self, mesh: &Mesh, mut relay: IncomingRelay) -> Result<()> {
         let _permit = self
             .streams
             .try_acquire()
             .context("Tunnel stream capacity exhausted")?;
+        let (message, envelope) = relay.read_envelope().await?;
         let IncomingRelay {
             peer_id,
             mut send,
-            mut recv,
-            deadline,
+            recv,
             ..
         } = relay;
-        let message = timeout_at(deadline, async {
-            let len = usize::from(recv.read_u16().await?);
-            ensure!(
-                (1..=MAX_INTENT).contains(&len),
-                "invalid Tunnel intent length"
-            );
-            let mut message = vec![0; len];
-            recv.read_exact(&mut message).await?;
-            Ok::<_, anyhow::Error>(message)
-        })
-        .await??;
-
-        let envelope: SignedEnvelope = serde_json::from_slice(&message)?;
         let intent: Intent = serde_json::from_slice(&envelope.raw_payload)?;
         ensure!(intent.tunnel_id != 0, "invalid Tunnel id");
         let (next_hop, remaining) = mesh.verify_and_advance(
@@ -97,7 +83,13 @@ impl Ingress {
         if let Some(next_hop) = next_hop {
             let outgoing = timeout_at(
                 open_deadline,
-                open_relay_intent(mesh, &next_hop, &message, OPEN_TIMEOUT),
+                mesh.open_relay(
+                    &next_hop,
+                    ChannelKind::TunnelRelay,
+                    STREAM_PREFIX,
+                    &message,
+                    OPEN_TIMEOUT,
+                ),
             )
             .await??;
             let (out_send, out_recv, _relay_permit) = outgoing.into_parts();
@@ -139,24 +131,6 @@ pub(crate) fn connector(mesh: &Arc<Mesh>, target: &str, tunnel_id: u64) -> Optio
     })
 }
 
-async fn open_relay_intent(
-    mesh: &Mesh,
-    first_hop: &str,
-    message: &[u8],
-    timeout_budget: Duration,
-) -> Result<RelayStream> {
-    ensure!(
-        (1..=MAX_INTENT).contains(&message.len()),
-        "invalid Tunnel intent length"
-    );
-    let mut relay = mesh
-        .open_relay(first_hop, ChannelKind::TunnelRelay, STREAM_PREFIX, timeout_budget)
-        .await?;
-    relay.send.write_u16(message.len() as u16).await?;
-    relay.send.write_all(message).await?;
-    Ok(relay)
-}
-
 pub(crate) struct Connector {
     mesh: Arc<Mesh>,
     routes: Vec<RouteCandidate>,
@@ -175,7 +149,7 @@ impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
         let deadline = Instant::now() + OPEN_TIMEOUT;
         for route in &self.routes {
-            let Ok(envelope) = self.mesh.sign_envelope(&Intent {
+            let Ok(message) = self.mesh.sign_envelope(&Intent {
                 header: RouteHeader {
                     purpose: ROUTE_PURPOSE.to_owned(),
                     path: route.path.clone(),
@@ -186,14 +160,18 @@ impl L4Connect for Connector {
             }) else {
                 continue;
             };
-            let Ok(message) = serde_json::to_vec(&envelope) else {
-                continue;
-            };
             let attempt_deadline = deadline.min(Instant::now() + OPEN_TIMEOUT / 2);
             let connected = timeout_at(attempt_deadline, async {
-                let relay =
-                    open_relay_intent(&self.mesh, &route.first_hop, &message, OPEN_TIMEOUT / 2)
-                        .await?;
+                let relay = self
+                    .mesh
+                    .open_relay(
+                        &route.first_hop,
+                        ChannelKind::TunnelRelay,
+                        STREAM_PREFIX,
+                        &message,
+                        OPEN_TIMEOUT / 2,
+                    )
+                    .await?;
                 let (send, recv, permit) = relay.into_parts();
                 let mut stream = Socket {
                     io: aio::join(recv, send),

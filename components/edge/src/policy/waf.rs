@@ -604,24 +604,14 @@ impl CompiledWaf {
         request: WafRequest<'_>,
         pow_valid: bool,
     ) -> Result<WafPrecheck, String> {
-        self.precheck_with_capability(
+        self.evaluate(
             document,
             route,
             request,
             pow_valid,
+            InspectionPhase::HeadersOnly,
             InspectionCapability::BufferedFull,
         )
-    }
-
-    pub fn precheck_with_capability(
-        &self,
-        document: &WafDocument,
-        route: &Route,
-        request: WafRequest<'_>,
-        pow_valid: bool,
-        capability: InspectionCapability,
-    ) -> Result<WafPrecheck, String> {
-        self.evaluate(document, route, request, pow_valid, false, capability)
     }
 
     #[cfg(test)]
@@ -641,6 +631,7 @@ impl CompiledWaf {
         )
     }
 
+    #[cfg(test)]
     pub fn execute_with_capability(
         &self,
         document: &WafDocument,
@@ -649,7 +640,14 @@ impl CompiledWaf {
         pow_valid: bool,
         capability: InspectionCapability,
     ) -> Result<(WafDecision, Option<WafAudit>), String> {
-        match self.evaluate(document, route, request, pow_valid, true, capability)? {
+        match self.evaluate(
+            document,
+            route,
+            request,
+            pow_valid,
+            InspectionPhase::FullRequest,
+            capability,
+        )? {
             WafPrecheck::Complete(decision, audit) => Ok((decision, audit.map(|b| *b))),
             WafPrecheck::NeedsBody => {
                 unreachable!("full WAF execution must produce a decision");
@@ -709,15 +707,16 @@ impl CompiledWaf {
         Ok((WafDecision::Allow, observation))
     }
 
-    fn evaluate(
+    pub(crate) fn evaluate(
         &self,
         document: &WafDocument,
         route: &Route,
         request: WafRequest<'_>,
         pow_valid: bool,
-        inspect_body: bool,
+        phase: InspectionPhase,
         capability: InspectionCapability,
     ) -> Result<WafPrecheck, String> {
+        let inspect_body = phase == InspectionPhase::FullRequest;
         // Request whitelist only bypasses attack-signature inspection, keeping
         // IP/Geo/UA controls and PoW challenges enforced on every path.
         let attack_whitelisted = self.is_whitelisted(&request.context.host, &request.context.path);

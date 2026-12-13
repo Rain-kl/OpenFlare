@@ -14,13 +14,21 @@ Pingora 0.9.1 没有原生 HTTP/3 下游监听器。要让 Edge 支持 H3 只有
 
 在 Pingora 的 TCP 监听 `PrebufferedHttpProxy` 与可选的 UDP/H3 acceptor 之间共享**同一个 `Arc<HttpProxy<ProxyService>>`**，直接调用其公开的 `HttpServerApp::process_new_http`。没有独立请求策略栈、没有额外 TCP 连接、没有重复 TLS 握手、没有 reqwest/HTTP2 分帧。
 
-把验证过的 H3 请求转换成 `pingora::protocols::http::custom::server::Session`：`RequestHeader::HTTP_3`、QUIC 对端的 `client_addr`、一个**合成的 TLS 1.3 `SslDigest`**（只用于把这条已认证的 H3 会话标记为 HTTPS，不记录协商的密码套件或握手元数据）、请求/响应流式、超时、完成与中止钩子。WAF / IP 日志、站点认证、PoW、缓存、Pages 与 Controller 审计全部留在同一个 Pingora 代理里。
+H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，把请求的 `http::request::Parts` 交给 `RequestHeader::from`。Pingora 直接接收 h3 已解析的 URI、HTTP/3 版本和请求头，保留同名字段的值顺序，无需重新解析路径或逐项复制。
+
+普通响应和上传结束前暂存的响应共用 `H3Session::encode_header`。Pingora 保留原响应头，H3 只复制允许发送的字段，按原顺序追加同名值（如多条 `Set-Cookie`）。`http` 1.5 的 `HeaderMap` 首次插入可容纳六个不同键。超过六个键才预先统计过滤后的键数，避免按原始字段总数为被剔除的来源字段和重复值多分配空间。这个阈值只决定是否预分配，不限制响应头数量。
+
+`pingora::protocols::http::custom::server::Session` 还提供 QUIC 对端的 `client_addr`、一个**合成的 TLS 1.3 `SslDigest`**（只用于把这条已认证的 H3 会话标记为 HTTPS，不记录协商的密码套件或握手元数据）、请求/响应流式、超时、完成与中止钩子。WAF / IP 日志、站点认证、PoW、缓存、Pages 与 Controller 审计全部留在同一个 Pingora 代理里。
 
 删除 localhost TLS relay 配置与能力文件生成、旧 relay verifier、token/pool 逻辑与冗余的来源 IP / 协议版本变换。保留 421 跨 SNI 拒绝、0-RTT 拒绝、UDP 准入、有界正文与优雅排空。**HTTP/3 不再要求 TLS 监听限制在 loopback/wildcard**，因为已经没有内部回环跳。
 
 ### 传输层暂不替换
 
 `tokio-quiche` 是维护者的建议而非硬性约束。普通 `tokio-quiche` 示例要求磁盘 PEM 私钥，与 Edge 的内存密钥环策略直接冲突；在未评估 `ConnectionHook::create_custom_ssl_context_builder` 的内存 SNI 回调前不换传输层。**不为换 QUIC 实现而引入文件系统私钥**。
+
+### 握手密钥
+
+每次握手仍按当前快照检查 SNI、站点开关和离线授权，再按证书 ID 与整条证书链的摘要查内存密钥环。只有第一次用于 H3 时，Edge 才从已安装的 OpenSSL 私钥构造 rustls `CertifiedKey`，后续握手复用它。并发首次握手可能各自转换，只有一份成功结果保留在密钥条目中；转换失败可重试，临时 PKCS#8 缓冲区用后清零。清空密钥环或替换条目后，新握手无法再从旧条目取钥，已取钥的握手可继续完成。
 
 ### 请求正文暂存
 

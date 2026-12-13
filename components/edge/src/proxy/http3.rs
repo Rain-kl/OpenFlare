@@ -12,7 +12,6 @@ use http::header::{CONTENT_LENGTH, COOKIE, HOST, TE};
 use pingora::apps::HttpServerApp;
 use quinn::{crypto::rustls::QuicServerConfig, Endpoint};
 use rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
@@ -73,17 +72,7 @@ impl ResolvesServerCert for H3Certificates {
         {
             return None;
         }
-        let private = self.keys.get(cert_id, &cert.cert_sha256)?;
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-            private.private_key_to_pkcs8().ok()?,
-        ));
-        let signing_key = rustls::crypto::ring::sign::any_supported_type(&key).ok()?;
-        let mut chain = Vec::with_capacity(1 + cert.chain.len());
-        chain.push(CertificateDer::from(cert.cert.to_der().ok()?));
-        for intermediate in &cert.chain {
-            chain.push(CertificateDer::from(intermediate.to_der().ok()?));
-        }
-        Some(Arc::new(CertifiedKey::new(chain, signing_key)))
+        self.keys.http3_key(cert_id, cert)
     }
 }
 
@@ -706,7 +695,7 @@ async fn forward(
         effective_size.map(|size| size as usize),
         buffer,
         Arc::clone(&context.spool_slots),
-    )?;
+    );
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
     let _flush_guard = session.deferred_flush_guard();

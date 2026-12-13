@@ -2,13 +2,13 @@ use super::prebuffer::{self, PrebufferedCustomSession};
 use super::responses::{respond_policy_decision, respond_waf_block, serve_pow_static};
 use super::{ProxyService, RequestLogContext};
 use crate::{
-    config::AppliedConfig,
+    config::{AppliedConfig, MatchedRoute},
     policy::{self, PolicyDecision, RequestContext, SITE_AUTH_PATH},
 };
 use bytes::Bytes;
 use openflare_security::{
     AdmissionScope, BufferReservation, ExecutionOutcome, InspectionCapability,
-    InspectionFailureReason, InspectionStatus,
+    InspectionFailureReason, InspectionPhase, InspectionStatus,
 };
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus};
@@ -29,17 +29,40 @@ enum PrebufferReadOutcome {
     Responded,
 }
 
-#[derive(Clone)]
+fn waf_request<'a>(
+    context: &'a RequestContext,
+    req: &'a pingora_http::RequestHeader,
+    https: bool,
+    body_truncated: bool,
+) -> policy::WafRequest<'a> {
+    policy::WafRequest {
+        context,
+        headers: &req.headers,
+        version: req.version,
+        https,
+        body_truncated,
+    }
+}
+
 struct OwnedWafSnapshotInput {
     context: RequestContext,
     headers: http::HeaderMap,
     version: http::Version,
     https: bool,
     body_truncated: bool,
-    pow_valid: bool,
 }
 
 impl OwnedWafSnapshotInput {
+    fn capture(request: &policy::WafRequest<'_>) -> Self {
+        Self {
+            context: request.context.clone(),
+            headers: request.headers.clone(),
+            version: request.version,
+            https: request.https,
+            body_truncated: request.body_truncated,
+        }
+    }
+
     fn as_waf_request(&self) -> policy::WafRequest<'_> {
         policy::WafRequest {
             context: &self.context,
@@ -117,17 +140,19 @@ impl ProxyService {
         }
         // A resumed TLS session or an existing HTTP/2 connection must not
         // bypass expiry just because no certificate callback runs again.
+        let cert_id = matched.certificate_id();
         if ctx.https
             && self.offline_tls.as_ref().is_some_and(|offline| {
-                config
-                    .certificate_for_host(&host)
-                    .is_none_or(|(_, cert)| !offline.allowed(&config, cert))
+                cert_id
+                    .and_then(|id| config.certificate_by_id(id))
+                    .is_none_or(|cert| !offline.allowed(&config, cert))
             })
         {
             session.respond_error(503).await?;
             return Ok(true);
         }
-        let route = ctx.matched.insert(matched).route();
+        let matched = ctx.matched.insert(matched);
+        let route = matched.route();
         if route.is_compute() {
             ctx.compute_release = route.compute_project_id.and_then(|project| {
                 self.compute_routes
@@ -135,11 +160,19 @@ impl ProxyService {
             });
         }
         ctx.upstream_start = config.upstream_start(route.id);
+        let pages_target = || {
+            route.pages.as_ref().and_then(|deployment| {
+                let uri = &session.req_header().uri;
+                let target = uri.path_and_query().map_or(uri.path(), |pq| pq.as_str());
+                crate::pages::pages_api_target(deployment, target).map(Box::new)
+            })
+        };
         if session.as_downstream().is_subrequest() {
+            ctx.pages_api = pages_target();
             return Ok(false);
         }
-        let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
-        if !ctx.https && has_tls && (route.redirect_http || route.site_auth_ttl_hours > 0) {
+        if !ctx.https && cert_id.is_some() && (route.redirect_http || route.site_auth_ttl_hours > 0)
+        {
             let location = format!(
                 "https://{}{}",
                 host,
@@ -159,7 +192,7 @@ impl ProxyService {
             )
             .await;
         }
-        if ctx.https && !has_tls {
+        if ctx.https && cert_id.is_none() {
             session.respond_error(404).await?;
             return Ok(true);
         }
@@ -194,9 +227,8 @@ impl ProxyService {
         let pow_session =
             self.pow
                 .valid_session(&context.host, &context.cookie, policy::unix_now());
-        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
-            crate::pages::pages_api_target(deployment, &context.path).is_some()
-        });
+        ctx.pages_api = pages_target();
+        let pages_local = route.is_pages() && ctx.pages_api.is_none();
         let is_websocket_upgrade = session.req_header().version == http::Version::HTTP_11
             && session
                 .req_header()
@@ -211,151 +243,109 @@ impl ProxyService {
         } else {
             InspectionCapability::HeadersOnly
         };
-        let precheck_done = if has_body {
-            match self
-                .eval_waf_precheck(
-                    &config,
-                    route.id,
-                    &context,
-                    session.req_header(),
-                    ctx.https,
-                    headers_capability,
+        let initial_phase = if has_body {
+            InspectionPhase::HeadersOnly
+        } else {
+            InspectionPhase::FullRequest
+        };
+        let mut result = match self
+            .eval_waf(
+                matched,
+                waf_request(&context, session.req_header(), ctx.https, false),
+                initial_phase,
+                headers_capability,
+                pow_session.is_some(),
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => return respond_waf_error(session, route, &error).await,
+        };
+        let inspected_body = has_body && matches!(result, policy::WafPrecheck::NeedsBody);
+        let mut body_truncated = false;
+        let mut replay = None;
+        if inspected_body {
+            let prebuffered = match read_preupstream_waf_body(
+                &self.security,
+                session,
+                &mut context,
+                ctx.request_limit,
+                pages_local,
+                &matched.waf_route().site_name,
+            )
+            .await?
+            {
+                PrebufferReadOutcome::Ready(body) => body,
+                PrebufferReadOutcome::Responded => return Ok(true),
+            };
+            body_truncated = prebuffered.truncated;
+            let capability = if restricted || pages_local {
+                headers_capability
+            } else {
+                InspectionCapability::BufferedFull
+            };
+            result = match self
+                .eval_waf(
+                    matched,
+                    waf_request(&context, session.req_header(), ctx.https, body_truncated),
+                    InspectionPhase::FullRequest,
+                    capability,
                     pow_session.is_some(),
                 )
                 .await
             {
-                Ok(policy::WafPrecheck::Complete(decision, audit)) => {
-                    Some((decision, audit.map(|b| *b), true, false))
-                }
-                Ok(policy::WafPrecheck::NeedsBody) => None,
+                Ok(result) => result,
                 Err(error) => return respond_waf_error(session, route, &error).await,
-            }
-        } else {
-            None
-        };
-        let precheck_completed = precheck_done.is_some();
-        let mut prebuffered_for_replay: Option<PrebufferedBody> = None;
-        let (waf_result, body_truncated) =
-            if let Some((decision, audit, preview_has_body, trunc)) = precheck_done {
-                (Some((decision, audit, preview_has_body)), trunc)
-            } else if has_body {
-                let pages_local = route.is_pages() && !pages_api;
-                let mut prebuffered = match self
-                    .read_preupstream_waf_body(
-                        session,
-                        &mut context,
-                        ctx.request_limit,
-                        pages_local,
-                        &config,
-                        route.id,
-                    )
-                    .await?
-                {
-                    PrebufferReadOutcome::Ready(body) => body,
-                    PrebufferReadOutcome::Responded => return Ok(true),
-                };
-                let truncated = prebuffered.truncated;
-                let capability = if restricted {
-                    InspectionCapability::RestrictedOrUnsupported
-                } else if pages_local {
-                    InspectionCapability::HeadersOnly
-                } else {
-                    InspectionCapability::BufferedFull
-                };
-                let reservation_for_waf = if pages_local {
-                    prebuffered.reservation.take()
-                } else {
-                    None
-                };
-                let (decision, audit) = match self
-                    .eval_waf_full(
-                        &config,
-                        route.id,
-                        &context,
-                        session.req_header(),
-                        ctx.https,
-                        truncated,
-                        capability,
-                        pow_session.is_some(),
-                        reservation_for_waf,
-                    )
-                    .await
-                {
-                    Ok(res) => res,
-                    Err(error) => return respond_waf_error(session, route, &error).await,
-                };
-                if !pages_local {
-                    prebuffered_for_replay = Some(prebuffered);
-                }
-                (Some((decision, audit, true)), truncated)
-            } else {
-                let (decision, audit) = match self
-                    .eval_waf_full(
-                        &config,
-                        route.id,
-                        &context,
-                        session.req_header(),
-                        ctx.https,
-                        false,
-                        headers_capability,
-                        pow_session.is_some(),
-                        None,
-                    )
-                    .await
-                {
-                    Ok(res) => res,
-                    Err(error) => return respond_waf_error(session, route, &error).await,
-                };
-                (
-                    Some((decision, audit, login || !context.body.is_empty())),
-                    false,
-                )
             };
-        if let Some((decision, audit, preview_has_body)) = waf_result {
-            if let Some(audit) = audit {
-                if matches!(audit.action.as_str(), "blocked" | "observed") {
-                    ctx.detail_state =
-                        Some(self.access_logs.details.capture(&ctx.request_id, || {
-                            super::request_preview::capture(
-                                session.req_header(),
-                                &context.body,
-                                preview_has_body,
-                                body_truncated,
-                            )
-                        }));
-                }
-                ctx.waf = Some(audit);
+            // Only proxied bodies have a reservation, held through inspection and replay.
+            if !pages_local {
+                replay = Some(prebuffered);
             }
-            match decision {
-                policy::WafDecision::Allow => {
-                    if let Some(prebuffered) = prebuffered_for_replay.take() {
-                        let needs_replay = prebuffered.total_read > MAX_INSPECTED_BODY_BYTES
-                            || session.as_ref().retry_buffer_truncated()
-                            || !session.as_downstream_mut().is_body_done();
-                        if needs_replay {
-                            PrebufferedCustomSession::install(
-                                session,
-                                prebuffered.chunks,
-                                prebuffered.reservation,
-                            );
-                        }
+        }
+        let policy::WafPrecheck::Complete(decision, audit) = result else {
+            unreachable!("full WAF execution must produce a decision");
+        };
+        if let Some(audit) = audit {
+            if matches!(audit.action.as_str(), "blocked" | "observed") {
+                ctx.detail_state = Some(self.access_logs.details.capture(&ctx.request_id, || {
+                    super::request_preview::capture(
+                        session.req_header(),
+                        &context.body,
+                        has_body || login || !context.body.is_empty(),
+                        body_truncated,
+                    )
+                }));
+            }
+            ctx.waf = Some(*audit);
+        }
+        match decision {
+            policy::WafDecision::Allow => {
+                if let Some(prebuffered) = replay {
+                    let needs_replay = prebuffered.total_read > MAX_INSPECTED_BODY_BYTES
+                        || session.as_ref().retry_buffer_truncated()
+                        || !session.as_downstream_mut().is_body_done();
+                    if needs_replay {
+                        PrebufferedCustomSession::install(
+                            session,
+                            prebuffered.chunks,
+                            prebuffered.reservation,
+                        );
                     }
                 }
-                policy::WafDecision::Block { status, body } => {
-                    let _ = respond_waf_block(session, status, body).await;
-                    return Ok(true);
-                }
-                policy::WafDecision::Takeover(pow) => {
-                    return self.issue_pow(session, route, &pow, page, &context).await;
-                }
+            }
+            policy::WafDecision::Block { status, body } => {
+                let _ = respond_waf_block(session, status, body).await;
+                return Ok(true);
+            }
+            policy::WafDecision::Takeover(pow) => {
+                return self.issue_pow(session, route, &pow, page, &context).await;
             }
         }
         if config.waf.has_shadow_detector() {
-            let inspected_body = has_body && !precheck_completed;
             let shadow_phase = if inspected_body {
-                openflare_security::InspectionPhase::FullRequest
+                InspectionPhase::FullRequest
             } else {
-                openflare_security::InspectionPhase::HeadersOnly
+                InspectionPhase::HeadersOnly
             };
             let shadow_cap = if !inspected_body {
                 headers_capability
@@ -366,10 +356,7 @@ impl ProxyService {
             };
             self.spawn_shadow_waf(
                 &config,
-                &context,
-                session.req_header(),
-                ctx.https,
-                body_truncated,
+                waf_request(&context, session.req_header(), ctx.https, body_truncated),
                 shadow_phase,
                 shadow_cap,
             );
@@ -472,7 +459,7 @@ impl ProxyService {
         if !matches!(decision, PolicyDecision::Continue) {
             return respond_policy_decision(session, decision).await;
         }
-        if route.is_pages() && !pages_api {
+        if pages_local {
             if crate::pages::serve_pages(
                 session,
                 route,
@@ -492,201 +479,86 @@ impl ProxyService {
         Ok(false)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn eval_waf_precheck(
+    async fn eval_waf(
         &self,
-        config: &Arc<AppliedConfig>,
-        route_id: u64,
-        context: &RequestContext,
-        req: &pingora_http::RequestHeader,
-        https: bool,
+        binding: &MatchedRoute,
+        request: policy::WafRequest<'_>,
+        phase: InspectionPhase,
         capability: InspectionCapability,
         pow_valid: bool,
     ) -> std::result::Result<policy::WafPrecheck, String> {
-        let Some(route) = config.routes().find(|r| r.id == route_id) else {
-            return Ok(policy::WafPrecheck::Complete(
-                policy::WafDecision::Allow,
-                None,
-            ));
-        };
-        let owned = Arc::new(OwnedWafSnapshotInput {
-            context: context.clone(),
-            headers: req.headers.clone(),
-            version: req.version,
-            https,
-            body_truncated: false,
-            pow_valid,
-        });
-        if !config.waf.has_attack_nodes(&config.config.waf, route) {
-            return config.waf.precheck_with_capability(
-                &config.config.waf,
-                route,
-                owned.as_waf_request(),
+        let config = binding.snapshot();
+        let route = binding.waf_route();
+        let evaluate = move |site: &MatchedRoute, input: policy::WafRequest<'_>| {
+            let cfg = site.snapshot();
+            cfg.waf.evaluate(
+                &cfg.config.waf,
+                site.waf_route(),
+                input,
                 pow_valid,
+                phase,
                 capability,
-            );
+            )
+        };
+        if !config.waf.has_attack_nodes(&config.config.waf, route) {
+            return evaluate(binding, request);
         }
-        let cfg = Arc::clone(config);
-        let owned_for_worker = Arc::clone(&owned);
+
+        // Only offloaded work needs an owned snapshot. The caller keeps its
+        // borrowed view for failure policy even if the worker outlives the deadline.
+        let owned = OwnedWafSnapshotInput::capture(&request);
+        let worker_site = binding.clone();
         let scope = AdmissionScope::production(route.site_name.as_str());
         let outcome = self
             .security
             .execute(scope, None, move |_cancel| {
-                let Some(route) = cfg.routes().find(|r| r.id == route_id) else {
-                    return Ok(policy::WafPrecheck::Complete(
-                        policy::WafDecision::Allow,
-                        None,
-                    ));
-                };
-                cfg.waf.precheck_with_capability(
-                    &cfg.config.waf,
-                    route,
-                    owned_for_worker.as_waf_request(),
-                    owned_for_worker.pow_valid,
-                    capability,
-                )
+                evaluate(&worker_site, owned.as_waf_request())
             })
             .await;
-        match outcome {
-            ExecutionOutcome::Completed(res) => res,
+        let full = phase == InspectionPhase::FullRequest;
+        let (status, reason) = match outcome {
+            ExecutionOutcome::Completed(res) => return res,
             ExecutionOutcome::TimedOut => {
-                let (d, a) = config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
+                if full {
+                    tracing::warn!(site = %route.site_name, "WAF full inspection timed out");
+                }
+                (
                     InspectionStatus::Timeout,
                     InspectionFailureReason::Cancelled,
-                )?;
-                Ok(policy::WafPrecheck::Complete(d, a.map(Box::new)))
+                )
             }
             ExecutionOutcome::Cancelled => {
-                let (d, a) = config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
-                    InspectionStatus::Failed,
-                    InspectionFailureReason::Cancelled,
-                )?;
-                Ok(policy::WafPrecheck::Complete(d, a.map(Box::new)))
+                if full {
+                    tracing::warn!(site = %route.site_name, "WAF full inspection cancelled");
+                }
+                (InspectionStatus::Failed, InspectionFailureReason::Cancelled)
             }
             ExecutionOutcome::Rejected(rejection) => {
-                let (status, reason) = prebuffer::rejection_reason(&rejection);
-                let (d, a) = config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
-                    status,
-                    reason,
-                )?;
-                Ok(policy::WafPrecheck::Complete(d, a.map(Box::new)))
+                if full {
+                    tracing::warn!(site = %route.site_name, ?rejection, "WAF full inspection admission rejected");
+                }
+                rejection.to_status_and_reason()
             }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn eval_waf_full(
-        &self,
-        config: &Arc<AppliedConfig>,
-        route_id: u64,
-        context: &RequestContext,
-        req: &pingora_http::RequestHeader,
-        https: bool,
-        body_truncated: bool,
-        capability: InspectionCapability,
-        pow_valid: bool,
-        reservation: Option<BufferReservation>,
-    ) -> std::result::Result<(policy::WafDecision, Option<policy::WafAudit>), String> {
-        let Some(route) = config.routes().find(|r| r.id == route_id) else {
-            return Ok((policy::WafDecision::Allow, None));
         };
-        let owned = Arc::new(OwnedWafSnapshotInput {
-            context: context.clone(),
-            headers: req.headers.clone(),
-            version: req.version,
-            https,
-            body_truncated,
-            pow_valid,
-        });
-        if !config.waf.has_attack_nodes(&config.config.waf, route) {
-            return config.waf.execute_with_capability(
-                &config.config.waf,
-                route,
-                owned.as_waf_request(),
-                pow_valid,
-                capability,
-            );
-        }
-        let cfg = Arc::clone(config);
-        let owned_for_worker = Arc::clone(&owned);
-        let scope = AdmissionScope::production(route.site_name.as_str());
-        let outcome = self
-            .security
-            .execute(scope, reservation, move |_cancel| {
-                let Some(route) = cfg.routes().find(|r| r.id == route_id) else {
-                    return Ok((policy::WafDecision::Allow, None));
-                };
-                cfg.waf.execute_with_capability(
-                    &cfg.config.waf,
-                    route,
-                    owned_for_worker.as_waf_request(),
-                    owned_for_worker.pow_valid,
-                    capability,
-                )
-            })
-            .await;
-        match outcome {
-            ExecutionOutcome::Completed(res) => res,
-            ExecutionOutcome::TimedOut => {
-                tracing::warn!(site = %route.site_name, "WAF full inspection timed out");
-                config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
-                    InspectionStatus::Timeout,
-                    InspectionFailureReason::Cancelled,
-                )
-            }
-            ExecutionOutcome::Cancelled => {
-                tracing::warn!(site = %route.site_name, "WAF full inspection cancelled");
-                config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
-                    InspectionStatus::Failed,
-                    InspectionFailureReason::Cancelled,
-                )
-            }
-            ExecutionOutcome::Rejected(rejection) => {
-                tracing::warn!(site = %route.site_name, ?rejection, "WAF full inspection admission rejected");
-                let (status, reason) = prebuffer::rejection_reason(&rejection);
-                config.waf.failure_decision(
-                    &config.config.waf,
-                    route,
-                    &owned.as_waf_request(),
-                    capability,
-                    status,
-                    reason,
-                )
-            }
-        }
+        let (decision, audit) = config.waf.failure_decision(
+            &config.config.waf,
+            route,
+            &request,
+            capability,
+            status,
+            reason,
+        )?;
+        Ok(policy::WafPrecheck::Complete(decision, audit.map(Box::new)))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn spawn_shadow_waf(
         &self,
         config: &Arc<AppliedConfig>,
-        context: &RequestContext,
-        req: &pingora_http::RequestHeader,
-        https: bool,
-        body_truncated: bool,
-        phase: openflare_security::InspectionPhase,
+        request: policy::WafRequest<'_>,
+        phase: InspectionPhase,
         capability: InspectionCapability,
     ) {
+        let context = request.context;
         let shadow_scope = AdmissionScope::shadow(context.host.as_str());
         let Ok(reservation) = self
             .security
@@ -698,14 +570,7 @@ impl ProxyService {
         };
         let cfg = Arc::clone(config);
         let runtime = self.security.clone();
-        let owned = OwnedWafSnapshotInput {
-            context: context.clone(),
-            headers: req.headers.clone(),
-            version: req.version,
-            https,
-            body_truncated,
-            pow_valid: false,
-        };
+        let owned = OwnedWafSnapshotInput::capture(&request);
         let site = context.host.clone();
         tokio::spawn(async move {
             let outcome = runtime
@@ -725,33 +590,9 @@ impl ProxyService {
             }
         });
     }
-
-    async fn read_preupstream_waf_body(
-        &self,
-        session: &mut Session,
-        context: &mut RequestContext,
-        request_limit: u64,
-        pages_local: bool,
-        config: &AppliedConfig,
-        route_id: u64,
-    ) -> Result<PrebufferReadOutcome> {
-        let tenant = config
-            .routes()
-            .find(|r| r.id == route_id)
-            .map_or("", |r| r.site_name.as_str());
-        read_preupstream_waf_body_with_security(
-            &self.security,
-            session,
-            context,
-            request_limit,
-            pages_local,
-            tenant,
-        )
-        .await
-    }
 }
 
-async fn read_preupstream_waf_body_with_security(
+async fn read_preupstream_waf_body(
     security: &prebuffer::SecurityRuntime,
     session: &mut Session,
     context: &mut RequestContext,
@@ -1012,6 +853,35 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn worker_snapshot_owns_all_header_values_and_the_inspected_body() {
+        let snapshot = {
+            let context = RequestContext {
+                body: b"example".to_vec(),
+                ..Default::default()
+            };
+            let mut req = pingora_http::RequestHeader::build("POST", b"/notes", None).unwrap();
+            req.set_version(http::Version::HTTP_2);
+            req.append_header("x-label", "a").unwrap();
+            req.append_header("x-label", "b").unwrap();
+            let input = super::waf_request(&context, &req, true, true);
+            assert!(std::ptr::eq(input.context, &context));
+            assert!(std::ptr::eq(input.headers, &req.headers));
+            super::OwnedWafSnapshotInput::capture(&input)
+        };
+        let view = snapshot.as_waf_request();
+        assert_eq!(view.context.body, b"example");
+        assert_eq!(view.version, http::Version::HTTP_2);
+        assert!(view.https && view.body_truncated);
+        let labels: Vec<_> = view
+            .headers
+            .get_all("x-label")
+            .iter()
+            .map(|x| x.to_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["a", "b"]);
+    }
+
+    #[test]
     fn request_content_length_parses_single_and_rejects_conflicting_headers() {
         let headers = HeaderMap::new();
         assert_eq!(request_content_length(&headers), None);
@@ -1252,7 +1122,7 @@ mod tests {
         let mut session = Session::new_h1(Box::new(server));
         assert!(session.read_request().await.unwrap());
         let mut pre_ctx = RequestContext::default();
-        let outcome = super::read_preupstream_waf_body_with_security(
+        let outcome = super::read_preupstream_waf_body(
             &security,
             &mut session,
             &mut pre_ctx,

@@ -122,6 +122,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_envelope_at_limit_preserves_signature_and_following_data() {
+        use crate::{IncomingRelay, SignedEnvelope};
+        use prost::Message;
+
+        let origin = NodeIdentity::generate("origin").unwrap();
+        let sign = |text: &str| {
+            SignedEnvelope::sign(&origin, &text)
+                .unwrap()
+                .encode_to_vec()
+        };
+        let mut text = "a".repeat(4096);
+        let overhead = sign(&text).len() - text.len();
+        text.truncate(4096 - overhead);
+        let message = sign(&text);
+        assert_eq!(message.len(), 4096);
+        let mut wire = 4096u16.to_be_bytes().to_vec();
+        wire.extend_from_slice(&message);
+        wire.push(b'!');
+        let (_client, (send, recv)) = pair(&wire).await;
+        let mut relay = IncomingRelay {
+            peer_id: "a".into(),
+            channel: ChannelKind::ComputeRelay,
+            prefix: 1,
+            send,
+            recv,
+            deadline: Instant::now() + WAIT,
+        };
+        let (frame, envelope) = relay.read_envelope().await.unwrap();
+        assert_eq!(frame, message);
+        for field in [
+            &envelope.raw_payload,
+            &envelope.certificate,
+            &envelope.signature,
+        ] {
+            assert!(frame.as_ptr_range().contains(&field.as_ptr()));
+        }
+        let decoded: String = envelope
+            .decode_and_verify("origin", Some(origin.cert_sha256()))
+            .unwrap();
+        assert_eq!(decoded, text);
+        assert_eq!(relay.recv.read_u8().await.unwrap(), b'!');
+    }
+
+    #[tokio::test]
     async fn stalled_write_allows_reply_and_stop_sending() {
         let ((_tx, mut rx), (send, recv)) = pair(b"upload").await;
         let (mut local, socket) = aio::duplex(1);

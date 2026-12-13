@@ -12,6 +12,7 @@ use petgraph::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    num::NonZeroU64,
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
@@ -372,14 +373,16 @@ impl RoutingTable {
 
         // Compute primary SPF and up to 2 backup next-hop SPF runs, excluding only the best
         // available first_hop per pass so multi-target queries do not starve alternate relays.
-        let mut excluded_first_hops = HashSet::new();
+        // Topology indices are compact and immutable for this query. Reuse
+        // one RTT per vertex across passes; valid link costs are positive.
+        let mut lowest = vec![None; topology.graph.node_count()];
         let mut seen_routes = HashSet::new();
         for _pass in 0..3 {
             let paths = bounded_spf(
                 &topology.graph,
                 origin,
                 &eligible_direct,
-                &excluded_first_hops,
+                &mut lowest,
                 filter,
                 target_set.as_ref(),
                 transport,
@@ -391,13 +394,16 @@ impl RoutingTable {
             }) else {
                 break;
             };
-            excluded_first_hops.insert(topology.nodes[&best.first_hop]);
+            eligible_direct.remove(&topology.nodes[&best.first_hop]);
             candidates.extend(paths.into_iter().filter(|path| {
                 seen_routes.insert((
                     topology.nodes[&path.destination],
                     topology.nodes[&path.first_hop],
                 ))
             }));
+            if eligible_direct.is_empty() {
+                break;
+            }
         }
 
         candidates.sort_unstable_by(|a, b| {
@@ -418,14 +424,14 @@ fn bounded_spf(
     graph: &UnGraph<String, LsdbEdge>,
     origin: NodeIndex,
     direct_rtts: &HashMap<NodeIndex, u64>,
-    excluded: &HashSet<NodeIndex>,
+    lowest: &mut [Option<NonZeroU64>],
     filter: &RouteFilter,
     targets: Option<&HashSet<&str>>,
     transport: TransportKind,
 ) -> Vec<RouteCandidate> {
     let cap = filter.max_hops.min(graph.node_count().saturating_sub(1));
     let mut layers = vec![HashMap::from([(origin, (0u64, origin))])];
-    let mut lowest = HashMap::from([(origin, 0u64)]);
+    lowest.fill(None);
     let mut best: HashMap<NodeIndex, (u128, usize)> = HashMap::new();
     for hops in 1..=cap {
         let mut next = HashMap::new();
@@ -439,9 +445,6 @@ fn bounded_spf(
                     let Some(&rtt) = direct_rtts.get(&dest) else {
                         continue;
                     };
-                    if excluded.contains(&dest) {
-                        continue;
-                    }
                     rtt
                 } else {
                     edge.weight().rtt_micros.max(100)
@@ -456,7 +459,7 @@ fn bounded_spf(
                     continue;
                 }
                 // An equally fast or faster prefix using fewer hops dominates this one.
-                if lowest.get(&dest).is_some_and(|&prior| prior <= rtt) {
+                if lowest[dest.index()].is_some_and(|prior| prior.get() <= rtt) {
                     continue;
                 }
                 let label = next.entry(dest).or_insert((rtt, prev));
@@ -470,7 +473,7 @@ fn bounded_spf(
             break;
         }
         for (&dest, &(rtt, _)) in &next {
-            lowest.insert(dest, rtt);
+            lowest[dest.index()] = NonZeroU64::new(rtt);
             if targets.is_some_and(|ids| !ids.contains(graph[dest].as_str())) {
                 continue;
             }
@@ -602,20 +605,22 @@ mod tests {
 
     fn routes_to_e(edges: &[(&str, &str, u64)], budget: Option<Duration>) -> Vec<RouteCandidate> {
         let peers = PeerDirectory::default();
-        let b = NodeIdentity::generate("b").unwrap();
-        peers
-            .replace(
-                "a",
-                vec![PeerEntry {
-                    node_id: "b".into(),
-                    address: "127.0.0.1:19943".parse().unwrap(),
-                    certificate: b.cert_base64().to_owned(),
-                    grpc_address: None,
-                }],
-            )
-            .unwrap();
         let quality = QualityTracker::default();
-        quality.record_rtt("b", TransportKind::Quic, Duration::from_millis(1));
+        let entries = edges
+            .iter()
+            .filter(|&&(from, _, _)| from == "a")
+            .map(|&(_, id, micros)| {
+                quality.record_rtt(id, TransportKind::Quic, Duration::from_micros(micros));
+                let node = NodeIdentity::generate(id).unwrap();
+                PeerEntry {
+                    node_id: id.to_owned(),
+                    address: "127.0.0.1:19943".parse().unwrap(),
+                    certificate: node.cert_base64().to_owned(),
+                    grpc_address: None,
+                }
+            })
+            .collect();
+        peers.replace("a", entries).unwrap();
         let table = RoutingTable::default();
         table
             .update_lsdb(LsdbSnapshot {
@@ -651,6 +656,25 @@ mod tests {
                 |_| true,
             )
             .unwrap()
+    }
+
+    #[test]
+    fn backup_routes_can_cross_the_primary_first_hop_later_in_the_path() {
+        let routes = routes_to_e(
+            &[
+                ("a", "b", 1000),
+                ("a", "d", 2000),
+                ("a", "c", 2000),
+                ("c", "b", 1000),
+                ("d", "b", 1000),
+                ("b", "e", 1000),
+            ],
+            None,
+        );
+        assert_eq!(routes.len(), 3);
+        assert_eq!(routes[0].path, ["a", "b", "e"]);
+        assert_eq!(routes[1].path, ["a", "c", "b", "e"]);
+        assert_eq!(routes[2].path, ["a", "d", "b", "e"]);
     }
 
     #[test]

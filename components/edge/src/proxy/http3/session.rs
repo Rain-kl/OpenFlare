@@ -100,18 +100,11 @@ impl H3Session {
         content_length: Option<usize>,
         buffered: Option<Bytes>,
         spool_slots: Arc<Semaphore>,
-    ) -> Result<Self> {
-        let target = request
-            .uri()
-            .path_and_query()
-            .map_or("/", |part| part.as_str());
-        let mut header =
-            RequestHeader::build_no_case(request.method().clone(), target.as_bytes(), None)?;
-        header.set_uri(request.uri().clone());
-        header.set_version(http::Version::HTTP_3);
-        for (name, value) in request.headers() {
-            header.append_header(name.clone(), value.clone())?;
-        }
+    ) -> Self {
+        // Keep the validated H3 URI and header map; transport extensions stay here.
+        let (mut parts, ()) = request.into_parts();
+        parts.extensions.clear();
+        let header = RequestHeader::from(parts);
         // Unlike the previous localhost H2 relay, the underlying QUIC TLS
         // handshake itself supplies the HTTPS security context.
         let digest = Digest {
@@ -125,7 +118,7 @@ impl H3Session {
             ..Digest::default()
         };
         let (flush_progress, _) = watch::channel(None);
-        Ok(Self {
+        Self {
             header,
             send: Arc::new(Mutex::new(streams.0)),
             recv: Mutex::new(streams.1),
@@ -147,7 +140,7 @@ impl H3Session {
             body_sent: 0,
             content_length,
             response_done: false,
-        })
+        }
     }
 
     pub(super) fn deferred_flush_guard(&self) -> DeferredWriteGuard {
@@ -233,15 +226,26 @@ impl H3Session {
     }
 
     fn encode_header(header: &ResponseHeader) -> Result<Response<()>> {
-        let mut response = Response::builder().status(header.status);
-        for (name, value) in header.headers.iter() {
+        let invalid = |_| Self::write_error("invalid HTTP/3 response headers");
+        let mut response = Response::new(());
+        *response.status_mut() = header.status;
+        let fields = response.headers_mut();
+        // The first insert already gives http 1.5's HeaderMap six key slots.
+        // Only larger responses can save a resize by counting forwarded keys.
+        if header.headers.keys_len() > 6 {
+            let keys = header
+                .headers
+                .keys()
+                .filter(|name| !super::hop_by_hop(name))
+                .count();
+            fields.try_reserve(keys).map_err(invalid)?;
+        }
+        for (name, value) in &header.headers {
             if !super::hop_by_hop(name) {
-                response = response.header(name, value);
+                fields.try_append(name, value.clone()).map_err(invalid)?;
             }
         }
-        response
-            .body(())
-            .map_err(|_| Self::write_error("invalid HTTP/3 response headers"))
+        Ok(response)
     }
 
     async fn emit_header(&mut self, header: &ResponseHeader) -> Result<()> {

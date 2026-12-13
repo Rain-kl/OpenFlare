@@ -86,13 +86,16 @@ func AnalyzeNextPage(ctx context.Context) (bool, int, error) {
 // Commit a bounded prefix even when every address on this page is busy.
 // Only the final single-source query may truncate its observation window.
 func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []string, high uint64, since time.Time) ([]store.AssessmentRow, int, error) {
-	for len(ips) > 0 {
+	var counts map[string]uint64
+	for ; len(ips) > 0; ips = ips[:len(ips)/2] {
+		var observed uint64
 		keys := make([]string, 0, len(ips))
 		for _, raw := range ips {
 			ip, err := netip.ParseAddr(raw)
 			if err != nil || ip.Zone() != "" {
 				continue
 			}
+			observed += counts[raw]
 			keys = append(keys, raw)
 			if ip.Is4() {
 				keys = append(keys, "::ffff:"+raw)
@@ -104,9 +107,20 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 		if len(keys) == 0 {
 			return nil, len(ips), nil
 		}
+		// Distinct raw IPs give a lower bound: never double-count mapped aliases.
+		if len(ips) > 1 && observed > logstore.AssessmentRequestLimit {
+			continue
+		}
 		requests, err := logs.AssessmentRequests(ctx, keys, high, since, len(ips) == 1)
 		if errors.Is(err, logstore.ErrAssessmentPageFull) {
-			ips = ips[:len(ips)/2]
+			// Only a failed read needs a count. All remaining retries fit
+			// in the next prefix, and a single source can already truncate.
+			if next := len(ips) / 2; counts == nil && next > 1 {
+				counts, err = logs.AssessmentRequestCounts(ctx, ips[:next], high, since)
+				if err != nil {
+					return nil, 0, err
+				}
+			}
 			continue
 		}
 		if err != nil {

@@ -73,7 +73,7 @@ impl TlsAccept for DynamicCertificateCallback {
                 tracing::error!(sni, %error, "failed to install TLS intermediate");
             }
         }
-        if let Err(error) = ext::ssl_use_private_key(ssl, &private_key) {
+        if let Err(error) = ext::ssl_use_private_key(ssl, &private_key.openssl) {
             tracing::error!(sni, error = %error, "failed to install TLS private key");
         }
     }

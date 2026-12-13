@@ -6,6 +6,7 @@ package logstore_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,9 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 		want.PeerAddr, want.CreatedAt = "", time.Time{}
 		require.Equal(t, want, got)
 	}
+	counts, err := st.AccessLogs.AssessmentRequestCounts(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{rows[0].RemoteAddr: 2}, counts)
 	// Moving the inclusive lower bound by one microsecond must also drop
 	// the source and its high-water mark, not just the page contents.
 	since := now.Add(time.Microsecond)
@@ -149,6 +153,9 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	ips, err := st.AccessLogs.AssessmentSources(ctx, rows[0].ID, rows[1].ID, "", since)
 	require.NoError(t, err)
 	require.Empty(t, ips)
+	counts, err = st.AccessLogs.AssessmentRequestCounts(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since)
+	require.NoError(t, err)
+	require.Empty(t, counts)
 	page, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
 	require.NoError(t, err)
 	require.Empty(t, page)
@@ -208,5 +215,69 @@ func TestAccessDelivery(t *testing.T) {
 		require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryExpired)
 		_, err = logstore.AccessDeliveryCommitted(ctx, d)
 		require.ErrorIs(t, err, logstore.ErrDeliveryExpired)
+	})
+}
+
+func TestAssessmentSourceSweep(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		ctx := t.Context()
+		st, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		since := time.Now().UTC().Truncate(time.Microsecond)
+		want := make([]string, 130)
+		logs := make([]m.NodeAccessLog, len(want))
+		for i := range want {
+			want[i] = fmt.Sprintf("2001:db8::%04x", i+1)
+			logs[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: want[i], LoggedAt: since}
+		}
+		logs = append(logs,
+			m.NodeAccessLog{ID: 131, NodeID: "edge", RemoteAddr: want[0], LoggedAt: since},
+			m.NodeAccessLog{ID: 132, NodeID: "edge", RemoteAddr: "192.0.2.1", LoggedAt: since.Add(-time.Microsecond)},
+			m.NodeAccessLog{ID: 133, NodeID: "edge", RemoteAddr: "192.0.2.2", LoggedAt: since},
+		)
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, logs))
+		if dialect == "sqlite" {
+			require.NoError(t, conn.Exec("ANALYZE of_node_access_logs").Error)
+		}
+
+		first, err := st.AccessLogs.AssessmentSources(ctx, 0, 132, "", since)
+		require.NoError(t, err)
+		require.Equal(t, want[:128], first)
+		last, err := st.AccessLogs.AssessmentSources(ctx, 0, 132, first[127], since)
+		require.NoError(t, err)
+		require.Equal(t, want[128:], last)
+		increment, err := st.AccessLogs.AssessmentSources(ctx, 129, 132, "", since)
+		require.NoError(t, err)
+		require.Equal(t, []string{want[0], want[129]}, increment)
+	})
+}
+
+func TestAssessmentRequestLookahead(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+		ctx := t.Context()
+		st, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		const limit = logstore.AssessmentRequestLimit
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		ips := []string{"192.0.2.8", "::ffff:192.0.2.8"}
+		logs := make([]m.NodeAccessLog, limit+1)
+		for i := range logs {
+			logs[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: ips[0], LoggedAt: now}
+		}
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, logs))
+
+		// One extra row asks the worker to split the page. A single source
+		// keeps the newest rows, with id breaking the equal-time tie.
+		page, err := st.AccessLogs.AssessmentRequests(ctx, ips, limit, now, false)
+		require.NoError(t, err)
+		require.Len(t, page, limit)
+		require.EqualValues(t, 1, page[limit-1].ID)
+		_, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, false)
+		require.ErrorIs(t, err, logstore.ErrAssessmentPageFull)
+		page, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, true)
+		require.NoError(t, err)
+		require.Len(t, page, limit)
+		require.EqualValues(t, limit+1, page[0].ID)
+		require.EqualValues(t, 2, page[limit-1].ID)
 	})
 }
