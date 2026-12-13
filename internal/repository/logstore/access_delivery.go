@@ -308,6 +308,11 @@ func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 		}
 		return resolveAccessReceipt(ctx, d, manifest, func() error {
 			inserted = true
+			// This receipt holds SQLite's only connection. Don't wait for a
+			// second batching window in ClickHouse while other callers queue.
+			if db.DB(ctx).Name() == dbNameSQLite {
+				ctx = chSyncInsert(ctx)
+			}
 			return st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
 		})
 	})
