@@ -95,9 +95,10 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	signals := logstore.NewRequestSignals(1)
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: signals})
 	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
-	now := rows[0].LoggedAt
+	now := rows[0].LoggedAt.Truncate(time.Millisecond).Add(456 * time.Microsecond)
 	for i := range rows {
 		r := &rows[i]
+		r.LoggedAt = now
 		r.StatusCode = 429
 		r.StartedAtUnixUs = now.UnixMicro() - 20
 		r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum = 91, 2, d.Digest
@@ -135,6 +136,19 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 		want.Path, want.PeerAddr, want.CreatedAt = "", "", time.Time{}
 		require.Equal(t, want, got)
 	}
+	// Moving the inclusive lower bound by one microsecond must also drop
+	// the source and its high-water mark, not just the page contents.
+	since := now.Add(time.Microsecond)
+	high, totalSources, err := st.AccessLogs.AssessmentWindow(ctx, rows[0].ID, since)
+	require.NoError(t, err)
+	require.Zero(t, high)
+	require.Zero(t, totalSources)
+	ips, err := st.AccessLogs.AssessmentSources(ctx, rows[0].ID, rows[1].ID, "", since)
+	require.NoError(t, err)
+	require.Empty(t, ips)
+	page, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
+	require.NoError(t, err)
+	require.Empty(t, page)
 	// Lose the ACK. A new queue admission may have different generated row IDs.
 	rows[0].ID, rows[1].ID = 0, 0
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
