@@ -77,7 +77,7 @@ function TopologyGraphEdge(props: EdgeProps<GraphEdge>) {
           <span
             aria-hidden='true'
             className={cn(
-              'topology-rtt absolute rounded bg-card px-1 py-0.5 text-[11px] leading-none tabular-nums whitespace-nowrap text-card-foreground',
+              'topology-rtt absolute z-10 rounded border border-border bg-card px-1 py-0.5 text-[11px] leading-none tabular-nums whitespace-nowrap text-card-foreground',
               props.data?.dimmed && 'text-muted-foreground/50',
             )}
             style={{ left: x, top: y, transform: 'translate(-50%, -50%)' }}
@@ -233,6 +233,7 @@ export function TopologyGraph({
           position: { x: box.x, y: box.y },
           width: box.width,
           height: box.height,
+          zIndex: 3,
           data: { item },
           ariaLabel: [
             item.name,
@@ -274,11 +275,25 @@ export function TopologyGraph({
       const source = byId.get(link.source);
       const target = byId.get(link.target);
       if (!source || !target) return [];
-      const [from, to] = linkPorts(
+      const [from, toDefault] = linkPorts(
         source,
         target,
         source.kind !== 'edge' || target.kind !== 'edge',
       );
+      // A lower Edge in a stack receives the controller link on its inner
+      // side, so the dashed path does not run through the card above it.
+      const entersStack =
+        source.kind === 'controller' &&
+        target.kind === 'edge' &&
+        boxes.some(
+          (box) =>
+            box.kind === 'edge' && box.x === target.x && box.y < target.y,
+        );
+      const to = entersStack
+        ? source.x > target.x
+          ? Position.Right
+          : Position.Left
+        : toDefault;
       const a = linkAnchor(source, from);
       const b = linkAnchor(target, to);
       return [
