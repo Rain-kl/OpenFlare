@@ -293,7 +293,7 @@ impl OfflineTls {
                 cert_id,
                 KeyMaterial {
                     digest,
-                    private_key_pem: String::from_utf8(key.private_key_to_pem_pkcs8()?)?,
+                    private_key_pem: String::from_utf8(key.openssl.private_key_to_pem_pkcs8()?)?,
                 },
             );
         }

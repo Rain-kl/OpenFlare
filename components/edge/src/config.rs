@@ -2,12 +2,16 @@ use crate::protocol::config::{Config, PoWPageConfig, Route, WafIPGroup};
 use anyhow::{bail, Context, Result};
 use pingora::tls::pkey::{PKey, Private};
 use pingora::tls::x509::X509;
+use rustls::{
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    sign::CertifiedKey,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 pub const CONTRACT_VERSION: i64 = 4;
 const PROXY_CAPABILITY: &str = "shared-snapshot-v1";
@@ -33,10 +37,17 @@ pub fn certificate_pem_digest(cert_pem: &str) -> String {
     format!("{:x}", Sha256::digest(normalized.as_bytes()))
 }
 
+// Secondary TLS representations share the lifetime of the installed private
+// key. They must not be attached to a persisted or still-referenced snapshot.
+pub(crate) struct InstalledKey {
+    pub openssl: PKey<Private>,
+    http3: OnceLock<Arc<CertifiedKey>>,
+}
+
 #[derive(Default)]
 struct KeyRingState {
     generation: u64,
-    keys: HashMap<(u64, String), PKey<Private>>,
+    keys: HashMap<(u64, String), Arc<InstalledKey>>,
 }
 
 /// Thread-safe in-memory store holding TLS private keys hydrated from the control plane.
@@ -58,9 +69,29 @@ impl CertificateKeyRing {
             .map_err(|_| anyhow::anyhow!("certificate key ring lock poisoned"))
     }
 
-    pub fn get(&self, cert_id: u64, expected_sha256: &str) -> Option<PKey<Private>> {
+    pub fn get(&self, cert_id: u64, expected_sha256: &str) -> Option<Arc<InstalledKey>> {
         let guard = self.inner.read().ok()?;
         guard.keys.get(&(cert_id, expected_sha256.to_ascii_lowercase())).cloned()
+    }
+
+    pub fn http3_key(&self, cert_id: u64, cert: &LoadedCertificate) -> Option<Arc<CertifiedKey>> {
+        let entry = self.get(cert_id, &cert.cert_sha256)?;
+        if let Some(key) = entry.http3.get() {
+            return Some(Arc::clone(key));
+        }
+        // Convert outside the ring lock. Only publish successful conversions.
+        let der = zeroize::Zeroizing::new(entry.openssl.private_key_to_pkcs8().ok()?);
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(der.as_slice()));
+        let signing_key = rustls::crypto::ring::sign::any_supported_type(&key).ok()?;
+        let mut chain = Vec::with_capacity(1 + cert.chain.len());
+        chain.push(CertificateDer::from(cert.cert.to_der().ok()?));
+        for intermediate in &cert.chain {
+            chain.push(CertificateDer::from(intermediate.to_der().ok()?));
+        }
+        let key = entry
+            .http3
+            .get_or_init(|| Arc::new(CertifiedKey::new(chain, signing_key)));
+        Some(Arc::clone(key))
     }
 
     pub fn missing_for(&self, config: &AppliedConfig) -> Vec<(u64, String)> {
@@ -94,7 +125,13 @@ impl CertificateKeyRing {
             guard.generation == generation,
             "TLS key hydration invalidated by key ring clear"
         );
-        guard.keys.insert((cert_id, cert.cert_sha256.clone()), key);
+        guard.keys.insert(
+            (cert_id, cert.cert_sha256.clone()),
+            Arc::new(InstalledKey {
+                openssl: key,
+                http3: OnceLock::new(),
+            }),
+        );
         Ok(())
     }
 
@@ -972,20 +1009,32 @@ mod tests {
             .is_err());
         ring.install(generation, 10, loaded1, zeroize::Zeroizing::new(key1))
             .unwrap();
-        assert!(ring.get(10, &sha1).is_some());
+        assert!(ring.get(10, &sha1).unwrap().http3.get().is_none());
         assert!(ring.missing_for(&first).is_empty());
+        let first_key = ring.http3_key(10, loaded1).unwrap();
+        assert_eq!(first_key.cert[0].as_ref(), loaded1.cert.to_der().unwrap());
+        assert!(Arc::ptr_eq(
+            &first_key,
+            &ring.http3_key(10, loaded1).unwrap()
+        ));
+        let retired = Arc::downgrade(&first_key);
+        drop(first_key);
 
         // Digest rotation invalidates stale lookups and retains nothing old after retain_for.
         assert!(ring.get(10, &sha2).is_none());
         assert_eq!(ring.missing_for(&second), vec![(10, sha2.clone())]);
         ring.retain_for(&second);
         assert!(ring.is_empty());
+        assert!(ring.http3_key(10, loaded1).is_none());
+        assert!(retired.upgrade().is_none());
 
         let loaded2 = second.certificate_by_id(10).unwrap();
         ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2.clone()))
             .unwrap();
-        assert!(ring.get(10, &sha2).is_some());
+        let in_flight = ring.http3_key(10, loaded2).unwrap();
         ring.clear();
+        assert!(ring.http3_key(10, loaded2).is_none());
+        assert_eq!(Arc::strong_count(&in_flight), 1);
         assert!(ring.is_empty());
         assert!(ring.get(10, &sha2).is_none());
         assert!(ring.install(generation, 10, loaded2, zeroize::Zeroizing::new(key2)).is_err());
