@@ -198,7 +198,7 @@ impl RegionalCache {
                     continue;
                 }
             };
-            match decode_parts(&resp.payload, &req.parts) {
+            match decode_parts(resp.payload, &req.parts) {
                 Ok(decoded) => {
                     for (slot, data) in decoded.into_iter().enumerate() {
                         if let Some(bytes) = data {
@@ -291,7 +291,9 @@ fn encode_parts(parts: &[Option<Bytes>]) -> Bytes {
     out.freeze()
 }
 
-fn decode_parts(mut buf: &[u8], expected: &[Part]) -> Result<Vec<Option<Bytes>>> {
+// Drop our frame reference before publishing blocks. Each hit may outlive its siblings.
+fn decode_parts(payload: Bytes, expected: &[Part]) -> Result<Vec<Option<Bytes>>> {
+    let mut buf = payload.as_ref();
     let mut out = Vec::with_capacity(expected.len());
     for part in expected {
         ensure!(!buf.is_empty(), "truncated OFC part marker");
@@ -348,14 +350,17 @@ mod tests {
                 digest: digest_b,
             },
         ];
-        let decoded = decode_parts(&encoded, &parts).unwrap();
+        let frame: Arc<[u8]> = Arc::from(encoded.as_ref());
+        let owner = Arc::downgrade(&frame);
+        let decoded = decode_parts(Bytes::from_owner(frame), &parts).unwrap();
+        assert!(owner.upgrade().is_none());
         assert_eq!(decoded[0].as_ref(), Some(&data_a));
         assert!(decoded[1].is_none());
         assert_eq!(decoded[2].as_ref(), Some(&data_b));
 
         let mut bad_parts = parts;
         bad_parts[0].digest[0] ^= 0xff;
-        assert!(decode_parts(&encoded, &bad_parts).is_err());
+        assert!(decode_parts(encoded, &bad_parts).is_err());
     }
 
     #[tokio::test]
