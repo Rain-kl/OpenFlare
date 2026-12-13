@@ -3,25 +3,22 @@ import Link from 'next/link';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { toast } from 'sonner';
 import {
   ErrorInline,
   EmptyInline,
   LoadingState,
   KeyValueGrid,
   StatusBadge,
-  TemporalEvidence,
 } from '@/components/common';
-import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   AccessLogService,
   type RequestSummary,
 } from '@/lib/services/openflare';
 import { CacheOutcomeBadge } from './cache-outcome-badge';
-import { copyTextToClipboard } from '@/lib/utils';
+import { RequestSecurity } from './request-security';
+import { RequestIdentifier } from './request-identifier';
 
 export function RequestAction({ value }: { value?: string }) {
   const t = useTranslations('requestDesk');
@@ -32,67 +29,12 @@ export function RequestAction({ value }: { value?: string }) {
   return <StatusBadge tone='neutral'>{value || t('none')}</StatusBadge>;
 }
 
-function Identifier({ value }: { value: string }) {
-  const t = useTranslations('requestDesk');
-  return (
-    <div className='inline-flex min-w-0 items-center gap-1'>
-      <code className='text-xs break-all'>{value}</code>
-      <Button
-        size='icon'
-        variant='ghost'
-        className='size-6 shrink-0'
-        aria-label={t('copy')}
-        onClick={async () => {
-          if (await copyTextToClipboard(value)) toast.success(t('copied'));
-          else toast.error(t('copyFailed'));
-        }}
-      >
-        <Copy className='size-3' />
-      </Button>
-    </div>
-  );
-}
-
 function RequestOverview({ item }: { item: RequestSummary }) {
   const profile = ipProfileHref(item.remote_addr, item.logged_at);
   const tip = useTranslations('ipProfiles');
   const t = useTranslations('requestDesk');
-  const d = item.decision;
   return (
     <div className='flex flex-col gap-3 text-sm'>
-      {d && (
-        <div className='flex flex-col gap-1 rounded-lg border border-dashed p-3'>
-          {d.display_score != null && (
-            <div className='flex items-center justify-between'>
-              {t('score')}
-              <strong className='tabular-nums text-primary'>
-                {d.display_score}
-              </strong>
-            </div>
-          )}
-          {d.score_complete === false && (
-            <span className='text-muted-foreground text-xs'>
-              {t('incomplete')}
-            </span>
-          )}
-          {d.raw_units != null && (
-            <span>
-              {t('raw')}: {d.raw_units} / {d.raw_block_boundary ?? '—'}
-            </span>
-          )}
-          {d.actual_action && (
-            <span>
-              {t('actual')}: {d.actual_action}
-            </span>
-          )}
-          {d.family_contributions?.map(({ family_id, units }) => (
-            <div key={family_id} className='flex gap-1 justify-between'>
-              <code className='break-all'>{family_id}</code>
-              <span>+{units}</span>
-            </div>
-          ))}
-        </div>
-      )}
       <KeyValueGrid
         columns={4}
         className='grid-cols-2'
@@ -142,66 +84,6 @@ function RequestOverview({ item }: { item: RequestSummary }) {
           { label: t('agent'), value: item.user_agent || '—' },
         ]}
       />
-    </div>
-  );
-}
-
-function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
-  const t = useTranslations('requestDesk');
-  return (
-    <div className='flex flex-col gap-2 text-sm'>
-      <span className='font-medium'>
-        {t('detections', { n: item.detection_count })}
-      </span>
-      {item.detections_truncated && (
-        <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
-      )}
-      {!item.detections?.length && <EmptyInline message={t('noEvidence')} />}
-      {item.request_id && item.host && item.remote_addr && (
-        <TemporalEvidence
-          filters={{
-            remote_addr: item.remote_addr,
-            site_route_id: item.site_route_id || '0',
-            exact_host: item.host,
-            request_id: item.request_id,
-            until,
-          }}
-        />
-      )}
-      {item.detections?.map((event) => (
-        <div
-          className='flex flex-col gap-1 rounded-lg border border-dashed p-2'
-          key={event.event_id}
-        >
-          <span className='text-xs text-muted-foreground'>{t('event_id')}</span>
-          <Identifier value={event.event_id} />
-          <KeyValueGrid
-            columns={2}
-            items={[
-              {
-                label: t('rule_id'),
-                value:
-                  [event.rule_id, event.rule_level]
-                    .filter(Boolean)
-                    .join(' · ') || '—',
-              },
-              { label: t('reason'), value: event.reason || '—' },
-              {
-                label: t('flow'),
-                value: [event.flow_id, event.flow_node_id]
-                  .filter(Boolean)
-                  .join(' / '),
-                mono: true,
-              },
-              {
-                label: t('group'),
-                value: event.attack_group_id || '—',
-                mono: true,
-              },
-            ]}
-          />
-        </div>
-      ))}
     </div>
   );
 }
@@ -307,13 +189,7 @@ export function RequestInspector({
   const exact = useQuery({
     queryKey: ['openflare', 'request-summary', id],
     queryFn: () => AccessLogService.searchRequests({ request_id: id }),
-    enabled:
-      Boolean(id) &&
-      !row.detections &&
-      !row.decision &&
-      (Boolean(row.waf_action) ||
-        row.detection_count > 0 ||
-        tab === 'evidence'),
+    enabled: Boolean(id) && row.detections === undefined && tab === 'evidence',
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
@@ -324,7 +200,7 @@ export function RequestInspector({
       <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
         <h2 className='font-semibold text-sm'>{t('inspector')}</h2>
         {id ? (
-          <Identifier value={id} />
+          <RequestIdentifier value={id} />
         ) : (
           <span className='text-xs'>{t('historic')}</span>
         )}
@@ -339,8 +215,11 @@ export function RequestInspector({
         <RequestAction value={item.waf_action} />
       </div>
       <Tabs value={tab} onValueChange={setTab} className='min-w-0'>
-        <div className='overflow-x-auto'>
-          <TabsList variant='line'>
+        <div>
+          <TabsList
+            variant='line'
+            className='max-w-full flex-wrap data-[orientation=horizontal]:h-auto min-h-9'
+          >
             {['summary', 'payload', 'evidence'].map((k) => (
               <TabsTrigger key={k} value={k}>
                 {t(k)}
@@ -348,7 +227,7 @@ export function RequestInspector({
             ))}
           </TabsList>
         </div>
-        {(tab === 'summary' || tab === 'evidence') &&
+        {tab === 'evidence' &&
           (exact.error || (exact.data && !exact.data.items.length)) && (
             <ErrorInline
               message={t('loadFailed')}
@@ -365,7 +244,7 @@ export function RequestInspector({
           {exact.isFetching ? (
             <LoadingState title={t('loading')} />
           ) : (
-            <Evidence item={item} until={until} />
+            <RequestSecurity item={item} until={until} />
           )}
         </TabsContent>
       </Tabs>

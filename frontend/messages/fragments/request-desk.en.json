@@ -2,7 +2,7 @@
   "requestDesk": {
     "title": "Request logs",
     "subtitle": "Inspect traffic and security hits by request. New entries appear after each batch is written.",
-    "analytics": "Traffic and maintenance",
+    "analytics": "Legacy view",
     "columns": "Columns",
     "refresh": "Refresh",
     "copyFailed": "Copy failed",
@@ -37,7 +37,6 @@
     "noMatches": "No matching requests or fields",
     "invalid": "Check the field, value and time range. Join fields with AND. Quote values containing spaces.",
     "remove": "Remove filter",
-    "removeField": "Remove filter: {field}",
     "apply": "Apply filters",
     "query": "Request filter expression",
     "hint": "Example: host:example.org AND status_code:200",
@@ -75,7 +74,7 @@
     "summary": "Overview",
     "headers": "Headers",
     "body": "Body",
-    "evidence": "Evidence",
+    "evidence": "Security",
     "loadFailed": "Could not load request records",
     "allRequests": "All requests",
     "hits": "Security hits",
@@ -84,9 +83,79 @@
     "next": "Next",
     "empty": "No requests in this period",
     "country": "Source country/region",
-    "payload": "Headers & body",
+    "payload": "Request",
     "loadedTotals": "{n} requests · {ips} IPs · {loaded} loaded",
     "loadMore": "Load more",
-    "cache": "Cache"
+    "cache": "Cache",
+    "event": "Event {number}",
+    "actions": {
+      "block": "Block request",
+      "pass": "Allow request"
+    },
+    "families": {
+      "bg": {
+        "protocol": {
+          "range_noise": "Atypical range requests (weak signal)"
+        }
+      },
+      "csrf": {
+        "origin_validation": "Cross-site request origin validation"
+      },
+      "file": {
+        "lfi": "Local file inclusion",
+        "rfi": "Remote file inclusion"
+      },
+      "http": {
+        "crlf_injection": "HTTP CRLF injection",
+        "protocol": {
+          "encoding": "HTTP encoding anomalies",
+          "framing": "HTTP message framing anomalies",
+          "headers": "HTTP header anomalies",
+          "range": "HTTP range anomalies",
+          "smuggling": "HTTP request smuggling"
+        }
+      },
+      "java": {
+        "deserialization": "Java deserialization",
+        "execution": "Java code execution"
+      },
+      "path": {
+        "traversal": "Path traversal"
+      },
+      "php": {
+        "deserialization": "PHP deserialization",
+        "execution": "PHP code execution"
+      },
+      "rce": {
+        "mail_protocol": "Mail protocol command injection",
+        "shell_execution": "Shell command execution",
+        "windows": "Windows command execution"
+      },
+      "runtime": {
+        "generic_injection": "Generic injection patterns"
+      },
+      "sqli": {
+        "char_anomaly": "SQL character anomalies",
+        "evasion": "SQL injection evasion patterns",
+        "syntax": "SQL injection syntax"
+      },
+      "ssrf": {
+        "network_target": "Server-side request forgery targets"
+      },
+      "ssti": {
+        "template": "Server-side template injection"
+      },
+      "upload": {
+        "executable_artifact": "Executable file upload",
+        "multipart_evasion": "Multipart upload evasion patterns"
+      },
+      "xml": {
+        "xxe": "XML external entities"
+      },
+      "xss": {
+        "filter_heuristics": "Cross-site scripting filter heuristics",
+        "syntax": "Cross-site scripting syntax"
+      }
+    }
   }
 }

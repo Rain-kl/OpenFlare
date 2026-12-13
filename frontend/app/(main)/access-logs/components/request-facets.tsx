@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { SearchInput, EmptyInline, ErrorInline } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -245,7 +245,11 @@ export function RequestBar({
         )}
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
-            <Button variant='outline' size='sm'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='[@container_desk_(min-width:48rem)_and_(min-height:36rem)]:hidden'
+            >
               <SlidersHorizontal className='size-4' />
               {t('add')}
             </Button>
@@ -269,28 +273,6 @@ export function RequestBar({
       {invalid && <ErrorInline message={t('invalid')} />}
       {hours === 0 && (
         <div className='text-muted-foreground text-xs'>{range}</div>
-      )}
-      {Object.keys(clauses).length > 0 && (
-        <div className='flex flex-wrap gap-1'>
-          {fields.map(
-            (k) =>
-              clauses[k] && (
-                <Button
-                  className='max-w-full'
-                  aria-label={t('removeField', { field: t(k) })}
-                  size='xs'
-                  key={k}
-                  variant='dashed'
-                  onClick={() => apply(assignClause(clauses, k, ''))}
-                >
-                  <span className='truncate'>
-                    {t(k)}: {clauses[k]}
-                  </span>
-                  <X className='size-3' />
-                </Button>
-              ),
-          )}
-        </div>
       )}
     </div>
   );

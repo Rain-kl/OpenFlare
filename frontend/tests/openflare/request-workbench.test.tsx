@@ -139,14 +139,22 @@ it('keeps rows collapsed until selected and loads protected details only on dema
                 ...sample,
                 request_id: q.request_id,
                 detail_state: q.request_id === id ? 'collected' : 'disabled',
+                decision: {
+                  actual_action: 'pass',
+                  display_score: 42.126,
+                  raw_units: 28,
+                  raw_block_boundary: 70,
+                  family_contributions: [{ family_id: 'file.lfi', units: 28 }],
+                },
                 detections: [
                   {
                     event_id: event,
                     ordinal: 0,
                     flow_id: '4',
                     flow_node_id: 'n',
-                    reason: 'observed',
-                    rule_id: 25,
+                    reason: 'attack_protection',
+                    rule_id: 11151,
+                    rule_level: 'balanced',
                   },
                 ],
               },
@@ -181,8 +189,25 @@ it('keeps rows collapsed until selected and loads protected details only on dema
     await screen.findByText(id),
   );
   expect(await screen.findByText(id)).toBeVisible();
+  expect(screen.queryByText(t.score)).toBeNull();
+  expect(search).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('tab', { name: t.evidence }));
-  expect(await screen.findByText(event)).toBeVisible();
+  expect(await screen.findByText('42.1')).toBeVisible();
+  expect(screen.getByText(t.actions.pass)).toBeVisible();
+  expect(screen.getByText(t.families.file.lfi)).toBeVisible();
+  const eventRow = screen
+    .getByText(messages.attackLogs.rules['11151'])
+    .closest('summary');
+  expect(eventRow).not.toBeNull();
+  expect(eventRow).toHaveTextContent(
+    messages.attackLogs.reasons.attack_protection,
+  );
+  expect(eventRow?.parentElement).not.toHaveAttribute('open');
+  await user.click(eventRow!);
+  expect(screen.getByText(event)).toBeVisible();
+  expect(
+    screen.getByText('11151 · ' + messages.attackProtection.levels.balanced),
+  ).toBeVisible();
   expect(search).toHaveBeenCalledWith({ request_id: id });
   expect(lookup).not.toHaveBeenCalled();
   await user.click(

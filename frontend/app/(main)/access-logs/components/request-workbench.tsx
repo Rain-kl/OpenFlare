@@ -363,7 +363,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
       {!valid ? (
         <ErrorInline message={t('invalid')} onRetry={() => apply({}, 1)} />
       ) : (
-        <>
+        <div className='@container/desk flex min-h-0 flex-1 flex-col gap-3 [container-type:size]'>
           <RequestBar
             key={expression(clauses)}
             clauses={clauses}
@@ -378,14 +378,17 @@ export function RequestWorkbench({ initial }: { initial: string }) {
             }
             onHours={(n) => apply(clauses, n)}
           />
-          <div className='@container/desk flex min-h-0 min-w-0 flex-1 gap-3 [container-type:size]'>
-            <aside className='hidden w-48 shrink-0 self-start rounded-lg border border-dashed p-3 [@container_desk_(min-width:48rem)_and_(min-height:32rem)]:block'>
+          <div className='flex min-h-0 min-w-0 flex-1 gap-3'>
+            <aside className='hidden w-48 shrink-0 self-start rounded-lg border border-dashed p-3 [@container_desk_(min-width:48rem)_and_(min-height:36rem)]:block'>
               <RequestFacets clauses={clauses} apply={apply} compact />
             </aside>
             <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-2'>
-              <div className='shrink-0 overflow-x-auto'>
+              <div className='shrink-0'>
                 <Tabs value={active} onValueChange={mode}>
-                  <TabsList variant='line'>
+                  <TabsList
+                    variant='line'
+                    className='max-w-full flex-wrap data-[orientation=horizontal]:h-auto min-h-9'
+                  >
                     {['allRequests', 'hits', 'available'].map((value) => (
                       <TabsTrigger key={value} value={value}>
                         {t(value)}
@@ -468,7 +471,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
               )}
             </section>
           </div>
-        </>
+        </div>
       )}
     </PageContainer>
   );
