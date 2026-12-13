@@ -24,18 +24,14 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
-	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
-	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/gin-gonic/gin"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func setupNetToolsTestEnv(t *testing.T) func() {
@@ -45,23 +41,7 @@ func setupNetToolsTestEnv(t *testing.T) func() {
 	netquality.ResetCollectorForTest()
 	restoreRIPE := SetRIPEStatBaseURLForTest("http://127.0.0.1:1")
 
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.SystemConfig{},
-		&fixtures.OpenFlareNode{},
-		&analyticsmodel.NetworkQualitySample{},
-		&fixtures.OpenFlareNetworkQualityMatrix{},
-		&fixtures.OpenFlareASTopologyEdge{},
-		&fixtures.OpenFlareTracerouteRecord{},
-		&fixtures.OpenFlareProbeTarget{},
-		&fixtures.OpenFlareProbeTargetState{},
-	))
-	db.SetDB(sqliteDB)
-	testhelper.SetupLogStoresForTest(t)
-	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
+	testhelper.SetupNetworkQualityDB(t)
 
 	restoreMgr := netintel.SetManagerForTest(pkgnetintel.NewManager())
 	dir := t.TempDir()
@@ -79,7 +59,6 @@ func setupNetToolsTestEnv(t *testing.T) func() {
 		ResetTaskStoreForTest()
 		ResetUpstreamGraphCacheForTest()
 		netquality.ResetCollectorForTest()
-		db.SetDB(nil)
 	}
 }
 
@@ -272,7 +251,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		CapabilitiesJSON: "[]",
 	}))
 
-	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
+	pruned, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-hk-cn2",
 			NodeASN:           13335,
@@ -335,6 +314,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		},
 	}, now.Add(-time.Hour))
 	require.NoError(t, err)
+	require.Zero(t, pruned, "fresh measurements must survive the UTC cutoff")
 
 	r := testhelper.NewTestGinEngine()
 	group := r.Group("/api/v1/d/network-tools")
@@ -708,9 +688,6 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 func TestNetworkQualityDisabledMiddlewareAndPreservedTools(t *testing.T) {
 	cleanup := setupNetToolsTestEnv(t)
 	defer cleanup()
-	t.Cleanup(func() {
-		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
-	})
 
 	ctx := context.Background()
 	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))

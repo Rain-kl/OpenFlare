@@ -26,9 +26,6 @@ import (
 func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) {
 	cleanup := setupNetQualityTestDB(t)
 	defer cleanup()
-	t.Cleanup(func() {
-		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
-	})
 
 	ctx := context.Background()
 	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))

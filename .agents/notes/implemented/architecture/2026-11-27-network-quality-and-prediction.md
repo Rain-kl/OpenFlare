@@ -32,6 +32,8 @@ CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端
 
 `loadPaginatedQualitySamples` 用 `(captured_at, id)` 键集分页拉最近 24h 样本（每页 5,000、上限 100,000），兼容 PostgreSQL、SQLite 与 ClickHouse `logstore`；同时统计 10 分钟即时窗、45 分钟短期窗（20 分钟半衰期）与 24 小时基线窗（6 小时半衰期），以及基于 `tcp_min_rtt_ms` / `geo_base_rtt_ms` 的无拥塞预测 `predicted_rtt_ms`。
 
+网络质量和网络工具测试共用 `testhelper.SetupNetworkQualityDB`。SQLite 按文本比较矩阵行的 `updated_at` 和 UTC 清理边界。测试库的 GORM 自动时间戳要和生产一样使用 UTC。否则，宿主机时区为负偏移时可能提前删除新样本，正偏移时可能保留过期样本。
+
 ### 四态状态机
 
 `quality_state` ∈ {`healthy`, `degraded`, `recovering`, `stale`}：

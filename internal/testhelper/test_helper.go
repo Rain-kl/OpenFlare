@@ -8,6 +8,7 @@ package testhelper
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/logschema"
@@ -482,6 +483,40 @@ func seedDefaultConfigs(t *testing.T, tx *gorm.DB) {
 		}
 		_ = db.HSetJSON(context.Background(), settings.SystemConfigRedisHashKey, config.Key, &config)
 	}
+}
+
+// SetupNetworkQualityDB installs the shared SQLite fixture for serial network quality and tools tests.
+func SetupNetworkQualityDB(t *testing.T) {
+	t.Helper()
+	// Matrix pruning compares SQLite timestamp text to a UTC cutoff. Match the production GORM clock.
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+		NowFunc:                                  func() time.Time { return time.Now().UTC() },
+	})
+	require.NoError(t, err)
+	conn, err := database.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		db.SetDB(nil)
+		require.NoError(t, conn.Close())
+	})
+	require.NoError(t, database.AutoMigrate(
+		&model.SystemConfig{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNetworkQualityMatrix{},
+		&fixtures.OpenFlareASTopologyEdge{},
+		&fixtures.OpenFlareTracerouteRecord{},
+		&fixtures.OpenFlareProbeTarget{},
+		&fixtures.OpenFlareProbeTargetState{},
+	))
+	db.SetDB(database)
+	SetupLogStoresForTest(t)
+	ctx := context.Background()
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, configValueTrue))
+	t.Cleanup(func() {
+		require.NoError(t, settings.InvalidateSystemConfigCache(ctx, model.ConfigKeyNetworkQualityEnabled))
+	})
 }
 
 // SetupLogStoresForTest 将 logstore 指向测试已通过 db.SetDB 注入的 sqlite 库，
