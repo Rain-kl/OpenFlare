@@ -8,7 +8,7 @@ package behavior
 import (
 	"cmp"
 	"context"
-	"net/http"
+	"errors"
 	"slices"
 	"time"
 
@@ -36,9 +36,6 @@ type pendingWindow struct {
 // Membership in pending or the last maxPending emitted IDs covers overlapping
 // batches. Once a timestamp is sealed it cannot reenter even after eviction.
 func (w *pendingWindow) admit(s logstore.RequestSignal, now time.Time) {
-	if !s.AttackRule && s.StatusCode != http.StatusTooManyRequests {
-		return
-	}
 	if prior, ok := w.seen[s.RequestID]; ok {
 		// A forwarded copy has one origin even when received on another node.
 		prior.NodeID = s.NodeID
@@ -84,43 +81,38 @@ func (w *pendingWindow) seal(now time.Time, send func(logstore.RequestSignal)) {
 	w.items = slices.Delete(w.items, 0, n)
 }
 
-// Run owns all scenario buckets and their output. The caller supplies a
-// nonblocking evidence writer, never a request/heartbeat handler. Notify
-// the host only after the embedded scenarios have loaded successfully.
+// Run orders live, committed requests before dispatching them to the strategies.
 func Run(ctx context.Context, signals *logstore.RequestSignals, emit func(Evidence), ready func()) error {
-	engine, err := loadEngine(emit)
-	if err != nil {
-		return err
-	}
-	defer engine.close()
-	ready()
-	w := pendingWindow{seen: make(map[string]logstore.RequestSignal)}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	reportAt := time.Now().Add(time.Minute)
-	var previous uint64
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case s := <-signals.Input():
-			w.admit(s, time.Now())
-		case result := <-engine.results:
-			engine.finish(result)
-		case now := <-ticker.C:
-			w.seal(now, func(s logstore.RequestSignal) {
-				if ctx.Err() == nil && !engine.add(ctx, s) {
-					w.missed++
+	detectors := strategies(ready)
+	err := detect(ctx, func(ctx context.Context, push func(logstore.RequestSignal)) error {
+		w := pendingWindow{seen: make(map[string]logstore.RequestSignal)}
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		reportAt := time.Now().Add(time.Minute)
+		var previous uint64
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case s := <-signals.Input():
+				if slices.ContainsFunc(detectors, func(d Detector) bool { return d.Accept(s) }) {
+					w.admit(s, time.Now())
 				}
-			})
-			if now.After(reportAt) {
-				missed := signals.Dropped() + w.missed
-				if missed != previous {
-					logger.WarnF(ctx, "[OpenFlare] temporal detector missed %d request summaries (capacity, conflicting identity or event time)", missed-previous)
-					previous = missed
+			case now := <-ticker.C:
+				w.seal(now, push)
+				if now.After(reportAt) {
+					missed := signals.Dropped() + w.missed
+					if missed != previous {
+						logger.WarnF(ctx, "[OpenFlare] temporal detector missed %d request summaries (capacity, conflicting identity or event time)", missed-previous)
+						previous = missed
+					}
+					reportAt = now.Add(time.Minute)
 				}
-				reportAt = now.Add(time.Minute)
 			}
 		}
+	}, emit, detectors...)
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil
 	}
+	return err
 }

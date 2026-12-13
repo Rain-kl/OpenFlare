@@ -88,4 +88,11 @@ func checkEvidence(t *testing.T, st logstore.AccessLogStore) {
 	_, err = st.DeleteBefore(ctx, now.Add(time.Second))
 	require.NoError(t, err)
 	check()
+	scan := rows[0]
+	scan.SiteRouteID = 0
+	require.Error(t, st.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
+	scan.Scenario = m.PathScanScenario
+	scan.EvidenceID = strings.Repeat("c", 64)
+	require.NoError(t, st.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
+	check(scan)
 }

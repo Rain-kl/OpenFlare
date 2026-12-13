@@ -29,7 +29,7 @@
     "unavailable": "Unavailable",
     "insufficient": "Insufficient data",
     "coverage": "Eligible sample share",
-    "basis": "{eligible} of the latest {observed} records in 30 days qualified. Grouping by site, host and source yielded {episodes} attack episodes. Each adds one point, up to 100. The score sets review order and does not estimate recurrence probability.",
+    "basis": "Of the latest {observed} records in 30 days, {eligible} had complete request and source details. The {episodes} episodes are grouped by site, host and source. Each adds one point up to 100 for review ordering only.",
     "pendingHint": "No score was available at the query cutoff. Check progress in intelligence settings.",
     "timeline": "Activity timeline",
     "recent": "Latest 8 security matches",
@@ -53,6 +53,9 @@
     "topHosts": "Top hosts",
     "share": "Share",
     "emptyRank": "No records to rank",
-    "missing": "This address no longer has records for this period. Refresh the list."
+    "missing": "This address no longer has records for this period. Refresh the list.",
+    "scan": "Suspected path scans — {n}. Requests targeted multiple rejected paths or sensitive endpoints across products in a short period.",
+    "unverified": "Incomplete request IDs, timestamps or source details affect {n} of these findings. Manual review only.",
+    "crowd": "CrowdSec matches — {n}. Repeated blocks and 429 responses add no extra points."
   }
 }

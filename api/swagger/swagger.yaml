@@ -6276,6 +6276,10 @@ definitions:
         type: boolean
       rate:
         type: number
+      replay_at:
+        type: string
+      replaying:
+        type: boolean
       retention_days:
         type: integer
       scorer_running:
@@ -10908,13 +10912,19 @@ definitions:
         type: integer
       episodes:
         type: integer
+      legacy_hits:
+        type: integer
       model_version:
         type: string
       observed:
         type: integer
+      scan_hits:
+        type: integer
       score:
         type: integer
         x-nullable: true
+      series_hits:
+        type: integer
       status:
         enum:
         - pending
@@ -11056,13 +11066,19 @@ definitions:
         type: integer
       last_hit:
         type: string
+      legacy_hits:
+        type: integer
       model_version:
         type: string
       observed:
         type: integer
       remote_addr:
         type: string
+      scan_hits:
+        type: integer
       score:
+        type: integer
+      series_hits:
         type: integer
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
@@ -24402,6 +24418,36 @@ paths:
       security:
       - SessionCookie: []
       summary: 查询情报中心设置、检测进度及最近发现
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/intelligence/replay:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 重新分析近 30 天保留的请求
       tags:
       - openflare-observability
   /api/v1/d/access-logs/ip-profiles:

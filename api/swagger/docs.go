@@ -16442,6 +16442,54 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/intelligence/replay": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "重新分析近 30 天保留的请求",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/ip-profiles": {
             "get": {
                 "security": [
@@ -45164,6 +45212,12 @@ const docTemplate = `{
                 "rate": {
                     "type": "number"
                 },
+                "replay_at": {
+                    "type": "string"
+                },
+                "replaying": {
+                    "type": "boolean"
+                },
                 "retention_days": {
                     "type": "integer"
                 },
@@ -52175,15 +52229,24 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
+                "legacy_hits": {
+                    "type": "integer"
+                },
                 "model_version": {
                     "type": "string"
                 },
                 "observed": {
                     "type": "integer"
                 },
+                "scan_hits": {
+                    "type": "integer"
+                },
                 "score": {
                     "type": "integer",
                     "x-nullable": true
+                },
+                "series_hits": {
+                    "type": "integer"
                 },
                 "status": {
                     "type": "string",
@@ -52398,6 +52461,9 @@ const docTemplate = `{
                 "last_hit": {
                     "type": "string"
                 },
+                "legacy_hits": {
+                    "type": "integer"
+                },
                 "model_version": {
                     "type": "string"
                 },
@@ -52407,7 +52473,13 @@ const docTemplate = `{
                 "remote_addr": {
                     "type": "string"
                 },
+                "scan_hits": {
+                    "type": "integer"
+                },
                 "score": {
+                    "type": "integer"
+                },
+                "series_hits": {
                     "type": "integer"
                 }
             }

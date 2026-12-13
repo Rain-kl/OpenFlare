@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
@@ -44,6 +45,10 @@ type engine struct {
 	emit      func(Evidence)
 }
 
+// CrowdSec v1.8.3 uses a package-global rand.Rand for factory names and
+// bucket UUIDs. Serialize only construction across live and replay workers.
+var bucketInit sync.Mutex
+
 // Upstream's loader takes filenames. Only the two embedded definitions are
 // staged here, never traffic, remote rules or user-supplied expressions.
 func loadEngine(emit func(Evidence)) (_ *engine, err error) {
@@ -57,7 +62,9 @@ func loadEngine(emit func(Evidence)) (_ *engine, err error) {
 		return nil, err
 	}
 	item := &cwhub.Item{State: cwhub.ItemState{LocalPath: f.Name(), LocalVersion: scenarioVersion}}
+	bucketInit.Lock()
 	holders, results, err := leakybucket.LoadBuckets(&csconfig.CrowdsecServiceCfg{}, &cwhub.Hub{}, []*cwhub.Item{item}, false)
+	bucketInit.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -88,9 +95,11 @@ func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 			e.release(key)
 		}
 		if _, ok := e.active[key]; !ok && len(e.active) >= maxBuckets {
-			return false
+			// Discard the earliest expiring scope instead of stopping all
+			// detectors when many distinct sources arrive in a burst.
+			e.release(e.earliest())
 		}
-		bucket, err := leakybucket.LoadOrStoreBucketFromHolder(ctx, key, e.store, factory, pipeline.TIMEMACHINE)
+		bucket, err := e.bucket(ctx, key, factory)
 		if err != nil {
 			return false
 		}
@@ -105,6 +114,26 @@ func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 		}
 	}
 	return false
+}
+
+func (e *engine) bucket(ctx context.Context, key string, factory *leakybucket.BucketFactory) (*leakybucket.Leaky, error) {
+	if bucket, ok := e.store.Load(key); ok {
+		return bucket, nil
+	}
+	bucketInit.Lock()
+	defer bucketInit.Unlock()
+	return leakybucket.LoadOrStoreBucketFromHolder(ctx, key, e.store, factory, pipeline.TIMEMACHINE)
+}
+
+func (e *engine) earliest() string {
+	var key string
+	var expires time.Time
+	for k, scope := range e.active {
+		if key == "" || scope.expires.Before(expires) || scope.expires.Equal(expires) && k < key {
+			key, expires = k, scope.expires
+		}
+	}
+	return key
 }
 
 func (e *engine) finish(result pipeline.Event) {

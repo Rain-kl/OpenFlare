@@ -15,6 +15,8 @@
     "requestScope": "Only observations linked to this request. A detection does not indicate an additional block.",
     "siteScope": "Observations for this source and site host in the selected period. These do not count as blocks.",
     "ipScope": "All observations for this IP in the selected period, regardless of action. Detections do not indicate a risk score.",
-    "inspect": "View observations for {ip} on {host}"
+    "inspect": "View observations for {ip} on {host}",
+    "scan": "Suspected path scan",
+    "unknownSite": "Unassigned site"
   }
 }

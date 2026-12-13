@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  RotateCcw,
   RefreshCw,
   Settings2,
   SlidersHorizontal,
@@ -49,7 +50,9 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
         ? 'offline'
         : data.processing
           ? 'processing'
-          : 'idle';
+          : data.replaying
+            ? 'queued'
+            : 'idle';
   const eta = data.eta_seconds;
   return (
     <SectionCard
@@ -59,7 +62,7 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
         <StatusBadge
           dot
           tone={
-            state === 'processing'
+            state === 'processing' || state === 'queued'
               ? 'info'
               : state === 'idle'
                 ? 'success'
@@ -81,7 +84,9 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
                   done: fmt.number(data.processed),
                   total: fmt.number(data.total),
                 })
-              : t('noData')}
+              : data.replaying
+                ? t('waiting')
+                : t('noData')}
           </span>
           {data.total > 0 && (
             <strong>
@@ -141,6 +146,72 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
   );
 }
 
+function ReplayControl({
+  data,
+  disabled,
+  refresh,
+}: {
+  data: IntelligenceStatus;
+  disabled: boolean;
+  refresh: () => Promise<unknown>;
+}) {
+  const t = useTranslations('intelligence');
+  const fmt = useFormatter();
+  const replay = useMutation({
+    mutationFn: () => AccessLogService.replayIntelligence(),
+    retry: false,
+    onSettled: async () => {
+      await refresh();
+    },
+  });
+  return (
+    <div className='space-y-2'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <h3 className='text-sm font-medium'>{t('history')}</h3>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          aria-describedby='replay-scope'
+          disabled={
+            disabled ||
+            !data.enabled ||
+            data.failed ||
+            !data.scorer_running ||
+            data.processing ||
+            data.replaying ||
+            replay.isPending
+          }
+          onClick={() => replay.mutate()}
+        >
+          <RotateCcw className='size-4' />
+          {replay.isPending
+            ? t('submitting')
+            : data.replaying
+              ? t('replaying')
+              : t('replay')}
+        </Button>
+      </div>
+      <p
+        id='replay-scope'
+        className='text-xs leading-relaxed text-muted-foreground'
+      >
+        {t('replayHint')}
+      </p>
+      <div role='status' className='text-xs text-muted-foreground'>
+        {data.replay_at &&
+          t(data.replaying ? 'requested' : 'finished', {
+            at: fmt.dateTime(new Date(data.replay_at), {
+              dateStyle: 'short',
+              timeStyle: 'medium',
+            }),
+          })}
+      </div>
+      {replay.error && <ErrorInline message={t('replayError')} />}
+    </div>
+  );
+}
+
 function Findings({ data }: { data: IntelligenceStatus }) {
   const t = useTranslations('intelligence');
   const fmt = useFormatter();
@@ -181,6 +252,11 @@ function Findings({ data }: { data: IntelligenceStatus }) {
                   >
                     {row.remote_addr}
                   </Link>
+                  {!!row.scan_hits && (
+                    <div className='mt-1 text-xs text-muted-foreground'>
+                      {row.legacy_hits ? t('legacyScan') : t('scan')}
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell className='font-semibold'>{row.score}</TableCell>
                 <TableCell>{fmt.number(row.episodes)}</TableCell>
@@ -296,6 +372,11 @@ function Settings() {
                   />
                 </div>
               ))}
+              <ReplayControl
+                data={data}
+                disabled={update.isPending || !!status.error}
+                refresh={() => status.refetch()}
+              />
               {update.error && <ErrorInline message={t('saveError')} />}
             </SectionCard>
           </div>

@@ -5,6 +5,7 @@
 package observability
 
 const (
+	errReplayUnavailable      = "intelligence replay requires an enabled, idle engine and an active log store"
 	errInvalidStatusCode      = "status_code must be an integer between 100 and 599"
 	errObservabilityOperation = "observability operation failed"
 )

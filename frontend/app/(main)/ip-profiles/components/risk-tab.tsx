@@ -80,6 +80,19 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
           })}
         </p>
       )}
+      {!!a.scan_hits && (
+        <p className='text-sm'>{t('scan', { n: a.scan_hits })}</p>
+      )}
+      {!!a.legacy_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('unverified', { n: a.legacy_hits })}
+        </p>
+      )}
+      {!!a.series_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('crowd', { n: a.series_hits })}
+        </p>
+      )}
       <TemporalEvidence
         filters={{
           remote_addr: scope.row.remote_addr,

@@ -24,6 +24,9 @@ const (
 // IPAssessment describes a model result, never the WAF score of one request.
 // Zero is a valid score; an absent assessment must keep both numbers nil.
 type IPAssessment struct {
+	ScanHits     int        `json:"scan_hits,omitempty"`
+	LegacyHits   int        `json:"legacy_hits,omitempty"`
+	SeriesHits   int        `json:"series_hits,omitempty"`
 	Episodes     *int       `json:"episodes,omitempty"`
 	Eligible     int        `json:"eligible,omitempty"`
 	Observed     int        `json:"observed,omitempty"`
@@ -104,7 +107,7 @@ func attachAssessments(ctx context.Context, rows []m.NodeAccessLogIPSummary, asO
 // never matches, even when the administrator sets the threshold to zero.
 func (a IPAssessment) Above(threshold int, asOf time.Time) bool {
 	value := validateAssessment(a, asOf)
-	return value.Score != nil && *value.Score > threshold
+	return value.LegacyHits == 0 && value.Score != nil && *value.Score > threshold
 }
 
 func validateAssessment(a IPAssessment, asOf time.Time) IPAssessment {

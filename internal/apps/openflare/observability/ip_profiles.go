@@ -84,12 +84,12 @@ func (reviewReader) Assessments(ctx context.Context, ips []netip.Addr, asOf time
 	}
 	out := make(map[netip.Addr]cpobs.IPAssessment, len(reviews))
 	for ip, r := range reviews {
-		if r.Eligible == 0 {
+		if r.Eligible == 0 && r.LegacyHits == 0 {
 			out[ip] = cpobs.IPAssessment{Status: "insufficient"}
 			continue
 		}
 		coverage := float64(r.Eligible) / float64(r.Observed)
-		out[ip] = cpobs.IPAssessment{Status: "scored", Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt, Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed}
+		out[ip] = cpobs.IPAssessment{Status: "scored", ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits, Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt, Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed}
 	}
 	return out, nil
 }

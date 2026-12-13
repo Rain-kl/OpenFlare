@@ -24,7 +24,9 @@ function Finding({ item }: { item: TemporalObservation }) {
       ? t('rate')
       : item.scenario === 'openflare/repeated-attack-rule'
         ? t('rule')
-        : item.scenario;
+        : item.scenario === 'openflare/path-scan'
+          ? t('scan')
+          : item.scenario;
   return (
     <li className='min-w-0 space-y-1 py-2 text-xs'>
       <div className='flex flex-wrap items-center gap-2'>
@@ -35,7 +37,10 @@ function Finding({ item }: { item: TemporalObservation }) {
         </span>
       </div>
       <div className='break-all'>
-        {item.host} · {t('site', { id: item.site_route_id })}
+        {item.host} ·{' '}
+        {item.site_route_id === '0'
+          ? t('unknownSite')
+          : t('site', { id: item.site_route_id })}
       </div>
       <div className='text-muted-foreground tabular-nums'>
         <time dateTime={item.start}>{stamp(item.start)}</time>

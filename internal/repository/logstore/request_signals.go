@@ -23,6 +23,10 @@ type RequestSignal struct {
 	StartedAtUnixUs int64
 	StatusCode      int32
 	AttackRule      bool
+	// Path is a bounded prefix without query or fragment. Never persisted in evidence.
+	Path string
+	// Historical rows without a trustworthy identity are only used for aggregate review.
+	LegacyID uint64
 }
 
 // RequestSignals is a lossy, single-consumer tap on first committed writes.
@@ -64,27 +68,70 @@ func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
 	}
 }
 
-// ProjectRequest applies the same identity and evidence checks to live and stored requests.
+// ProjectRequest validates identity separately from optional site attribution.
 func ProjectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
+	return project(r, false)
+}
+
+// ProjectStored also accepts incomplete historic records for scan review. Never
+// manufacture a request ID, a trusted origin or a site for these records.
+func ProjectStored(r *m.NodeAccessLog) (RequestSignal, bool) {
+	return project(r, true)
+}
+
+func project(r *m.NodeAccessLog, history bool) (RequestSignal, bool) {
 	const maxHostLen, maxNodeLen = 253, 64
-	if r.NodeID == "" || len(r.NodeID) > maxNodeLen {
-		return RequestSignal{}, false
-	}
 	host := strings.ToLower(strings.TrimSuffix(r.Host, "."))
-	if host == "" || len(host) > maxHostLen || r.SiteRouteID == 0 || r.SiteReleaseSequence <= 0 || !deliveryDigest.MatchString(r.SitePayloadChecksum) ||
-		r.StartedAtUnixUs <= 0 || r.StartedAtUnixUs > r.LoggedAt.UnixMicro() ||
-		!deliveryID.MatchString(r.RequestID) || r.RequestID == "00000000000000000000000000000000" ||
-		(r.ClientIPSource != "peer" && r.ClientIPSource != "trusted_proxy") {
-		return RequestSignal{}, false
-	}
 	ip, err := netip.ParseAddr(r.RemoteAddr)
-	if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+	ip = ip.Unmap()
+	if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() ||
+		r.NodeID == "" || len(r.NodeID) > maxNodeLen || host == "" || len(host) > maxHostLen {
 		return RequestSignal{}, false
 	}
-	return RequestSignal{
-		NodeID: r.NodeID, Host: host, SiteRouteID: r.SiteRouteID, IP: ip.Unmap(), RequestID: r.RequestID,
-		StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: r.StatusCode, AttackRule: primaryAttackRule(r),
-	}, true
+	s := RequestSignal{NodeID: r.NodeID, Host: host, IP: ip, RequestID: r.RequestID, StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: r.StatusCode, SiteRouteID: r.SiteRouteID}
+	if !validScope(r) || !validIdentity(r) {
+		return RequestSignal{}, false
+	}
+	s.Path = candidatePath(r)
+	if s.RequestID == "" || s.StartedAtUnixUs == 0 || r.ClientIPSource == "" {
+		if !history || r.ID == 0 || s.Path == "" || r.LoggedAt.UnixMicro() <= 0 {
+			return RequestSignal{}, false
+		}
+		s.LegacyID = r.ID
+		if s.StartedAtUnixUs == 0 {
+			s.StartedAtUnixUs = r.LoggedAt.UnixMicro()
+		}
+		return s, true
+	}
+	s.AttackRule = s.SiteRouteID != 0 && primaryAttackRule(r)
+	return s, true
+}
+
+func candidatePath(r *m.NodeAccessLog) string {
+	const maxPath = 256
+	if r.StatusCode < 400 || r.StatusCode >= 500 {
+		return ""
+	}
+	path := r.Path[:min(len(r.Path), maxPath)]
+	if end := strings.IndexAny(path, "?#"); end >= 0 {
+		path = path[:end]
+	}
+	return strings.ToLower(strings.Clone(path))
+}
+
+func validScope(r *m.NodeAccessLog) bool {
+	if r.SiteRouteID == 0 {
+		return r.SiteReleaseSequence == 0 && r.SitePayloadChecksum == ""
+	}
+	return r.SiteReleaseSequence > 0 && deliveryDigest.MatchString(r.SitePayloadChecksum)
+}
+
+// Missing fields may qualify for historical review. Reject invalid values
+// even when the fallback for incomplete records is enabled.
+func validIdentity(r *m.NodeAccessLog) bool {
+	return (r.RequestID == "" || deliveryID.MatchString(r.RequestID) && r.RequestID != "00000000000000000000000000000000") &&
+		(r.ClientIPSource == "" || r.ClientIPSource == "peer" || r.ClientIPSource == "trusted_proxy") &&
+		r.StartedAtUnixUs >= 0 && r.StartedAtUnixUs <= r.LoggedAt.UnixMicro()
 }
 
 func primaryAttackRule(r *m.NodeAccessLog) bool {
