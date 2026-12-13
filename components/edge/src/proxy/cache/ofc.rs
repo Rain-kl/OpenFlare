@@ -726,24 +726,21 @@ impl HttpStorage {
             return None;
         }
         let age_ms = meta.age().as_millis().min(u64::MAX as u128) as u64;
-        let wire_meta = WireHttpMeta {
-            meta_internal: metadata.0.clone(),
-            meta_header: metadata.1.clone(),
+        let mut out = WireHttpMeta {
+            meta_internal: &metadata.0,
+            meta_header: &metadata.1,
             remaining_ttl_ms,
             age_ms,
             stale_while_revalidate_sec: meta.stale_while_revalidate_sec(),
             stale_if_error_sec: meta.stale_if_error_sec(),
             variance: meta.variance(),
-        };
-        let meta_bytes = wire_meta.encode_binary()?;
-        if meta_bytes.is_empty() || meta_bytes.len() > MAX_WIRE_META_BYTES {
-            return None;
         }
-        let expected_len = 4 + meta_bytes.len() + length;
-        let out = tokio::time::timeout(PEER_GET_BUDGET, async {
-            let mut out = BytesMut::with_capacity(expected_len);
-            out.put_u32(meta_bytes.len() as u32);
-            out.extend_from_slice(&meta_bytes);
+        .start_response(length)?;
+        // A disk read can block. Keep only the wire bytes, not both header representations.
+        drop(meta);
+        drop(metadata);
+        let expected_len = out.len() + length;
+        let out = tokio::time::timeout(PEER_GET_BUDGET, async move {
             for key in blocks.iter() {
                 let block = self.blocks.read_local(*key).await?;
                 out.extend_from_slice(&block);
@@ -1189,9 +1186,9 @@ struct HttpGetRequest {
     max_bytes: usize,
 }
 
-struct WireHttpMeta {
-    meta_internal: Vec<u8>,
-    meta_header: Vec<u8>,
+struct WireHttpMeta<'a> {
+    meta_internal: &'a [u8],
+    meta_header: &'a [u8],
     remaining_ttl_ms: u64,
     age_ms: u64,
     stale_while_revalidate_sec: u32,
@@ -1199,8 +1196,8 @@ struct WireHttpMeta {
     variance: Option<[u8; 16]>,
 }
 
-impl WireHttpMeta {
-    fn encode_binary(&self) -> Option<Vec<u8>> {
+impl<'a> WireHttpMeta<'a> {
+    fn start_response(&self, body_len: usize) -> Option<BytesMut> {
         let internal_len = u32::try_from(self.meta_internal.len()).ok()?;
         let header_len = u32::try_from(self.meta_header.len()).ok()?;
         let total = 1usize
@@ -1217,7 +1214,8 @@ impl WireHttpMeta {
         if total > MAX_WIRE_META_BYTES {
             return None;
         }
-        let mut out = Vec::with_capacity(total);
+        let mut out = BytesMut::with_capacity(4 + total + body_len);
+        out.put_u32(total as u32);
         out.put_u8(WIRE_HTTP_META_VERSION);
         out.put_u64(self.remaining_ttl_ms);
         out.put_u64(self.age_ms);
@@ -1231,13 +1229,13 @@ impl WireHttpMeta {
             None => out.put_u8(0),
         }
         out.put_u32(internal_len);
-        out.extend_from_slice(&self.meta_internal);
+        out.extend_from_slice(self.meta_internal);
         out.put_u32(header_len);
-        out.extend_from_slice(&self.meta_header);
+        out.extend_from_slice(self.meta_header);
         Some(out)
     }
 
-    fn decode_binary(mut buf: &[u8]) -> Option<Self> {
+    fn decode_binary(mut buf: &'a [u8]) -> Option<Self> {
         let version = take_u8(&mut buf)?;
         if version != WIRE_HTTP_META_VERSION {
             return None;
@@ -1256,9 +1254,9 @@ impl WireHttpMeta {
             _ => return None,
         };
         let internal_len = usize::try_from(take_u32(&mut buf)?).ok()?;
-        let meta_internal = take_slice(&mut buf, internal_len)?.to_vec();
+        let meta_internal = take_slice(&mut buf, internal_len)?;
         let header_len = usize::try_from(take_u32(&mut buf)?).ok()?;
-        let meta_header = take_slice(&mut buf, header_len)?.to_vec();
+        let meta_header = take_slice(&mut buf, header_len)?;
         if !buf.is_empty() {
             return None;
         }
@@ -1396,7 +1394,7 @@ fn decode_http_response(
     if expected_variance.is_some() && wire.variance != expected_variance {
         return None;
     }
-    let decoded = CacheMeta::deserialize(&wire.meta_internal, &wire.meta_header).ok()?;
+    let decoded = CacheMeta::deserialize(wire.meta_internal, wire.meta_header).ok()?;
     let header = decoded.response_header_copy();
     if !super::response_allows_distributed(&header) {
         return None;
@@ -1598,6 +1596,32 @@ mod tests {
             .unwrap();
         assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
         assert!(storage.index.lock().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn wire_meta_borrows_fields_and_reserves_the_body_at_the_size_limit() {
+        // With variance the fixed fields occupy 50 bytes, excluding the length prefix.
+        let header = vec![b'h'; MAX_WIRE_META_BYTES - 50];
+        let mut meta = WireHttpMeta {
+            meta_internal: &[1],
+            meta_header: &header[1..],
+            remaining_ttl_ms: 27,
+            age_ms: 8,
+            stale_while_revalidate_sec: 2,
+            stale_if_error_sec: 6,
+            variance: Some([9; 16]),
+        };
+        let frame = meta.start_response(BLOCK_SIZE).unwrap();
+        assert_eq!(frame.len(), 4 + MAX_WIRE_META_BYTES);
+        assert_eq!(&frame[..4], &(MAX_WIRE_META_BYTES as u32).to_be_bytes());
+        assert!(frame.capacity() >= frame.len() + BLOCK_SIZE);
+        let view = WireHttpMeta::decode_binary(&frame[4..]).unwrap();
+        assert_eq!(view.variance, meta.variance);
+        assert!(std::ptr::eq(view.meta_internal, &frame[50..51]));
+        assert!(std::ptr::eq(view.meta_header, &frame[55..]));
+
+        meta.meta_header = &header;
+        assert!(meta.start_response(0).is_none());
     }
 
     #[tokio::test]
