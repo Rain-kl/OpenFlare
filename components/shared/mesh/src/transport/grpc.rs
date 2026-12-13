@@ -680,26 +680,25 @@ impl MeshTransport for GrpcTransport {
         let probe_task = tokio::spawn(async move {
             let probe_channel = probe_self.probe_channel();
             loop {
+                // Keep only IDs across the await. The full list also schedules peers in cooldown.
                 let all_ids: Vec<String> = probe_peers
-                    .peers()
-                    .into_iter()
-                    .map(|p| p.node_id)
-                    .filter(|id| probe_self.is_connected(id, probe_channel))
-                    .collect();
-                let ids: Vec<String> = all_ids
+                    .snapshot()
                     .iter()
-                    .filter(|id| !probe_quality.in_cooldown(id, TransportKind::Grpc))
-                    .cloned()
+                    .filter(|peer| probe_self.is_connected(&peer.node_id, probe_channel))
+                    .map(|peer| peer.node_id.clone())
                     .collect();
-                let mut tasks = Vec::with_capacity(ids.len());
-                for id in ids {
-                    let transport = probe_self.clone();
-                    let quality = probe_quality.clone();
+                let mut tasks = Vec::with_capacity(all_ids.len());
+                for id in &all_ids {
+                    if probe_quality.in_cooldown(id, TransportKind::Grpc) {
+                        continue;
+                    }
+                    let transport = &probe_self;
+                    let quality = &probe_quality;
                     tasks.push(async move {
-                        if let Some(rtt) = transport.probe_rtt(&id, PROBE_TIMEOUT).await {
-                            quality.record_rtt(&id, TransportKind::Grpc, rtt);
-                        } else if transport.is_connected(&id, probe_channel) {
-                            quality.record_failure(&id, TransportKind::Grpc);
+                        if let Some(rtt) = transport.probe_rtt(id, PROBE_TIMEOUT).await {
+                            quality.record_rtt(id, TransportKind::Grpc, rtt);
+                        } else if transport.is_connected(id, probe_channel) {
+                            quality.record_failure(id, TransportKind::Grpc);
                         }
                     });
                 }

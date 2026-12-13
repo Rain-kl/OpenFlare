@@ -582,7 +582,7 @@ impl MeshTransport for QuicTransport {
                         .expect("mesh QUIC dial failures lock poisoned");
                     let now = Instant::now();
                     let mut list = Vec::new();
-                    for peer in dial_peers.peers() {
+                    for peer in dial_peers.snapshot().iter() {
                         if dial_self.node_id >= peer.node_id {
                             continue;
                         }
