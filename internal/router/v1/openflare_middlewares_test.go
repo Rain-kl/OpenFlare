@@ -101,12 +101,16 @@ func TestRequestDetailRejectsAdminToken(t *testing.T) {
 	registerOpenFlareConsoleRoutes(engine.Group("/api/v1"))
 	account := seedUser(t, conn, "detail-admin", true)
 	token := seedAccessToken(t, conn, account, true)
-	for _, path := range []string{"/api/v1/d/access-logs/0123456789abcdef0123456789abcdef/detail", "/api/v1/d/access-logs/requests", "/api/v1/d/access-logs/ip-profiles", "/api/v1/d/access-logs/ip-profiles/stats", "/api/v1/d/access-logs/intelligence"} {
+	for _, path := range []string{"/api/v1/d/access-logs/0123456789abcdef0123456789abcdef/detail", "/api/v1/d/access-logs/requests", "/api/v1/d/access-logs/ip-profiles", "/api/v1/d/access-logs/ip-profiles/stats", "/api/v1/d/access-logs/intelligence", "/api/v1/d/access-logs/intelligence/replay"} {
+		method := http.MethodGet
+		if path == "/api/v1/d/access-logs/intelligence/replay" {
+			method = http.MethodPost
+		}
 		for _, c := range []struct {
 			token  string
 			status int
 		}{{"", http.StatusUnauthorized}, {token, http.StatusForbidden}} {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req := httptest.NewRequest(method, path, nil)
 			req.Header.Set("X-Access-Token", c.token)
 			rec := httptest.NewRecorder()
 			engine.ServeHTTP(rec, req)

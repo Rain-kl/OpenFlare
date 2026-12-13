@@ -86,7 +86,7 @@ impl ProxyService {
         // Resolve once, before redirects and local responses. The transport peer
         // remains separate from the address used for policy and forwarding.
         let (forwarded_ip, trusted_https) = forwarded_client(
-            &session.req_header().headers,
+            session.req_header_mut(),
             &ctx.remote_ip,
             &config.config.trusted_proxy_cidrs,
         );
@@ -871,21 +871,30 @@ fn forwarded_proto_is_https(headers: &http::HeaderMap) -> bool {
 }
 
 fn forwarded_client(
-    headers: &http::HeaderMap,
+    request: &mut pingora_http::RequestHeader,
     peer_ip: &str,
     trusted_proxy_cidrs: &[String],
 ) -> (Option<std::net::IpAddr>, bool) {
-    if !trusted_proxy_cidrs
+    let trusted = trusted_proxy_cidrs
         .iter()
-        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr))
-    {
-        return (None, false);
+        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr));
+    let client = if trusted {
+        request
+            .headers
+            .get("cf-connecting-ip")
+            .and_then(|value| value.to_str().ok())
+            .and_then(policy::parse_normalized_ip)
+    } else {
+        None
+    };
+    if request.version == http::Version::HTTP_3 && client.is_none() {
+        // Preserve H3's guarantee that an unverified claim never reaches the origin.
+        request.remove_header("cf-connecting-ip");
     }
-    let client = headers
-        .get("cf-connecting-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(policy::parse_normalized_ip);
-    (client, forwarded_proto_is_https(headers))
+    (
+        client,
+        trusted && forwarded_proto_is_https(&request.headers),
+    )
 }
 
 fn build_request_context(
@@ -1138,25 +1147,44 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_client_requires_a_trusted_transport_peer() {
+    fn forwarded_client_uses_the_transport_peer_for_h1_h2_and_h3() {
         let trusted = ["192.0.2.0/24".to_owned()];
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "cf-connecting-ip",
-            HeaderValue::from_static("::ffff:198.51.100.9"),
-        );
-        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        for version in [
+            http::Version::HTTP_11,
+            http::Version::HTTP_2,
+            http::Version::HTTP_3,
+        ] {
+            let mut request = pingora_http::RequestHeader::build("GET", b"/", None).unwrap();
+            request.set_version(version);
+            request
+                .insert_header("cf-connecting-ip", "::ffff:198.51.100.9")
+                .unwrap();
+            request.insert_header("x-forwarded-proto", "https").unwrap();
+            assert_eq!(
+                super::forwarded_client(&mut request, "192.0.2.8", &trusted),
+                (Some("198.51.100.9".parse().unwrap()), true)
+            );
+            assert!(request.headers.contains_key("cf-connecting-ip"));
+            assert_eq!(
+                super::forwarded_client(&mut request, "203.0.113.7", &trusted),
+                (None, false)
+            );
+            assert_eq!(
+                request.headers.contains_key("cf-connecting-ip"),
+                version != http::Version::HTTP_3
+            );
+        }
+    }
+
+    #[test]
+    fn trusted_forwarded_proto_is_independent_of_address_parsing() {
+        let mut request = pingora_http::RequestHeader::build("GET", b"/", None).unwrap();
+        request
+            .insert_header("cf-connecting-ip", "invalid")
+            .unwrap();
+        request.insert_header("x-forwarded-proto", "https").unwrap();
         assert_eq!(
-            super::forwarded_client(&headers, "192.0.2.8", &trusted),
-            (Some("198.51.100.9".parse().unwrap()), true)
-        );
-        assert_eq!(
-            super::forwarded_client(&headers, "203.0.113.7", &trusted),
-            (None, false)
-        );
-        headers.insert("cf-connecting-ip", HeaderValue::from_static("invalid"));
-        assert_eq!(
-            super::forwarded_client(&headers, "192.0.2.8", &trusted),
+            super::forwarded_client(&mut request, "192.0.2.8", &["192.0.2.0/24".to_owned()]),
             (None, true)
         );
     }

@@ -23,7 +23,7 @@ const (
 	assessmentWindow       = " FROM of_node_access_logs WHERE id > ? AND remote_addr <> '' AND logged_at >= "
 	assessmentSources      = "SELECT DISTINCT remote_addr" + assessmentWindow
 	assessmentSourcePage   = " AND id <= ? AND remote_addr > ? ORDER BY remote_addr LIMIT 128"
-	assessmentColumns      = "id, node_id, logged_at, remote_addr, host, status_code, waf_action, request_id, started_at_unix_us, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated"
+	assessmentColumns      = "id, node_id, logged_at, remote_addr, host, substr(path, 1, 256) AS path, status_code, waf_action, request_id, started_at_unix_us, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated"
 	assessmentQuery        = "SELECT " + assessmentColumns + " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= "
 	assessmentRequestPage  = " ORDER BY logged_at DESC, id DESC LIMIT ?"
 	intelligenceTables     = " IN ('of_node_access_logs','of_request_security_events','of_temporal_evidence','of_request_details') ORDER BY 1"
@@ -99,7 +99,7 @@ func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error
 	var out []m.NodeAccessLog
 	var r m.NodeAccessLog
 	dest := []any{
-		&r.ID, &r.NodeID, &r.LoggedAt, &r.RemoteAddr, &r.Host, &r.StatusCode, &r.WAFAction,
+		&r.ID, &r.NodeID, &r.LoggedAt, &r.RemoteAddr, &r.Host, &r.Path, &r.StatusCode, &r.WAFAction,
 		&r.RequestID, &r.StartedAtUnixUs, &r.ClientIPSource, &r.SiteRouteID, &r.SiteReleaseSequence,
 		&r.SitePayloadChecksum, &r.DetectionCount, &r.DetectionsTruncated,
 	}

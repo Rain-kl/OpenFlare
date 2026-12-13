@@ -147,21 +147,17 @@ function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
         <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
       )}
       {!item.detections?.length && <EmptyInline message={t('noEvidence')} />}
-      {item.request_id &&
-        item.site_route_id &&
-        item.site_route_id !== '0' &&
-        item.host &&
-        item.remote_addr && (
-          <TemporalEvidence
-            filters={{
-              remote_addr: item.remote_addr,
-              site_route_id: item.site_route_id,
-              exact_host: item.host,
-              request_id: item.request_id,
-              until,
-            }}
-          />
-        )}
+      {item.request_id && item.host && item.remote_addr && (
+        <TemporalEvidence
+          filters={{
+            remote_addr: item.remote_addr,
+            site_route_id: item.site_route_id || '0',
+            exact_host: item.host,
+            request_id: item.request_id,
+            until,
+          }}
+        />
+      )}
       {item.detections?.map((event) => (
         <div
           className='flex flex-col gap-1 rounded-lg border border-dashed p-2'

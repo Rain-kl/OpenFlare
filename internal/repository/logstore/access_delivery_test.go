@@ -92,6 +92,8 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	st, err := logstore.BuildForMigration(ctx, target)
 	require.NoError(t, err)
 	d, rows := deliveryFixture(node)
+	const pathLimit = 256
+	rows[1].Path = "/catalog/" + strings.Repeat("a", pathLimit)
 	signals := logstore.NewRequestSignals(1)
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: signals})
 	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
@@ -127,13 +129,14 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.Equal(t, rows[0].RequestID, (<-signals.Input()).RequestID)
 	require.EqualValues(t, 1, signals.Dropped())
 	// The same two requests must remain distinct when read back for assessment.
-	// Equal timestamps order by descending ID; private and non-scoring fields stay out.
+	// Equal timestamps order by descending ID; only a bounded path prefix is needed.
 	page, err := st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
 	require.NoError(t, err)
 	require.Len(t, page, len(rows))
 	for i, got := range page {
 		want := rows[len(rows)-1-i]
-		want.Path, want.PeerAddr, want.CreatedAt = "", "", time.Time{}
+		want.Path = want.Path[:min(len(want.Path), pathLimit)]
+		want.PeerAddr, want.CreatedAt = "", time.Time{}
 		require.Equal(t, want, got)
 	}
 	// Moving the inclusive lower bound by one microsecond must also drop

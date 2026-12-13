@@ -14,8 +14,10 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
 
+const maxLinks = 16
+
 // Evidence carries facts only. RequestIDs is the bounded tail retained by
-// CrowdSec, not a claim of complete coverage of all Count observations.
+// the detector, not a claim of complete coverage of all Count observations.
 type Evidence struct {
 	NodeID      string
 	ID          string
@@ -28,6 +30,7 @@ type Evidence struct {
 	EndedAt     time.Time
 	Count       int32
 	RequestIDs  []string
+	Unverified  bool
 }
 
 func reportMatches(event pipeline.Event, scope bucketScope) bool {
@@ -62,13 +65,16 @@ func normalize(event pipeline.Event, scope bucketScope) (Evidence, bool) {
 	}
 	// Retry identity belongs to the triggering request, not a process ID,
 	// arrival order, queue length or randomly generated upstream bucket UUID.
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%s/%d/%s/%s/%s", e.Scenario, e.Version, e.SiteRouteID, e.Host, e.IP, e.RequestIDs[len(e.RequestIDs)-1]))
-	e.ID = hex.EncodeToString(sum[:])
+	e.identify()
 	return e, true
 }
 
+func (e *Evidence) identify() {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%s/%d/%s/%s/%s", e.Scenario, e.Version, e.SiteRouteID, e.Host, e.IP, e.RequestIDs[len(e.RequestIDs)-1]))
+	e.ID = hex.EncodeToString(sum[:])
+}
+
 func (e *Evidence) attachIDs(event pipeline.Event) bool {
-	const maxLinks = 16
 	items := event.Overflow.Alert.Events
 	if len(items) < 2 || len(items) > maxLinks || len(items) > int(e.Count) {
 		return false

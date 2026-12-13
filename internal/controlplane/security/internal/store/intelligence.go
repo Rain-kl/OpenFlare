@@ -14,6 +14,8 @@ import (
 // IntelligenceProgress tracks a fixed high-water mark per sweep. A new arrival cannot keep the
 // current page moving forever or change its denominator.
 type IntelligenceProgress struct {
+	ReplayUs               int64
+	Replaying              bool
 	ID                     int
 	Revision               int64
 	Backend                string
@@ -28,15 +30,29 @@ func (IntelligenceProgress) TableName() string { return "of_intelligence_progres
 
 // AssessmentRow stores a review version without raw requests.
 type AssessmentRow struct {
-	RemoteAddr                   string
-	AssessedUs                   int64
-	Observed, Eligible, Episodes int
-	LastHitUs                    int64
-	ModelVersion                 string
+	ScanHits, LegacyHits, SeriesHits int
+	RemoteAddr                       string
+	AssessedUs                       int64
+	Observed, Eligible, Episodes     int
+	LastHitUs                        int64
+	ModelVersion                     string
 }
 
 // TableName identifies the versioned results.
 func (AssessmentRow) TableName() string { return "of_ip_assessments" }
+
+// RequestReplay atomically reserves the next sweep. Incrementing revision
+// fences an idle worker that has already read the previous checkpoint.
+func RequestReplay(ctx context.Context, now int64) (bool, error) {
+	result := db.DB(db.WithPrimaryReads(ctx)).Exec(`UPDATE of_intelligence_progress SET
+    revision=revision+1, replay_us=?, replaying=true, after_id=0, refreshed_us=0,
+    last_ip='', started_us=0, processed=0, total=0
+    WHERE id=1 AND through_id=0 AND replaying=false
+    AND EXISTS (SELECT 1 FROM w_system_configs WHERE key=? AND value='true')
+    AND NOT EXISTS (SELECT 1 FROM w_system_configs WHERE key=? AND value='migrating')`,
+		now, model.ConfigKeyIntelligenceEngineEnabled, model.ConfigKeyLogDBMigration)
+	return result.RowsAffected == 1, result.Error
+}
 
 // LoadProgress uses primary reads to resume after a restart.
 func LoadProgress(ctx context.Context) (IntelligenceProgress, error) {

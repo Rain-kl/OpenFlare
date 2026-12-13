@@ -872,6 +872,8 @@ export interface RequestFilters
 }
 
 export interface IntelligenceStatus {
+  replaying?: boolean;
+  replay_at?: string;
   enabled: boolean;
   capture: boolean;
   retention_days: number;
@@ -891,6 +893,9 @@ export interface IntelligenceStatus {
     eligible: number;
     observed: number;
     episodes: number;
+    scan_hits?: number;
+    legacy_hits?: number;
+    series_hits?: number;
     model_version: string;
     assessed_at: string;
     last_hit: string;
@@ -914,6 +919,9 @@ export interface IPProfile extends AccessLogIPSummaryItem {
     model_version?: string;
     assessed_at?: string;
     episodes?: number;
+    scan_hits?: number;
+    legacy_hits?: number;
+    series_hits?: number;
     eligible?: number;
     observed?: number;
   };

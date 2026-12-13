@@ -110,3 +110,39 @@ func TestBusySourceCommitsOnlyConsumedPrefix(t *testing.T) {
 	}
 	require.Equal(t, 8, logs.calls)
 }
+
+func TestReviewStrategyIndependence(t *testing.T) {
+	start := time.Now().UTC().Add(-time.Hour)
+	rows := make([]m.NodeAccessLog, 11)
+	for i := range rows {
+		at := start.Add(time.Duration(i) * time.Millisecond)
+		rows[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: "192.0.2.42", Host: "test.example", SiteRouteID: 5, SiteReleaseSequence: 2, SitePayloadChecksum: strings.Repeat("a", 64), RequestID: fmt.Sprintf("%032x", i+1), LoggedAt: at, StartedAtUnixUs: at.UnixMicro(), ClientIPSource: "peer", StatusCode: 403, Path: []string{"/.ENV?debug=1", "/admin/config.php"}[i%2]}
+	}
+	check := func(scans, series, episodes int) {
+		t.Helper()
+		got, err := scoreRequests(t.Context(), rows)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, scans, got[0].ScanHits)
+		require.Equal(t, series, got[0].SeriesHits)
+		require.Equal(t, episodes, got[0].Episodes)
+	}
+	check(1, 0, 1)
+	rule := uint32(9)
+	for i := range rows {
+		rows[i].WAFAction = "blocked"
+		rows[i].DetectionCount = 1
+		rows[i].SecurityEvents = []m.RequestSecurityEvent{{RuleID: &rule, RuleLevel: "enabled", Reason: "attack_protection"}}
+	}
+	check(1, 2, 1)
+	for i := range rows {
+		rows[i].WAFAction = ""
+		rows[i].StatusCode = 429
+	}
+	check(0, 1, 0)
+	for i := range rows {
+		rows[i].StatusCode = 421
+		rows[i].Path = fmt.Sprintf("/.env?request=%d", i)
+	}
+	check(0, 0, 0)
+}

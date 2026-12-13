@@ -94,3 +94,35 @@ func IntelligenceHandler(runtime func() (bool, bool, bool, float64)) gin.Handler
 		c.JSON(http.StatusOK, response.OK(v))
 	}
 }
+
+// ReplayIntelligenceHandler schedules an analysis of the retained request window.
+// @Summary 重新分析近 30 天保留的请求
+// @Tags openflare-observability
+// @Produce json
+// @Security SessionCookie
+// @Success 200 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 503 {object} response.Any
+// @Router /api/v1/d/access-logs/intelligence/replay [post]
+func ReplayIntelligenceHandler(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if _, ok := requestAdmin(c); !ok {
+		return
+	}
+	const timeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+	defer cancel()
+	accepted, err := security.RequestReplay(ctx)
+	if err != nil {
+		logger.ErrorF(ctx, "[Observability] schedule intelligence replay: %v", err)
+		response.AbortWithError(c, http.StatusServiceUnavailable, errObservabilityOperation)
+		return
+	}
+	if !accepted {
+		response.AbortConflict(c, errReplayUnavailable)
+		return
+	}
+	c.JSON(http.StatusOK, response.OKNil())
+}

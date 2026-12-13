@@ -87,7 +87,7 @@ func readTemporal(c *gin.Context) (m.TemporalQuery, error) {
 		const maxHost = 253
 		q.SiteRouteID, err = strconv.ParseUint(c.Query("site_route_id"), 10, 63)
 		q.Host = strings.TrimSuffix(strings.ToLower(c.Query("exact_host")), ".")
-		if err != nil || q.SiteRouteID == 0 || q.Host == "" || len(q.Host) > maxHost || strings.TrimSpace(q.Host) != q.Host {
+		if err != nil || q.Host == "" || len(q.Host) > maxHost || strings.TrimSpace(q.Host) != q.Host {
 			return q, newValidationError("invalid site and host")
 		}
 	}

@@ -26,10 +26,22 @@
     "tables": "Detected tables · {db}",
     "noTables": "No matching tables found",
     "findings": "Recent findings",
-    "scope": "The 10 most recent sources blocked by attack protection rules. Select an IP to inspect its score.",
+    "scope": "The 10 most recent sources with attack rule blocks or suspected path scans. Select an IP to inspect its score.",
     "source": "Source IP",
     "episodes": "Episodes",
     "last": "Last match",
-    "empty": "No qualifying attack episodes"
+    "empty": "No qualifying episodes",
+    "history": "Historical analysis",
+    "replay": "Run again",
+    "replayHint": "Reanalyze up to the latest 8,192 requests per IP from the last 30 days with CrowdSec and the path scan detector. Previous scores are preserved. No IPs are blocked.",
+    "replaying": "Rerun in progress",
+    "queued": "Queued",
+    "waiting": "Waiting for the worker to read logs",
+    "submitting": "Submitting",
+    "requested": "Requested at {at}",
+    "finished": "Last rerun completed. Requested at {at}.",
+    "replayError": "Could not start analysis. Check that the engine is enabled and idle and no log migration is in progress.",
+    "scan": "Suspected path scan",
+    "legacyScan": "Suspected scan · incomplete records"
   }
 }

@@ -86,5 +86,14 @@ func TestTemporalInvestigation(t *testing.T) {
 		require.False(t, next.HasMore)
 		require.Len(t, next.Items, 1)
 		require.Equal(t, rows[0].EvidenceID, next.Items[0].EvidenceID)
+
+		unmatched := ip + "&site_route_id=0&exact_host=demo.example&request_id=" + id
+		require.Empty(t, read(unmatched, http.StatusOK).Items)
+		scan := rows[0]
+		scan.SiteRouteID, scan.Scenario, scan.EvidenceID = 0, m.PathScanScenario, strings.Repeat("c", 64)
+		require.NoError(t, st.AccessLogs.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
+		items := read(unmatched, http.StatusOK).Items
+		require.Len(t, items, 1)
+		require.Equal(t, scan.EvidenceID, items[0].EvidenceID)
 	})
 }

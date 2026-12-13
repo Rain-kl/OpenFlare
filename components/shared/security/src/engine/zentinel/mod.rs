@@ -164,10 +164,8 @@ impl CompiledDetector for ZentinelDetector {
         .map_err(map_err)?;
 
         for (name, value) in request.raw.headers {
-            if let Ok(value) = value.to_str() {
-                tx.add_request_header(name.as_str(), value)
-                    .map_err(map_err)?;
-            }
+            tx.add_request_header_bytes(name.as_str().as_bytes(), value.as_bytes())
+                .map_err(map_err)?;
         }
         if !request.raw.headers.contains_key(http::header::HOST)
             && !request.raw.authority.is_empty()
@@ -256,5 +254,72 @@ impl CompiledDetector for ZentinelDetector {
         }
 
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod request_metadata_tests {
+    use super::*;
+    use crate::request::SecurityRequest;
+    use http::{HeaderMap, HeaderValue, Version};
+
+    #[test]
+    fn normal_requests_reach_the_engine_with_protocol_and_header_bytes_intact() {
+        // These local, observation-only rules match normal metadata; no socket or origin is used.
+        let mut headers = HeaderMap::new();
+        headers.append("x-display-name", HeaderValue::from_static("Paris"));
+        headers.append(
+            "x-display-name",
+            HeaderValue::from_bytes("Montréal".as_bytes()).unwrap(),
+        );
+        for (version, label) in [
+            (Version::HTTP_10, "HTTP/1.0"),
+            (Version::HTTP_11, "HTTP/1.1"),
+            (Version::HTTP_2, "HTTP/2.0"),
+            (Version::HTTP_3, "HTTP/3"),
+        ] {
+            let rules = format!(
+                r#"SecRuleEngine DetectionOnly
+SecRule REQUEST_PROTOCOL "@streq {label}" "id:101,phase:1,pass,log"
+SecRule REQUEST_HEADERS:X-Display-Name "@contains Montréal" "id:102,phase:1,pass,log"
+"#
+            );
+            let detector = ZentinelDetector {
+                modsec: ModSecurity::from_string(&rules).unwrap(),
+                active_rule_ids: BTreeSet::from([101, 102]),
+                hard_block_rule_ids: BTreeSet::new(),
+                checks_csrf: false,
+            };
+            let raw = SecurityRequest {
+                method: "GET",
+                host: "example.test",
+                authority: "example.test",
+                path: "/",
+                query: "",
+                remote_addr: "192.0.2.1",
+                headers: &headers,
+                version,
+                https: true,
+                trusted_https: false,
+                body: None,
+                body_truncated_by_proxy: false,
+                ignored_cookie_names: &[],
+            };
+            let req = NormalizedRequest::prepare(&raw, InspectionPhase::HeadersOnly, 0, false);
+            let observed = detector
+                .inspect(
+                    &req,
+                    InspectionPhase::HeadersOnly,
+                    &InspectionBudget::default(),
+                )
+                .unwrap();
+            assert_eq!(observed.status, InspectionStatus::Complete);
+            let ids = observed
+                .findings
+                .iter()
+                .map(|finding| finding.rule_id)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(ids, BTreeSet::from([101, 102]), "{label}");
+        }
     }
 }

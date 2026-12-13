@@ -23,7 +23,7 @@ func validateTemporal(rows []m.TemporalEvidence) error {
 		ip, err := netip.ParseAddr(r.RemoteAddr)
 		if err != nil || ip.Zone() != "" || ip.Unmap().String() != r.RemoteAddr || !deliveryDigest.MatchString(r.EvidenceID) ||
 			r.StartedAtUnixUs <= 0 || r.StartedAtUnixUs > r.LoggedAt.UnixMicro() || r.AvailableAtUnixUs < r.LoggedAt.UnixMicro() ||
-			r.SiteRouteID == 0 || r.Host == "" || r.NodeID == "" || r.Scenario == "" || r.ScenarioVersion == "" || !validLinks(r) {
+			(r.SiteRouteID == 0 && r.Scenario != m.PathScanScenario) || r.Host == "" || r.NodeID == "" || r.Scenario == "" || r.ScenarioVersion == "" || !validLinks(r) {
 			return errTemporalFact
 		}
 	}
@@ -90,7 +90,8 @@ func temporalStatement(q m.TemporalQuery, ch bool) (string, []any, error) {
 	if q.RemoteAddr != "" {
 		add("remote_addr = ?", q.RemoteAddr)
 	}
-	if q.SiteRouteID != 0 {
+	// An exact host always carries its route, including the unmatched route 0.
+	if q.SiteRouteID != 0 || q.Host != "" {
 		add("site_route_id = ?", q.SiteRouteID)
 	}
 	if q.Host != "" {
