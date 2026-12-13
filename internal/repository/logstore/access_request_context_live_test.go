@@ -326,6 +326,9 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, event)
 		require.NoError(t, store.AccessLogs.ImportNodeAccessLogs(ctx, exported))
+		var counted uint64
+		require.NoError(t, ch.QueryRow(ctx, "SELECT sum(rollup_input) FROM of_node_access_logs").Scan(&counted))
+		require.Zero(t, counted, "imported requests must not be counted again")
 		restored, err := store.AccessLogs.ListForMigration(ctx, 100, 2)
 		require.NoError(t, err)
 		require.Equal(t, exported, restored)

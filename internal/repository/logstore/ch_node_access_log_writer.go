@@ -59,12 +59,16 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 		query = strings.TrimSuffix(query, ")") + ",rollup_input)"
 	}
 	return chBatchInsert(ctx, s, query, len(logs), func(batch driver.Batch, now time.Time) error {
-		for _, logItem := range logs {
+		// Append consumes the arguments synchronously, so only the current row needs storage.
+		const rowCapacity = 30 // 29 request fields plus rollup_input on import
+		row := make([]any, 0, rowCapacity)
+		for i := range logs {
+			logItem := &logs[i]
 			createdAt := logItem.CreatedAt
 			if createdAt.IsZero() {
 				createdAt = now
 			}
-			v := []any{
+			row = append(row[:0],
 				logItem.ID,
 				logItem.NodeID,
 				logTimestamp(logItem.LoggedAt),
@@ -94,11 +98,11 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 				logItem.DetectionsTruncated,
 				logItem.DetailState,
 				logItem.HTTPMethod,
-			}
+			)
 			if imported {
-				v = append(v, uint8(0))
+				row = append(row, uint8(0))
 			}
-			if err := batch.Append(v...); err != nil {
+			if err := batch.Append(row...); err != nil {
 				return fmt.Errorf("append node access log to batch: %w", err)
 			}
 		}

@@ -55,12 +55,16 @@ func TestBatchInsertNodeAccessLogs_UsesModelBatchSQL(t *testing.T) {
 			TCPRTTUs:   4200,
 			CreatedAt:  loggedAt,
 		},
+		{NodeID: "node-b", LoggedAt: loggedAt, Path: "/beta", HTTPMethod: "HEAD"},
 	})
 	require.NoError(t, err)
 	assert.True(t, mockConn.prepareCalled)
 	assert.Equal(t, analyticsmodel.NodeAccessLog{}.BatchInsertSQL(), mockConn.preparedQuery)
 	assert.True(t, mockBatch.sendCalled)
-	require.Len(t, mockBatch.rows, 1)
+	require.Len(t, mockBatch.rows, 2)
+	assert.Equal(t, "node-b", mockBatch.rows[1][1])
+	assert.Equal(t, "/beta", mockBatch.rows[1][6])
+	assert.Equal(t, "HEAD", mockBatch.rows[1][28])
 	assert.Equal(t, "node-a", mockBatch.rows[0][1])
 	require.Len(t, mockBatch.rows[0], len(strings.Split(analyticsmodel.NodeAccessLog{}.InsertColumns(), ",")))
 	assert.Empty(t, mockBatch.rows[0][7])                // user_agent
