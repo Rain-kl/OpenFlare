@@ -3,6 +3,7 @@ use crate::{
     routing::{Capability, RoutingTable},
 };
 use anyhow::{ensure, Context, Result};
+use bytes::Bytes;
 use lru::LruCache;
 use rand::RngCore;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -44,15 +45,16 @@ impl ReplayGuard {
     }
 }
 
-/// Generic envelope carrying raw JSON/binary payload bytes and Ed25519 signature.
-///
-/// Signatures are verified over the exact received `raw_payload` bytes rather than
-/// re-serializing deserialized structs, keeping rolling upgrades stable.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The inner JSON is signed as produced. Each hop verifies its exact bytes
+/// and forwards the original protobuf frame without re-encoding either layer.
+#[derive(Clone, PartialEq, prost::Message)]
 pub struct SignedEnvelope {
-    pub raw_payload: Vec<u8>,
-    pub certificate: Vec<u8>,
-    pub signature: Vec<u8>,
+    #[prost(bytes = "bytes", tag = "1")]
+    pub raw_payload: Bytes,
+    #[prost(bytes = "bytes", tag = "2")]
+    pub certificate: Bytes,
+    #[prost(bytes = "bytes", tag = "3")]
+    pub signature: Bytes,
 }
 
 /// Common routing header embedded inside multi-hop relay intents.
@@ -69,9 +71,9 @@ impl SignedEnvelope {
         let raw_payload = serde_json::to_vec(payload)?;
         let signature = identity.sign(&raw_payload)?;
         Ok(Self {
-            raw_payload,
-            certificate: identity.cert_der().to_vec(),
-            signature,
+            raw_payload: raw_payload.into(),
+            certificate: Bytes::copy_from_slice(identity.cert_der()),
+            signature: signature.into(),
         })
     }
 

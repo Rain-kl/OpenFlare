@@ -6,7 +6,7 @@ use anyhow::{ensure, Context, Result};
 use openflare_compute_call::{DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER};
 use openflare_mesh::{
     proxy_quic_bidirectional, random_nonce, Capability, ChannelKind, IncomingRelay, Mesh,
-    RelayStream, RouteCandidate, RouteFilter, RouteHeader, SignedEnvelope,
+    RouteCandidate, RouteFilter, RouteHeader,
 };
 use pingora::{
     connectors::L4Connect,
@@ -39,7 +39,6 @@ pub(crate) const STREAM_PREFIX: u8 = 0;
 const MAX_STREAMS: usize = 8;
 const OPEN_TIMEOUT: Duration = Duration::from_millis(750);
 const RELAY_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_INTENT: usize = 4096;
 const ACCEPTED: u8 = 1;
 const ROUTE_PURPOSE: &str = "openflare-ofc-compute-v1";
 
@@ -127,11 +126,10 @@ pub(crate) fn connector(
         node: target.node_id,
         grant: target.grant.clone(),
     };
-    let envelope = mesh.sign_envelope(&intent)?;
     Ok(Connector {
         mesh: mesh.clone(),
         first_hop: hop.route.first_hop.clone(),
-        message: serde_json::to_vec(&envelope)?,
+        message: mesh.sign_envelope(&intent)?,
         budget,
         confirm_before_send,
     })
@@ -152,31 +150,18 @@ impl Ingress {
         }
     }
 
-    pub(crate) async fn serve(&self, mesh: &Mesh, relay: IncomingRelay) -> Result<()> {
-        let IncomingRelay {
-            peer_id,
-            mut send,
-            mut recv,
-            deadline,
-            ..
-        } = relay;
+    pub(crate) async fn serve(&self, mesh: &Mesh, mut relay: IncomingRelay) -> Result<()> {
         let _permit = self
             .streams
             .try_acquire()
             .context("Edge Compute capacity exhausted")?;
-        let message = timeout_at(deadline, async {
-            let len = usize::from(recv.read_u16().await?);
-            ensure!(
-                (1..=MAX_INTENT).contains(&len),
-                "invalid Edge Compute intent length"
-            );
-            let mut message = vec![0; len];
-            recv.read_exact(&mut message).await?;
-            Ok::<_, anyhow::Error>(message)
-        })
-        .await??;
-
-        let envelope: SignedEnvelope = serde_json::from_slice(&message)?;
+        let (message, envelope) = relay.read_envelope().await?;
+        let IncomingRelay {
+            peer_id,
+            mut send,
+            recv,
+            ..
+        } = relay;
         let intent: Intent = serde_json::from_slice(&envelope.raw_payload)?;
         let (next_hop, remaining_ttl) = mesh.verify_and_advance(
             &peer_id,
@@ -192,7 +177,13 @@ impl Ingress {
             // Forward the envelope untouched so downstream hops verify the origin Ed25519 signature.
             let outgoing = timeout(
                 budget,
-                open_relay_intent(mesh, &next_hop, &message, budget),
+                mesh.open_relay(
+                    &next_hop,
+                    ChannelKind::ComputeRelay,
+                    STREAM_PREFIX,
+                    &message,
+                    budget,
+                ),
             )
             .await??;
             let (out_send, out_recv, _relay_permit) = outgoing.into_parts();
@@ -258,24 +249,6 @@ impl Ingress {
     }
 }
 
-async fn open_relay_intent(
-    mesh: &Mesh,
-    first_hop: &str,
-    message: &[u8],
-    timeout_budget: Duration,
-) -> Result<RelayStream> {
-    ensure!(
-        (1..=MAX_INTENT).contains(&message.len()),
-        "invalid Edge Compute intent length"
-    );
-    let mut relay = mesh
-        .open_relay(first_hop, ChannelKind::ComputeRelay, STREAM_PREFIX, timeout_budget)
-        .await?;
-    relay.send.write_u16(message.len() as u16).await?;
-    relay.send.write_all(message).await?;
-    Ok(relay)
-}
-
 struct Connector {
     mesh: Arc<Mesh>,
     first_hop: String,
@@ -296,7 +269,15 @@ impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
         let deadline = Instant::now() + self.budget;
         let (mut stream, permit) = timeout_at(deadline, async {
-            let relay = open_relay_intent(&self.mesh, &self.first_hop, &self.message, self.budget)
+            let relay = self
+                .mesh
+                .open_relay(
+                    &self.first_hop,
+                    ChannelKind::ComputeRelay,
+                    STREAM_PREFIX,
+                    &self.message,
+                    self.budget,
+                )
                 .await?;
             let (send, recv, permit) = relay.into_parts();
             let mut stream = aio::join(recv, send);

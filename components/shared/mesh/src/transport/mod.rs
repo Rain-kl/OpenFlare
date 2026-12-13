@@ -34,18 +34,13 @@ impl ChannelKind {
     pub const fn alpn(self) -> &'static [u8] {
         match self {
             Self::CacheRpc => b"openflare-mesh-cache-v1",
-            Self::ComputeRelay => b"openflare-mesh-compute-v1",
-            Self::TunnelRelay => b"openflare-mesh-tunnel-v1",
+            Self::ComputeRelay => b"openflare-mesh-compute-v2",
+            Self::TunnelRelay => b"openflare-mesh-tunnel-v2",
         }
     }
 
     pub fn from_alpn(alpn: &[u8]) -> Option<Self> {
-        match alpn {
-            b"openflare-mesh-cache-v1" => Some(Self::CacheRpc),
-            b"openflare-mesh-compute-v1" => Some(Self::ComputeRelay),
-            b"openflare-mesh-tunnel-v1" => Some(Self::TunnelRelay),
-            _ => None,
-        }
+        Self::all().into_iter().find(|kind| kind.alpn() == alpn)
     }
 
     /// Graceful connection drain duration before hard-close on link replacement.

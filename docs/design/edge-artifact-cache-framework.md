@@ -47,6 +47,10 @@
 - **缓存控制与数据 RPC（`ChannelKind::CacheRpc` -> gRPC over HTTP/2 mTLS）**：在授权的一跳邻居间读取缓存（`ofc.v1/batch_read`、`http-cache.v2/get`）。读取受 20 ms RTT 筛选，批量写失效（`http-cache.v2/invalidate`）不按 RTT 排除邻居。该通道规避公网机房 UDP 限速并采用 `2 MiB` 初始流窗口与自适应流量控制；入站连接绑定撤销信号与 `PeerDirectory` 实时校验，节点隔离、换证或移出即刻断流拒权。
 - **算力与内网穿透中继（`ChannelKind::ComputeRelay` / `TunnelRelay` -> Quinn QUIC mTLS）**：`node_id < peer_id` 单向拨号建连，配合 `RoutingTable` 在共享的 `petgraph` 拓扑上按跳数分层，选取 1~3 跳预算内的最短合规路径与 `SignedEnvelope` 路由鉴权完成跨节点 L4/HTTP 中继；节点移出目录时立即关闭 QUIC 连接（仅本地证书轮换保留平滑排空窗口）。
 
+Compute 和 Tunnel 在建立 QUIC 连接时分别协商 `openflare-mesh-compute-v2` 和 `openflare-mesh-tunnel-v2`。开流时先写通道前缀和两字节大端长度，再发送最长 4096 字节的 Protobuf 信封。三个字节串依次是原始 JSON 载荷、证书和签名。中间节点逐跳验签并转发原帧，后续业务数据仍按字节流传送。
+
+**升级和回退需同步所有组件。** 若相邻两台 Edge 分别使用 v1 和 v2 中继协议，握手会失败，经过该链路的 Compute 和 Tunnel 流无法建立。入口、中间和目标节点均需切换，缓存 RPC 协议不受这次变更影响。
+
 缓存 RPC 从等待 gRPC 发送缓冲区空位开始计时。排队与调用共用同一个截止时间，超时后释放该邻居的并发名额。通道就绪后，gRPC 与消息体只转发剩余的整毫秒，剩余不足 1 毫秒时直接返回超时。
 
 ### 同区查读与拓扑发现（>25 节点轮转）
