@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -209,4 +209,46 @@ it('shows localized country names together with their codes', async () => {
   expect(await screen.findByText('中国')).toBeInTheDocument();
   expect(screen.getByText('CN')).toBeInTheDocument();
   expect(screen.getByText(/共 249 个国家\/地区/)).toBeInTheDocument();
+});
+
+it('shows country chips and pins checked options without changing custom codes or the saved order', async () => {
+  const node: WAFRuleNode = {
+    id: 'geo',
+    type: 'geo_match',
+    position: { x: 0, y: 0 },
+    config: { countries: ['NZ', 'CN', 'XZ'], regions: [] },
+  };
+  const onChange = vi.fn();
+  renderWithIntl(
+    <NodeProperties node={node} ipGroups={[]} onChange={onChange} />,
+  );
+  const chips = within(
+    screen.getByRole('list', { name: '国家代码' }),
+  ).getAllByRole('listitem');
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    '新西兰NZ',
+    '中国CN',
+    'XZ',
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: '国家代码' }));
+  const popup = within(await screen.findByRole('dialog'));
+  expect(
+    popup
+      .getAllByRole('checkbox')
+      .slice(0, 3)
+      .map((box) => box.closest('label')?.textContent),
+  ).toEqual(['新西兰NZ', '中国CN', 'XZXZ']);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.change(popup.getByPlaceholderText('搜索名称或代码'), {
+    target: { value: '新西兰' },
+  });
+  const remaining = popup.getAllByRole('checkbox');
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0]).toBeChecked();
+  fireEvent.click(remaining[0]);
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      config: { countries: ['CN', 'XZ'], regions: [] },
+    }),
+  );
 });

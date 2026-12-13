@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -139,6 +140,7 @@ function PropertyFields({
           id={`${node.id}-countries`}
           label={t('countries')}
           description={t('countriesDesc', { count: countryOptions.length })}
+          showSelectedCountries
           options={countryOptions}
           value={node.config.countries}
           creatablePattern={/^[A-Z]{2}$/}
@@ -567,6 +569,7 @@ function MultiSelect({
   value,
   creatablePattern,
   searchRequired = false,
+  showSelectedCountries = false,
   onChange,
 }: {
   id: string;
@@ -576,34 +579,63 @@ function MultiSelect({
   value: string[];
   creatablePattern?: RegExp;
   searchRequired?: boolean;
+  showSelectedCountries?: boolean;
   onChange: (value: string[]) => void;
 }) {
   const t = useTranslations('waf.editor');
   const [draft, setDraft] = useState('');
   const normalized = draft.trim().toUpperCase();
   const query = draft.trim().toLocaleLowerCase();
-  const available = [
-    ...options,
-    ...value
-      .filter(
-        (selected) => !options.some((option) => option.value === selected),
-      )
-      .map((selected) => ({
-        value: selected,
-        label: selected,
-        searchText: selected,
-      })),
-  ];
-  const visible = available.filter((option) => {
-    if (!query) return !searchRequired || value.includes(option.value);
-    return option.searchText.toLocaleLowerCase().includes(query);
-  });
+  const byCode = useMemo(
+    () => new Map(options.map((option) => [option.value, option])),
+    [options],
+  );
+  const selectedSet = new Set(value);
+  const selectedOptions = value.map(
+    (code) =>
+      byCode.get(code) ?? { value: code, label: code, searchText: code },
+  );
+  // Pin the display only: don't reorder the user's saved rule.
+  const available = showSelectedCountries
+    ? [
+        ...selectedOptions,
+        ...options.filter((option) => !selectedSet.has(option.value)),
+      ]
+    : [
+        ...options,
+        ...selectedOptions.filter((option) => !byCode.has(option.value)),
+      ];
+  const visible = available.filter((option) =>
+    query
+      ? option.searchText.toLocaleLowerCase().includes(query)
+      : !searchRequired || selectedSet.has(option.value),
+  );
   const canCreate = Boolean(
-    creatablePattern?.test(normalized) && !value.includes(normalized),
+    creatablePattern?.test(normalized) && !selectedSet.has(normalized),
   );
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {showSelectedCountries && selectedOptions.length > 0 && (
+        <ul
+          aria-label={label}
+          className='flex max-h-28 min-w-0 flex-wrap gap-1 overflow-y-auto'
+        >
+          {selectedOptions.map((option) => (
+            <li key={option.value}>
+              <Badge
+                variant='neutral'
+                className='max-w-full whitespace-normal break-words'
+              >
+                <span>{option.label}</span>
+                {option.label !== option.value && (
+                  <span className='font-mono opacity-80'>{option.value}</span>
+                )}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
       <Popover>
         <PopoverTrigger asChild>
           <Button id={id} variant='outline' className='w-full justify-start'>
@@ -649,7 +681,7 @@ function MultiSelect({
                   className='flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-accent'
                 >
                   <Checkbox
-                    checked={value.includes(option.value)}
+                    checked={selectedSet.has(option.value)}
                     onCheckedChange={(checked) =>
                       onChange(
                         checked
