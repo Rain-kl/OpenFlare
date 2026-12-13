@@ -13,6 +13,7 @@ export interface KeyValueGridProps {
   items: KeyValueItem[];
   columns?: 1 | 2 | 3 | 4;
   dashed?: boolean;
+  compact?: boolean;
   className?: string;
 }
 
@@ -33,16 +34,25 @@ export function KeyValueGrid({
   items,
   columns = 2,
   dashed = true,
+  compact = false,
   className,
 }: KeyValueGridProps) {
   return (
-    <dl className={cn('grid gap-3', COLUMN_CLASSES[columns], className)}>
+    <dl
+      className={cn(
+        'grid gap-3',
+        COLUMN_CLASSES[columns],
+        compact && 'gap-x-4 gap-y-1.5',
+        className,
+      )}
+    >
       {items.map((item, index) => (
         <div
           key={index}
           className={cn(
             'flex flex-col gap-1 rounded-lg px-3 py-2.5',
             dashed && 'border border-dashed bg-muted/20',
+            compact && 'gap-0 rounded-none border-b border-dashed px-0 py-1',
             item.fullWidth && 'sm:col-span-full',
           )}
         >

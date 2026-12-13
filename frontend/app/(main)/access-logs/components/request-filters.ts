@@ -163,6 +163,6 @@ export function requestQuery(
       ? { detail_state: detail_state as RequestFilters['detail_state'] }
       : {}),
     p: page,
-    page_size: 12,
+    page_size: 50,
   };
 }

@@ -12,7 +12,7 @@
     "find": "搜索字段",
     "exact_host": "精确域名",
     "site_route_id": "站点路由 ID",
-    "domain": "站点域名",
+    "domain": "访问域名",
     "host": "站点 / 域名前缀",
     "http_method": "HTTP 方法",
     "path": "请求路径前缀",
@@ -80,9 +80,13 @@
     "allRequests": "全部请求",
     "hits": "安全命中",
     "methodPath": "方法 / 路径",
-    "totals": "{n} 条请求 · {ips} 个 IP · 第 {page} 页",
     "prev": "上一页",
     "next": "下一页",
-    "empty": "当前时段没有请求"
+    "empty": "当前时段没有请求",
+    "country": "来源国家/地区",
+    "payload": "请求头与请求体",
+    "loadedTotals": "{n} 条请求 · {ips} 个 IP · 已加载 {loaded} 条",
+    "loadMore": "加载更多",
+    "cache": "缓存"
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useTableEnd } from '@/hooks/use-table-end';
 import { useTranslations, useFormatter } from 'next-intl';
 import { ChevronRight } from 'lucide-react';
 import {
@@ -43,29 +43,7 @@ export function ProfileList({
   const t = useTranslations('ipProfiles');
   const td = useTranslations('requestDesk');
   const fmt = useFormatter();
-  const scroll = useRef<HTMLDivElement>(null);
-  const sentinel = useRef<HTMLTableRowElement>(null);
-  useEffect(() => {
-    const root = scroll.current,
-      target = sentinel.current;
-    if (
-      !root ||
-      !target ||
-      !more ||
-      loading ||
-      failed ||
-      typeof IntersectionObserver === 'undefined'
-    )
-      return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) load();
-      },
-      { root },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [more, loading, failed, load]);
+  const { scroll, sentinel } = useTableEnd(more && !loading && !failed, load);
   const seen = new Set<string>();
   return (
     <DataTableFrame
