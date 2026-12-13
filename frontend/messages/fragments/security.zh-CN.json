@@ -319,7 +319,12 @@
       "exprHint": "用 JSON 配置回看窗口、成员有效期与 Expr 条件。测试只预览结果，不写入成员。",
       "summary": "摘要",
       "ipCounts": "IPv4：{v4} 个地址 · IPv6：{v6} 条",
-      "referenceTitle": "引用方式"
+      "referenceTitle": "引用方式",
+      "country": "来源国家或地区",
+      "allCountries": "全部国家或地区",
+      "unknownCountry": "未知",
+      "countryUnavailable": "国家信息不可用",
+      "selectLoaded": "选择已显示的全部成员"
     }
   },
   "securitySettings": {

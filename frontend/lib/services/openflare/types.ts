@@ -1453,6 +1453,7 @@ export interface WAFIPGroupExtIP {
 }
 
 export interface WAFIPGroup {
+  member_countries?: Record<string, string>;
   builtin_key?: string;
   id: number;
   name: string;

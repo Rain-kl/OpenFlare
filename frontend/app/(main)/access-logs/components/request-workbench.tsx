@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useFormatter, useTranslations } from 'next-intl';
 import { ChevronRight, Columns3, RefreshCw, ScrollText } from 'lucide-react';
 import {
@@ -34,6 +34,7 @@ import {
   AccessLogService,
   type RequestSummary,
 } from '@/lib/services/openflare';
+import { useTableEnd } from '@/hooks/use-table-end';
 import { formatDateTime } from '@/lib/utils';
 import {
   assignClause,
@@ -43,15 +44,18 @@ import {
   requestQuery,
   type Clauses,
 } from './request-filters';
+import { CacheOutcomeBadge } from './cache-outcome-badge';
 import { RequestFacets, RequestBar } from './request-facets';
 import { RequestInspector, RequestAction } from './request-inspector';
 
 const columns = [
   'time',
+  'domain',
   'remote_addr',
+  'country',
   'status_code',
+  'cache',
   'waf_action',
-  'host',
   'node_id',
   'duration',
 ] as const;
@@ -65,19 +69,25 @@ function RequestRows({
   select,
   active,
   until,
+  autoLoad,
+  load,
 }: {
   rows: RequestSummary[];
   visible: Column[];
   select: (id: string) => void;
   active: string;
   until?: string;
+  autoLoad: boolean;
+  load: () => void;
 }) {
   const t = useTranslations('requestDesk');
   const fmt = useFormatter();
+  const { scroll, sentinel } = useTableEnd(autoLoad, load);
   return (
     <Table
       className='text-xs max-sm:block'
       containerProps={{
+        ref: scroll,
         className: 'min-h-0 flex-1 overflow-auto overscroll-contain',
         tabIndex: 0,
         role: 'region',
@@ -148,9 +158,25 @@ function RequestRows({
                     </span>
                   </Button>
                 </TableCell>
+                {visible.includes('domain') && (
+                  <TableCell
+                    className='max-w-44 truncate max-sm:order-1'
+                    title={row.host}
+                  >
+                    {row.host || '—'}
+                  </TableCell>
+                )}
                 {visible.includes('remote_addr') && (
                   <TableCell className='font-mono max-sm:order-2'>
                     {row.remote_addr || '—'}
+                  </TableCell>
+                )}
+                {visible.includes('country') && (
+                  <TableCell
+                    className='max-w-40 truncate max-sm:order-2'
+                    title={row.region}
+                  >
+                    {row.region || '—'}
                   </TableCell>
                 )}
                 {visible.includes('status_code') && (
@@ -170,14 +196,15 @@ function RequestRows({
                     </StatusBadge>
                   </TableCell>
                 )}
+                {visible.includes('cache') && (
+                  <TableCell className='text-muted-foreground max-sm:order-3'>
+                    <span className='sm:sr-only'>{t('cache')}: </span>
+                    <CacheOutcomeBadge status={row.cache_status} />
+                  </TableCell>
+                )}
                 {visible.includes('waf_action') && (
                   <TableCell className='max-sm:order-4'>
                     <RequestAction value={row.waf_action} />
-                  </TableCell>
-                )}
-                {visible.includes('host') && (
-                  <TableCell className='max-w-48 truncate max-sm:order-5'>
-                    {row.host}
                   </TableCell>
                 )}
                 {visible.includes('node_id') && (
@@ -205,6 +232,11 @@ function RequestRows({
             </Fragment>
           );
         })}
+        {autoLoad && (
+          <tr ref={sentinel} aria-hidden='true'>
+            <td colSpan={visible.length + 1} className='h-px p-0' />
+          </tr>
+        )}
       </TableBody>
     </Table>
   );
@@ -215,37 +247,52 @@ export function RequestWorkbench({ initial }: { initial: string }) {
   const [{ clauses, window: period, valid }, setState] = useState(() =>
     initialRequestSearch(initial),
   );
-  const [page, setPage] = useState(0);
+  const [generation, setGeneration] = useState(0);
   const [selected, setSelected] = useState('');
-  const [visible, setVisible] = useState<Column[]>(columns.slice(0, 4));
-  const filters = requestQuery(clauses, period, page);
-  const result = useQuery({
-    queryKey: ['openflare', 'access-logs', 'requests', filters],
-    queryFn: () => AccessLogService.searchRequests(filters),
+  const [visible, setVisible] = useState<Column[]>(columns.slice(0, 7));
+  const filters = requestQuery(clauses, period, 0);
+  const result = useInfiniteQuery({
+    queryKey: ['openflare', 'access-logs', 'requests', filters, generation],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      AccessLogService.searchRequests({ ...filters, p: pageParam }),
+    getNextPageParam: (last) =>
+      last.has_more && last.items.length && last.page < 10000
+        ? last.page + 1
+        : undefined,
     enabled: valid,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
-  const { data } = result;
-  function changePage(n: number) {
-    setSelected('');
-    setPage(n);
+  const pages = result.data?.pages;
+  const data = pages?.[0];
+  // Late delivery can shift offset pages inside the fixed time window.
+  const seen = new Set<string>();
+  const rows =
+    pages?.flatMap((p) =>
+      p.items.filter((row) => {
+        const id = rowKey(row);
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      }),
+    ) ?? [];
+  function load() {
+    if (result.hasNextPage && !result.isFetching)
+      void result.fetchNextPage({ cancelRefetch: false });
   }
   function apply(next: Clauses, hours = period.hours) {
+    setSelected('');
     setState({
       clauses: next,
       valid: true,
       window: hours ? openRequestWindow(hours) : period,
     });
-    changePage(0);
+    setGeneration((n) => n + 1);
   }
   function refresh() {
-    if (period.hours) apply(clauses);
-    else {
-      setSelected('');
-      void result.refetch();
-    }
+    apply(clauses);
   }
   function mode(value: string) {
     let next = assignClause(
@@ -349,7 +396,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
               </div>
               {result.isPending ? (
                 <LoadingStateWithBorder title={t('loading')} />
-              ) : result.error ? (
+              ) : result.error && !data ? (
                 <ErrorInline
                   message={t('loadFailed')}
                   onRetry={() => void result.refetch()}
@@ -362,30 +409,32 @@ export function RequestWorkbench({ initial }: { initial: string }) {
                     footer={
                       <>
                         <span className='text-xs text-muted-foreground tabular-nums'>
-                          {t('totals', {
+                          {t('loadedTotals', {
                             n: data.total_record,
                             ips: data.total_ip,
-                            page: page + 1,
+                            loaded: rows.length,
                           })}
                         </span>
-                        <div className='flex gap-1'>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            disabled={!page}
-                            onClick={() => changePage(page - 1)}
+                        {result.isFetchingNextPage ? (
+                          <span
+                            role='status'
+                            className='text-xs text-muted-foreground'
                           >
-                            {t('prev')}
-                          </Button>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            disabled={!data.has_more || page >= 10000}
-                            onClick={() => changePage(page + 1)}
-                          >
-                            {t('next')}
-                          </Button>
-                        </div>
+                            {t('loading')}
+                          </span>
+                        ) : result.isFetchNextPageError ? (
+                          <ErrorInline
+                            message={t('loadFailed')}
+                            onRetry={load}
+                          />
+                        ) : (
+                          result.hasNextPage &&
+                          typeof IntersectionObserver === 'undefined' && (
+                            <Button size='sm' variant='outline' onClick={load}>
+                              {t('loadMore')}
+                            </Button>
+                          )
+                        )}
                       </>
                     }
                   >
@@ -394,7 +443,13 @@ export function RequestWorkbench({ initial }: { initial: string }) {
                         visible={visible}
                         active={selected}
                         until={filters.until}
-                        rows={data.items}
+                        rows={rows}
+                        load={load}
+                        autoLoad={
+                          result.hasNextPage &&
+                          !result.isFetching &&
+                          !result.isFetchNextPageError
+                        }
                         select={(key) =>
                           setSelected((open) => (open === key ? '' : key))
                         }

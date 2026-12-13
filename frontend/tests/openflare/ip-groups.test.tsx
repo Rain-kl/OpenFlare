@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider, createTranslator } from 'next-intl';
@@ -200,9 +207,9 @@ it('retries a failed group read and shows an empty member list', async () => {
   expect(get).toHaveBeenCalledTimes(2);
 });
 
-it('removes only the selected visible page in one confirmed update', async () => {
+it('removes only the explicitly selected displayed members in one confirmed update', async () => {
   const user = userEvent.setup();
-  const ips = Array.from({ length: 12 }, (_, i) => '192.0.2.' + (i + 1));
+  const ips = Array.from({ length: 52 }, (_, i) => '192.0.2.' + (i + 1));
   vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
     ...group,
     ip_list: ips,
@@ -210,11 +217,11 @@ it('removes only the selected visible page in one confirmed update', async () =>
   const save = vi.spyOn(WafService, 'updateIPGroup').mockResolvedValue(group);
   mount(<IPGroupDetail />);
   await user.click(
-    await screen.findByRole('checkbox', { name: t('intel.selectPage') }),
+    await screen.findByRole('checkbox', { name: t('intel.selectLoaded') }),
   );
   await user.click(
     screen.getByRole('button', {
-      name: t('intel.removeSelected', { count: 10 }),
+      name: t('intel.removeSelected', { count: 50 }),
     }),
   );
   expect(save).not.toHaveBeenCalled();
@@ -224,11 +231,60 @@ it('removes only the selected visible page in one confirmed update', async () =>
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(
       3,
-      expect.objectContaining({ ip_list: ips.slice(10) }),
+      expect.objectContaining({ ip_list: ips.slice(50) }),
     ),
   );
   expect(save).toHaveBeenCalledTimes(1);
 });
+it('orders all members before rendering a batch and filters by local country', async () => {
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
+  HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
+  const user = userEvent.setup();
+  const ips = Array.from({ length: 56 }, (_, i) => '192.0.2.' + (i + 1));
+  const get = vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+    ...group,
+    type: 'automatic',
+    ip_list: ips,
+    auto_config: { ttl: 3600 },
+    ext_ips: ips.slice(0, -1).map((ip, i) => ({
+      ip,
+      captured_at: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+    })),
+    member_countries: Object.fromEntries(
+      ips.slice(0, -1).map((ip, i) => [ip, i === 54 ? 'CA' : 'US']),
+    ),
+  });
+  mount(<IPGroupDetail />);
+  const sort = await screen.findByRole('button', {
+    name: t('viewDialog.capturedAt'),
+  });
+  expect(get).toHaveBeenCalledWith(3, true);
+  await user.click(sort);
+  const table = screen.getByRole('table');
+  const first = () => within(table).getAllByRole('link')[0];
+  expect(first()).toHaveTextContent(ips[54]);
+  expect(sort.closest('th')).toHaveAttribute('aria-sort', 'descending');
+  await user.click(sort);
+  expect(first()).toHaveTextContent(ips[0]);
+  await user.click(screen.getByRole('button', { name: t('intel.remaining') }));
+  expect(first()).toHaveTextContent(ips[54]);
+  const filter = screen.getByRole('combobox', { name: t('intel.country') });
+  await user.click(filter);
+  await user.click(
+    screen.getByRole('option', {
+      name: new Intl.DisplayNames(['zh-CN'], { type: 'region' }).of('CA'),
+    }),
+  );
+  expect(within(table).getAllByRole('link')).toHaveLength(1);
+  expect(first()).toHaveTextContent(ips[54]);
+  await user.click(filter);
+  await user.click(
+    screen.getByRole('option', { name: t('intel.unknownCountry') }),
+  );
+  expect(first()).toHaveTextContent(ips[55]);
+  expect(within(table).getAllByRole('link')).toHaveLength(1);
+});
+
 it('keeps provider members read-only and exposes the last failure and previous ranges', async () => {
   vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
     ...feed,

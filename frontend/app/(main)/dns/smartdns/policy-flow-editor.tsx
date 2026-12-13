@@ -1,6 +1,6 @@
 'use client';
 
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 
 import {
   Background,
@@ -10,8 +10,8 @@ import {
   useNodesState,
   type Connection,
   type Edge,
-  type EdgeChange,
-  type NodeChange,
+  type EdgeChangeset,
+  type NodeChangeset,
   type ReactFlowInstance,
 } from '@xyflow/react';
 import { Focus, GripVertical } from 'lucide-react';
@@ -127,18 +127,20 @@ export function PolicyFlowEditor({
   }, [nodes, fit]);
 
   const handleNodeChanges = useCallback(
-    (changes: NodeChange<CanvasNode>[]) => {
+    (changes: NodeChangeset<CanvasNode>) => {
       updateCanvasNodes(changes);
-      const selected = changes.find(
-        (change) => change.type === 'select' && change.selected,
-      );
+      const selected = changes
+        .getByType('select')
+        .find((change) => change.selected);
       if (selected?.type === 'select')
         setSelection({ type: 'node', id: selected.id });
-      const positions = changes.flatMap((change) =>
-        change.type === 'position' && change.position && !change.dragging
-          ? [[change.id, change.position] as const]
-          : [],
-      );
+      const positions = changes
+        .getByType('position')
+        .flatMap((change) =>
+          change.position && !change.dragging
+            ? [[change.id, change.position] as const]
+            : [],
+        );
       if (!positions.length) return;
       const byID = new Map(positions);
       onChange((current) => ({
@@ -370,10 +372,10 @@ export function PolicyFlowEditor({
               instance.current = flow;
             }}
             onNodesChange={handleNodeChanges}
-            onEdgesChange={(changes: EdgeChange<Edge>[]) => {
-              const selected = changes.find(
-                (change) => change.type === 'select' && change.selected,
-              );
+            onEdgesChange={(changes: EdgeChangeset<Edge>) => {
+              const selected = changes
+                .getByType('select')
+                .find((change) => change.selected);
               if (selected?.type === 'select')
                 setSelection({ type: 'edge', id: selected.id });
             }}

@@ -6,6 +6,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getRuntimeTranslator } from '@/i18n/runtime';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
+import { ProfileScore } from '@/app/(main)/ip-profiles/components/profile-score';
 import IPProfilesPage from '@/app/(main)/ip-profiles/page';
 import {
   requestHref,
@@ -219,7 +220,7 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   );
   await user.click(screen.getByRole('tab', { name: t.portrait }));
   expect(await screen.findByText('89%')).toBeTruthy();
-  expect(screen.getByText('0')).toBeTruthy();
+  expect(screen.getAllByText('0')).toHaveLength(2);
   expect(screen.queryByText(t.pendingHint)).toBeNull();
   expect(screen.queryByText('Office')).toBeNull();
 });
@@ -293,10 +294,10 @@ it('appends on a list-root intersection, preserves earlier rows on failure, and 
   );
   expect(await screen.findByText(nextIp)).toBeVisible();
   expect(screen.getAllByText(scored.remote_addr)).toHaveLength(1);
-  expect(list.mock.calls.map(([q]) => [q.p, q.until])).toEqual([
-    [0, undefined],
-    [1, data.until],
-    [1, data.until],
+  expect(list.mock.calls.map(([q]) => [q.p, q.until, q.page_size])).toEqual([
+    [0, undefined, 50],
+    [1, data.until, 50],
+    [1, data.until, 50],
   ]);
 });
 
@@ -359,3 +360,30 @@ it('anchors a historical profile link across a microsecond rollover without turn
   expect(ipProfileHref('', row.last_seen_at)).toBeNull();
   expect(ipProfileHref('192.0.2.1', 'invalid')).toBeNull();
 });
+
+it.each([
+  ['scored', 0, 'text-success'],
+  ['scored', 29, 'text-success'],
+  ['scored', 30, 'text-info'],
+  ['scored', 60, 'text-info'],
+  ['scored', 61, 'text-orange-700'],
+  ['scored', 75, 'text-orange-700'],
+  ['scored', 76, 'text-destructive'],
+  ['scored', 100, 'text-destructive'],
+  ['pending', null, 'text-muted-foreground'],
+  ['insufficient', null, 'text-muted-foreground'],
+  ['unavailable', null, 'text-muted-foreground'],
+] as const)(
+  'renders the numeric risk band for %s %s',
+  (status, score, color) => {
+    render(
+      <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
+        <ProfileScore assessment={{ status, score, confidence: null }} />
+      </NextIntlClientProvider>,
+    );
+    const number = screen.getByText(String(score ?? -1));
+    expect(number).toHaveClass(color);
+    expect(screen.queryByText(t.scored)).toBeNull();
+    if (status !== 'scored') expect(number).toHaveAttribute('title', t[status]);
+  },
+);

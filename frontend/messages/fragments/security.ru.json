@@ -319,7 +319,12 @@
       "exprHint": "Укажите период анализа, срок действия записей и условия Expr в JSON. Проверка не меняет состав группы.",
       "summary": "Сводка",
       "ipCounts": "Адреса IPv4: {v4} · Записи IPv6: {v6}",
-      "referenceTitle": "Как работают ссылки"
+      "referenceTitle": "Как работают ссылки",
+      "country": "Страна или регион",
+      "allCountries": "Все страны и регионы",
+      "unknownCountry": "Неизвестно",
+      "countryUnavailable": "Геоданные недоступны",
+      "selectLoaded": "Выбрать всех показанных участников"
     }
   },
   "securitySettings": {

@@ -8566,6 +8566,11 @@ definitions:
         type: string
       last_synced_at:
         type: string
+      member_countries:
+        additionalProperties:
+          type: string
+        description: ISO codes from the local MMDB; absent if not requested or unavailable.
+        type: object
       name:
         type: string
       next_sync_at:
@@ -33702,6 +33707,12 @@ paths:
         name: id
         required: true
         type: integer
+      - description: 传 countries 包含本地 GeoIP 数据库可确认的成员国家代码
+        enum:
+        - countries
+        in: query
+        name: include
+        type: string
       produces:
       - application/json
       responses:

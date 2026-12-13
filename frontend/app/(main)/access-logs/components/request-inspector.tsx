@@ -20,6 +20,7 @@ import {
   AccessLogService,
   type RequestSummary,
 } from '@/lib/services/openflare';
+import { CacheOutcomeBadge } from './cache-outcome-badge';
 import { copyTextToClipboard } from '@/lib/utils';
 
 export function RequestAction({ value }: { value?: string }) {
@@ -34,11 +35,12 @@ export function RequestAction({ value }: { value?: string }) {
 function Identifier({ value }: { value: string }) {
   const t = useTranslations('requestDesk');
   return (
-    <div className='flex items-center gap-1'>
+    <div className='inline-flex min-w-0 items-center gap-1'>
       <code className='text-xs break-all'>{value}</code>
       <Button
         size='icon'
         variant='ghost'
+        className='size-6 shrink-0'
         aria-label={t('copy')}
         onClick={async () => {
           if (await copyTextToClipboard(value)) toast.success(t('copied'));
@@ -92,7 +94,10 @@ function RequestOverview({ item }: { item: RequestSummary }) {
         </div>
       )}
       <KeyValueGrid
-        columns={3}
+        columns={4}
+        className='grid-cols-2'
+        dashed={false}
+        compact
         items={[
           {
             label: t('methodPath'),
@@ -116,10 +121,15 @@ function RequestOverview({ item }: { item: RequestSummary }) {
             ),
             mono: true,
           },
+          { label: t('country'), value: item.region || '—' },
           { label: t('source'), value: item.client_ip_source || '—' },
           { label: t('peer'), value: item.peer_addr || '—', mono: true },
           { label: t('node_id'), value: item.node_name || item.node_id || '—' },
           { label: t('status_code'), value: item.status_code },
+          {
+            label: t('cache'),
+            value: <CacheOutcomeBadge status={item.cache_status} />,
+          },
           { label: t('duration'), value: item.request_time_ms },
           {
             label: t('volume'),
@@ -198,7 +208,7 @@ function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
 
 // Mount only after explicit selection. A tab change or selection change
 // removes the observer; never persist the projection or retry an audited read.
-function Projection({ id, headers }: { id: string; headers: boolean }) {
+function Projection({ id }: { id: string }) {
   const t = useTranslations('requestDesk');
   const detail = useQuery({
     queryKey: ['openflare', 'request-detail', id],
@@ -229,44 +239,45 @@ function Projection({ id, headers }: { id: string; headers: boolean }) {
     );
   }
   const { data } = detail;
-  if (!headers)
-    return data.body_state === 'projected' && data.body != null ? (
-      <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
-        {data.body}
-      </pre>
-    ) : (
-      <EmptyInline message={t(data.body_state)} />
-    );
   return (
-    <div className='flex flex-col gap-2'>
-      {data.headers_truncated && (
-        <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
-      )}
-      {!data.headers?.length && <EmptyInline message={t('absent')} />}
-      {data.headers?.map(({ name, value }, i) => (
-        <div
-          key={name + '-' + i}
-          className='flex flex-col gap-1 border-b border-dashed pb-2 text-xs break-all'
-        >
-          <code className='font-semibold'>{name}</code>
-          {value === null ? (
-            <span className='text-muted-foreground'>{t('withheld')}</span>
-          ) : (
-            <code>{value}</code>
-          )}
-        </div>
-      ))}
+    <div className='grid min-w-0 gap-4 md:grid-cols-2'>
+      <section className='min-w-0'>
+        <h3 className='mb-2 text-xs font-semibold'>{t('headers')}</h3>
+        {data.headers_truncated && (
+          <span className='text-xs text-muted-foreground'>
+            {t('truncated')}
+          </span>
+        )}
+        {!data.headers?.length && <EmptyInline message={t('absent')} />}
+        {data.headers?.map(({ name, value }, i) => (
+          <div
+            key={name + '-' + i}
+            className='grid grid-cols-[minmax(5rem,1fr)_2fr] gap-x-3 border-b border-dashed py-1.5 text-xs break-all'
+          >
+            <code className='font-semibold'>{name}</code>
+            {value === null ? (
+              <span className='text-muted-foreground'>{t('withheld')}</span>
+            ) : (
+              <code>{value}</code>
+            )}
+          </div>
+        ))}
+      </section>
+      <section className='min-w-0'>
+        <h3 className='mb-2 text-xs font-semibold'>{t('body')}</h3>
+        {data.body_state === 'projected' && data.body != null ? (
+          <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
+            {data.body}
+          </pre>
+        ) : (
+          <EmptyInline message={t(data.body_state)} />
+        )}
+      </section>
     </div>
   );
 }
 
-function ProtectedView({
-  item,
-  headers,
-}: {
-  item: RequestSummary;
-  headers: boolean;
-}) {
+function ProtectedView({ item }: { item: RequestSummary }) {
   const t = useTranslations('requestDesk');
   if (!item.request_id || item.detail_state !== 'collected')
     return (
@@ -277,7 +288,7 @@ function ProtectedView({
   return (
     <div className='flex flex-col gap-3'>
       <p className='text-xs text-muted-foreground'>{t('audit')}</p>
-      <Projection id={item.request_id} headers={headers} />
+      <Projection id={item.request_id} />
     </div>
   );
 }
@@ -310,27 +321,27 @@ export function RequestInspector({
   const item = exact.data?.items.find((r) => r.request_id === id) ?? row;
   return (
     <div className='flex flex-col gap-2 min-w-0 [overflow-wrap:anywhere]'>
-      <div className='flex flex-wrap justify-between items-center gap-2'>
+      <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
         <h2 className='font-semibold text-sm'>{t('inspector')}</h2>
+        {id ? (
+          <Identifier value={id} />
+        ) : (
+          <span className='text-xs'>{t('historic')}</span>
+        )}
+        <span className='text-xs text-muted-foreground'>
+          <time dateTime={item.logged_at} title={item.logged_at}>
+            {fmt.dateTime(new Date(item.logged_at), {
+              dateStyle: 'short',
+              timeStyle: 'medium',
+            })}
+          </time>
+        </span>
         <RequestAction value={item.waf_action} />
       </div>
-      {id ? (
-        <Identifier value={id} />
-      ) : (
-        <span className='text-xs'>{t('historic')}</span>
-      )}
-      <span className='text-xs text-muted-foreground'>
-        <time dateTime={item.logged_at} title={item.logged_at}>
-          {fmt.dateTime(new Date(item.logged_at), {
-            dateStyle: 'short',
-            timeStyle: 'medium',
-          })}
-        </time>
-      </span>
       <Tabs value={tab} onValueChange={setTab} className='min-w-0'>
         <div className='overflow-x-auto'>
           <TabsList variant='line'>
-            {['summary', 'headers', 'body', 'evidence'].map((k) => (
+            {['summary', 'payload', 'evidence'].map((k) => (
               <TabsTrigger key={k} value={k}>
                 {t(k)}
               </TabsTrigger>
@@ -347,11 +358,8 @@ export function RequestInspector({
         <TabsContent value='summary'>
           <RequestOverview item={item} />
         </TabsContent>
-        <TabsContent value='headers'>
-          {tab === 'headers' && <ProtectedView item={item} headers />}
-        </TabsContent>
-        <TabsContent value='body'>
-          {tab === 'body' && <ProtectedView item={item} headers={false} />}
+        <TabsContent value='payload'>
+          {tab === 'payload' && <ProtectedView item={item} />}
         </TabsContent>
         <TabsContent value='evidence'>
           {exact.isFetching ? (

@@ -32134,6 +32134,15 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "countries"
+                        ],
+                        "type": "string",
+                        "description": "传 countries 包含本地 GeoIP 数据库可确认的成员国家代码",
+                        "name": "include",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -48764,6 +48773,13 @@ const docTemplate = `{
                 },
                 "last_synced_at": {
                     "type": "string"
+                },
+                "member_countries": {
+                    "description": "ISO codes from the local MMDB; absent if not requested or unavailable.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 },
                 "name": {
                     "type": "string"

@@ -122,7 +122,7 @@ function Profiles({
     remote_addr: initial || undefined,
     until: cutoff,
     hours,
-    page_size: 10,
+    page_size: 50,
   });
   const [generation, setGeneration] = useState(0);
   const [selected, setSelected] = useState('');

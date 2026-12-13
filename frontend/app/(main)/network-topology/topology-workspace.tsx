@@ -13,7 +13,6 @@ import {
   PageHeader,
   SearchInput,
 } from '@/components/common';
-import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -21,7 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   NetworkToolsService,
@@ -44,7 +42,6 @@ export function TopologyWorkspace() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('all');
   const [view, setView] = useState('graph');
-  const [showHeartbeats, setShowHeartbeats] = useState(false);
   const inspector = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const inspectionTrigger = useRef<HTMLElement | SVGElement>(null);
@@ -65,7 +62,24 @@ export function TopologyWorkspace() {
     stream.onerror = () => setDisconnected(true);
     return () => stream.close();
   }, [streamVersion]);
-  const inventory = useMemo(() => snapshot?.nodes ?? [], [snapshot]);
+  // The tunnel name is the only operator-assigned name for a connector.
+  // Topology identity and links continue to use the per-connector id.
+  const inventory = useMemo(
+    () =>
+      (snapshot?.nodes ?? []).map((node) =>
+        node.kind === 'connector'
+          ? {
+              ...node,
+              name:
+                node.group ||
+                (node.name && node.name !== node.id.slice('connector:'.length)
+                  ? node.name
+                  : t('kind.connector')),
+            }
+          : node,
+      ),
+    [snapshot, t],
+  );
   const links = useMemo(() => {
     const capturedAt = snapshot ? Date.parse(snapshot.captured_at) : 0;
     return [
@@ -83,9 +97,9 @@ export function TopologyWorkspace() {
   const inspectionId = selectedLink?.id ?? selected?.id;
   useEffect(() => {
     if (inspectionId && window.innerWidth < 1024) {
-      inspector.current?.focus();
+      inspector.current?.focus({ preventScroll: view === 'graph' });
     }
-  }, [inspectionId]);
+  }, [inspectionId, view]);
 
   const names = useMemo(
     () => new Map(inventory.map((node) => [node.id, node.name])),
@@ -94,16 +108,20 @@ export function TopologyWorkspace() {
   const filter = search.trim().toLocaleLowerCase();
   const scope = useMemo(() => {
     const matches = inventory.filter(
-      (node) =>
+      (node, index) =>
         (kind === 'all' || node.kind === kind) &&
-        [node.name, node.group, node.region, node.address, node.node_id].some(
-          (value) => value?.toLocaleLowerCase().includes(filter),
-        ),
+        [
+          node.name,
+          snapshot?.nodes[index]?.name,
+          node.group,
+          node.region,
+          node.address,
+          node.node_id,
+        ].some((value) => value?.toLocaleLowerCase().includes(filter)),
     );
     const matchedIds = new Set(matches.map((node) => node.id));
     const graphIds = new Set(matchedIds);
     const scopedLinks = links.filter((link) => {
-      if (!showHeartbeats && link.protocol === 'heartbeat') return false;
       const related = topologyLinkNodes(link);
       if (!related.some((id) => matchedIds.has(id))) return false;
       for (const id of related) {
@@ -112,7 +130,7 @@ export function TopologyWorkspace() {
       return true;
     });
     return { matches, graphIds, links: scopedLinks };
-  }, [inventory, links, names, filter, kind, showHeartbeats]);
+  }, [inventory, links, names, filter, kind, snapshot]);
 
   const setNodeInUrl = (id?: string) => {
     const url = new URL(window.location.href);
@@ -213,6 +231,33 @@ export function TopologyWorkspace() {
     />
   );
 
+  const inspection = inspectionId && (
+    <aside
+      ref={inspector}
+      aria-label={t('inspect')}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented)
+          closeInspection();
+      }}
+      className={cn(
+        'min-w-0 rounded-lg border bg-card text-card-foreground focus-visible:outline-2 focus-visible:outline-ring',
+        view === 'graph'
+          ? 'absolute top-2 right-2 z-10 max-h-[calc(100%-1rem)] w-[min(21rem,calc(100%-1rem))] overflow-y-auto overscroll-contain shadow-md'
+          : 'scroll-mt-5 border-dashed',
+      )}
+    >
+      <TopologyInspector
+        node={selected}
+        link={selectedLink}
+        names={names}
+        nodes={inventory}
+        onSelectNode={selectNode}
+        onMeasured={selectMeasurement}
+        onClose={closeInspection}
+      />
+    </aside>
+  );
   return (
     <PageContainer className='gap-4'>
       <PageHeader
@@ -281,23 +326,12 @@ export function TopologyWorkspace() {
                   </SelectContent>
                 </Select>
               </div>
-              {view !== 'nodes' && (
-                <div className='flex items-center gap-2'>
-                  <Switch
-                    id='topology-heartbeats'
-                    checked={showHeartbeats}
-                    onCheckedChange={setShowHeartbeats}
-                  />
-                  <Label htmlFor='topology-heartbeats'>
-                    {t('showHeartbeats')}
-                  </Label>
-                </div>
-              )}
             </div>
             <div
               className={cn(
                 'grid min-w-0 items-start gap-3',
-                inspectionId &&
+                view !== 'graph' &&
+                  inspectionId &&
                   'lg:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)]',
               )}
             >
@@ -305,17 +339,20 @@ export function TopologyWorkspace() {
                 <TabsContent value='graph'>
                   {scope.matches.length ? (
                     <div className='overflow-hidden rounded-lg border border-dashed bg-card'>
-                      <TopologyGraph
-                        inventory={inventory}
-                        visibleIds={scope.graphIds}
-                        links={scope.links}
-                        names={names}
-                        selectedId={selected?.id}
-                        selectedLinkId={selectedLink?.id}
-                        onClearSelection={clearSelection}
-                        onSelectNode={selectNode}
-                        onSelectLink={selectLink}
-                      />
+                      <div className='relative'>
+                        <TopologyGraph
+                          inventory={inventory}
+                          visibleIds={scope.graphIds}
+                          links={scope.links}
+                          names={names}
+                          selectedId={selected?.id}
+                          selectedLinkId={selectedLink?.id}
+                          onClearSelection={clearSelection}
+                          onSelectNode={selectNode}
+                          onSelectLink={selectLink}
+                        />
+                        {inspection}
+                      </div>
                       <div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed px-3 py-2.5 text-xs text-muted-foreground'>
                         {[
                           ['border-t-2 border-success', t('status.connected')],
@@ -327,14 +364,7 @@ export function TopologyWorkspace() {
                             'border-t-2 border-dotted border-warning',
                             t('unverifiedLinks'),
                           ],
-                          ...(showHeartbeats
-                            ? [
-                                [
-                                  'border-t border-muted-foreground',
-                                  t('heartbeat'),
-                                ],
-                              ]
-                            : []),
+                          ['border-t border-muted-foreground', t('heartbeat')],
                         ].map(([style, label]) => (
                           <span
                             key={label}
@@ -380,28 +410,7 @@ export function TopologyWorkspace() {
                   )}
                 </TabsContent>
               </div>
-              {inspectionId && (
-                <aside
-                  ref={inspector}
-                  aria-label={t('inspect')}
-                  tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && !event.defaultPrevented)
-                      closeInspection();
-                  }}
-                  className='min-w-0 scroll-mt-5 rounded-lg border border-dashed bg-card focus-visible:outline-2 focus-visible:outline-ring'
-                >
-                  <TopologyInspector
-                    node={selected}
-                    link={selectedLink}
-                    names={names}
-                    nodes={inventory}
-                    onSelectNode={selectNode}
-                    onMeasured={selectMeasurement}
-                    onClose={closeInspection}
-                  />
-                </aside>
-              )}
+              {view !== 'graph' && inspection}
             </div>
           </Tabs>
         </>

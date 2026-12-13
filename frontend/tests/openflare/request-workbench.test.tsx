@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -36,7 +36,7 @@ const sample: RequestSummary = {
   node_name: 'edge-a',
   logged_at: '2026-12-10T15:00:00Z',
   created_at: '2026-12-10T15:00:05Z',
-  cache_status: '',
+  cache_status: 'HIT',
   region: '',
   user_agent: '',
   bytes_sent: 100,
@@ -55,13 +55,14 @@ const page: RequestPage = {
       id: '2',
       request_id: other,
       path: '/two',
+      cache_status: 'MISS',
       detail_state: 'disabled',
     },
   ],
   total_record: 100,
   total_ip: 2,
   page: 0,
-  page_size: 12,
+  page_size: 50,
   has_more: true,
   trend: [{ at: sample.logged_at, requests: 100, security_hits: 80 }],
 };
@@ -197,17 +198,17 @@ it('keeps rows collapsed until selected and loads protected details only on dema
     }),
   );
   expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('tab', { name: t.headers }));
+  await user.click(screen.getByRole('tab', { name: t.payload }));
   expect(await screen.findAllByText('accept')).toHaveLength(2);
   expect(screen.getByText(t.withheld)).toBeVisible();
   expect(screen.getByText(t.truncated)).toBeVisible();
   expect(read).toHaveBeenCalledWith(id);
-  await user.click(screen.getByRole('tab', { name: t.body }));
+  expect(read).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('{"page":3}')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'GET /two' }));
   expect(await screen.findByText(other)).toBeVisible();
   expect(screen.queryByText('{"page":3}')).toBeNull();
-  await user.click(screen.getByRole('tab', { name: t.headers }));
+  await user.click(screen.getByRole('tab', { name: t.payload }));
   expect(screen.getByText(t.disabled)).toBeVisible();
   expect(read).not.toHaveBeenCalledWith(other);
   const second = screen.getByRole('button', {
@@ -230,9 +231,13 @@ it('resets pagination on a filtered search and never silently clears malformed i
   const user = userEvent.setup();
   const search = vi
     .spyOn(AccessLogService, 'searchRequests')
-    .mockResolvedValue({ ...page, items: [] });
+    .mockImplementation(async (q) => ({
+      ...page,
+      has_more: !q?.p,
+      page: q?.p ?? 0,
+    }));
   mount();
-  await user.click(await screen.findByText(t.next));
+  await user.click(await screen.findByText(t.loadMore));
   await waitFor(() =>
     expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ p: 1 })),
   );
@@ -270,7 +275,7 @@ it('keeps protected data hidden on expiry and retries only on an explicit action
     );
   mount();
   await user.click(await screen.findByRole('button', { name: 'GET /demo' }));
-  await user.click(await screen.findByRole('tab', { name: t.body }));
+  await user.click(await screen.findByRole('tab', { name: t.payload }));
   expect(await screen.findByText(t.expired)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(1);
   await user.click(
@@ -278,4 +283,63 @@ it('keeps protected data hidden on expiry and retries only on an explicit action
   );
   expect(await screen.findByText(t.missing)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('loads 50 at a time at the table end, retains rows on error, and de-duplicates late overlapping pages', async () => {
+  let intersect!: () => void;
+  let root: Element | Document | null | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(
+        cb: (entries: { isIntersecting: boolean }[]) => void,
+        options?: IntersectionObserverInit,
+      ) {
+        root = options?.root;
+        intersect = () => cb([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(new Error('partial'))
+    .mockResolvedValueOnce({
+      ...page,
+      page: 1,
+      has_more: false,
+      items: [
+        sample,
+        { ...sample, id: '3', request_id: 'a'.repeat(32), path: '/more' },
+      ],
+    });
+  mount();
+  await screen.findByRole('button', { name: 'GET /demo' });
+  expect(root).toBe(screen.getByRole('region', { name: t.title }));
+  expect(screen.getByRole('columnheader', { name: t.domain })).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: t.country })).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: t.cache })).toBeVisible();
+  expect(screen.getByText(messages.accessLogs.cache.hit)).toBeVisible();
+  expect(screen.getByText(messages.accessLogs.cache.origin)).toBeVisible();
+  expect(screen.queryByText(t.loadMore)).toBeNull();
+  act(() => {
+    intersect();
+    intersect();
+  });
+  expect(await screen.findByText(t.loadFailed)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'GET /demo' })).toBeVisible();
+  await user.click(
+    screen.getByText(getRuntimeTranslator('zh-CN')('retry_b8784c8d')),
+  );
+  expect(
+    await screen.findByRole('button', { name: 'GET /more' }),
+  ).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'GET /demo' })).toHaveLength(1);
+  const first = search.mock.calls[0][0];
+  expect(
+    search.mock.calls.map(([q]) => [q?.p, q?.page_size, q?.since, q?.until]),
+  ).toEqual([0, 1, 1].map((n) => [n, 50, first?.since, first?.until]));
 });

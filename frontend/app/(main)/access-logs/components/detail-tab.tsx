@@ -31,28 +31,13 @@ import {
 import type { AccessLogItem, AccessLogList } from '@/lib/services/openflare';
 import { formatDateTime } from '@/lib/utils';
 
+import { CacheOutcomeBadge } from './cache-outcome-badge';
 import { AccessLogDetailDialog } from './access-log-detail-dialog';
 import {
-  cacheOutcomeLabel,
   DETAIL_SORT_OPTIONS,
   formatRequestTimeMs,
   formatTcpRttUs,
-  resolveCacheOutcome,
-  type CacheOutcome,
 } from './access-log-utils';
-
-function cacheOutcomeVariant(
-  outcome: CacheOutcome,
-): 'default' | 'secondary' | 'outline' | 'destructive' {
-  switch (outcome) {
-    case 'hit':
-      return 'default';
-    case 'origin':
-      return 'secondary';
-    default:
-      return 'outline';
-  }
-}
 
 function PaginationBar({
   page,
@@ -168,7 +153,6 @@ export function DetailTab({
             </TableHeader>
             <TableBody>
               {(data?.items ?? []).map((item) => {
-                const outcome = resolveCacheOutcome(item.cache_status);
                 return (
                   <TableRow key={item.id} className='border-dashed'>
                     <TableCell className='text-xs'>
@@ -192,13 +176,7 @@ export function DetailTab({
                       {item.path}
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={cacheOutcomeVariant(outcome)}
-                        className='text-[10px]'
-                        title={item.cache_status || undefined}
-                      >
-                        {cacheOutcomeLabel(outcome, (key) => t(key))}
-                      </Badge>
+                      <CacheOutcomeBadge status={item.cache_status} />
                     </TableCell>
                     <TableCell>
                       <Badge variant='outline' className='text-[10px]'>

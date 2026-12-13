@@ -105,7 +105,6 @@
     "streamDisconnected": "实时观测已断开，正在尝试重新连接。",
     "views": "拓扑视图",
     "links": "链路列表",
-    "showHeartbeats": "显示主控心跳",
     "resetLayout": "恢复默认布局",
     "resetFilters": "清除筛选",
     "noLinks": "当前范围内没有可显示的链路。",
