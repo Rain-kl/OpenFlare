@@ -118,8 +118,9 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 	return nil, 0, nil
 }
 
-// Review is an observed episode count, never a calibrated probability.
+// Review ranks observed activity, never a calibrated probability.
 type Review struct {
+	ScanScore    int        `json:"scan_score,omitempty"`
 	ScanHits     int        `json:"scan_hits,omitempty"`
 	LegacyHits   int        `json:"legacy_hits,omitempty"`
 	SeriesHits   int        `json:"series_hits,omitempty"`
@@ -135,7 +136,12 @@ type Review struct {
 
 func review(r store.AssessmentRow) Review {
 	const maxScore = 100
-	v := Review{ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits, IP: r.RemoteAddr, Score: min(maxScore, r.Episodes), Episodes: r.Episodes, Eligible: r.Eligible, Observed: r.Observed, ModelVersion: r.ModelVersion, AssessedAt: time.UnixMicro(r.AssessedUs).UTC()}
+	// Both measures describe the same requests. Never sum them.
+	v := Review{
+		ScanScore: r.ScanScore, ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits,
+		IP: r.RemoteAddr, Score: min(maxScore, max(r.Episodes, r.ScanScore)), Episodes: r.Episodes,
+		Eligible: r.Eligible, Observed: r.Observed, ModelVersion: r.ModelVersion, AssessedAt: time.UnixMicro(r.AssessedUs).UTC(),
+	}
 	if r.LastHitUs > 0 {
 		at := time.UnixMicro(r.LastHitUs).UTC()
 		v.LastHit = &at

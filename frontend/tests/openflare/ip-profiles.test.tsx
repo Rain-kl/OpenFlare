@@ -102,13 +102,13 @@ const sample: RequestSummary = {
   detections_truncated: false,
   waf_action: 'observed',
 };
-function mount() {
+function mount(page: IPProfilePage = data) {
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  const list = vi.spyOn(AccessLogService, 'ipProfiles').mockResolvedValue(data);
+  const list = vi.spyOn(AccessLogService, 'ipProfiles').mockResolvedValue(page);
   const hits = vi.spyOn(AccessLogService, 'searchRequests').mockResolvedValue({
     items: [sample],
     page: 0,
@@ -223,6 +223,36 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   expect(screen.getAllByText('0')).toHaveLength(2);
   expect(screen.queryByText(t.pendingHint)).toBeNull();
   expect(screen.queryByText('Office')).toBeNull();
+});
+it('shows scan intensity only for the selected assessment and keeps the episode count separate', async () => {
+  const user = userEvent.setup();
+  mount({
+    ...data,
+    items: [
+      {
+        ...row,
+        assessment: {
+          ...scored.assessment,
+          episodes: 2,
+          eligible: 500,
+          observed: 500,
+          scan_hits: 2,
+          scan_score: 87,
+          score: 87,
+        },
+      },
+      scored,
+    ],
+  });
+  const explanation = t.scanScore.replace('{n}', '87');
+  expect(await screen.findByText(explanation)).toBeVisible();
+  const basis = t.basis
+    .replace('{eligible}', '500')
+    .replace('{observed}', '500')
+    .replace('{episodes}', '2');
+  expect(screen.getByText(basis)).toBeVisible();
+  await user.click(screen.getByText(scored.remote_addr));
+  expect(screen.queryByText(explanation)).toBeNull();
 });
 it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {
   const user = userEvent.setup();

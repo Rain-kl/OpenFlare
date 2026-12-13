@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,5 +177,133 @@ func TestAssessmentTrendCountsRetainedScoresPerWindow(t *testing.T) {
 		}
 		_, err = AssessmentTrend(t.Context(), 48, now)
 		require.Error(t, err)
+	})
+}
+
+func scanReviewRows() []m.NodeAccessLog {
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	rows := make([]m.NodeAccessLog, 500)
+	for i := range rows {
+		at := start.Add(time.Duration(i/250)*10*time.Minute + time.Duration(i%250)*time.Millisecond)
+		rows[i] = m.NodeAccessLog{ID: uint64(i + 1), RequestID: fmt.Sprintf("%032x", i+1),
+			NodeID: "edge", Host: "demo.example", RemoteAddr: "192.0.2.35", PeerAddr: "192.0.2.35", ClientIPSource: "peer",
+			LoggedAt: at, StartedAtUnixUs: at.UnixMicro(), StatusCode: 421, Path: fmt.Sprintf("/items/%d", i%11)}
+	}
+	return rows
+}
+
+func TestScanReviewIntensity(t *testing.T) {
+	rows := scanReviewRows()
+	check := func(input []m.NodeAccessLog, episodes, score int) {
+		t.Helper()
+		got, err := scoreRequests(t.Context(), input)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		r := review(got[0])
+		require.Equal(t, episodes, r.Episodes)
+		require.Equal(t, score, r.Score)
+	}
+	// Two reports, not 500 incidents. Each peak discounts the first 32
+	// rejections out of 250, so floor(100*218/250) = 87.
+	check(rows, 2, 87)
+	duplicate := slices.Clone(rows)
+	slices.Reverse(duplicate)
+	for i := range duplicate {
+		duplicate[i].NodeID = "another"
+	}
+	check(append(duplicate, rows...), 2, 87)
+	for _, tt := range []struct {
+		name            string
+		change          func(int, *m.NodeAccessLog)
+		episodes, score int
+	}{
+		{"normal", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 200 }, 0, 0},
+		{"broken links", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 404 }, 0, 0},
+		{"same path", func(i int, r *m.NodeAccessLog) { r.Path = fmt.Sprintf("/items?q=%d", i) }, 0, 0},
+		{"host isolation", func(i int, r *m.NodeAccessLog) { r.Host = fmt.Sprintf("%d.demo.example", i%10) }, 0, 0},
+		{"origin misdirection", func(_ int, r *m.NodeAccessLog) {
+			r.SiteRouteID = 1
+			r.SiteReleaseSequence = 1
+			r.SitePayloadChecksum = strings.Repeat("a", 64)
+		}, 2, 2},
+		{"alternating success", func(i int, r *m.NodeAccessLog) {
+			if i%2 == 0 {
+				r.StatusCode = 200
+			}
+		}, 2, 37},
+		{"success before rejections", func(i int, r *m.NodeAccessLog) {
+			if i%250 < 125 {
+				r.StatusCode = 200
+			}
+		}, 2, 37},
+		{"success after rejections", func(i int, r *m.NodeAccessLog) {
+			if i%250 >= 125 {
+				r.StatusCode = 200
+			}
+		}, 2, 37},
+		{"one dominant retry", func(i int, r *m.NodeAccessLog) {
+			if i%250 < 218 {
+				r.Path = "/retry"
+			}
+		}, 2, 12},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			batch := slices.Clone(rows)
+			for i := range batch {
+				tt.change(i, &batch[i])
+			}
+			check(batch, tt.episodes, tt.score)
+		})
+	}
+}
+
+func TestScanScoreRefresh(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+		st, err := logstore.Active(ctx)
+		require.NoError(t, err)
+		rows := scanReviewRows()
+		ip := netip.MustParseAddr(rows[0].RemoteAddr)
+		now := time.Now().UTC()
+		require.NoError(t, st.AccessLogs.EnsurePartitions(ctx, rows[0].LoggedAt, now))
+		for batch := range slices.Chunk(rows, 50) {
+			require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, batch))
+		}
+		// A completed v2 sweep must not be relabeled or treated as an
+		// instruction to replace the built-in group's membership.
+		require.NoError(t, conn.Create(&store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now.UnixMicro(),
+			Observed: len(rows), Eligible: len(rows), Episodes: 2, ScanHits: 2, ModelVersion: "behavior-episodes/v2"}).Error)
+		checkpoint := conn.Model(&store.IntelligenceProgress{}).Where("id = 1")
+		require.NoError(t, checkpoint.Updates(map[string]any{"backend": dialect, "after_id": len(rows), "refreshed_us": now.UnixMicro()}).Error)
+		before, err := RiskIPGroup(ctx)
+		require.NoError(t, err)
+		check := func(asOf time.Time, version string, score int) {
+			t.Helper()
+			got, err := ReadReviews(ctx, []netip.Addr{ip}, asOf)
+			require.NoError(t, err)
+			require.Equal(t, version, got[ip].ModelVersion)
+			require.Equal(t, score, got[ip].Score)
+			require.Equal(t, 2, got[ip].Episodes)
+		}
+		more, n, err := AnalyzeNextPage(ctx)
+		require.NoError(t, err)
+		require.False(t, more)
+		require.Zero(t, n)
+		check(time.Now(), "behavior-episodes/v2", 2)
+
+		require.NoError(t, conn.Model(&store.IntelligenceProgress{}).Where("id = 1").Update("refreshed_us", now.Add(-reconcileEvery).UnixMicro()).Error)
+		more, _, err = AnalyzeNextPage(ctx)
+		require.NoError(t, err)
+		require.True(t, more)
+		more, n, err = AnalyzeNextPage(ctx)
+		require.NoError(t, err)
+		require.False(t, more)
+		require.Equal(t, 1, n)
+		check(time.Now(), "behavior-episodes/v3", 87)
+		check(now, "behavior-episodes/v2", 2)
+		after, err := RiskIPGroup(ctx)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
 	})
 }

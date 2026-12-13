@@ -44,7 +44,7 @@ func reviewSignals(rows []m.NodeAccessLog, now int64, reviews map[netip.Addr]*st
 		}
 		ip = ip.Unmap()
 		if reviews[ip] == nil {
-			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, ModelVersion: "behavior-episodes/v2"}
+			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, ModelVersion: "behavior-episodes/v3"}
 		}
 		reviews[ip].Observed++
 		s, ok := logstore.ProjectStored(r)
@@ -87,6 +87,7 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 	reviews := make(map[netip.Addr]*store.AssessmentRow)
 	signals := reviewSignals(requests, time.Now().UTC().UnixMicro(), reviews)
 	var hits []reviewHit
+	var scans []behavior.Evidence
 	for _, s := range signals {
 		if s.AttackRule {
 			hits = append(hits, reviewHit{s.IP, s.SiteRouteID, s.Host, s.StartedAtUnixUs})
@@ -105,11 +106,16 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 		row.ScanHits++
 		if e.Unverified {
 			row.LegacyHits++
+		} else if e.SiteRouteID == 0 {
+			scans = append(scans, e)
 		}
 		hits = append(hits, reviewHit{e.IP, e.SiteRouteID, e.Host, e.EndedAt.UnixMicro()})
 	})
 	if err != nil {
 		return nil, err
+	}
+	for ip, peak := range behavior.ScanPeaks(signals, scans) {
+		reviews[ip].ScanScore = peak
 	}
 	slices.SortFunc(hits, func(a, b reviewHit) int { return cmp.Compare(a.at, b.at) })
 	type scope struct {

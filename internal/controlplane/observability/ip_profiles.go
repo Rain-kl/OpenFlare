@@ -25,6 +25,7 @@ const (
 // IPAssessment describes a model result, never the WAF score of one request.
 // Zero is a valid score; an absent assessment must keep both numbers nil.
 type IPAssessment struct {
+	ScanScore    int        `json:"scan_score,omitempty"`
 	ScanHits     int        `json:"scan_hits,omitempty"`
 	LegacyHits   int        `json:"legacy_hits,omitempty"`
 	SeriesHits   int        `json:"series_hits,omitempty"`

@@ -10961,6 +10961,8 @@ definitions:
         type: integer
       scan_hits:
         type: integer
+      scan_score:
+        type: integer
       score:
         type: integer
         x-nullable: true
@@ -11123,6 +11125,8 @@ definitions:
       remote_addr:
         type: string
       scan_hits:
+        type: integer
+      scan_score:
         type: integer
       score:
         type: integer

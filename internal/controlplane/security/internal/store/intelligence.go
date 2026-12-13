@@ -31,6 +31,7 @@ func (IntelligenceProgress) TableName() string { return "of_intelligence_progres
 // AssessmentRow stores a review version without raw requests.
 type AssessmentRow struct {
 	ScanHits, LegacyHits, SeriesHits int
+	ScanScore                        int
 	RemoteAddr                       string
 	AssessedUs                       int64
 	Observed, Eligible, Episodes     int

@@ -893,6 +893,7 @@ export interface IntelligenceStatus {
     eligible: number;
     observed: number;
     episodes: number;
+    scan_score?: number;
     scan_hits?: number;
     legacy_hits?: number;
     series_hits?: number;
@@ -919,6 +920,7 @@ export interface IPProfile extends AccessLogIPSummaryItem {
     model_version?: string;
     assessed_at?: string;
     episodes?: number;
+    scan_score?: number;
     scan_hits?: number;
     legacy_hits?: number;
     series_hits?: number;

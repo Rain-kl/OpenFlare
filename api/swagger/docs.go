@@ -52388,6 +52388,9 @@ const docTemplate = `{
                 "scan_hits": {
                     "type": "integer"
                 },
+                "scan_score": {
+                    "type": "integer"
+                },
                 "score": {
                     "type": "integer",
                     "x-nullable": true
@@ -52632,6 +52635,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scan_hits": {
+                    "type": "integer"
+                },
+                "scan_score": {
                     "type": "integer"
                 },
                 "score": {

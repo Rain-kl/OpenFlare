@@ -52381,6 +52381,9 @@
                 "scan_hits": {
                     "type": "integer"
                 },
+                "scan_score": {
+                    "type": "integer"
+                },
                 "score": {
                     "type": "integer",
                     "x-nullable": true
@@ -52625,6 +52628,9 @@
                     "type": "string"
                 },
                 "scan_hits": {
+                    "type": "integer"
+                },
+                "scan_score": {
                     "type": "integer"
                 },
                 "score": {

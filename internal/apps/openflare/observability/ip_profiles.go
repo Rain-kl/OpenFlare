@@ -89,7 +89,11 @@ func (reviewReader) Assessments(ctx context.Context, ips []netip.Addr, asOf time
 			continue
 		}
 		coverage := float64(r.Eligible) / float64(r.Observed)
-		out[ip] = cpobs.IPAssessment{Status: "scored", ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits, Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt, Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed}
+		out[ip] = cpobs.IPAssessment{
+			Status: "scored", ScanScore: r.ScanScore, ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits,
+			Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt,
+			Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed,
+		}
 	}
 	return out, nil
 }

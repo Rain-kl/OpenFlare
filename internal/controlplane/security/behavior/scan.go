@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -147,4 +148,60 @@ func (p scanPolicy) observe(w *scanWindow, s logstore.RequestSignal) (Evidence, 
 		e.identify()
 	}
 	return e, true
+}
+
+// ScanPeaks measures unmatched 421 activity around confirmed scan findings.
+// Replay already ordered and deduplicated these rows. Count ordinary requests
+// both before and after the finding: their order should not inflate a score.
+func ScanPeaks(rows []logstore.RequestSignal, scans []Evidence) map[netip.Addr]int {
+	if len(scans) == 0 {
+		return nil
+	}
+	type source struct {
+		ip   netip.Addr
+		host string
+	}
+	bySource := make(map[source][]*logstore.RequestSignal)
+	for _, e := range scans {
+		bySource[source{e.IP, e.Host}] = nil
+	}
+	for i := range rows {
+		s := &rows[i]
+		k := source{s.IP, s.Host}
+		if _, ok := bySource[k]; ok && s.LegacyID == 0 {
+			bySource[k] = append(bySource[k], s)
+		}
+	}
+	p := defaultScan()
+	peaks := make(map[netip.Addr]int)
+	for _, e := range scans {
+		observations := bySource[source{e.IP, e.Host}]
+		after := e.EndedAt.Add(-p.window).UnixMicro()
+		first := sort.Search(len(observations), func(i int) bool {
+			return observations[i].StartedAtUnixUs > after
+		})
+		until := e.EndedAt.Add(p.window).UnixMicro()
+		paths := make(map[string]int)
+		total, rejected, most := 0, 0, 0
+		for _, s := range observations[first:] {
+			if s.StartedAtUnixUs >= until {
+				break
+			}
+			total++
+			// A routed 421 can be an origin configuration issue. Include
+			// ordinary traffic in the denominator, never as scan activity.
+			if s.SiteRouteID == 0 && s.StatusCode == 421 && p.Accept(*s) {
+				rejected++
+				paths[s.Path]++
+				most = max(most, paths[s.Path])
+			}
+		}
+		if rejected > p.minRejected && len(paths) >= p.minPaths {
+			// Discount the trigger volume or the busiest retry path, whichever
+			// is larger. This is review priority, not a probability.
+			score := 100 * (rejected - max(p.minRejected, most)) / total
+			peaks[e.IP] = max(peaks[e.IP], score)
+		}
+	}
+	return peaks
 }

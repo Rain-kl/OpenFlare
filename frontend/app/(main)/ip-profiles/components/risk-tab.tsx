@@ -79,6 +79,11 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
       {!!a.scan_hits && (
         <p className='text-sm'>{t('scan', { n: a.scan_hits })}</p>
       )}
+      {!!a.scan_score && (
+        <p className='text-xs text-muted-foreground'>
+          {t('scanScore', { n: a.scan_score })}
+        </p>
+      )}
       {!!a.legacy_hits && (
         <p className='text-xs text-muted-foreground'>
           {t('unverified', { n: a.legacy_hits })}
