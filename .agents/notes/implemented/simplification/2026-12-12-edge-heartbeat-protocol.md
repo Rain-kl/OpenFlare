@@ -12,6 +12,8 @@ Status: implemented
 
 每次上报必须有 `access_log_batches`，注册和空闲心跳传空数组。旧的 `access_logs`、`buffered` 在入口只用于拒绝无回执或混合请求。Edge 核实响应版本，再根据本次发送的批次与[数据库回执](../architecture/2026-12-12-log-history.md)的交集清理原盘。原始批次对象参与摘要计算，升级不得改写未确认批次中的字段、顺序或时间精度。
 
+Edge 的 `performance.v1` 只在规范化策略上补入节点的 `ofc_peer_port`。迁移 `202612010005` 已删除 `cache_capacity_mib`，不要再用单对象上限推算缓存总量。资源摘要按实际 JSON 计算，Edge 按解码后的策略判断是否需要重载。
+
 Go 的 JSON 解码器传给 `UnmarshalJSON` 的是已通过语法检查的单个值。`http_method` 和 `detail_state` 共用 `accessMarker`：普通字符串直接去引号，带转义的字符串仍由标准库解码，非字符串记为未知。方法按原始 JSON 限 64 字节，限内非空自定义方法归为 `OTHER`。采集状态只接收四个既定值。两者归一化均不改变原始批次的回执摘要，见 `TestAccessBatchMarkerTokens`。
 
 详情附件单独解码。主控逐条检查大小、批次和请求标识，按白名单生成投影，不保留原始 JSON 副本。每条附件独立取值，缺字段时不能沿用上一条的请求标识。重复标识作废；整组超过 32 条或 256 KiB 时丢弃附件，摘要和回执照常处理。
