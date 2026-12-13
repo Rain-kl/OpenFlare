@@ -677,5 +677,4 @@ func activeSourceName(proto string) string {
 type weightedCandidate struct {
 	extra  float64
 	weight float64
-	row    *networkquality.OpenFlareNetworkQualityMatrix
 }

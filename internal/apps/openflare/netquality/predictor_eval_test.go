@@ -642,6 +642,37 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 	require.True(t, resLegacy.GeoBaseKnown)
 }
 
+func TestPredictorInferenceOwnsCandidateScratch(t *testing.T) {
+	now := time.Date(2030, 2, 17, 12, 0, 0, 0, time.UTC)
+	latest := now.Add(time.Second)
+	q := PredictQuery{NodeID: "n", ClientASN: 64512, ClientCountry: "US", ClientRegion: "US-CA", IPFamily: pkgnetintel.IPFamilyIPv4}
+	var rows []*networkquality.OpenFlareNetworkQualityMatrix
+	for _, extra := range []float64{9, 15, 2, 5} {
+		rows = append(rows, &networkquality.OpenFlareNetworkQualityMatrix{
+			NodeID: q.NodeID, ClientASN: q.ClientASN, ClientCountry: q.ClientCountry, ClientRegion: q.ClientRegion,
+			IPFamily: q.IPFamily, GeoBaseRTTMs: 10, EffectiveRTTMs: 10 + extra,
+			Confidence: 1, TCPSampleCount: 1, DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: &now,
+		})
+	}
+	rows[1].LastObservedAt = nil
+	rows[1].UpdatedAt = latest
+	p := NewPredictor(now, nil, rows, nil, nil)
+	res, ok := p.predictInferredUpstream(q, 12, true)
+	require.True(t, ok)
+	// With four equal weights, the inclusive quartile cutoffs pick 2, 5 and 9.
+	require.Equal(t, 7.0, res.CandidateDispersionMs)
+	require.Equal(t, 18.66, res.RTTMs)
+	require.Equal(t, latest, *res.LastObservedAt)
+
+	*res.LastObservedAt = time.Time{}
+	for i, row := range rows {
+		require.Same(t, row, p.rowsByNode[q.NodeID][i])
+	}
+	next, ok := p.predictInferredUpstream(q, 12, true)
+	require.True(t, ok)
+	require.Equal(t, latest, *next.LastObservedAt)
+}
+
 func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.T) {
 	now := time.Now().UTC()
 	obsAt := now.Add(-10 * time.Minute)

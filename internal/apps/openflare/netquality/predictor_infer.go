@@ -24,7 +24,7 @@ func (p *Predictor) predictInferredUpstream(q PredictQuery, targetGeoBase float6
 	targetProf := p.getASProfile(q.ClientASN)
 	candidates := make([]weightedCandidate, 0, len(rows))
 	var totalWeight float64
-	var latestObs *time.Time
+	var latestObs time.Time
 	var totalSamples uint64
 
 	for _, row := range rows {
@@ -32,10 +32,12 @@ func (p *Predictor) predictInferredUpstream(q PredictQuery, targetGeoBase float6
 		if !ok {
 			continue
 		}
+		if len(candidates) == 0 || obs.After(latestObs) {
+			latestObs = obs
+		}
 		candidates = append(candidates, cand)
 		totalWeight += cand.weight
 		totalSamples += uint64(max(1, row.TCPSampleCount+row.ProbeSampleCount+row.TraceSampleCount)) //nolint:gosec // >= 1
-		latestObs = maxTimePtr(latestObs, obs)
 	}
 
 	if len(candidates) == 0 || totalWeight < inferredMinTotalWeight {
@@ -61,7 +63,7 @@ func (p *Predictor) predictInferredUpstream(q PredictQuery, targetGeoBase float6
 		GeoBaseRTTMs:          round2(targetGeoBase),
 		GeoBaseKnown:          true,
 		SampleCount:           totalSamples,
-		LastObservedAt:        latestObs,
+		LastObservedAt:        new(latestObs),
 		AnycastIsolated:       q.AnycastStatus == pkgnetintel.AnycastStatusConfirmed,
 	}, true
 }
@@ -106,7 +108,6 @@ func (p *Predictor) scoreCandidateRow(
 	return weightedCandidate{
 		extra:  extra,
 		weight: w,
-		row:    row,
 	}, obsTime, true
 }
 
@@ -290,18 +291,17 @@ func (p *Predictor) attachError(res PredictionResult) PredictionResult {
 	return res
 }
 
+// weightedMedianAndIQR sorts the private candidates for one prediction, never the shared matrix rows.
 func weightedMedianAndIQR(cands []weightedCandidate, totalW float64) (median, iqr float64) {
 	if len(cands) == 0 || totalW <= 0 {
 		return 0, 0
 	}
-	sorted := make([]weightedCandidate, len(cands))
-	copy(sorted, cands)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].extra < sorted[j].extra
+	sort.Slice(cands, func(i, j int) bool {
+		return cands[i].extra < cands[j].extra
 	})
-	q25 := weightedQuantile(sorted, totalW, quartileLower)
-	q50 := weightedQuantile(sorted, totalW, quartileMedian)
-	q75 := weightedQuantile(sorted, totalW, quartileUpper)
+	q25 := weightedQuantile(cands, totalW, quartileLower)
+	q50 := weightedQuantile(cands, totalW, quartileMedian)
+	q75 := weightedQuantile(cands, totalW, quartileUpper)
 	return q50, math.Max(0, q75-q25)
 }
 

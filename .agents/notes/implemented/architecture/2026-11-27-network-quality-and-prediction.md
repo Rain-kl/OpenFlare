@@ -54,6 +54,8 @@ Go 与 Rust 数据面只在 `from_ecs == true` 的查询上启用基于 `(client
 
 分级：`exact_region` → `country_rollup` → `inferred_upstream`（严格同 `network_group` 过滤且阻断 `AnycastConfirmed` 跨泛化）→ `similar_node`（同城 ≤ 50 km 且同组）→ `geo_prior`，配 `pkg/cache/ram` 有界 TTL 缓存与留一法 P80 `ErrorCalibration`。`predictor_eval_test.go` 用六类场景（随机缺口、未见 ASN、跨国未见国家、冷启动同城同组继承、时序划分、同 ASN 异质区域/IPv6）验证显著优于旧 `as_hops*14+12` 估算。
 
+多个请求会共享同一个 `Predictor`。L3 推断只对本次调用的残差和权重原地排序，保留共享矩阵的行序。最近观测时间从有效候选中取最大值，按值复制到结果，不与矩阵行共用时间指针。
+
 ### 全局开关
 
 `network_quality_enabled`（business 选项，默认 `"false"`，`visibility=1`）控制整条流水线。关闭时 `netintel.Init` 只注册 Redis `netintel:reloaded` 订阅、跳过 `LoadFromDir`，`netquality.StartPassiveCollector` 不启动；运行时关闭会调 `netintel.Unload(ctx)`（原子快照换空、向副本发 `:unload`、`debug.FreeOSMemory()`）与 `netquality.ReleaseMemory()`。被动采样、`FlushNow`、`RunRollup`、`RunAutoProbe`、`QualityProvider`、`IngestProbeResult` 全部短路。
