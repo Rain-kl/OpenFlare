@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -152,6 +159,42 @@ afterEach(() => {
   gate.admin = true;
   gate.demo = false;
 });
+it('abbreviates observed request counts above 10,000 without changing success rates', async () => {
+  const cases = [
+    [10_000, '10,000'],
+    [10_001, '10k'],
+    [999_949, '999.9k'],
+    [999_950, '1m'],
+    [1_000_000, '1m'],
+    [1_286_685, '1.3m'],
+    [999_949_999, '999.9m'],
+    [999_950_000, '1b'],
+    [1_000_000_000, '1b'],
+  ] as const;
+  const items = cases.map(([count], index) => ({
+    ...row,
+    remote_addr: `192.0.2.${index + 1}`,
+    total_requests: count,
+    success_ratio: 0.773,
+  }));
+  mount({ ...data, items, total_ip: items.length, has_more: false });
+
+  const table = within(await screen.findByRole('region', { name: t.list }));
+  for (const [index, [count, label]] of cases.entries()) {
+    const address = table.getByText(items[index].remote_addr);
+    const result = within(address.closest('tr')!);
+    const exact = new Intl.NumberFormat('zh-CN').format(count);
+    expect(result.getByText('77.3%', { exact: true })).toBeVisible();
+    if (count > 10_000) {
+      const abbreviation = result.getByText(label, { exact: true });
+      expect(abbreviation).toBeVisible();
+      expect(abbreviation.parentElement).toHaveAttribute('title', exact);
+    } else {
+      expect(result.getByText(`${label} /`)).toBeVisible();
+    }
+  }
+});
+
 it('binds risk evidence and lazily selected traffic statistics to the same exact address and cutoff', async () => {
   const user = userEvent.setup();
   const lookup = vi.spyOn(AccessLogService, 'temporal').mockResolvedValue({
