@@ -6241,6 +6241,41 @@ definitions:
       until:
         type: string
     type: object
+  apps_openflare_observability.intelligenceStatus:
+    properties:
+      capture:
+        type: boolean
+      database:
+        type: string
+      detector_running:
+        type: boolean
+      enabled:
+        type: boolean
+      eta_seconds:
+        type: integer
+      failed:
+        type: boolean
+      findings:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review'
+        type: array
+      processed:
+        type: integer
+      processing:
+        type: boolean
+      rate:
+        type: number
+      retention_days:
+        type: integer
+      scorer_running:
+        type: boolean
+      tables:
+        items:
+          type: string
+        type: array
+      total:
+        type: integer
+    type: object
   apps_openflare_observability.ipProfilePage:
     properties:
       has_more:
@@ -10858,8 +10893,14 @@ definitions:
       confidence:
         type: number
         x-nullable: true
+      eligible:
+        type: integer
+      episodes:
+        type: integer
       model_version:
         type: string
+      observed:
+        type: integer
       score:
         type: integer
         x-nullable: true
@@ -10993,6 +11034,25 @@ definitions:
         type: integer
       name:
         type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review:
+    properties:
+      assessed_at:
+        type: string
+      eligible:
+        type: integer
+      episodes:
+        type: integer
+      last_hit:
+        type: string
+      model_version:
+        type: string
+      observed:
+        type: integer
+      remote_addr:
+        type: string
+      score:
+        type: integer
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
     properties:
@@ -24169,6 +24229,37 @@ paths:
       security:
       - SessionCookie: []
       summary: 按连续安全命中聚合攻击事件
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/intelligence:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.intelligenceStatus'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查询情报中心设置、检测进度及最近发现
       tags:
       - openflare-observability
   /api/v1/d/access-logs/ip-profiles:

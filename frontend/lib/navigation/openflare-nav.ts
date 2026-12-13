@@ -113,6 +113,11 @@ export const openflareThreatIntelNavGroup: OpenFlareNavGroup = {
     { titleKey: 'accessLogs', url: '/access-logs' },
     { titleKey: 'ipProfiles', url: '/ip-profiles', adminOnly: true },
     { titleKey: 'ipGroups', url: '/ip-groups' },
+    {
+      titleKey: 'intelligenceSettings',
+      url: '/intelligence-settings',
+      adminOnly: true,
+    },
   ],
 };
 

@@ -24,6 +24,9 @@ const (
 // IPAssessment describes a model result, never the WAF score of one request.
 // Zero is a valid score; an absent assessment must keep both numbers nil.
 type IPAssessment struct {
+	Episodes     *int       `json:"episodes,omitempty"`
+	Eligible     int        `json:"eligible,omitempty"`
+	Observed     int        `json:"observed,omitempty"`
 	Status       string     `json:"status" enums:"pending,scored,insufficient,unavailable"`
 	Score        *int       `json:"score" extensions:"x-nullable"`
 	Confidence   *float64   `json:"confidence" extensions:"x-nullable"`

@@ -5,6 +5,11 @@ package observability
 
 import (
 	"context"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"time"
+
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -12,9 +17,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"net/http"
-	"strconv"
-	"time"
 )
 
 type ipProfileView struct {
@@ -72,7 +74,27 @@ func readProfileQuery(c *gin.Context) (model.OpenFlareAccessLogQuery, error) {
 	return q, nil
 }
 
-// IPProfilesHandler returns current observed addresses, with no scoring engine configured.
+type reviewReader struct{}
+
+func (reviewReader) Assessments(ctx context.Context, ips []netip.Addr, asOf time.Time) (map[netip.Addr]cpobs.IPAssessment, error) {
+	reviews, err := cpsecurity.ReadReviews(ctx, ips, asOf)
+	if err != nil {
+		logger.ErrorF(ctx, "[Observability] read IP assessments: %v", err)
+		return nil, err
+	}
+	out := make(map[netip.Addr]cpobs.IPAssessment, len(reviews))
+	for ip, r := range reviews {
+		if r.Eligible == 0 {
+			out[ip] = cpobs.IPAssessment{Status: "insufficient"}
+			continue
+		}
+		coverage := float64(r.Eligible) / float64(r.Observed)
+		out[ip] = cpobs.IPAssessment{Status: "scored", Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt, Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed}
+	}
+	return out, nil
+}
+
+// IPProfilesHandler returns observed addresses and the latest review available at the cutoff.
 // @Summary 查询 IP 访问画像、当前分组与评分状态
 // @Tags openflare-observability
 // @Produce json
@@ -101,8 +123,7 @@ func IPProfilesHandler(c *gin.Context) {
 	const timeout = 8 * time.Second
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
-	// M1 deliberately has no production reader, no mock and no policy writes.
-	rows, total, err := cpobs.IPProfiles(ctx, q, nil)
+	rows, total, err := cpobs.IPProfiles(ctx, q, reviewReader{})
 	if err != nil {
 		response.AbortWithError(c, http.StatusServiceUnavailable, "IP profiles unavailable")
 		return

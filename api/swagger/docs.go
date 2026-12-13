@@ -16388,6 +16388,60 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/intelligence": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "查询情报中心设置、检测进度及最近发现",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.intelligenceStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/ip-profiles": {
             "get": {
                 "security": [
@@ -45057,6 +45111,59 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_observability.intelligenceStatus": {
+            "type": "object",
+            "properties": {
+                "capture": {
+                    "type": "boolean"
+                },
+                "database": {
+                    "type": "string"
+                },
+                "detector_running": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "eta_seconds": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "boolean"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review"
+                    }
+                },
+                "processed": {
+                    "type": "integer"
+                },
+                "processing": {
+                    "type": "boolean"
+                },
+                "rate": {
+                    "type": "number"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "scorer_running": {
+                    "type": "boolean"
+                },
+                "tables": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "apps_openflare_observability.ipProfilePage": {
             "type": "object",
             "properties": {
@@ -52045,8 +52152,17 @@ const docTemplate = `{
                     "type": "number",
                     "x-nullable": true
                 },
+                "eligible": {
+                    "type": "integer"
+                },
+                "episodes": {
+                    "type": "integer"
+                },
                 "model_version": {
                     "type": "string"
+                },
+                "observed": {
+                    "type": "integer"
                 },
                 "score": {
                     "type": "integer",
@@ -52247,6 +52363,35 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review": {
+            "type": "object",
+            "properties": {
+                "assessed_at": {
+                    "type": "string"
+                },
+                "eligible": {
+                    "type": "integer"
+                },
+                "episodes": {
+                    "type": "integer"
+                },
+                "last_hit": {
+                    "type": "string"
+                },
+                "model_version": {
+                    "type": "string"
+                },
+                "observed": {
+                    "type": "integer"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "score": {
+                    "type": "integer"
                 }
             }
         },

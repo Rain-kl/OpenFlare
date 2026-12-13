@@ -47,7 +47,7 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
         </div>
         <div>
           <div className='text-xs text-muted-foreground mb-1'>
-            {t('confidence')}
+            {a.episodes === undefined ? t('confidence') : t('coverage')}
           </div>
           <span className='font-medium tabular-nums'>
             {a.status === 'scored' && a.confidence !== null
@@ -70,6 +70,15 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
             timeStyle: 'medium',
           })}
         </div>
+      )}
+      {a.status === 'scored' && a.episodes !== undefined && (
+        <p className='text-xs text-muted-foreground'>
+          {t('basis', {
+            episodes: a.episodes,
+            eligible: a.eligible ?? 0,
+            observed: a.observed ?? 0,
+          })}
+        </p>
       )}
       <TemporalEvidence
         filters={{

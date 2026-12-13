@@ -119,7 +119,8 @@ const (
 	ConfigKeyLogRetentionDaysClickHouse = "log_retention_days_clickhouse" // ClickHouse 日志保留天数
 	// ConfigKeyMetricRetentionDays 性能指标（CPU/内存/磁盘/网络）保留天数，三库共用；
 	// 性能数据价值衰减快，默认短留存（3 天），不随访问日志保留配置。
-	ConfigKeyMetricRetentionDays = "metric_retention_days"
+	ConfigKeyMetricRetentionDays       = "metric_retention_days"
+	ConfigKeyIntelligenceEngineEnabled = "intelligence_engine_enabled"
 	// ConfigKeyRequestDetailCaptureEnabled opts into filtered security-hit attachments.
 	ConfigKeyRequestDetailCaptureEnabled = "request_detail_capture_enabled"
 	// ConfigKeyRequestDetailRetentionDays bounds retention at first acceptance.

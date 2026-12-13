@@ -47,7 +47,11 @@ func TestRequestDetailPolicy(t *testing.T) {
 			require.Equal(t, status, rec.Code, rec.Body.String())
 		}
 		save(capture, "true", http.StatusForbidden)
+		const engine = model.ConfigKeyIntelligenceEngineEnabled
+		save(engine, "false", http.StatusForbidden)
 		token = false
+		save(engine, "on", http.StatusBadRequest)
+		save(engine, "false", http.StatusOK)
 		save(capture, "1", http.StatusBadRequest)
 		save(capture, "true", http.StatusOK)
 		require.Equal(t, 72*time.Hour, settings.RequestDetailRetention(ctx))
@@ -58,7 +62,7 @@ func TestRequestDetailPolicy(t *testing.T) {
 			save(days, fmt.Sprint(n), http.StatusOK)
 			require.Equal(t, time.Duration(n)*24*time.Hour, settings.RequestDetailRetention(ctx))
 		}
-		for _, key := range []string{capture, days} {
+		for _, key := range []string{capture, days, engine} {
 			var row model.SystemConfig
 			require.NoError(t, conn.Where("key = ?", key).First(&row).Error)
 			require.Equal(t, model.ConfigVisibilityHidden, row.Visibility)

@@ -106,7 +106,15 @@ function ProfileDetail({ scope }: { scope: ProfileScope }) {
   );
 }
 
-function Profiles({ initial, cutoff }: { initial: string; cutoff?: string }) {
+function Profiles({
+  initial,
+  cutoff,
+  hours,
+}: {
+  initial: string;
+  cutoff?: string;
+  hours: number;
+}) {
   const t = useTranslations('ipProfiles');
   const td = useTranslations('requestDesk');
   const mobile = useIsMobile();
@@ -114,7 +122,7 @@ function Profiles({ initial, cutoff }: { initial: string; cutoff?: string }) {
   const [params, setParams] = useState<IPProfileFilters>({
     remote_addr: initial || undefined,
     until: cutoff,
-    hours: 24,
+    hours,
     p: 0,
     page_size: 10,
   });
@@ -315,6 +323,7 @@ function FromSearch() {
   return (
     <Profiles
       initial={ip}
+      hours={query.get('hours') === '720' ? 720 : 24}
       cutoff={query.get('until') || undefined}
       key={query.toString()}
     />

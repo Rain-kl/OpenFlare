@@ -1,0 +1,161 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package logstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+)
+
+// ErrAssessmentPageFull requests a smaller address prefix before fetching child events.
+var ErrAssessmentPageFull = errors.New("too many requests for one assessment page")
+
+// Bound the working set independently of the number of retained requests.
+// Re-read the selected sources, including earlier hits that a late row may join.
+const (
+	assessmentRequestLimit = 8192
+	assessmentWindow       = " FROM of_node_access_logs WHERE id > ? AND logged_at >= ? AND remote_addr <> ''"
+	assessmentSources      = "SELECT DISTINCT remote_addr" + assessmentWindow + " AND id <= ? AND remote_addr > ? ORDER BY remote_addr LIMIT 128"
+	assessmentColumns      = "id, node_id, logged_at, remote_addr, host, status_code, waf_action, request_id, started_at_unix_us, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated"
+	assessmentQuery        = "SELECT " + assessmentColumns + " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= ? ORDER BY logged_at DESC, id DESC LIMIT ?"
+	intelligenceTables     = " IN ('of_node_access_logs','of_request_security_events','of_temporal_evidence','of_request_details') ORDER BY 1"
+)
+
+func (s *gormLogStore) AssessmentWindow(ctx context.Context, after uint64, since time.Time) (uint64, int64, error) {
+	var high uint64
+	var n int64
+	err := s.db.WithContext(ctx).Raw("SELECT COALESCE(MAX(id),0), COUNT(DISTINCT remote_addr)"+assessmentWindow, after, since).Row().Scan(&high, &n)
+	return high, n, err
+}
+
+func (s *clickhouseLogStore) AssessmentWindow(ctx context.Context, after uint64, since time.Time) (uint64, int64, error) {
+	c, err := chConn()
+	if err != nil {
+		return 0, 0, err
+	}
+	var high, n uint64
+	err = c.QueryRow(ctx, "SELECT max(id), uniqExact(remote_addr)"+assessmentWindow+chExactReadSettings, after, since).Scan(&high, &n)
+	return high, safeInt64Count(n), err
+}
+
+func (s *gormLogStore) AssessmentSources(ctx context.Context, after, high uint64, last string, since time.Time) ([]string, error) {
+	var out []string
+	err := s.db.WithContext(ctx).Raw(assessmentSources, after, since, high, last).Scan(&out).Error
+	return out, err
+}
+
+func (s *clickhouseLogStore) AssessmentSources(ctx context.Context, after, high uint64, last string, since time.Time) ([]string, error) {
+	return chStringColumn(ctx, assessmentSources, after, since, high, last)
+}
+
+func (s *gormLogStore) IntelligenceTables(ctx context.Context) ([]string, error) {
+	q := "SELECT name FROM sqlite_master WHERE type='table' AND name"
+	if isPostgresDialect(s.db) {
+		q = "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name"
+	}
+	var out []string
+	err := s.db.WithContext(ctx).Raw(q + intelligenceTables).Scan(&out).Error
+	return out, err
+}
+
+func (s *clickhouseLogStore) IntelligenceTables(ctx context.Context) ([]string, error) {
+	return chStringColumn(ctx, "SELECT name FROM system.tables WHERE database=currentDatabase() AND name"+intelligenceTables)
+}
+
+func chStringColumn(ctx context.Context, query string, args ...any) ([]string, error) {
+	c, err := chConn()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.Query(ctx, query+chExactReadSettings, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err = rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
+	var rows []m.NodeAccessLog
+	err := s.db.WithContext(ctx).Raw(assessmentQuery, ips, high, since, assessmentRequestLimit+1).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > assessmentRequestLimit {
+		if !single {
+			return nil, ErrAssessmentPageFull
+		}
+		rows = rows[:assessmentRequestLimit]
+	}
+	for i := range rows {
+		normalizeAccessLogTime(&rows[i])
+	}
+	return rows, hydrateRequestEvents(ctx, s, rows)
+}
+
+func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
+	c, err := chConn()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.Query(ctx, assessmentQuery+chExactReadSettings, ips, high, since, assessmentRequestLimit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []m.NodeAccessLog
+	for rows.Next() {
+		var r m.NodeAccessLog
+		if err = rows.Scan(&r.ID, &r.NodeID, &r.LoggedAt, &r.RemoteAddr, &r.Host, &r.StatusCode, &r.WAFAction, &r.RequestID, &r.StartedAtUnixUs, &r.ClientIPSource, &r.SiteRouteID, &r.SiteReleaseSequence, &r.SitePayloadChecksum, &r.DetectionCount, &r.DetectionsTruncated); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > assessmentRequestLimit {
+		if !single {
+			return nil, ErrAssessmentPageFull
+		}
+		out = out[:assessmentRequestLimit]
+	}
+	// An external insert may be visible before its controller receipt commits.
+	// Retry this page if it includes any unresolved delivery.
+	var manifests []string
+	if err = db.DB(db.WithPrimaryReads(ctx)).Model(&accessReceipt{}).Where("pending_ids IS NOT NULL").Pluck("pending_ids", &manifests).Error; err != nil {
+		return nil, err
+	}
+	if len(manifests) > 0 {
+		pending := make(map[uint64]bool)
+		for _, data := range manifests {
+			var reservation accessReservation
+			if err = json.Unmarshal([]byte(data), &reservation); err != nil {
+				return nil, err
+			}
+			for _, id := range reservation.IDs {
+				pending[id] = true
+			}
+		}
+		for i := range out {
+			if pending[out[i].ID] {
+				return nil, ErrRequestCommitUnknown
+			}
+		}
+	}
+	return out, hydrateRequestEvents(ctx, s, out)
+}

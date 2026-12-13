@@ -871,6 +871,32 @@ export interface RequestFilters
   trend?: boolean;
 }
 
+export interface IntelligenceStatus {
+  enabled: boolean;
+  capture: boolean;
+  retention_days: number;
+  detector_running: boolean;
+  scorer_running: boolean;
+  failed: boolean;
+  processing: boolean;
+  processed: number;
+  total: number;
+  rate: number;
+  eta_seconds: number | null;
+  database: string;
+  tables: string[];
+  findings: {
+    remote_addr: string;
+    score: number;
+    eligible: number;
+    observed: number;
+    episodes: number;
+    model_version: string;
+    assessed_at: string;
+    last_hit: string;
+  }[];
+}
+
 export interface IPProfileFilters {
   remote_addr?: string;
   waf_action?: 'all' | 'blocked' | 'observed';
@@ -887,6 +913,9 @@ export interface IPProfile extends AccessLogIPSummaryItem {
     confidence: number | null;
     model_version?: string;
     assessed_at?: string;
+    episodes?: number;
+    eligible?: number;
+    observed?: number;
   };
 }
 export interface IPProfilePage

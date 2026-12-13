@@ -10,6 +10,7 @@ import type {
   AccessLogIPTrend,
   AccessLogIPTrendFilters,
   AccessLogList,
+  IntelligenceStatus,
   IPProfileFilters,
   TemporalFilters,
   TemporalPage,
@@ -48,6 +49,10 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
+
+  static intelligence(): Promise<IntelligenceStatus> {
+    return this.get<IntelligenceStatus>('/intelligence');
+  }
 
   static temporal(filters: TemporalFilters): Promise<TemporalPage> {
     return this.get<TemporalPage>(

@@ -23,6 +23,10 @@ var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation
 
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	AssessmentWindow(context.Context, uint64, time.Time) (uint64, int64, error)
+	AssessmentSources(context.Context, uint64, uint64, string, time.Time) ([]string, error)
+	AssessmentRequests(context.Context, []string, uint64, time.Time, bool) ([]analyticsmodel.NodeAccessLog, error)
+	IntelligenceTables(context.Context) ([]string, error)
 	// Temporal evidence has its own identity and cannot change request totals or dispositions.
 	BatchInsertTemporal(context.Context, []analyticsmodel.TemporalEvidence) error
 	TemporalEvidence(context.Context, analyticsmodel.TemporalQuery) ([]analyticsmodel.TemporalEvidence, error)

@@ -89,7 +89,7 @@ func GetSystemConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(config))
 }
 
-func canConfigureRequestDetails(c *gin.Context) bool {
+func canConfigureIntelligence(c *gin.Context) bool {
 	token, _ := oauth.GetFromContext[bool](c, oauth.TokenAuthKey)
 	id, ok := oauth.CurrentUserID(c)
 	if token || !ok || (config.Config != nil && config.Config.DemoMode) {
@@ -116,8 +116,8 @@ func canConfigureRequestDetails(c *gin.Context) bool {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/system-configs/{key} [put]
 func UpdateSystemConfig(c *gin.Context) {
-	if isDetailPolicy(c.Param("key")) && !canConfigureRequestDetails(c) {
-		response.AbortForbidden(c, "Request detail configuration requires an administrator session")
+	if isIntelligencePolicy(c.Param("key")) && !canConfigureIntelligence(c) {
+		response.AbortForbidden(c, "Intelligence configuration requires an administrator session")
 		return
 	}
 	var req UpdateSystemConfigRequest
