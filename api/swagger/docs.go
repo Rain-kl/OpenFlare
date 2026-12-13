@@ -53930,6 +53930,10 @@ const docTemplate = `{
                 "attack_group_id": {
                     "type": "integer"
                 },
+                "effective_attack_rule": {
+                    "description": "Positive evidence for a complete primary preset block, never a client assertion.",
+                    "type": "boolean"
+                },
                 "event_id": {
                     "type": "string"
                 },

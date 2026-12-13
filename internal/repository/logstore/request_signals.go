@@ -140,6 +140,14 @@ func primaryAttackRule(r *m.NodeAccessLog) bool {
 		return false
 	}
 	e := r.SecurityEvents[0]
-	return e.Reason == "attack_protection" && e.RuleID != nil && *e.RuleID != 0 &&
-		(e.RuleLevel == "hard_block" || e.RuleLevel == "enabled")
+	if e.Reason != "attack_protection" || e.RuleID == nil || *e.RuleID == 0 {
+		return false
+	}
+	if e.RuleLevel == "hard_block" || e.RuleLevel == "enabled" {
+		return true
+	}
+	// A preset label alone never proves a block. Require the Edge fact
+	// and a recorded block response; historical rows have no such proof.
+	return m.IsAttackPreset(e.RuleLevel) && e.EffectiveAttackRule != nil && *e.EffectiveAttackRule &&
+		r.StatusCode >= 400 && r.StatusCode <= 599
 }

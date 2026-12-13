@@ -165,7 +165,7 @@ func deliverySize(rows []m.NodeAccessLog) int {
 			size += len(*field)
 			*field = strings.Clone(*field)
 		}
-		const optionalEventBytes = 12
+		const optionalEventBytes = 13 // group ID, rule ID and primary block evidence
 		size += cap(r.SecurityEvents) * (int(reflect.TypeFor[m.RequestSecurityEvent]().Size()) + optionalEventBytes)
 		for j := range r.SecurityEvents {
 			e := &r.SecurityEvents[j]
