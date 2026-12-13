@@ -3,8 +3,8 @@ use bytes::Bytes;
 use futures_util::Stream;
 use http::HeaderMap;
 use openflare_security::{
-    AdmissionController, AdmissionRejection, AdmissionScope, BoundedSecurityExecutor,
-    BufferReservation, CancelToken, ExecutionOutcome, ResourceLimits,
+    AdmissionController, AdmissionScope, BoundedSecurityExecutor, BufferReservation, CancelToken,
+    ExecutionOutcome, ResourceLimits,
 };
 use pingora::{
     apps::{HttpPersistentSettings, HttpServerApp, HttpServerOptions, ReusedHttpStream},
@@ -107,15 +107,6 @@ impl Default for SecurityRuntime {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub(super) fn rejection_reason(
-    rejection: &AdmissionRejection,
-) -> (
-    openflare_security::InspectionStatus,
-    openflare_security::InspectionFailureReason,
-) {
-    rejection.to_status_and_reason()
 }
 
 /// Server application wrapper preserving H1 keepalive reuse when `PrebufferedCustomSession` wraps

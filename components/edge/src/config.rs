@@ -177,7 +177,7 @@ pub struct AppliedConfig {
 
 /// The slot is meaningful only in the snapshot that selected it. Neither
 /// the slot nor the Arc can be replaced independently by request hooks.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct MatchedRoute {
     snapshot: Arc<AppliedConfig>,
     slot: usize,
@@ -190,6 +190,20 @@ impl MatchedRoute {
 
     pub fn snapshot(&self) -> &AppliedConfig {
         &self.snapshot
+    }
+
+    /// WAF bindings use the first enabled record for this id, whereas host
+    /// selection breaks equal domain matches in favor of the last record.
+    pub fn waf_binding(&self) -> Self {
+        let id = self.route().id;
+        let slot = self.snapshot.config.routes[..self.slot]
+            .iter()
+            .position(|route| route.enabled && route.id == id)
+            .unwrap_or(self.slot);
+        Self {
+            snapshot: Arc::clone(&self.snapshot),
+            slot,
+        }
     }
 }
 
@@ -890,6 +904,26 @@ mod tests {
             (second.snapshot().release_sequence, second.route().id),
             (2, 3)
         );
+    }
+
+    #[test]
+    fn policy_keeps_first_enabled_binding_for_a_repeated_id() {
+        let json = payload(0);
+        let digest = hex::encode(Sha256::digest(json.as_bytes()));
+        let mut snapshot = decode("v1", "chk", 1, &digest, &json).unwrap();
+        let mut route = snapshot.config.routes[0].clone();
+        route.id = 43;
+        let mut disabled = route.clone();
+        disabled.enabled = false;
+        let mut other = route.clone();
+        other.id = 15;
+        snapshot.config.routes = vec![disabled, other, route.clone(), route];
+        let snapshot = Arc::new(snapshot);
+        let matched = snapshot.bind_route("example.com").unwrap();
+        let binding = matched.waf_binding();
+        assert!(std::ptr::eq(matched.route(), &snapshot.config.routes[3]));
+        assert!(std::ptr::eq(binding.route(), &snapshot.config.routes[2]));
+        assert!(std::ptr::eq(matched.snapshot(), binding.snapshot()));
     }
 
     #[test]
