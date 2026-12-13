@@ -1,4 +1,4 @@
-use crate::protocol::config::{Config, PoWPageConfig, Route, WafIPGroup};
+use crate::protocol::config::{Config, PoWPageConfig, Route, UpstreamUrl, WafIPGroup};
 use anyhow::{bail, Context, Result};
 use pingora::tls::pkey::{PKey, Private};
 use pingora::tls::x509::X509;
@@ -480,7 +480,7 @@ fn validate(config: &Config) -> Result<()> {
             crate::pages::validate(deployment)?;
         } else if !route.is_pages() && !route.is_tunnel() && !route.is_compute() {
             for upstream in route.upstreams() {
-                let url = url::Url::parse(upstream).context("invalid upstream URL")?;
+                let url = upstream.parsed().context("invalid upstream URL")?;
                 if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
                     bail!("unsupported upstream transport on {}", route.display_name());
                 }
@@ -569,7 +569,7 @@ impl Route {
         }
     }
 
-    pub fn upstreams(&self) -> &[String] {
+    pub fn upstreams(&self) -> &[UpstreamUrl] {
         if self.upstreams.is_empty() {
             std::slice::from_ref(&self.origin_url)
         } else {
@@ -802,6 +802,33 @@ mod tests {
     }
 
     #[test]
+    fn upstream_validation_uses_the_pool_without_rewriting_the_wire_urls() {
+        let load = |body: &serde_json::Value| {
+            let payload = body.to_string();
+            let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
+            decode("v1", "checksum", 1, &digest, &payload)
+        };
+        let mut body: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        let route = &mut body["snapshot"]["routes"][0];
+        route["origin_url"] = serde_json::json!("path-only");
+        route["upstreams"] = serde_json::json!(["HTTP://Origin.Example:80"]);
+        let decoded = load(&body).unwrap();
+        let route = decoded.route_for_host("example.com").unwrap();
+        let url = route.upstreams()[0].parsed().unwrap();
+        assert_eq!(url.as_str(), "http://origin.example/");
+        let wire = serde_json::to_value(route).unwrap();
+        assert_eq!(
+            wire["upstreams"],
+            serde_json::json!(["HTTP://Origin.Example:80"])
+        );
+        assert_eq!(wire["origin_url"], "path-only");
+
+        body["snapshot"]["routes"][0]["upstreams"] = serde_json::Value::Null;
+        let error = load(&body).err().expect("invalid single origin");
+        assert_eq!(error.to_string(), "invalid upstream URL");
+    }
+
+    #[test]
     fn checks_payload_digest_before_decoding() {
         let payload = payload(0);
         let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
@@ -856,7 +883,6 @@ mod tests {
                 site_name: "wildcard".into(),
                 domains: vec!["*.example.com".into()],
                 domain_cert_ids: vec![10],
-                origin_url: "http://127.0.0.1:9080".into(),
                 origin_host: String::new(),
                 upstreams: vec![],
                 enabled: true,
@@ -870,7 +896,6 @@ mod tests {
                 site_name: "exact".into(),
                 domains: vec!["api.example.com".into()],
                 domain_cert_ids: vec![20],
-                origin_url: "http://127.0.0.1:9081".into(),
                 origin_host: String::new(),
                 upstreams: vec![],
                 enabled: true,

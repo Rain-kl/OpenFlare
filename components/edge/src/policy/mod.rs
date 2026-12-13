@@ -192,7 +192,7 @@ mod tests {
             site_name: "site".into(),
             domains: vec!["example.com".into()],
             domain_cert_ids: vec![0],
-            origin_url: String::new(),
+            origin_url: Default::default(),
             origin_host: String::new(),
             custom_headers: vec![],
             cache: None,

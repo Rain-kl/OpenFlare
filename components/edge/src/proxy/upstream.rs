@@ -72,13 +72,12 @@ impl ProxyService {
         while ctx.upstream_index < count {
             let index = ctx.upstream_start.wrapping_add(ctx.upstream_index) % count;
             ctx.upstream_index += 1;
-            let parsed;
             let upstream = if let Some(target) = pages_target {
                 target
             } else {
-                parsed = Url::parse(&upstreams[index])
-                    .map_err(|error| Error::because(InternalError, "invalid upstream", error))?;
-                &parsed
+                upstreams[index]
+                    .parsed()
+                    .map_err(|error| Error::because(InternalError, "invalid upstream", error))?
             };
             let (host, port) = upstream_address(upstream)
                 .map_err(|error| Error::because(InternalError, "invalid upstream", error))?;
@@ -620,7 +619,9 @@ fn rewrite_upstream_uri(
     if route.pages.is_some() {
         return Ok(pages_api.map(|url| url[Position::BeforePath..Position::AfterQuery].to_owned()));
     }
-    let origin = Url::parse(&route.origin_url)
+    let origin = route
+        .origin_url
+        .parsed()
         .map_err(|error| Error::because(HTTPStatus(502), "invalid origin URI", error))?;
     if origin.path() == "/" && origin.query().is_none() {
         return Ok(None);
@@ -680,6 +681,24 @@ mod tests {
             },
             upstream_generation: 7,
         }
+    }
+
+    #[test]
+    fn pooled_origin_rewrites_from_the_primary_url_only() {
+        let mut route = crate::protocol::config::Route {
+            origin_url: serde_json::from_value("https://origin.test/prefix/?fixed=1".into())
+                .unwrap(),
+            upstreams: serde_json::from_value(serde_json::json!(["https://other.test/node/"]))
+                .unwrap(),
+            ..Default::default()
+        };
+        let request = "/orders?item=3".parse().unwrap();
+        let path = rewrite_upstream_uri(&route, &request, None).unwrap();
+        assert_eq!(path.as_deref(), Some("/prefix/orders?fixed=1"));
+
+        route.origin_url = Default::default();
+        let error = rewrite_upstream_uri(&route, &request, None).unwrap_err();
+        assert_eq!(error.etype(), &HTTPStatus(502));
     }
 
     #[test]
