@@ -6,78 +6,33 @@ package pages
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/pagesarchive"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
-// GetDeploymentPackageHash returns the upload SHA-256 hash of the deployment package.
-// Prefer GetProjectLatestPackageHash for Agent latest-pointer pulls.
-func GetDeploymentPackageHash(ctx context.Context, readSnapshot ActiveSnapshotReader, deploymentID uint) (string, error) {
-	deployment, err := store.GetPagesDeploymentByID(ctx, deploymentID)
-	if err != nil {
-		return "", err
-	}
-	if err = ensureDeploymentInActiveSnapshot(ctx, readSnapshot, deployment.ID); err != nil {
-		return "", err
-	}
-	return deploymentPackageHash(ctx, deployment)
-}
-
-// GetProjectLatestPackageHash returns the package hash of a project's active deployment.
-// This is the Agent "latest" pointer: callers pass project_id only.
-func GetProjectLatestPackageHash(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) (uint, string, error) {
-	deployment, err := resolveProjectActiveDeploymentForAgent(ctx, readSnapshot, projectID)
-	if err != nil {
-		return 0, "", err
-	}
-	hash, err := deploymentPackageHash(ctx, deployment)
-	if err != nil {
-		return 0, "", err
-	}
-	return deployment.ID, hash, nil
-}
-
-// OpenDeploymentPackage opens the deployment artifact from the upload storage framework.
-func OpenDeploymentPackage(ctx context.Context, readSnapshot ActiveSnapshotReader, deploymentID uint) (DeploymentPackage, error) {
-	deployment, err := store.GetPagesDeploymentByID(ctx, deploymentID)
-	if err != nil {
-		return DeploymentPackage{}, err
-	}
-	if err = ensureDeploymentInActiveSnapshot(ctx, readSnapshot, deployment.ID); err != nil {
-		return DeploymentPackage{}, err
-	}
-	if deployment.UploadID == 0 {
-		if err := ensureDeploymentUploadRecord(ctx, deployment); err != nil {
-			return DeploymentPackage{}, err
-		}
-	}
-	return openDeploymentPackageFromUpload(ctx, deployment.UploadID, deployment.ID)
-}
-
 // OpenProjectLatestPackage opens the currently active deployment package for a project.
 func OpenProjectLatestPackage(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) (DeploymentPackage, error) {
-	deployment, err := resolveProjectActiveDeploymentForAgent(ctx, readSnapshot, projectID)
+	deployment, err := resolveDownloadDeployment(ctx, readSnapshot, projectID)
 	if err != nil {
 		return DeploymentPackage{}, err
-	}
-	if deployment.UploadID == 0 {
-		if err := ensureDeploymentUploadRecord(ctx, deployment); err != nil {
-			return DeploymentPackage{}, err
-		}
 	}
 	return openDeploymentPackageFromUpload(ctx, deployment.UploadID, deployment.ID)
 }
 
-func resolveProjectActiveDeploymentForAgent(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) (*store.PagesDeployment, error) {
+func resolveDownloadDeployment(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) (*store.PagesDeployment, error) {
 	_, deployment, err := resolvePagesRelease(ctx, readSnapshot, projectID)
-	return deployment, err
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureDeploymentUploadRecord(ctx, deployment); err != nil {
+		return nil, err
+	}
+	return deployment, nil
 }
 
 func resolvePagesRelease(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) (*store.PagesProject, *store.PagesDeployment, error) {
@@ -105,41 +60,6 @@ func resolvePagesRelease(ctx context.Context, readSnapshot ActiveSnapshotReader,
 		return nil, nil, newValidationError(errPagesDeploymentMismatch)
 	}
 	return project, deployment, nil
-}
-
-func deploymentPackageHash(ctx context.Context, deployment *store.PagesDeployment) (string, error) {
-	if deployment == nil {
-		return "", newNotFoundError(errPagesDeploymentNotFound)
-	}
-	if deployment.UploadID == 0 {
-		if err := ensureDeploymentUploadRecord(ctx, deployment); err != nil {
-			return "", err
-		}
-		reloaded, err := store.GetPagesDeploymentByID(ctx, deployment.ID)
-		if err != nil {
-			return "", err
-		}
-		deployment = reloaded
-	}
-	if deployment.UploadID == 0 {
-		hash := strings.TrimSpace(deployment.Checksum)
-		if hash == "" {
-			return "", newValidationError(errPagesDeploymentHashMissing)
-		}
-		return hash, nil
-	}
-	uploadRecord, err := upload.GetActiveUpload(ctx, deployment.UploadID)
-	if err != nil {
-		return "", fmt.Errorf("pages deployment archive was not found: %w", err)
-	}
-	hash := strings.TrimSpace(uploadRecord.Hash)
-	if hash == "" {
-		hash = strings.TrimSpace(deployment.Checksum)
-	}
-	if hash == "" {
-		return "", newValidationError(errPagesDeploymentHashMissing)
-	}
-	return hash, nil
 }
 
 func openDeploymentPackageFromUpload(ctx context.Context, uploadID uint64, deploymentID uint) (DeploymentPackage, error) {
@@ -178,33 +98,13 @@ func ensureDeploymentUploadRecord(ctx context.Context, deployment *store.PagesDe
 	if err != nil {
 		return err
 	}
-	if _, err := hydrateLegacyDeploymentUpload(ctx, deployment, project); err != nil {
-		return err
-	}
-	return nil
-}
-
-func hydrateLegacyDeploymentUpload(
-	ctx context.Context,
-	deployment *store.PagesDeployment,
-	project *store.PagesProject,
-) (*model.Upload, error) {
-	if deployment == nil || project == nil {
-		return nil, newNotFoundError(errPagesDeploymentNotFound)
-	}
-	if deployment.UploadID > 0 {
-		uploadRecord, err := upload.GetActiveUpload(ctx, deployment.UploadID)
-		if err == nil {
-			return &uploadRecord, nil
-		}
-	}
 
 	artifactPath, _, err := upload.ResolveLocalFile(ctx, upload.LocalFileCandidateRequest{
 		StoredPath:    deployment.ArtifactPath,
 		RelativePaths: pagesLegacyRelativeCandidates(project, deployment),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("pages deployment archive was not found: %w", err)
+		return fmt.Errorf("pages deployment archive was not found: %w", err)
 	}
 
 	ingestResult, err := ingestPagesDeploymentPackage(
@@ -216,7 +116,7 @@ func hydrateLegacyDeploymentUpload(
 		pagesarchive.FormatZip,
 	)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	winnerUploadID, err := attachLegacyDeploymentUpload(
 		ctx,
@@ -233,15 +133,14 @@ func hydrateLegacyDeploymentUpload(
 		}
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	winner, err := upload.GetActiveUpload(ctx, winnerUploadID)
-	if err != nil {
-		return nil, err
+	if _, err := upload.GetActiveUpload(ctx, winnerUploadID); err != nil {
+		return err
 	}
 	deployment.UploadID = winnerUploadID
 	deployment.ArtifactPath = ""
-	return &winner, nil
+	return nil
 }
 
 func attachLegacyDeploymentUpload(

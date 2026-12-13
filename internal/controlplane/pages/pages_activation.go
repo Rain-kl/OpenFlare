@@ -79,9 +79,6 @@ func ensureActivationDeploymentUpload(ctx context.Context, projectID uint, deplo
 	if deployment.ProjectID != projectID {
 		return newValidationError(errPagesDeploymentMismatch)
 	}
-	if deployment.UploadID != 0 {
-		return nil
-	}
 	return ensureDeploymentUploadRecord(ctx, deployment)
 }
 
@@ -209,24 +206,6 @@ func switchActiveDeploymentTx(
 	return store.SwitchPagesDeploymentTx(txCtx, project, deployment, now, now.Add(ofpdRetiredReadWindow))
 }
 
-// ensureDeploymentInActiveSnapshot allows download of a specific deployment when
-// it is the project's current active deployment and the project is used by the
-// active main config.
-func ensureDeploymentInActiveSnapshot(ctx context.Context, readSnapshot ActiveSnapshotReader, deploymentID uint) error {
-	deployment, err := store.GetPagesDeploymentByID(ctx, deploymentID)
-	if err != nil {
-		return err
-	}
-	project, err := store.GetPagesProjectByID(ctx, deployment.ProjectID)
-	if err != nil {
-		return err
-	}
-	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID != deployment.ID {
-		return newValidationError(errPagesPackageNotInActiveConfig)
-	}
-	return ensureProjectInActiveConfig(ctx, readSnapshot, project.ID)
-}
-
 // ensureProjectInActiveConfig checks that the Pages project is referenced by at
 // least one pages route in the active main config snapshot.
 func ensureProjectInActiveConfig(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint) error {
@@ -257,15 +236,10 @@ func ensureProjectInActiveConfig(ctx context.Context, readSnapshot ActiveSnapsho
 		if route.PagesDeployment.DeploymentID == 0 {
 			continue
 		}
-		if route.PagesDeployment.DeploymentID != 0 {
-			// Historical snapshot may only pin deployment_id.
-			snapDeployment, snapErr := store.GetPagesDeploymentByID(ctx, route.PagesDeployment.DeploymentID)
-			if snapErr != nil {
-				continue
-			}
-			if snapDeployment.ProjectID == projectID {
-				return nil
-			}
+		// Historical snapshots may only pin deployment_id.
+		snapDeployment, snapErr := store.GetPagesDeploymentByID(ctx, route.PagesDeployment.DeploymentID)
+		if snapErr == nil && snapDeployment.ProjectID == projectID {
+			return nil
 		}
 	}
 	return newValidationError(errPagesPackageNotInActiveConfig)
