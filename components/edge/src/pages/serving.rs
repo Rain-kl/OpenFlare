@@ -70,7 +70,7 @@ fn pages_fallback(deployment: &PagesDeployment) -> &str {
     if path.is_empty() { "index.html" } else { path }
 }
 
-pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<String> {
+pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<Url> {
     if !deployment.api_proxy_enabled {
         return None;
     }
@@ -128,7 +128,7 @@ pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<Stri
     if query.is_some() {
         target.set_query(query);
     }
-    Some(target.into())
+    Some(target)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -966,16 +966,18 @@ mod tests {
         assert!(pages_resolve(&deployment, Path::new("/srv"), "/../secret").is_none());
 
         assert_eq!(
-            pages_api_target(&deployment, "/users?page=2").unwrap(),
+            pages_api_target(&deployment, "/users?page=2")
+                .unwrap()
+                .as_str(),
             "https://api.example.com/users?page=2"
         );
         assert_eq!(
-            pages_api_target(&deployment, "/").unwrap(),
+            pages_api_target(&deployment, "/").unwrap().as_str(),
             "https://api.example.com/"
         );
         deployment.api_proxy_rewrite = "/v1".into();
         assert_eq!(
-            pages_api_target(&deployment, "/users").unwrap(),
+            pages_api_target(&deployment, "/users").unwrap().as_str(),
             "https://api.example.com/v1/users"
         );
     }

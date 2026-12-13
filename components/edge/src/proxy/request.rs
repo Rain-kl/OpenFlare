@@ -135,7 +135,15 @@ impl ProxyService {
             });
         }
         ctx.upstream_start = config.upstream_start(route.id);
+        let pages_target = || {
+            route.pages.as_ref().and_then(|deployment| {
+                let uri = &session.req_header().uri;
+                let target = uri.path_and_query().map_or(uri.path(), |pq| pq.as_str());
+                crate::pages::pages_api_target(deployment, target).map(Box::new)
+            })
+        };
         if session.as_downstream().is_subrequest() {
+            ctx.pages_api = pages_target();
             return Ok(false);
         }
         let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
@@ -194,9 +202,8 @@ impl ProxyService {
         let pow_session =
             self.pow
                 .valid_session(&context.host, &context.cookie, policy::unix_now());
-        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
-            crate::pages::pages_api_target(deployment, &context.path).is_some()
-        });
+        ctx.pages_api = pages_target();
+        let pages_local = route.is_pages() && ctx.pages_api.is_none();
         let is_websocket_upgrade = session.req_header().version == http::Version::HTTP_11
             && session
                 .req_header()
@@ -239,7 +246,6 @@ impl ProxyService {
             if let Some((decision, audit, preview_has_body, trunc)) = precheck_done {
                 (Some((decision, audit, preview_has_body)), trunc)
             } else if has_body {
-                let pages_local = route.is_pages() && !pages_api;
                 let mut prebuffered = match self
                     .read_preupstream_waf_body(
                         session,
@@ -472,7 +478,7 @@ impl ProxyService {
         if !matches!(decision, PolicyDecision::Continue) {
             return respond_policy_decision(session, decision).await;
         }
-        if route.is_pages() && !pages_api {
+        if pages_local {
             if crate::pages::serve_pages(
                 session,
                 route,

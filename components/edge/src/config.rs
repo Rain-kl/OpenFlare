@@ -365,7 +365,7 @@ fn validate(config: &Config) -> Result<()> {
             crate::pages::validate(deployment)?;
         } else if !route.is_pages() && !route.is_tunnel() && !route.is_compute() {
             for upstream in route.upstreams() {
-                let url = url::Url::parse(&upstream).context("invalid upstream URL")?;
+                let url = url::Url::parse(upstream).context("invalid upstream URL")?;
                 if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
                     bail!("unsupported upstream transport on {}", route.display_name());
                 }
@@ -484,11 +484,11 @@ impl Route {
         }
     }
 
-    pub fn upstreams(&self) -> Vec<String> {
+    pub fn upstreams(&self) -> &[String] {
         if self.upstreams.is_empty() {
-            vec![self.origin_url.clone()]
+            std::slice::from_ref(&self.origin_url)
         } else {
-            self.upstreams.clone()
+            &self.upstreams
         }
     }
 
