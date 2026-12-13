@@ -12,6 +12,10 @@ import (
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
+// RoutinePathRunes is the capture limit of a non-WAF request log. Reaching
+// it leaves completeness unknown even if the historical SQL prefix is longer.
+const RoutinePathRunes = 100
+
 // RequestSignal is a value projection, never a reference to a request, its
 // audit JSON, or an optional attachment. Rule facts refer to the primary
 // decision only; an observation elsewhere in the graph did not cause a block.
@@ -123,7 +127,8 @@ func candidatePath(r *m.NodeAccessLog) (string, string) {
 	path = strings.Clone(path)
 	normalized := strings.ToLower(path)
 	// The SQL projection cannot tell exact-boundary from truncated rows.
-	if len(path) >= maxPath || !strings.HasPrefix(path, "/") || !utf8.ValidString(path) {
+	if len(path) >= maxPath || !strings.HasPrefix(path, "/") || !utf8.ValidString(path) ||
+		r.WAFAction == "" && len(path) >= RoutinePathRunes && utf8.RuneCountInString(path) >= RoutinePathRunes {
 		return normalized, ""
 	}
 	return normalized, path

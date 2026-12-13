@@ -92,7 +92,11 @@ func TestHTTPPathProjection(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"/Catalog/A?item=25", "/Catalog/A"},
 		{"/docs/ABC#intro", "/docs/ABC"},
-		{"/" + strings.Repeat("A", 254), "/" + strings.Repeat("A", 254)},
+		{"/" + strings.Repeat("A", 98), "/" + strings.Repeat("A", 98)},
+		{"/" + strings.Repeat("A", 99), ""},
+		{"/" + strings.Repeat("é", 98), "/" + strings.Repeat("é", 98)},
+		{"/" + strings.Repeat("é", 99), ""},
+		{"/" + strings.Repeat("A", 254), ""},
 		{"/" + strings.Repeat("A", 255), ""},
 		{"/" + strings.Repeat("啊", 85), ""},
 		{"catalogue", ""},
@@ -101,4 +105,10 @@ func TestHTTPPathProjection(t *testing.T) {
 		_, got := candidatePath(&m.NodeAccessLog{StatusCode: 404, Path: tc.raw})
 		require.Equal(t, tc.want, got)
 	}
+	observed := &m.NodeAccessLog{StatusCode: 403, WAFAction: "blocked", Path: "/" + strings.Repeat("A", 254)}
+	_, got := candidatePath(observed)
+	require.Equal(t, observed.Path, got)
+	observed.Path += "b"
+	_, got = candidatePath(observed)
+	require.Empty(t, got)
 }
