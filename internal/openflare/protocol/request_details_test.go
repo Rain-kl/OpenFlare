@@ -65,8 +65,12 @@ func TestAccessDetailItemsStayIndependent(t *testing.T) {
 	require.Contains(t, details.projections[detailKey{detailBatch, detailRequest}], "53")
 	require.Contains(t, details.projections[detailKey{detailBatch, secondID}], "17")
 
-	require.NoError(t, json.Unmarshal([]byte("[]"), &details))
-	require.Empty(t, details.projections)
+	// A reused receiver must not retain old details or publish an over-limit prefix.
+	for _, replacement := range []string{"[]", "{}", "[" + detailEntry + strings.Repeat(",null", maxDetailAttachments) + "]"} {
+		require.NoError(t, json.Unmarshal([]byte(raw), &details))
+		require.NoError(t, json.Unmarshal([]byte(replacement), &details))
+		require.Empty(t, details.projections)
+	}
 }
 
 func TestAccessDetailRejectionNeverChangesReceiptIdentity(t *testing.T) {

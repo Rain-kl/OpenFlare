@@ -32,7 +32,11 @@ func (a AccessLogDetails) GoString() string { return a.String() }
 // UnmarshalJSON treats invalid optional data as absent. An attachment cannot
 // prevent a valid summary from being processed, even if the envelope is wrong.
 func (a *AccessLogDetails) UnmarshalJSON(data []byte) error {
-	a.projections = nil
+	a.projections = decodeDetailProjections(data)
+	return nil
+}
+
+func decodeDetailProjections(data []byte) map[detailKey]string {
 	if len(data) > maxDetailUpload {
 		return nil
 	}
@@ -46,8 +50,7 @@ func (a *AccessLogDetails) UnmarshalJSON(data []byte) error {
 			return nil
 		}
 	}
-	a.projections = dst.byID
-	return nil
+	return dst.byID
 }
 
 // Each item is projected before the decoder reuses its input buffer.
