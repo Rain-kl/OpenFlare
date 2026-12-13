@@ -262,6 +262,16 @@ func TestGormNodeAccessLogDistinctIPExcludesEmpty(t *testing.T) {
 	if len(agg) != 1 || agg[0].NodeID != "n1" || agg[0].RequestCount != 3 || agg[0].UniqueIPCount != 1 {
 		t.Fatalf("node aggregates got %+v", agg)
 	}
+
+	// A page outside the result set still needs the full count, not one row per IP.
+	var resultRows int64
+	require.NoError(t, s.db.Callback().Query().After("gorm:query").Register("test:count-profile-ips", func(tx *gorm.DB) {
+		resultRows = tx.RowsAffected
+	}))
+	profiles, err := s.CountIPSummaries(ctx, model.OpenFlareAccessLogQuery{Page: 3, PageSize: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, profiles)
+	require.EqualValues(t, 1, resultRows)
 }
 
 // TestGormNodeAggregatesExcludeEmptyNodeID 验证空 node_id 行不参与 NodeAggregates 分组、
