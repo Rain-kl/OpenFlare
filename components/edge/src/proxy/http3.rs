@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{oneshot, watch},
+    sync::{oneshot, watch, OwnedSemaphorePermit},
     task::JoinSet,
 };
 mod session;
@@ -518,6 +518,29 @@ fn validate_fields(
     Ok(length)
 }
 
+// Pingora can retain a slice after H3Session hands off its last chunk. Tie
+// the staging budget to the shared allocation, not to the response lifetime.
+struct StagedBody {
+    data: Vec<u8>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for StagedBody {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+fn finish_staging(data: Vec<u8>, permit: Option<OwnedSemaphorePermit>) -> Bytes {
+    match permit {
+        Some(permit) if !data.is_empty() => Bytes::from_owner(StagedBody {
+            data,
+            _permit: permit,
+        }),
+        _ => Bytes::from(data),
+    }
+}
+
 /// Admit exactly one QUIC request into the authoritative Pingora HttpProxy.
 /// No intermediate sockets, HTTP/2 framing, reqwest client or TLS decryption
 /// are involved once the QUIC handshake has authenticated the SNI.
@@ -611,10 +634,14 @@ async fn forward(
         || declared_size.is_none()
         || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY as u64);
     let mut buffer = None;
-    let _staging = if eager && !bodyless {
-        let max = declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize);
-        let units = max.div_ceil(STAGING_UNIT);
-        if units == 0 {
+    if eager {
+        let limit = if bodyless {
+            0
+        } else {
+            declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize)
+        };
+        let units = limit.div_ceil(STAGING_UNIT);
+        let permit = if units == 0 {
             None
         } else {
             match context
@@ -627,15 +654,6 @@ async fn forward(
                     return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await
                 }
             }
-        }
-    } else {
-        None
-    };
-    if eager {
-        let limit = if bodyless {
-            0
-        } else {
-            declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize)
         };
         let mut data = Vec::new();
         loop {
@@ -677,7 +695,7 @@ async fn forward(
                 http::HeaderValue::from_str(&data.len().to_string())?,
             );
         }
-        buffer = Some(Bytes::from(data));
+        buffer = Some(finish_staging(data, permit));
     }
     let effective_size = declared_size.or_else(|| buffer.as_ref().map(|bytes| bytes.len() as u64));
     let session = session::H3Session::new(

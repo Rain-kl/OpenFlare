@@ -57,15 +57,6 @@ func ListAccessLogWAFIPAggregates(ctx context.Context, query model.OpenFlareAcce
 	return result, nil
 }
 
-// InsertAccessLogsBatch inserts access log rows into the active log store.
-func InsertAccessLogsBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.AccessLogs.InsertBatch(ctx, records)
-}
-
 // ListAccessLogs lists access logs matching query.
 func ListAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]*model.OpenFlareAccessLog, error) {
 	s, err := logstore.Active(ctx)

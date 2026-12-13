@@ -14,6 +14,7 @@ use quinn::{Connection, Endpoint, EndpointConfig, RecvStream, SendStream, TokioR
 use rustls::pki_types::CertificateDer;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -57,8 +58,8 @@ pub struct QuicTransport {
     port: u16,
     active_channels: Vec<ChannelKind>,
     endpoint: Endpoint,
-    conns: Mutex<HashMap<(String, ChannelKind), QuicConnEntry>>,
-    dial_failures: Mutex<HashMap<(String, ChannelKind), DialFailure>>,
+    conns: Mutex<HashMap<(Cow<'static, str>, ChannelKind), QuicConnEntry>>,
+    dial_failures: Mutex<HashMap<(Cow<'static, str>, ChannelKind), DialFailure>>,
     dial_notify: Arc<Notify>,
     last_identity_sha256: Mutex<String>,
 }
@@ -85,13 +86,28 @@ impl QuicTransport {
         })
     }
 
-    fn connection(&self, peer_id: &str, channel: ChannelKind) -> Option<(Connection, Arc<Semaphore>)> {
+    fn with_live_connection<T>(
+        &self,
+        peer_id: &str,
+        channel: ChannelKind,
+        select: impl FnOnce(&QuicConnEntry) -> T,
+    ) -> Option<T> {
         self.conns
             .lock()
             .expect("mesh QUIC conns lock poisoned")
-            .get(&(peer_id.to_owned(), channel))
+            .get(&(Cow::Borrowed(peer_id), channel))
             .filter(|entry| entry.connection.close_reason().is_none())
-            .map(|entry| (entry.connection.clone(), entry.client_permits.clone()))
+            .map(select)
+    }
+
+    fn connection(
+        &self,
+        peer_id: &str,
+        channel: ChannelKind,
+    ) -> Option<(Connection, Arc<Semaphore>)> {
+        self.with_live_connection(peer_id, channel, |entry| {
+            (entry.connection.clone(), entry.client_permits.clone())
+        })
     }
 
     fn record_dial_failure(&self, peer_id: &str, channel: ChannelKind) {
@@ -99,7 +115,7 @@ impl QuicTransport {
             .dial_failures
             .lock()
             .expect("mesh QUIC dial failures lock poisoned");
-        let key = (peer_id.to_owned(), channel);
+        let key = (Cow::Owned(peer_id.to_owned()), channel);
         let delay = failures
             .get(&key)
             .map_or(BASE_DIAL_BACKOFF, |f| f.delay.saturating_mul(2))
@@ -144,8 +160,14 @@ impl QuicTransport {
         }
         // Only reject cross-sided duplicate if NEITHER side matches initiator direction while an active conn exists;
         // on reconnection, allow replacing an old connection gracefully so half-open zombies never blackhole links!
-        if expected.is_none() && self.node_id < peer.node_id && self.connection(&peer.node_id, channel).is_some() {
-            connection.close(0u32.into(), b"mesh QUIC preferred initiator direction active");
+        if expected.is_none()
+            && self.node_id < peer.node_id
+            && self.is_connected(&peer.node_id, channel)
+        {
+            connection.close(
+                0u32.into(),
+                b"mesh QUIC preferred initiator direction active",
+            );
             return;
         }
 
@@ -154,7 +176,7 @@ impl QuicTransport {
         let old = {
             let mut conns = self.conns.lock().expect("mesh QUIC conns lock poisoned");
             conns.insert(
-                (peer.node_id.clone(), channel),
+                (Cow::Owned(peer.node_id.clone()), channel),
                 QuicConnEntry {
                     connection: connection.clone(),
                     endpoint: peer.clone(),
@@ -186,7 +208,7 @@ impl QuicTransport {
                 this.dial_failures
                     .lock()
                     .expect("mesh QUIC dial failures lock poisoned")
-                    .remove(&(backoff_peer, channel));
+                    .remove(&(Cow::Owned(backoff_peer), channel));
             }
         });
 
@@ -308,7 +330,8 @@ impl MeshTransport for QuicTransport {
     }
 
     fn is_connected(&self, peer_id: &str, channel: ChannelKind) -> bool {
-        self.connection(peer_id, channel).is_some()
+        self.with_live_connection(peer_id, channel, |_| ())
+            .is_some()
     }
 
     fn connected_peers(&self) -> Vec<(String, Duration)> {
@@ -317,7 +340,7 @@ impl MeshTransport for QuicTransport {
             .expect("mesh QUIC conns lock poisoned")
             .iter()
             .filter(|((_, _), entry)| entry.connection.close_reason().is_none())
-            .map(|((id, _), entry)| (id.clone(), entry.connection.rtt()))
+            .map(|((id, _), entry)| (id.to_string(), entry.connection.rtt()))
             .collect()
     }
 
@@ -353,11 +376,11 @@ impl MeshTransport for QuicTransport {
         {
             let mut conns = self.conns.lock().expect("mesh QUIC conns lock poisoned");
             conns.retain(|(id, channel), entry| {
-                let peer_still_member = active_peers.contains_key(id);
+                let peer_still_member = active_peers.contains_key(id.as_ref());
                 let keep = !identity_changed
                     && self.active_channels.contains(channel)
                     && active_peers
-                        .get(id)
+                        .get(id.as_ref())
                         .is_some_and(|p| p == &entry.endpoint)
                     && entry.connection.close_reason().is_none();
                 if !keep {
@@ -388,7 +411,7 @@ impl MeshTransport for QuicTransport {
             .lock()
             .expect("mesh QUIC dial failures lock poisoned")
             .retain(|(id, channel), _| {
-                self.active_channels.contains(channel) && active_peers.contains_key(id)
+                self.active_channels.contains(channel) && active_peers.contains_key(id.as_ref())
             });
         self.dial_notify.notify_one();
         Ok(())
@@ -559,12 +582,12 @@ impl MeshTransport for QuicTransport {
                         .expect("mesh QUIC dial failures lock poisoned");
                     let now = Instant::now();
                     let mut list = Vec::new();
-                    for peer in dial_peers.peers() {
+                    for peer in dial_peers.snapshot().iter() {
                         if dial_self.node_id >= peer.node_id {
                             continue;
                         }
                         for &channel in &dial_self.active_channels {
-                            let key = (peer.node_id.clone(), channel);
+                            let key = (Cow::Borrowed(peer.node_id.as_str()), channel);
                             let busy = failures.get(&key).is_some_and(|f| f.retry_at > now);
                             if !conns.contains_key(&key) && !busy {
                                 list.push((peer.clone(), channel));
@@ -677,4 +700,54 @@ fn try_bind_udp(address: SocketAddr, dual_stack: bool) -> io::Result<Socket> {
     let _ = socket.set_send_buffer_size(UDP_BUFFER_BYTES);
     socket.bind(&address.into())?;
     Ok(socket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{peer_entry_for_test, Mesh, MeshConfig, NoopRelayHandler, NoopRpcHandler};
+
+    #[tokio::test]
+    async fn closed_channel_is_ineligible_before_cleanup_and_rejoins_with_new_permits() {
+        let cfg = MeshConfig {
+            cache_transport: TransportKind::Quic,
+            bind_grpc: false,
+            ..MeshConfig::default()
+        };
+        let a = Mesh::bind("a", 0, cfg.clone()).unwrap();
+        let b = Mesh::bind("b", 0, cfg).unwrap();
+        for (node, peer) in [(&a, &b), (&b, &a)] {
+            node.reconcile_peers(vec![peer_entry_for_test(peer).unwrap()])
+                .await
+                .unwrap();
+            tokio::spawn(
+                node.clone()
+                    .run(Arc::new(NoopRpcHandler), Arc::new(NoopRelayHandler)),
+            );
+        }
+        let transport = a.quic.as_ref().unwrap();
+        let channel = ChannelKind::ComputeRelay;
+        let wait_live = || async {
+            timeout(Duration::from_secs(6), async {
+                while !transport.is_connected("b", channel)
+                    || !transport.is_connected("b", ChannelKind::TunnelRelay)
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                transport.connection("b", channel).unwrap()
+            })
+            .await
+            .unwrap()
+        };
+        let (old, permits) = wait_live().await;
+        // On this single-threaded runtime the dialer has not yet pruned the closed entry.
+        old.close(0u32.into(), b"test");
+        assert!(!transport.is_connected("b", channel));
+        assert!(transport.connection("b", channel).is_none());
+        assert!(transport.is_connected("b", ChannelKind::TunnelRelay));
+
+        let (new, fresh) = wait_live().await;
+        assert_ne!(old.stable_id(), new.stable_id());
+        assert!(!Arc::ptr_eq(&permits, &fresh));
+    }
 }

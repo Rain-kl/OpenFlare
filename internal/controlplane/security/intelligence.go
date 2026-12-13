@@ -38,7 +38,8 @@ func AnalyzeNextPage(ctx context.Context) (bool, int, error) {
 	if err != nil {
 		return false, 0, err
 	}
-	now := time.Now().UTC()
+	// Start the sweep at the same precision persisted in StartedUs for later pages.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	if p.Backend != backend {
 		p = store.IntelligenceProgress{ID: p.ID, Revision: p.Revision, Backend: backend, Replaying: p.Replaying, ReplayUs: p.ReplayUs}
 	}

@@ -76,7 +76,10 @@ func investigationFixture(t *testing.T, dialect string, conn *gorm.DB) (*cpnode.
       }]}],
       "access_log_details":[{"batch_id":"%s","request_id":"%s","headers":[{"name":"cookie","value":null}],"body_state":"absent"}]
     }`
-	data := protocol.NodePayload{Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0"}
+	data := protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
+		Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.100", Version: "0.1.0",
+	}
 	wire := fmt.Sprintf(body, caseBatch, now.Unix(), caseRequest, now.Add(-time.Minute).Unix(), now.Add(-time.Minute).UnixMicro(), digest, caseEvent, caseOtherEvent, caseBatch, caseRequest)
 	require.NoError(t, json.Unmarshal([]byte(wire), &data))
 	return edge, data

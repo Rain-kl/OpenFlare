@@ -48,24 +48,40 @@ func validateEventExport(countInvalid func(string) (int64, error)) error {
 	return nil
 }
 
-// Prepare the same identity before either backend sends a batch. Request
-// details determine every parent field, never agent-supplied event fields.
-func bindRequestEvents(rows []m.NodeAccessLog) ([]m.RequestSecurityEvent, error) {
-	var events []m.RequestSecurityEvent
+// ClickHouse must reject invalid evidence before reserving a receipt, but
+// only the actual writer or reconciliation needs the flattened event rows.
+func validatedEventCount(rows []m.NodeAccessLog) (int, error) {
+	total := 0
 	for i := range rows {
 		r := &rows[i]
-		if len(r.SecurityEvents) != int(r.DetectionCount) || r.DetectionCount > m.MaxRequestEvents {
-			return nil, errEvidenceMismatch
+		n := len(r.SecurityEvents)
+		if n != int(r.DetectionCount) || n > m.MaxRequestEvents {
+			return 0, errEvidenceMismatch
 		}
+		if n > 0 && (r.ID == 0 || r.ID > math.MaxInt64 || r.RequestID == "" || r.NodeID == "") {
+			return 0, errEvidenceMismatch
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func bindRequestEvents(rows []m.NodeAccessLog) ([]m.RequestSecurityEvent, error) {
+	total, err := validatedEventCount(rows)
+	if err != nil || total == 0 {
+		return nil, err
+	}
+	events := make([]m.RequestSecurityEvent, 0, total)
+	for i := range rows {
+		r := &rows[i]
 		if r.DetectionCount == 0 {
 			continue
 		}
-		if r.ID == 0 || r.ID > math.MaxInt64 || r.RequestID == "" || r.NodeID == "" {
-			return nil, errEvidenceMismatch
-		}
+		// Bind copies only: the receipt hashes the original request projection.
+		loggedAt := logTimestamp(r.LoggedAt)
 		for j, e := range r.SecurityEvents {
 			e.AccessLogID, e.RequestID, e.NodeID = r.ID, r.RequestID, r.NodeID
-			e.LoggedAt = logTimestamp(r.LoggedAt)
+			e.LoggedAt = loggedAt
 			e.Ordinal = int16(j + 1)
 			events = append(events, e)
 		}

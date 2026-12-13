@@ -164,7 +164,7 @@ func TestResolveReportedNodeIP(t *testing.T) {
 func TestApplyNodeRuntimeUpdatesEdgeConnections(t *testing.T) {
 	node := &cpnode.OpenFlareNode{EdgeConnections: 15}
 
-	// EdgeHealth nil preserves existing EdgeConnections.
+	// Omitted edge_connections preserves existing EdgeConnections.
 	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
 		IP:      "203.0.113.10",
 		Version: "1.0.0",
@@ -173,11 +173,11 @@ func TestApplyNodeRuntimeUpdatesEdgeConnections(t *testing.T) {
 		t.Fatalf("expected existing EdgeConnections 15 to be preserved, got %d", node.EdgeConnections)
 	}
 
-	// EdgeHealth with valid connections updates the field.
+	// A valid connection count updates the field.
 	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
-		IP:         "203.0.113.10",
-		Version:    "1.0.0",
-		EdgeHealth: &protocol.NodeEdgeHealth{Connections: 42},
+		IP:              "203.0.113.10",
+		Version:         "1.0.0",
+		EdgeConnections: new(int64(42)),
 	}, true)
 	if node.EdgeConnections != 42 {
 		t.Fatalf("expected EdgeConnections 42, got %d", node.EdgeConnections)
@@ -185,9 +185,9 @@ func TestApplyNodeRuntimeUpdatesEdgeConnections(t *testing.T) {
 
 	// Negative connections clamp to 0.
 	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
-		IP:         "203.0.113.10",
-		Version:    "1.0.0",
-		EdgeHealth: &protocol.NodeEdgeHealth{Connections: -5},
+		IP:              "203.0.113.10",
+		Version:         "1.0.0",
+		EdgeConnections: new(int64(-5)),
 	}, true)
 	if node.EdgeConnections != 0 {
 		t.Fatalf("expected negative connections to clamp to 0, got %d", node.EdgeConnections)

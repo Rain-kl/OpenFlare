@@ -24,7 +24,7 @@ API 进程每 5 秒按节点列表共用的心跳窗口标记过期节点。**�
 
 发现模式下，成功创建节点记录的请求发出首次上线事件。
 
-运行健康取 Edge 上报的 `edge_status`（兼容旧 `edge_health`）。首次报告建立基线。连接与健康变化通过域事件进入已有推送队列，沿用事件启用状态、通道与推送历史。
+运行健康取 [Edge 心跳](../simplification/2026-12-12-edge-heartbeat-protocol.md)顶层的 `edge_status`，已连接套接字数取 `edge_connections`。首次报告建立基线。连接与健康变化通过域事件进入已有推送队列，沿用事件启用状态、通道与推送历史。
 
 ## Alternatives considered
 

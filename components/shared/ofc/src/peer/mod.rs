@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Semaphore, mpsc},
+    sync::Semaphore,
     time::{Instant, timeout, timeout_at},
 };
 
@@ -85,12 +85,13 @@ impl Request {
 
 #[async_trait]
 pub trait Source: Send + Sync + 'static {
+    /// One initially empty slot per part, in request order. Leave misses untouched.
     async fn read_local(
         &self,
         object: Object,
         parts: &[Part],
         join_origin: bool,
-        output: mpsc::Sender<Option<Bytes>>,
+        output: &mut [Option<Bytes>],
     );
 }
 
@@ -149,11 +150,11 @@ impl RegionalCache {
             Err(_) => return,
         };
 
-        let targets = fill::select_targets(object, &routes);
+        let targets = fill::select_targets(object, routes);
         let mut resolved = vec![false; parts.len()];
         let required_count = required.min(parts.len());
 
-        for candidate in targets {
+        for candidate in targets.into_iter().flatten() {
             if Instant::now() >= deadline {
                 break;
             }
@@ -167,10 +168,9 @@ impl RegionalCache {
             {
                 break;
             }
-            let pending_parts: Vec<Part> = pending_indices.iter().map(|&i| parts[i]).collect();
             let req = Request {
                 object,
-                parts: pending_parts.clone(),
+                parts: pending_indices.iter().map(|&i| parts[i]).collect(),
                 join_origin: object.kind == Kind::Data,
             };
             if req.validate().is_err() {
@@ -198,7 +198,7 @@ impl RegionalCache {
                     continue;
                 }
             };
-            match decode_parts(&resp.payload, &pending_parts) {
+            match decode_parts(resp.payload, &req.parts) {
                 Ok(decoded) => {
                     for (slot, data) in decoded.into_iter().enumerate() {
                         if let Some(bytes) = data {
@@ -243,40 +243,28 @@ impl RpcHandler for RegionalCache {
         if request.payload.len() > MAX_REQUEST {
             return Err(MeshError::InvalidRoute("OFC RPC payload too large".into()));
         }
-        let mut req: Request = serde_json::from_slice(&request.payload)
+        let req: Request = serde_json::from_slice(&request.payload)
             .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
         req.validate()
             .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
 
-        let _join_permit = req
+        let join_permit = req
             .join_origin
             .then(|| self.origin_joins.try_acquire().ok())
             .flatten();
-        req.join_origin = _join_permit.is_some();
-
-        let parts = req.parts.clone();
-        let (output, mut blocks) = mpsc::channel(parts.len().max(1));
-        let source = self.source.clone();
-        let fut = async move {
-            let read_fut = source.read_local(req.object, &req.parts, req.join_origin, output);
-            let collect_fut = async {
-                let mut collected = Vec::with_capacity(parts.len());
-                for part in &parts {
-                    let bytes = blocks
-                        .recv()
-                        .await
-                        .flatten()
-                        .filter(|data| data.len() == part.length as usize);
-                    collected.push(bytes);
-                }
-                collected
-            };
-            let (_, collected) = tokio::join!(read_fut, collect_fut);
-            encode_parts(&collected)
-        };
-        let payload = timeout(SERVER_BUDGET, fut)
-            .await
-            .map_err(|_| MeshError::Timeout)?;
+        let payload = timeout(SERVER_BUDGET, async {
+            let mut slots = [const { None }; MAX_PARTS];
+            let slots = &mut slots[..req.parts.len()];
+            self.source
+                .read_local(req.object, &req.parts, join_permit.is_some(), slots)
+                .await;
+            for (slot, part) in slots.iter_mut().zip(&req.parts) {
+                *slot = slot.take().filter(|data| data.len() == part.length as usize);
+            }
+            encode_parts(slots)
+        })
+        .await
+        .map_err(|_| MeshError::Timeout)?;
         Ok(RpcResponse {
             payload,
             metadata: Default::default(),
@@ -303,7 +291,9 @@ fn encode_parts(parts: &[Option<Bytes>]) -> Bytes {
     out.freeze()
 }
 
-fn decode_parts(mut buf: &[u8], expected: &[Part]) -> Result<Vec<Option<Bytes>>> {
+// Drop our frame reference before publishing blocks. Each hit may outlive its siblings.
+fn decode_parts(payload: Bytes, expected: &[Part]) -> Result<Vec<Option<Bytes>>> {
+    let mut buf = payload.as_ref();
     let mut out = Vec::with_capacity(expected.len());
     for part in expected {
         ensure!(!buf.is_empty(), "truncated OFC part marker");
@@ -360,14 +350,17 @@ mod tests {
                 digest: digest_b,
             },
         ];
-        let decoded = decode_parts(&encoded, &parts).unwrap();
+        let frame: Arc<[u8]> = Arc::from(encoded.as_ref());
+        let owner = Arc::downgrade(&frame);
+        let decoded = decode_parts(Bytes::from_owner(frame), &parts).unwrap();
+        assert!(owner.upgrade().is_none());
         assert_eq!(decoded[0].as_ref(), Some(&data_a));
         assert!(decoded[1].is_none());
         assert_eq!(decoded[2].as_ref(), Some(&data_b));
 
         let mut bad_parts = parts;
         bad_parts[0].digest[0] ^= 0xff;
-        assert!(decode_parts(&encoded, &bad_parts).is_err());
+        assert!(decode_parts(encoded, &bad_parts).is_err());
     }
 
     #[tokio::test]
@@ -399,7 +392,7 @@ mod tests {
                 _object: Object,
                 parts: &[Part],
                 _join_origin: bool,
-                output: mpsc::Sender<Option<Bytes>>,
+                output: &mut [Option<Bytes>],
             ) {
                 self.calls
                     .lock()
@@ -408,8 +401,10 @@ mod tests {
                 if !self.delay.is_zero() {
                     tokio::time::sleep(self.delay).await;
                 }
-                for part in parts {
-                    let _ = output.send(self.blocks.get(&part.position).cloned()).await;
+                for (part, slot) in parts.iter().zip(output) {
+                    if let Some(bytes) = self.blocks.get(&part.position) {
+                        *slot = Some(bytes.clone());
+                    }
                 }
             }
         }
@@ -462,14 +457,18 @@ mod tests {
                 transport: TransportKind::Grpc,
             },
         ];
-        let order = fill::select_targets(object, &routes_hint);
-        let first_id = order[0].destination.as_str();
-        let second_id = order[1].destination.as_str();
+        let [Some(first), Some(second)] = fill::select_targets(object, routes_hint) else {
+            panic!("both distinct peer routes must be selected");
+        };
 
-        let (a_blocks, b_blocks) = if first_id == "node-a" {
-            (HashMap::from([(1, b1.clone())]), HashMap::from([(0, b0.clone())]))
+        // A wrong-length block is a miss, not a reason to lose a valid sibling.
+        let p2 = Part { position: 2, ..p1 };
+        let first_blocks = HashMap::from([(1, b1.clone()), (2, Bytes::from_static(b"short"))]);
+        let backup_blocks = HashMap::from([(0, b0.clone())]);
+        let (a_blocks, b_blocks) = if first.destination == "node-a" {
+            (first_blocks, backup_blocks)
         } else {
-            (HashMap::from([(0, b0.clone())]), HashMap::from([(1, b1.clone())]))
+            (backup_blocks, first_blocks)
         };
         let src_a = Arc::new(MapSource {
             delay,
@@ -534,19 +533,20 @@ mod tests {
 
         let mut received = HashMap::new();
         rc_req
-            .fetch(object, &[p0, p1], 1, |idx, bytes| {
+            .fetch(object, &[p0, p1, p2], 1, |idx, bytes| {
                 received.insert(idx, bytes);
             })
             .await;
 
         assert_eq!(received.get(&0), expect_required.then_some(&b0));
         assert_eq!(received.get(&1), Some(&b1));
-        let backup_calls = if second_id == "node-a" {
+        assert!(!received.contains_key(&2));
+        let backup_calls = if second.destination == "node-a" {
             src_a.calls.lock().unwrap().clone()
         } else {
             src_b.calls.lock().unwrap().clone()
         };
-        assert_eq!(backup_calls, vec![vec![0]]);
+        assert_eq!(backup_calls, vec![vec![0, 2]]);
 
         req_mesh.revoke();
         peer_a_mesh.revoke();

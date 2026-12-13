@@ -45,7 +45,7 @@ var (
 type configResource struct {
 	protocol.ConfigResource
 	pull func(context.Context) (string, error)
-	body string
+	body []byte
 }
 
 type configProvider struct {
@@ -104,7 +104,7 @@ func configManifest(ctx context.Context, node *cpnode.OpenFlareNode, latestSiteR
 	return manifest
 }
 
-func pullConfigResource(ctx context.Context, node *cpnode.OpenFlareNode, key, digest string) (string, error) {
+func pullConfigResource(ctx context.Context, node *cpnode.OpenFlareNode, key, digest string) ([]byte, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	for _, provider := range configProviders {
 		if provider.key != key && (!provider.prefix || !strings.HasPrefix(key, provider.key)) {
@@ -112,44 +112,52 @@ func pullConfigResource(ctx context.Context, node *cpnode.OpenFlareNode, key, di
 		}
 		resources, err := provider.describe(ctx, node)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		resource, exists := resources[key]
 		if !exists {
-			return "", errConfigResourceNotFound
+			return nil, errConfigResourceNotFound
 		}
 		if resource.SHA256 != digest {
-			return "", errConfigResourceChanged
+			return nil, errConfigResourceChanged
 		}
 		body := resource.body
 		if resource.pull != nil {
-			body, err = resource.pull(ctx)
+			payload, err := resource.pull(ctx)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
+			body = []byte(payload)
+		} else if resource.InlineJSON != "" {
+			body = []byte(resource.InlineJSON)
 		}
 		if resourceDigest(body) != digest {
-			return "", errConfigResourceChanged
+			return nil, errConfigResourceChanged
 		}
 		return body, nil
 	}
-	return "", errConfigResourceNotFound
+	return nil, errConfigResourceNotFound
 }
 
 func inlineResource(data any, revision string) (configResource, error) {
-	encoded, err := json.Marshal(data)
+	resource, err := encodedResource(data, revision)
+	if len(resource.body) <= maxInlineConfigBytes {
+		resource.InlineJSON = string(resource.body)
+		resource.body = nil
+	}
+	return resource, err
+}
+
+func encodedResource(data any, revision string) (configResource, error) {
+	body, err := json.Marshal(data)
 	if err != nil {
 		return configResource{}, err
 	}
-	body := string(encoded)
 	ref := protocol.ConfigResource{SHA256: resourceDigest(body), Revision: revision}
-	if len(body) <= maxInlineConfigBytes {
-		ref.InlineJSON = body
-	}
 	return configResource{ConfigResource: ref, body: body}, nil
 }
 
-func resourceDigest(body string) string {
+func resourceDigest[T string | []byte](body T) string {
 	digest := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(digest[:])
 }
@@ -195,9 +203,8 @@ func describePagesDelivery(ctx context.Context, node *cpnode.OpenFlareNode) (map
 	if err != nil {
 		return nil, err
 	}
-	resource, err := inlineResource(catalog, meta.Version)
 	// Send only the digest on heartbeats. The Edge fetches changed catalogs asynchronously.
-	resource.InlineJSON = ""
+	resource, err := encodedResource(catalog, meta.Version)
 	return map[string]configResource{pagesDeliveryKey: resource}, err
 }
 
@@ -220,27 +227,23 @@ func describePerformancePolicy(ctx context.Context, node *cpnode.OpenFlareNode) 
 			}
 		}
 		policy.Settings[performance.OFCPeerPortKey] = node.OFCPeerListenPort
-		// Older Edge binaries require this field to deserialize performance.v1.
-		const legacyDefaultCacheCapacityMiB = 128
-		maxObjMiB, _ := policy.Settings["cache_max_object_mib"].(int)
-		policy.Settings["cache_capacity_mib"] = max(legacyDefaultCacheCapacityMiB, maxObjMiB)
 	}
 	resource, err := inlineResource(policy, "")
 	return map[string]configResource{performanceKey: resource}, err
 }
 
 func describeIPGroups(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]configResource, error) {
-	groups, err := validatedAgentWAFIPGroups(ctx, nil, true, enginePingora)
+	groups, err := activeWAFIPGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
 	resources := make(map[string]configResource, len(groups))
-	for _, group := range groups {
+	for id, group := range groups {
 		resource, err := inlineResource(group, group.Checksum)
 		if err != nil {
 			return nil, err
 		}
-		resources[ipGroupPrefix+strconv.FormatUint(uint64(group.ID), 10)] = resource
+		resources[ipGroupPrefix+id] = resource
 	}
 	return resources, nil
 }

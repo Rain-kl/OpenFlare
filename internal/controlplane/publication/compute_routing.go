@@ -5,13 +5,11 @@
 package publication
 
 import (
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -44,26 +42,10 @@ type readyReplicaCandidate struct {
 	releaseSequence  uint64
 }
 
-// BuildComputeRouting compiles main-region Compute releases, routes, and probes for Edge nodes without rolling support.
-func BuildComputeRouting(
-	ctx context.Context,
-	edge cpnode.EdgeRoutingContext,
-) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
-	return buildComputeRouting(ctx, edge, false)
-}
-
-// BuildRollingComputeRouting compiles regional Compute releases, per-replica routes, and probes for rolling Edges.
+// BuildRollingComputeRouting publishes regional targets and the deployment serving each ready replica.
 func BuildRollingComputeRouting(
 	ctx context.Context,
 	edge cpnode.EdgeRoutingContext,
-) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
-	return buildComputeRouting(ctx, edge, true)
-}
-
-func buildComputeRouting(
-	ctx context.Context,
-	edge cpnode.EdgeRoutingContext,
-	rolling bool,
 ) ([]cpcompute.Release, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
 	releases := []cpcompute.Release{}
@@ -72,11 +54,11 @@ func buildComputeRouting(
 		err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
 			var candidates []readyReplicaCandidate
 			var err error
-			releases, candidates, err = assembleRoutingInputs(txCtx, edge.OwnerUserID, now, rolling)
+			releases, candidates, err = assembleRoutingInputs(txCtx, edge.OwnerUserID, now)
 			if err != nil {
 				return err
 			}
-			routes, err = buildComputeRoutes(txCtx, edge, candidates, now)
+			routes, err = buildComputeRoutes(txCtx, edge, candidates, len(releases), now)
 			return err
 		})
 		if err != nil {
@@ -94,9 +76,8 @@ func assembleRoutingInputs(
 	ctx context.Context,
 	ownerID uint64,
 	now time.Time,
-	rolling bool,
 ) ([]cpcompute.Release, []readyReplicaCandidate, error) {
-	snap, err := cpcompute.ListRoutingSnapshot(ctx, ownerID, now, rolling)
+	snap, err := cpcompute.ListRoutingSnapshot(ctx, ownerID, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -107,7 +88,6 @@ func assembleRoutingInputs(
 	releases := make([]cpcompute.Release, 0, len(snap.Targets))
 	targetByKey := make(map[projectRegionKey]cpcompute.TargetRelease, len(snap.Targets))
 	projectIDs := make([]uint, 0, len(snap.Targets))
-	seenProjects := make(map[uint]struct{}, len(snap.Targets))
 
 	for _, target := range snap.Targets {
 		releases = append(releases, cpcompute.Release{
@@ -115,11 +95,10 @@ func assembleRoutingInputs(
 			DeploymentID:    target.DeploymentID,
 			ReleaseSequence: target.Revision,
 			RegionID:        target.RegionID,
-			Rolling:         rolling,
+			Rolling:         true,
 		})
 		targetByKey[projectRegionKey{project: target.ProjectID, region: target.RegionID}] = target
-		if _, seen := seenProjects[target.ProjectID]; !seen {
-			seenProjects[target.ProjectID] = struct{}{}
+		if len(projectIDs) == 0 || projectIDs[len(projectIDs)-1] != target.ProjectID {
 			projectIDs = append(projectIDs, target.ProjectID)
 		}
 	}
@@ -155,7 +134,7 @@ func assembleRoutingInputs(
 			continue
 		}
 		target, hasTarget := targetByKey[key]
-		if !hasTarget || (!rolling && replica.DeploymentID != target.DeploymentID) {
+		if !hasTarget {
 			continue
 		}
 		exec, eligible := executorsByID[replica.ExecutorNodeID]
@@ -169,15 +148,6 @@ func assembleRoutingInputs(
 			releaseSequence:  target.Revision,
 		})
 	}
-	slices.SortFunc(candidates, func(a, b readyReplicaCandidate) int {
-		if c := cmp.Compare(a.replica.ProjectID, b.replica.ProjectID); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.replica.RegionID, b.replica.RegionID); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.executor.ID, b.executor.ID)
-	})
 	return releases, candidates, nil
 }
 
@@ -185,6 +155,7 @@ func buildComputeRoutes(
 	ctx context.Context,
 	edge cpnode.EdgeRoutingContext,
 	candidates []readyReplicaCandidate,
+	releaseCount int,
 	now time.Time,
 ) ([]protocol.ComputeRemoteRoute, error) {
 	if len(candidates) == 0 {
@@ -203,22 +174,29 @@ func buildComputeRoutes(
 		return nil, err
 	}
 
-	routesByProject := make(map[projectRegionKey]*protocol.ComputeRemoteRoute)
-	for _, cand := range candidates {
-		key := projectRegionKey{project: cand.replica.ProjectID, region: cand.replica.RegionID}
-		if routesByProject[key] == nil {
+	// Filtering ListRoutingSnapshot preserves its project, region, executor order.
+	// Each route needs both a release and at least one reachable candidate.
+	routes := make([]protocol.ComputeRemoteRoute, 0, min(len(candidates), releaseCount))
+	var route protocol.ComputeRemoteRoute
+	flush := func() {
+		if route.LocalDeployment != 0 || len(route.Replicas) > 0 {
+			routes = append(routes, route)
+		}
+	}
+	for i, cand := range candidates {
+		if i == 0 || route.ProjectID != cand.replica.ProjectID || route.RegionID != cand.replica.RegionID {
+			flush()
 			deploymentID := cand.replica.DeploymentID
 			if cand.targetDeployment != 0 {
 				deploymentID = cand.targetDeployment
 			}
-			routesByProject[key] = &protocol.ComputeRemoteRoute{
+			route = protocol.ComputeRemoteRoute{
 				ProjectID:       cand.replica.ProjectID,
 				RegionID:        cand.replica.RegionID,
 				DeploymentID:    deploymentID,
 				ReleaseSequence: cand.releaseSequence,
 			}
 		}
-		route := routesByProject[key]
 		if cand.executor.ID == edge.ID {
 			route.LocalDeployment = cand.replica.DeploymentID
 			continue
@@ -246,19 +224,8 @@ func buildComputeRoutes(
 		})
 	}
 
-	out := make([]protocol.ComputeRemoteRoute, 0, len(routesByProject))
-	for _, route := range routesByProject {
-		if len(route.Replicas) > 0 || route.LocalDeployment != 0 {
-			out = append(out, *route)
-		}
-	}
-	slices.SortFunc(out, func(a, b protocol.ComputeRemoteRoute) int {
-		if order := cmp.Compare(a.ProjectID, b.ProjectID); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.RegionID, b.RegionID)
-	})
-	return out, nil
+	flush()
+	return routes, nil
 }
 
 func loadCandidateAuth(ctx context.Context, candidates []readyReplicaCandidate) (map[uint]cpnode.DirectComputeAuth, error) {
@@ -422,7 +389,6 @@ func buildComputeEdgeProbes(ctx context.Context, edge cpnode.EdgeRoutingContext,
 			Paths:  paths,
 		})
 	}
-	sort.Slice(probes, func(i, j int) bool { return probes[i].NodeID < probes[j].NodeID })
 	return probes, nil
 }
 

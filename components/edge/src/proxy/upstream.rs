@@ -46,20 +46,18 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
-        let snapshot = ctx
-            .snapshot
+        let matched = ctx
+            .matched
             .as_ref()
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
-        let route = snapshot
-            .route_for_host(&ctx.host)
-            .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
+        let route = matched.route();
         if route.is_compute() {
             return self.select_compute_upstream(session, ctx).await;
         }
         let pages_target = route.pages.as_ref().and_then(|deployment| {
             crate::pages::pages_api_target(deployment, session.req_header().uri.path())
         });
-        let websocket_upgrade = (snapshot.config.websocket || pages_target.is_some())
+        let websocket_upgrade = (matched.snapshot().config.websocket || pages_target.is_some())
             && is_websocket_upgrade_header(session.req_header());
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
@@ -415,17 +413,14 @@ impl ProxyService {
             failure.set_retry(can_try_another_path);
             return failure;
         }
-        let has_fallback = ctx
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.route_for_host(&ctx.host))
-            .is_some_and(|route| {
-                if route.is_tunnel() {
-                    ctx.upstream_index < ctx.tunnel_relays.len()
-                } else {
-                    !route.is_pages() && ctx.upstream_index < route.upstreams.len()
-                }
-            });
+        let has_fallback = ctx.matched.as_ref().is_some_and(|matched| {
+            let route = matched.route();
+            if route.is_tunnel() {
+                ctx.upstream_index < ctx.tunnel_relays.len()
+            } else {
+                !route.is_pages() && ctx.upstream_index < route.upstreams.len()
+            }
+        });
         if ctx.using_tunnel_attachment {
             error = Error::because(HTTPStatus(503), "Tunnel attachment is unreachable", error);
         }
@@ -439,16 +434,14 @@ impl ProxyService {
         upstream_request: &mut pingora_http::RequestHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
-        let Some(snapshot) = ctx.snapshot.as_ref() else {
+        let Some(matched) = &ctx.matched else {
             return Ok(());
         };
-        let Some(route) = snapshot.route_for_host(&ctx.host) else {
-            return Ok(());
-        };
+        let route = matched.route();
         let pages_api = route.pages.as_ref().is_some_and(|deployment| {
             crate::pages::pages_api_target(deployment, session.req_header().uri.path()).is_some()
         });
-        if !snapshot.config.websocket
+        if !matched.snapshot().config.websocket
             && !pages_api
             && upstream_request.headers.contains_key(http::header::UPGRADE)
         {

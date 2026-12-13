@@ -51,6 +51,7 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 		"name": "High performance",
 		"settings": map[string]any{
 			"threads":               4,
+			"cache_max_object_mib":  256,
 			"ofc_disk_capacity_mib": 512,
 		},
 	}, adminHeaders)
@@ -68,6 +69,7 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	heartbeat := func(token string) protocol.ConfigResource {
 		t.Helper()
 		record := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+			SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 			Engine: "pingora", ContractVersion: edgeconfig.ContractVersion,
 			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.1", Version: "test",
 		}, map[string]string{"X-Agent-Token": token})
@@ -83,12 +85,15 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	target := heartbeat(first.AccessToken)
 	require.Contains(t, target.InlineJSON, `"threads":4`)
 	require.Contains(t, target.InlineJSON, `"ofc_disk_capacity_mib":512`)
+	require.Contains(t, target.InlineJSON, `"cache_max_object_mib":256`)
+	require.NotContains(t, target.InlineJSON, `"cache_capacity_mib"`)
 	require.Contains(t, target.InlineJSON, `"ofc_peer_port":19943`)
 	require.NotContains(t, target.InlineJSON, "cache_disk_capacity_mib")
 	require.Equal(t, target.SHA256, heartbeat(second.AccessToken).SHA256)
 	unassigned := heartbeat(third.AccessToken)
 	require.Contains(t, unassigned.InlineJSON, `"threads_auto":true`)
 	require.Contains(t, unassigned.InlineJSON, `"ofc_disk_capacity_mib":500`)
+	require.NotContains(t, unassigned.InlineJSON, `"cache_capacity_mib"`)
 	require.Contains(t, target.InlineJSON, `"threads_auto":false`)
 	pull := "/api/v1/agent/config/pull?" + url.Values{
 		"key": {"performance.v1"}, "sha256": {target.SHA256},
@@ -120,6 +125,7 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	bootstrap, err := ofnode.GetBootstrapToken(ctx)
 	require.NoError(t, err)
 	registered := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/register", protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 		Name: "new-edge", Engine: "pingora", ContractVersion: edgeconfig.ContractVersion,
 		ConfigSyncVersion: protocol.EdgeConfigSyncVersion, Version: "test",
 	}, map[string]string{"X-Agent-Token": bootstrap.DiscoveryToken})

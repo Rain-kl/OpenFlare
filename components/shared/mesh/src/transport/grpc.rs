@@ -14,6 +14,7 @@ use http::uri::PathAndQuery;
 use hyper_util::rt::TokioIo;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     convert::Infallible,
     future::Future,
@@ -31,7 +32,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot, Notify, Semaphore},
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 use tokio_rustls::{server::TlsStream, TlsAcceptor, TlsConnector};
 use tokio_stream::wrappers::ReceiverStream;
@@ -215,7 +216,8 @@ pub struct GrpcTransport {
     server_active: Arc<AtomicBool>,
     inbound_conns: Arc<Mutex<HashMap<String, Vec<InboundConn>>>>,
     next_inbound_id: Arc<AtomicU64>,
-    clients: Mutex<HashMap<(String, ChannelKind), ClientEntry>>,
+    // Store owned IDs and borrow them for lookup without allocating a temporary String.
+    clients: Mutex<HashMap<(Cow<'static, str>, ChannelKind), ClientEntry>>,
     peer_server_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
     probe_notify: Arc<Notify>,
 }
@@ -249,20 +251,16 @@ impl GrpcTransport {
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .get(&(peer_id.to_owned(), channel))
+            .get(&(Cow::Borrowed(peer_id), channel))
             .map(|entry| (entry.channel.clone(), entry.permits.clone()))
     }
 
     fn probe_target(&self, peer_id: &str) -> Option<(Channel, Arc<AtomicBool>)> {
-        let channel = self
-            .active_channels
-            .first()
-            .copied()
-            .unwrap_or(ChannelKind::CacheRpc);
+        let channel = self.probe_channel();
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .get(&(peer_id.to_owned(), channel))
+            .get(&(Cow::Borrowed(peer_id), channel))
             .map(|entry| (entry.channel.clone(), entry.warmed.clone()))
     }
 
@@ -304,6 +302,33 @@ fn build_channel(identity: &NodeIdentity, peer: &PeerDescriptor) -> Result<Chann
     Ok(endpoint.connect_with_connector_lazy(connector))
 }
 
+async fn prepare_rpc(
+    client: &mut tonic::client::Grpc<Channel>,
+    request: RpcRequest,
+    deadline: tokio::time::Instant,
+) -> Result<Request<WireRpcRequest>, MeshError> {
+    timeout_at(deadline, client.ready())
+        .await
+        .map_err(|_| MeshError::Timeout)?
+        .map_err(|err| MeshError::PeerDisconnected(err.to_string()))?;
+    // Readiness can win the same poll as expiry. Never send zero: the
+    // receiver interprets it as the default five-second budget.
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let timeout_ms = remaining.as_millis().min(u32::MAX as u128) as u32;
+    if timeout_ms == 0 {
+        return Err(MeshError::Timeout);
+    }
+    let mut req = Request::new(WireRpcRequest {
+        service: request.service,
+        method: request.method,
+        payload: request.payload,
+        metadata: request.metadata,
+        timeout_ms,
+    });
+    req.set_timeout(Duration::from_millis(u64::from(timeout_ms)));
+    Ok(req)
+}
+
 #[async_trait]
 impl MeshTransport for GrpcTransport {
     fn kind(&self) -> TransportKind {
@@ -318,7 +343,7 @@ impl MeshTransport for GrpcTransport {
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .contains_key(&(peer_id.to_owned(), channel))
+            .contains_key(&(Cow::Borrowed(peer_id), channel))
     }
 
     fn connected_peers(&self) -> Vec<(String, Duration)> {
@@ -326,7 +351,7 @@ impl MeshTransport for GrpcTransport {
             .lock()
             .expect("mesh gRPC clients lock poisoned")
             .keys()
-            .map(|(id, _)| (id.clone(), Duration::ZERO))
+            .map(|(id, _)| (id.to_string(), Duration::ZERO))
             .collect()
     }
 
@@ -364,19 +389,20 @@ impl MeshTransport for GrpcTransport {
                 }
             });
 
-        // Build channels outside lock if needed, then reconcile map (dropping removed channels gracefully sends GOAWAY).
+        // Stage replacements, then publish removals and new channels together.
         let identity_sha256 = identity.cert_sha256().to_owned();
         let mut new_channels = Vec::new();
         {
             let clients = self.clients.lock().expect("mesh gRPC clients lock poisoned");
             for (id, peer) in &active_map {
                 for &channel in &self.active_channels {
-                    let unchanged = clients.get(&(id.clone(), channel)).is_some_and(|existing| {
+                    let key = (Cow::Borrowed(id.as_str()), channel);
+                    let unchanged = clients.get(&key).is_some_and(|existing| {
                         &existing.endpoint == peer && existing.identity_sha256 == identity_sha256
                     });
                     if !unchanged {
                         match build_channel(identity, peer) {
-                            Ok(ch) => new_channels.push(((id.clone(), channel), peer.clone(), ch)),
+                            Ok(ch) => new_channels.push((id.clone(), channel, peer.clone(), ch)),
                             Err(err) => {
                                 tracing::warn!(peer_id = %id, %err, "build mesh gRPC channel failed");
                             }
@@ -390,17 +416,18 @@ impl MeshTransport for GrpcTransport {
         clients.retain(|(id, channel), entry| {
             self.active_channels.contains(channel)
                 && entry.identity_sha256 == identity_sha256
-                && active_map.get(id).is_some_and(|p| p == &entry.endpoint)
+                && active_map
+                    .get(id.as_ref())
+                    .is_some_and(|p| p == &entry.endpoint)
         });
-        for (key, peer, channel) in new_channels {
-            let limit = key.1.per_peer_limit();
+        for (id, kind, peer, channel) in new_channels {
             clients.insert(
-                key,
+                (Cow::Owned(id), kind),
                 ClientEntry {
                     channel,
                     endpoint: peer,
                     identity_sha256: identity_sha256.clone(),
-                    permits: Arc::new(Semaphore::new(limit)),
+                    permits: Arc::new(Semaphore::new(kind.per_peer_limit())),
                     warmed: Arc::new(AtomicBool::new(false)),
                 },
             );
@@ -451,22 +478,12 @@ impl MeshTransport for GrpcTransport {
         let mut client = tonic::client::Grpc::new(chan)
             .max_decoding_message_size(MAX_RPC_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_RPC_MESSAGE_BYTES);
-        client
-            .ready()
-            .await
-            .map_err(|err| MeshError::PeerDisconnected(err.to_string()))?;
-        let wire = WireRpcRequest {
-            service: request.service,
-            method: request.method,
-            payload: request.payload,
-            metadata: request.metadata,
-            timeout_ms: op_timeout.as_millis().min(u32::MAX as u128) as u32,
-        };
-        let mut req = Request::new(wire);
-        req.set_timeout(op_timeout);
+        // Acquiring a slot in Tonic's send buffer consumes the same RPC budget.
+        let deadline = tokio::time::Instant::now() + op_timeout;
+        let req = prepare_rpc(&mut client, request, deadline).await?;
         let path = PathAndQuery::from_static("/openflare.mesh.v1.MeshService/Invoke");
         let codec = ProstCodec::<WireRpcRequest, WireRpcResponse>::default();
-        let resp = match timeout(op_timeout, client.unary(req, path, codec)).await {
+        let resp = match timeout_at(deadline, client.unary(req, path, codec)).await {
             Ok(Ok(resp)) => resp.into_inner(),
             Ok(Err(status)) => {
                 return Err(match status.code() {
@@ -663,26 +680,25 @@ impl MeshTransport for GrpcTransport {
         let probe_task = tokio::spawn(async move {
             let probe_channel = probe_self.probe_channel();
             loop {
+                // Keep only IDs across the await. The full list also schedules peers in cooldown.
                 let all_ids: Vec<String> = probe_peers
-                    .peers()
-                    .into_iter()
-                    .map(|p| p.node_id)
-                    .filter(|id| probe_self.is_connected(id, probe_channel))
-                    .collect();
-                let ids: Vec<String> = all_ids
+                    .snapshot()
                     .iter()
-                    .filter(|id| !probe_quality.in_cooldown(id, TransportKind::Grpc))
-                    .cloned()
+                    .filter(|peer| probe_self.is_connected(&peer.node_id, probe_channel))
+                    .map(|peer| peer.node_id.clone())
                     .collect();
-                let mut tasks = Vec::with_capacity(ids.len());
-                for id in ids {
-                    let transport = probe_self.clone();
-                    let quality = probe_quality.clone();
+                let mut tasks = Vec::with_capacity(all_ids.len());
+                for id in &all_ids {
+                    if probe_quality.in_cooldown(id, TransportKind::Grpc) {
+                        continue;
+                    }
+                    let transport = &probe_self;
+                    let quality = &probe_quality;
                     tasks.push(async move {
-                        if let Some(rtt) = transport.probe_rtt(&id, PROBE_TIMEOUT).await {
-                            quality.record_rtt(&id, TransportKind::Grpc, rtt);
-                        } else if transport.is_connected(&id, probe_channel) {
-                            quality.record_failure(&id, TransportKind::Grpc);
+                        if let Some(rtt) = transport.probe_rtt(id, PROBE_TIMEOUT).await {
+                            quality.record_rtt(id, TransportKind::Grpc, rtt);
+                        } else if transport.is_connected(id, probe_channel) {
+                            quality.record_failure(id, TransportKind::Grpc);
                         }
                     });
                 }
@@ -870,4 +886,115 @@ fn try_bind_tcp(address: SocketAddr, dual_stack: bool) -> io::Result<TcpListener
     socket.listen(1024)?;
     let std_listener: std::net::TcpListener = socket.into();
     TcpListener::from_std(std_listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{peer_entry_for_test, Mesh, MeshConfig};
+
+    fn request() -> RpcRequest {
+        RpcRequest {
+            service: "test".into(),
+            method: "test".into(),
+            payload: Default::default(),
+            metadata: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn late_readiness_only_forwards_whole_milliseconds_still_available() {
+        let channel = Endpoint::from_static("http://127.0.0.1:0")
+            .buffer_size(1)
+            .connect_lazy();
+        let mut held = tonic::client::Grpc::new(channel.clone());
+        held.ready().await.unwrap();
+        let mut client = tonic::client::Grpc::new(channel);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let req = {
+            let mut queued = Box::pin(prepare_rpc(&mut client, request(), deadline));
+            assert!(futures_util::poll!(&mut queued).is_pending());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop(held);
+            queued.await.unwrap()
+        };
+        let ms = req.get_ref().timeout_ms;
+        assert!((1..=1980).contains(&ms));
+        let mut expected = Request::new(());
+        expected.set_timeout(Duration::from_millis(u64::from(ms)));
+        assert_eq!(
+            req.metadata().get("grpc-timeout"),
+            expected.metadata().get("grpc-timeout")
+        );
+        for micros in [0, 999] {
+            let deadline = tokio::time::Instant::now() + Duration::from_micros(micros);
+            assert!(matches!(
+                prepare_rpc(&mut client, request(), deadline).await,
+                Err(MeshError::Timeout)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn grpc_channels_remain_distinct_across_peer_rejoins() {
+        let cfg = MeshConfig {
+            bind_quic: false,
+            compute_transport: TransportKind::Grpc,
+            ..MeshConfig::default()
+        };
+        let a = Mesh::bind("a", 0, cfg.clone()).unwrap();
+        let b = Mesh::bind("b", 0, cfg).unwrap();
+        let entry = peer_entry_for_test(&b).unwrap();
+        a.reconcile_peers(vec![entry.clone()]).await.unwrap();
+        let transport = a.grpc.as_ref().unwrap();
+        let channel = |kind| transport.client_channel(b.node_id(), kind);
+        let (_, cache) = channel(ChannelKind::CacheRpc).unwrap();
+        let (_, compute) = channel(ChannelKind::ComputeRelay).unwrap();
+        assert!(!Arc::ptr_eq(&cache, &compute));
+        assert!(channel(ChannelKind::TunnelRelay).is_none());
+
+        a.reconcile_peers(vec![]).await.unwrap();
+        assert!(channel(ChannelKind::CacheRpc).is_none());
+        assert!(transport.probe_target(b.node_id()).is_none());
+        a.reconcile_peers(vec![entry]).await.unwrap();
+        let (_, fresh) = channel(ChannelKind::CacheRpc).unwrap();
+        assert!(!Arc::ptr_eq(&cache, &fresh));
+        assert!(transport.is_connected(b.node_id(), ChannelKind::CacheRpc));
+    }
+
+    #[tokio::test]
+    async fn rpc_deadline_covers_waiting_for_channel_capacity() {
+        let config = MeshConfig {
+            bind_quic: false,
+            ..MeshConfig::default()
+        };
+        let a = Mesh::bind("a", 0, config.clone()).unwrap();
+        let b = Mesh::bind("b", 0, config).unwrap();
+        a.reconcile_peers(vec![peer_entry_for_test(&b).unwrap()])
+            .await
+            .unwrap();
+        let transport = a.grpc.as_ref().unwrap();
+        let kind = ChannelKind::CacheRpc;
+        // Hold the only buffer slot without opening a connection.
+        let channel = Endpoint::from_shared(format!("http://127.0.0.1:{}", b.grpc_port()))
+            .unwrap()
+            .buffer_size(1)
+            .connect_lazy();
+        let mut held = tonic::client::Grpc::new(channel.clone());
+        held.ready().await.unwrap();
+        let permits = {
+            let mut clients = transport.clients.lock().unwrap();
+            let entry = clients.get_mut(&(Cow::Borrowed("b"), kind)).unwrap();
+            entry.channel = channel;
+            entry.permits.clone()
+        };
+        let result = timeout(
+            Duration::from_millis(500),
+            transport.invoke_rpc("b", kind, request(), Duration::from_millis(15)),
+        )
+        .await
+        .expect("channel readiness exceeded RPC deadline");
+        assert!(matches!(result, Err(MeshError::Timeout)));
+        assert_eq!(permits.available_permits(), kind.per_peer_limit());
+    }
 }

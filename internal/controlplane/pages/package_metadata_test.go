@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
@@ -24,6 +25,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/ofpd"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
@@ -201,4 +203,52 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	unownedAllowed, err := store.PagesProjectOwnedBy(ctx, 0, unownedProject.ID)
 	require.NoError(t, err)
 	require.False(t, unownedAllowed)
+}
+
+func TestPagesDeliveryFollowsActivationAndRollbackWithoutRewritingSites(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		_, disableStorage := setupPagesStorageMock(t)
+		t.Cleanup(disableStorage)
+		ctx := t.Context()
+		const owner = 101
+		project, err := CreateProject(ctx, Input{
+			OwnerUserID: owner, Name: "Live", Slug: "live", Enabled: true,
+		})
+		require.NoError(t, err)
+		upload := func(body string) *DeploymentView {
+			t.Helper()
+			data := testPagesZip(t, map[string]string{"index.html": body})
+			deployment, err := UploadDeployment(ctx, project.ID, testPagesMultipartFile(t, "site.zip", data), "test")
+			require.NoError(t, err)
+			return deployment
+		}
+		first, second := upload("first"), upload("second")
+		snapshot := fmt.Sprintf(`{"routes":[{"upstream_type":"pages","enabled":true,"pages_deployment":{"project_id":%d,"deployment_id":%d,"checksum":%q},"extra":"keep"}],"waf":{"rule_groups":[]}}`,
+			project.ID, first.ID, first.Checksum)
+		release := fixtures.ConfigVersion{Version: "sites-1", SnapshotJSON: snapshot, Checksum: "sites", IsActive: true, CreatedBy: "test"}
+		require.NoError(t, conn.Create(&release).Error)
+
+		var sequence int64
+		for _, target := range []*DeploymentView{first, second, first} {
+			_, err := ActivateDeploymentAs(ctx, project.ID, target.ID, "user:101")
+			require.NoError(t, err)
+			catalog, err := DescribePagesDelivery(ctx, owner, release.Version, []uint{project.ID})
+			require.NoError(t, err)
+			require.Equal(t, release.Version, catalog.SiteRevision)
+			require.Len(t, catalog.Projects, 1)
+			item := catalog.Projects[0]
+			require.Equal(t, project.ID, item.ProjectID)
+			require.Equal(t, target.ID, item.DeploymentID)
+			require.Equal(t, target.Checksum, item.Hash)
+			require.Greater(t, item.ReleaseSequence, sequence)
+			sequence = item.ReleaseSequence
+
+			stored, err := readTestActiveSnapshot(ctx)
+			require.NoError(t, err)
+			require.Equal(t, snapshot, stored)
+		}
+		other, err := DescribePagesDelivery(ctx, owner+1, release.Version, []uint{project.ID})
+		require.NoError(t, err)
+		require.Empty(t, other.Projects)
+	})
 }

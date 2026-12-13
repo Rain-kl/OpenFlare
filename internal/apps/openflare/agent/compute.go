@@ -86,7 +86,7 @@ func computeHeartbeat(ctx context.Context, authNode *cpnode.OpenFlareNode, input
 		ComputeInvokeSocket:      invokeSocketPath,
 	})
 	if err := validateNodePayload(payload); err != nil {
-		return nil, newAgentValidationError(err.Error())
+		return nil, err
 	}
 	node, err := LoadHeartbeatNode(ctx, authNode)
 	if err != nil {

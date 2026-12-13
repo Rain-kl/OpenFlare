@@ -44,16 +44,15 @@ func sharedAccessLogGeoService(ctx context.Context) pkggeoip.Service {
 
 // resolveAccessLogRegion resolves the region name for an access-log remote address.
 // mmdb Lookup 本身是内存映射 trie 查找（微秒级），无需再建应用层 IP 缓存。
-func resolveAccessLogRegion(ctx context.Context, rawIP string) string {
-	normalizedIP := normalizeAccessLogIP(rawIP)
-	if normalizedIP == "" {
+func resolveAccessLogRegion(ctx context.Context, ip net.IP) string {
+	if ip == nil {
 		return ""
 	}
 	service := sharedAccessLogGeoService(ctx)
 	if service == nil {
 		return ""
 	}
-	info, err := service.GetGeoInfo(net.ParseIP(normalizedIP))
+	info, err := service.GetGeoInfo(ip)
 	if err != nil || info == nil {
 		return ""
 	}
@@ -64,30 +63,22 @@ func resolveAccessLogRegion(ctx context.Context, rawIP string) string {
 	return region
 }
 
-func normalizeAccessLogIP(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+func normalizeAccessLogIP(raw string) (string, net.IP) {
+	addr := strings.TrimSpace(raw)
+	if addr == "" {
+		return "", nil
 	}
 
-	if ip := net.ParseIP(trimmed); ip != nil {
-		return ip.String()
+	ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]"))
+	if ip == nil {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return "", nil
+		}
+		ip = net.ParseIP(host)
+		if ip == nil {
+			return "", nil
+		}
 	}
-
-	trimmed = strings.TrimPrefix(trimmed, "[")
-	trimmed = strings.TrimSuffix(trimmed, "]")
-	if ip := net.ParseIP(trimmed); ip != nil {
-		return ip.String()
-	}
-
-	host, _, err := net.SplitHostPort(strings.TrimSpace(raw))
-	if err != nil {
-		return ""
-	}
-	host = strings.TrimPrefix(host, "[")
-	host = strings.TrimSuffix(host, "]")
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.String()
-	}
-	return ""
+	return ip.String(), ip
 }

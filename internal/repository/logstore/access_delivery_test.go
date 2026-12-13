@@ -92,12 +92,15 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	st, err := logstore.BuildForMigration(ctx, target)
 	require.NoError(t, err)
 	d, rows := deliveryFixture(node)
+	const pathLimit = 256
+	rows[1].Path = "/catalog/" + strings.Repeat("a", pathLimit)
 	signals := logstore.NewRequestSignals(1)
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{CommittedRequests: signals})
 	defer logstore.SetAccessLogHooks(logstore.AccessLogHooks{})
-	now := rows[0].LoggedAt
+	now := rows[0].LoggedAt.Truncate(time.Millisecond).Add(456 * time.Microsecond)
 	for i := range rows {
 		r := &rows[i]
+		r.LoggedAt = now
 		r.StatusCode = 429
 		r.StartedAtUnixUs = now.UnixMicro() - 20
 		r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum = 91, 2, d.Digest
@@ -108,6 +111,14 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
 	require.NoError(t, err)
 	require.False(t, committed)
+	// A malformed last row must leave neither a committed receipt nor a
+	// pending reservation that would force the corrected batch into readback.
+	rows[1].DetectionCount = 1
+	require.ErrorContains(t, logstore.CommitAccessDelivery(ctx, d, rows), "inconsistent request security events")
+	committed, err = logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.False(t, committed)
+	rows[1].DetectionCount = 0
 	require.NoError(t, logstore.BeginMigration(ctx))
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrMigrating)
 	require.Empty(t, signals.Input())
@@ -117,6 +128,30 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.Len(t, signals.Input(), 1)
 	require.Equal(t, rows[0].RequestID, (<-signals.Input()).RequestID)
 	require.EqualValues(t, 1, signals.Dropped())
+	// The same two requests must remain distinct when read back for assessment.
+	// Equal timestamps order by descending ID; only a bounded path prefix is needed.
+	page, err := st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
+	require.NoError(t, err)
+	require.Len(t, page, len(rows))
+	for i, got := range page {
+		want := rows[len(rows)-1-i]
+		want.Path = want.Path[:min(len(want.Path), pathLimit)]
+		want.PeerAddr, want.CreatedAt = "", time.Time{}
+		require.Equal(t, want, got)
+	}
+	// Moving the inclusive lower bound by one microsecond must also drop
+	// the source and its high-water mark, not just the page contents.
+	since := now.Add(time.Microsecond)
+	high, totalSources, err := st.AccessLogs.AssessmentWindow(ctx, rows[0].ID, since)
+	require.NoError(t, err)
+	require.Zero(t, high)
+	require.Zero(t, totalSources)
+	ips, err := st.AccessLogs.AssessmentSources(ctx, rows[0].ID, rows[1].ID, "", since)
+	require.NoError(t, err)
+	require.Empty(t, ips)
+	page, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
+	require.NoError(t, err)
+	require.Empty(t, page)
 	// Lose the ACK. A new queue admission may have different generated row IDs.
 	rows[0].ID, rows[1].ID = 0, 0
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))

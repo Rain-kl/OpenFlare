@@ -5,11 +5,10 @@
 package protocol
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
@@ -240,16 +239,16 @@ const (
 	EdgeStatusUnknown   = "unknown"
 )
 
-// NodePayload is the agent node registration / heartbeat payload.
-// schema_version 2: host_metrics + edge_health + access_logs facts only (no business pre-aggregation).
-// Agents are destroy/rebuild upgraded; no wire-level compatibility aliases.
+// EdgeSchemaVersion identifies the registration and heartbeat wire format.
+// It is independent of the configuration and on-disk spool formats.
+const EdgeSchemaVersion = 3
+
+// NodePayload is the shared Edge registration and heartbeat report.
 type NodePayload struct {
-	SchemaVersion            int                                `json:"schema_version,omitempty"`
-	NodeID                   string                             `json:"node_id"`
+	SchemaVersion            int                                `json:"schema_version"`
 	Name                     string                             `json:"name"`
 	IP                       string                             `json:"ip"`
 	Version                  string                             `json:"version"`
-	ExtVersion               string                             `json:"ext_version"`
 	CurrentVersion           string                             `json:"current_version"`
 	LatestConfigVersion      string                             `json:"latest_config_version,omitempty"`
 	LastError                string                             `json:"last_error"`
@@ -257,11 +256,9 @@ type NodePayload struct {
 	EdgeMessage              string                             `json:"edge_message"`
 	Profile                  *NodeSystemProfile                 `json:"profile,omitempty"`
 	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
-	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
-	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches,omitempty"`
+	EdgeConnections          *int64                             `json:"edge_connections,omitempty"`
+	AccessLogBatches         []AccessLogBatch                   `json:"access_log_batches"`
 	AccessLogDetails         *AccessLogDetails                  `json:"access_log_details,omitempty" swaggertype:"array,object"` // Optional canonical projections keyed by batch_id and request_id; see the Edge detail contract.
-	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
-	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
 	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
 	Engine                   string                             `json:"engine,omitempty"`
 	ContractVersion          int                                `json:"contract_version,omitempty"`
@@ -271,7 +268,6 @@ type NodePayload struct {
 	ComputeCapacity          *ComputeCapacity                   `json:"compute_capacity,omitempty"`
 	ComputeMetrics           []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
 	ComputeRoutingSupported  bool                               `json:"compute_routing_supported,omitempty"`
-	ComputeRollingSupported  bool                               `json:"compute_rolling_supported,omitempty"`
 	EdgeUpdateReady          bool                               `json:"edge_update_ready,omitempty"`
 	HostFingerprint          string                             `json:"host_fingerprint,omitempty"`
 	ComputeInvokeSocket      string                             `json:"compute_invoke_socket,omitempty"`
@@ -330,14 +326,6 @@ type MeshLSDB struct {
 	Version string         `json:"version"`
 	TTLSecs uint64         `json:"ttl_secs"`
 	Edges   []OFCGraphEdge `json:"edges"`
-}
-
-// NodeEdgeHealth is an instantaneous Edge health snapshot (L2).
-type NodeEdgeHealth struct {
-	CapturedAtUnix int64  `json:"captured_at_unix"`
-	Status         string `json:"status"`
-	Message        string `json:"message"`
-	Connections    int64  `json:"connections"`
 }
 
 // NodeSystemProfile describes the Komari-aligned system profile of a node.
@@ -420,8 +408,8 @@ type AccessLogBatch struct {
 	Digest   string          `json:"-"`
 }
 
-// UnmarshalJSON includes unknown fields in the fingerprint across rolling
-// upgrades. A peer cannot submit its own fingerprint in place of the payload.
+// UnmarshalJSON fingerprints the original batch, including unknown fields.
+// The same frozen batch must retain its digest after a restart or upgrade.
 func (b *AccessLogBatch) UnmarshalJSON(data []byte) error {
 	type wire AccessLogBatch
 	var value wire
@@ -446,15 +434,29 @@ const (
 	DetailOverLimit   DetailCapture = "over_limit"
 )
 
-// UnmarshalJSON leaves unrecognized observations in the legacy (unknown) state.
+// The JSON decoder passes one validated token to UnmarshalJSON. Edge writes
+// plain ASCII markers; let encoding/json handle escaped spellings.
+func accessMarker(data []byte) string {
+	if len(data) < 2 || data[0] != '"' {
+		return ""
+	}
+	if bytes.IndexByte(data, '\\') < 0 {
+		return string(data[1 : len(data)-1])
+	}
+	var value string
+	if json.Unmarshal(data, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+// UnmarshalJSON leaves unrecognized observations in the unknown state.
 func (state *DetailCapture) UnmarshalJSON(data []byte) error {
-	*state = ""
-	var marker string
-	if json.Unmarshal(data, &marker) == nil {
-		switch candidate := DetailCapture(marker); candidate {
-		case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
-			*state = candidate
-		}
+	switch candidate := DetailCapture(accessMarker(data)); candidate {
+	case DetailDisabled, DetailNotObserved, DetailCollected, DetailOverLimit:
+		*state = candidate
+	default:
+		*state = ""
 	}
 	return nil
 }
@@ -465,14 +467,16 @@ type HTTPMethod string
 
 // UnmarshalJSON prevents custom verbs from becoming free-form log storage.
 func (m *HTTPMethod) UnmarshalJSON(data []byte) error {
-	*m = ""
-	var value string
-	if len(data) <= 64 && json.Unmarshal(data, &value) == nil && value != "" {
-		if !analytics.ValidHTTPMethod(value) {
-			value = "OTHER"
-		}
-		*m = HTTPMethod(value)
+	const maxEncodedMethodBytes = 64
+	if len(data) > maxEncodedMethodBytes {
+		*m = ""
+		return nil
 	}
+	value := accessMarker(data)
+	if value != "" && !analytics.ValidHTTPMethod(value) {
+		value = "OTHER"
+	}
+	*m = HTTPMethod(value)
 	return nil
 }
 
@@ -507,14 +511,6 @@ type NodeAccessLog struct {
 	DetailState       DetailCapture   `json:"detail_state,omitempty"`
 }
 
-// BufferedObservabilityRecord is a buffered observability record (facts only).
-type BufferedObservabilityRecord struct {
-	CapturedAtUnix int64               `json:"captured_at_unix,omitempty"`
-	HostMetrics    *NodeMetricSnapshot `json:"host_metrics,omitempty"`
-	EdgeHealth     *NodeEdgeHealth     `json:"edge_health,omitempty"`
-	AccessLogs     []NodeAccessLog     `json:"access_logs,omitempty"`
-}
-
 // NodeHealthEvent represents a node health event.
 type NodeHealthEvent struct {
 	EventType       string            `json:"event_type"`
@@ -532,41 +528,10 @@ type RegisterNodeRequest struct {
 
 // RegisterNodeResponse is the node registration response.
 type RegisterNodeResponse struct {
-	NodeID      string `json:"node_id"`
-	AccessToken string `json:"agent_token"`
-	Name        string `json:"name"`
-}
-
-// MarshalJSON retains access_token for consumers of older server responses.
-func (r RegisterNodeResponse) MarshalJSON() ([]byte, error) {
-	type response RegisterNodeResponse
-	return json.Marshal(struct {
-		response
-		LegacyAccessToken string `json:"access_token"`
-	}{response(r), r.AccessToken})
-}
-
-// UnmarshalJSON accepts either spelling used by released servers.
-func (r *RegisterNodeResponse) UnmarshalJSON(data []byte) error {
-	type response RegisterNodeResponse
-	var decoded struct {
-		response
-		LegacyAccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	canonical := strings.TrimSpace(decoded.AccessToken)
-	legacy := strings.TrimSpace(decoded.LegacyAccessToken)
-	if canonical != "" && legacy != "" && canonical != legacy {
-		return errors.New("registration response contains conflicting agent tokens")
-	}
-	*r = RegisterNodeResponse(decoded.response)
-	r.AccessToken = canonical
-	if canonical == "" {
-		r.AccessToken = legacy
-	}
-	return nil
+	SchemaVersion int    `json:"schema_version"`
+	NodeID        string `json:"node_id"`
+	AccessToken   string `json:"agent_token"`
+	Name          string `json:"name"`
 }
 
 // ActiveConfigResponse is the active configuration response.

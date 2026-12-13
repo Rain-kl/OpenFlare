@@ -88,7 +88,7 @@ func seedActiveConfigWithWAFGraphIPGroup(t *testing.T, ctx context.Context, ipGr
 							"match": map[string]any{
 								"type": "ip_match",
 								"config": map[string]any{
-									"ip_group_ids": []uint{ipGroupID},
+									"ip_group_ids": []uint{ipGroupID, 0, ipGroupID},
 								},
 								"next": map[string]string{"true": "allow", "false": "allow"},
 							},
@@ -114,7 +114,7 @@ func seedActiveConfigWithWAFGraphIPGroup(t *testing.T, ctx context.Context, ipGr
 	}).Error)
 }
 
-func TestChangedWAFIPGroupsForAgentDiscoversGraphReferences(t *testing.T) {
+func TestActiveWAFIPGroupsDiscoverGraphReferences(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -128,14 +128,15 @@ func TestChangedWAFIPGroupsForAgentDiscoversGraphReferences(t *testing.T) {
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFGraphIPGroup(t, ctx, ipGroup.ID)
 
-	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
+	groups, err := activeWAFIPGroups(ctx)
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
-	assert.Equal(t, ipGroup.ID, groups[0].ID)
-	assert.Equal(t, []string{"192.0.2.88"}, groups[0].IPList)
+	group := groups[strconv.FormatUint(uint64(ipGroup.ID), 10)]
+	assert.Equal(t, ipGroup.ID, group.ID)
+	assert.Equal(t, []string{"192.0.2.88"}, group.IPList)
 }
 
-func TestChangedWAFIPGroupsForAgentRejectsMalformedIPMatchConfig(t *testing.T) {
+func TestIPGroupResourcesRejectMalformedIPMatchConfig(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -148,12 +149,12 @@ func TestChangedWAFIPGroupsForAgentRejectsMalformedIPMatchConfig(t *testing.T) {
 		IsActive: true, Engine: enginePingora,
 	}).Error)
 
-	_, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
+	_, err := describeIPGroups(ctx, nil)
 	require.ErrorContains(t, err, "rule 7, node match")
 	require.ErrorContains(t, err, "invalid IP match configuration")
 }
 
-func TestChangedWAFIPGroupsForAgentRejectsOversizedSnapshotBeforeChecksumDelta(t *testing.T) {
+func TestIPGroupResourcesRejectOversizedActiveSnapshot(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -165,54 +166,55 @@ func TestChangedWAFIPGroupsForAgentRejectsOversizedSnapshotBeforeChecksumDelta(t
 		IPList:  `[]`,
 	}
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
-	agentGroup, err := buildAgentWAFIPGroup(ipGroup)
-	require.NoError(t, err)
+	seedActiveConfigWithWAFGraphIPGroup(t, ctx, ipGroup.ID)
 
-	_, err = ChangedWAFIPGroupsForAgent(ctx, []uint{ipGroup.ID}, map[string]string{
-		strconv.FormatUint(uint64(ipGroup.ID), 10): agentGroup.Checksum,
-	})
+	resources, err := describeIPGroups(ctx, nil)
+	require.Nil(t, resources)
 	require.ErrorContains(t, err, "WAF IP group snapshot size")
 	require.ErrorContains(t, err, "exceeds the limit")
 }
 
-func TestChangedWAFIPGroupsForAgentReturnsChecksumDelta(t *testing.T) {
-	cleanup := setupWAFIPGroupTestDB(t)
-	defer cleanup()
-
+func TestIPGroupResourcesTrackOnlyActiveRevisions(t *testing.T) {
+	t.Cleanup(setupWAFIPGroupTestDB(t))
 	ctx := context.Background()
 	ipGroup := &cpsecurity.WAFIPGroup{
-		Name:    "agent runtime group",
-		Type:    "manual",
-		Enabled: true,
-		IPList:  `["203.0.113.44"]`,
+		Name: "agent runtime group", Type: "manual", Enabled: true, IPList: `["203.0.113.44"]`,
 	}
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, &cpsecurity.WAFIPGroup{
+		Name: "unreferenced", Type: "manual", Enabled: true, IPList: `["192.0.2.17"]`,
+	}))
 	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
 
-	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
-	require.NoError(t, err)
-	require.Len(t, groups, 1)
-	assert.Equal(t, ipGroup.ID, groups[0].ID)
-	assert.Equal(t, "203.0.113.44", groups[0].IPList[0])
-	assert.NotEmpty(t, groups[0].Checksum)
-
-	groupKey := strconv.FormatUint(uint64(ipGroup.ID), 10)
-	same, err := ChangedWAFIPGroupsForAgent(ctx, nil, map[string]string{groupKey: groups[0].Checksum})
-	require.NoError(t, err)
-	assert.Empty(t, same)
-
+	key := ipGroupPrefix + strconv.FormatUint(uint64(ipGroup.ID), 10)
+	read := func(expectedIP string) protocol.ConfigResource {
+		t.Helper()
+		resources, err := describeIPGroups(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, resources, 1)
+		resource := resources[key].ConfigResource
+		require.NotEmpty(t, resource.Revision)
+		require.Equal(t, resourceDigest(resource.InlineJSON), resource.SHA256)
+		var group protocol.WAFIPGroup
+		require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &group))
+		require.Equal(t, ipGroup.ID, group.ID)
+		require.Equal(t, group.Checksum, resource.Revision)
+		require.Equal(t, []string{expectedIP}, group.IPList)
+		return resource
+	}
+	before := read("203.0.113.44")
+	require.Equal(t, before, read("203.0.113.44"))
 	ipGroup.IPList = `["203.0.113.45"]`
 	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
 
-	delta, err := ChangedWAFIPGroupsForAgent(ctx, nil, map[string]string{groupKey: groups[0].Checksum})
-	require.NoError(t, err)
-	require.Len(t, delta, 1)
-	assert.Equal(t, ipGroup.ID, delta[0].ID)
-	assert.Equal(t, "203.0.113.45", delta[0].IPList[0])
-	assert.NotEqual(t, groups[0].Checksum, delta[0].Checksum)
+	after := read("203.0.113.45")
+	require.NotEqual(t, before.Revision, after.Revision)
+	require.NotEqual(t, before.SHA256, after.SHA256)
+	_, err := pullConfigResource(ctx, nil, key, before.SHA256)
+	require.ErrorIs(t, err, errConfigResourceChanged)
 }
 
-func TestChangedWAFIPGroupsForAgentDisabledGroupClearsIPList(t *testing.T) {
+func TestActiveWAFIPGroupsClearDisabledMembers(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -228,10 +230,11 @@ func TestChangedWAFIPGroupsForAgentDisabledGroupClearsIPList(t *testing.T) {
 	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
 
-	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
+	groups, err := activeWAFIPGroups(ctx)
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
-	assert.False(t, groups[0].Enabled)
-	assert.Empty(t, groups[0].IPList)
-	assert.NotEmpty(t, groups[0].Checksum)
+	group := groups[strconv.FormatUint(uint64(ipGroup.ID), 10)]
+	assert.False(t, group.Enabled)
+	assert.Equal(t, []string{}, group.IPList)
+	assert.NotEmpty(t, group.Checksum)
 }

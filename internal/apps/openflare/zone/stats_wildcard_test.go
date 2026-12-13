@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -75,7 +74,7 @@ func TestGetStatsWildcardHosts(t *testing.T) {
 				{Host: "bucket.s3.example.com.evil", LoggedAt: base.Add(time.Minute), RemoteAddr: "9.9.9.9", BytesSent: 80},
 				{Host: "bucket.s3.example.com", LoggedAt: base.Add(-48 * time.Hour), RemoteAddr: "9.9.9.9", BytesSent: 90},
 			}
-			if err := cpobs.InsertAccessLogsBatch(ctx, rows); err != nil {
+			if err := testhelper.SeedAccessLogs(ctx, rows); err != nil {
 				t.Fatalf("InsertOpenFlareAccessLogsBatch(wildcard fixtures) error = %v, want nil", err)
 			}
 			stats, err := GetStats(ctx, site.ID, "24h")

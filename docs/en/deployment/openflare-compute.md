@@ -78,11 +78,9 @@ The application header can stop, start, or restart the whole application. Stoppi
 
 On the application's **Runtime logs** page, click **Start streaming** and then request the application domain to see the `stdout` and `stderr` the application writes in Wasmtime. Each record carries the compute node, deployment version, and timestamp; the control plane only relays it live. The executor uses a bounded memory buffer, so output may be dropped under load. To inspect the startup or connection logs of a shared Docker executor, run `docker compose logs -f compute` on the deployment host.
 
-Application runtime logs require an upgraded executor and its management agent. A standalone Compute deployment only needs `openflare-compute`; an executor managed by an Edge also needs `openflare-edge`.
-
 When a replaced package is no longer referenced by any region or draining instance, the control plane reclaims the package file during system cleanup while keeping deployment history and digests. Upload the package again to deploy a reclaimed version.
 
-After upgrading the Edge nodes that host a Compute site to a release with region-aware rolling routing, sub-regions and zero-blocking switches become available. Older Edge nodes keep receiving routes from instances that already switched in the primary region (`region_id = 0`). Existing Compute connection settings are unchanged.
+The control plane sends routes for the primary region (`region_id = 0`) and subregions in [v3 heartbeats](./upgrade.md#edge-report-schema-v3). Disabling the primary site binding leaves the other bound regions active. During a rolling update, each instance serves its current version until the new package is ready. Upgrade all components together. Keep existing Compute connection settings.
 
 ## Release process
 

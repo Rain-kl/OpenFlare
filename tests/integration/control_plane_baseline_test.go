@@ -84,6 +84,7 @@ func TestControlPlaneDualDBBaseline(t *testing.T) {
 
 		agentHeaders := map[string]string{"X-Agent-Token": agentToken}
 		hbRec := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+			SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 			Engine:            "pingora",
 			ContractVersion:   edgeconfig.ContractVersion,
 			ConfigSyncVersion: protocol.EdgeConfigSyncVersion,

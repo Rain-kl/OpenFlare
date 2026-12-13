@@ -26,7 +26,9 @@ Compute 的发布最初把"现役版本"存在应用行上（`pending_deployment
 
 迁移 `202612020013_retire_legacy_compute_release_columns.sql` + `verifyComputeTakeover`：校验不存在未接管的 `active_deployment_id IS NOT NULL` 后删除旧发布列与 `idx_of_compute_deployments_executor`，并把 `of_compute_replicas.region_id` 收紧为 `NOT NULL DEFAULT 0`。
 
-`ListComputeRouting(ctx, ownerID, now, rolling)` 由同一套 `of_compute_targets + of_compute_replicas` 推导路由视图；`rolling = false` 时只返回主区域中已加载目标版本的副本及对应 `target.Revision`，供未升级到区域滚动协议的旧 Edge 使用。
+[Edge 心跳](../simplification/2026-12-12-edge-heartbeat-protocol.md)与历史部署迁移验收都走 `BuildRollingComputeRouting`。`ListRoutingSnapshot(ctx, ownerID, now)` 从 `of_compute_targets` 读取各区域的目标版本，从 `of_compute_replicas` 读取每个副本实际就绪的版本。主区域（`region_id = 0`）也按区域发布，切换目标时保留仍在服务的旧版本副本。
+
+查询顺序也是发布契约的一部分：目标按项目、区域排序，副本在同一区域内再按执行器 ID 排序，探针按节点 ID 排序。控制面按此顺序过滤并合并相邻副本；若调整查询或并行取数，须先恢复这个顺序，否则同一项目的同一区域可能被拆成多条路由。
 
 ### 滚动、排空与回收
 

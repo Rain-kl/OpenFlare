@@ -30,12 +30,6 @@ const (
 	observabilityFlushEvery   = 10 * time.Second
 	observabilityMaxFlushWait = 30 * time.Second
 
-	nodeAccessLogQueueSize    = 10_000
-	nodeAccessLogMaxBatchSize = 1_000
-	nodeAccessLogMinBatchSize = 50
-	nodeAccessLogFlushEvery   = 2 * time.Second
-	nodeAccessLogMaxFlushWait = 5 * time.Second
-
 	// flushAttempts is total tries (1 initial + short retries) before giving up a batch.
 	flushAttempts     = 2
 	flushRetryBackoff = 50 * time.Millisecond
@@ -50,7 +44,6 @@ var (
 	networkQualitySampleWriter  *batchwriter.Writer[analyticsmodel.NetworkQualitySample]
 	computeMetricSnapshotWriter *batchwriter.Writer[analyticsmodel.ComputeMetricSnapshot]
 	dnsMetricSnapshotWriter     *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
-	nodeAccessLogWriter         *batchwriter.Writer[analyticsmodel.NodeAccessLog]
 
 	temporal            *temporalWorker
 	deliveryWriter      *accessWorker
@@ -104,14 +97,12 @@ func Init(ctx context.Context) {
 			nil,
 			nil,
 		)
-		nodeAccessLogWriter = mustNewNodeAccessLogWriter()
 
 		metricSnapshotWriter.Start(ctx)
 		pingRecordWriter.Start(ctx)
 		networkQualitySampleWriter.Start(ctx)
 		dnsMetricSnapshotWriter.Start(ctx)
 		computeMetricSnapshotWriter.Start(ctx)
-		nodeAccessLogWriter.Start(ctx)
 
 		temporal = startTemporalWorker(ctx, mustNewObservabilityWriter("temporal_evidence", newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.TemporalEvidence) error {
 			return flushTemporal(ctx, s.AccessLogs, rows)
@@ -134,7 +125,6 @@ func Stop(ctx context.Context) error {
 		networkQualitySampleWriter,
 		dnsMetricSnapshotWriter,
 		computeMetricSnapshotWriter,
-		nodeAccessLogWriter,
 	} {
 		if writer == nil {
 			continue
@@ -154,7 +144,6 @@ func WriterStats() []batchwriter.Stats {
 		networkQualitySampleWriter,
 		dnsMetricSnapshotWriter,
 		computeMetricSnapshotWriter,
-		nodeAccessLogWriter,
 		deliveryWriter,
 	}
 	if temporal != nil {
@@ -201,16 +190,6 @@ func tryEnqueue[T any](writer *batchwriter.Writer[T], row T) {
 		return
 	}
 	writer.TryEnqueue(row)
-}
-
-// QueueNodeAccessLogs enqueues node access logs for asynchronous flush.
-func QueueNodeAccessLogs(logs []analyticsmodel.NodeAccessLog) {
-	if nodeAccessLogWriter == nil || len(logs) == 0 {
-		return
-	}
-	for _, logItem := range logs {
-		nodeAccessLogWriter.TryEnqueue(logItem)
-	}
 }
 
 func queueWithDedup[T any](writer *batchwriter.Writer[T], dedup *dedupSet, key string, item T) {
@@ -261,33 +240,6 @@ func mustNewObservabilityWriter[T any](
 	return writer
 }
 
-func mustNewNodeAccessLogWriter() *batchwriter.Writer[analyticsmodel.NodeAccessLog] {
-	cfg := batchwriter.Config{
-		Name:          "node_access_logs",
-		QueueSize:     nodeAccessLogQueueSize,
-		MaxBatchSize:  nodeAccessLogMaxBatchSize,
-		MinBatchSize:  nodeAccessLogMinBatchSize,
-		FlushInterval: nodeAccessLogFlushEvery,
-		MaxFlushWait:  nodeAccessLogMaxFlushWait,
-	}
-	writer, err := batchwriter.New[analyticsmodel.NodeAccessLog](
-		cfg,
-		newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
-			return s.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
-		}),
-		batchwriter.WithDropHandler[analyticsmodel.NodeAccessLog](func(item analyticsmodel.NodeAccessLog) {
-			logger.WarnF(context.Background(), "[OpenFlare] node access log queue full, dropping log for node %s path %s", item.NodeID, item.Path)
-		}),
-		batchwriter.WithFlushErrorHandler[analyticsmodel.NodeAccessLog](func(ctx context.Context, items []analyticsmodel.NodeAccessLog, err error) {
-			logger.ErrorF(ctx, "[OpenFlare] flush node access logs failed (batch=%d): %v", len(items), err)
-		}),
-	)
-	if err != nil {
-		panic(fmt.Sprintf("openflare logwriter node_access_logs: %v", err))
-	}
-	return writer
-}
-
 func withObservabilityDropHandler[T any](name string) batchwriter.Option[T] {
 	return batchwriter.WithDropHandler(func(_ T) {
 		logger.WarnF(context.Background(), "[OpenFlare] %s queue full, dropping observability item", name)
@@ -328,7 +280,6 @@ func wireModelInsertHooks() {
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
 		CommittedRequests:     temporal.signals,
-		QueueNodeAccessLogs:   QueueNodeAccessLogs,
 		QueueAccessDelivery:   deliveryWriter.publish,
 		QueueAccessReadback:   deliveryWriter.readback,
 		PendingAccessDelivery: deliveryWriter.pending,

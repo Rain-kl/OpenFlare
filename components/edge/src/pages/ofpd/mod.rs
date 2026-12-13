@@ -20,7 +20,7 @@ use std::{
     sync::{atomic::{AtomicU64, AtomicU8, Ordering}, Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::Semaphore;
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
@@ -640,7 +640,7 @@ impl peer::Source for Reader {
         object: Object,
         parts: &[Part],
         join_origin: bool,
-        output: mpsc::Sender<Option<Bytes>>,
+        output: &mut [Option<Bytes>],
     ) {
         let Some(release) = self.peer_release(object) else {
             return;
@@ -654,8 +654,8 @@ impl peer::Source for Reader {
             .and_then(|bytes| Root::parse(bytes, &release.descriptor).ok());
         let mut block_page = None;
         let deadline = tokio::time::Instant::now() + peer::ORIGIN_JOIN_BUDGET;
-        for part in parts {
-            let bytes = match object.kind {
+        for (part, slot) in parts.iter().zip(output) {
+            *slot = match object.kind {
                 Kind::Index => {
                     let span = format::Span {
                         offset: part.position,
@@ -730,9 +730,6 @@ impl peer::Source for Reader {
                     }
                 }
             };
-            if output.send(bytes).await.is_err() {
-                break;
-            }
         }
     }
 }

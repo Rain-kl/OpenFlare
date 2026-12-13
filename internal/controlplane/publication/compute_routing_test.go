@@ -90,7 +90,7 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 			HasComputeEdgeIngress: true,
 			HasEdgeMeshCompute:    true,
 		}
-		_, routes, _, err := BuildComputeRouting(ctx, edgeCtx)
+		_, routes, _, err := BuildRollingComputeRouting(ctx, edgeCtx)
 		require.NoError(t, err)
 		require.Empty(t, routes)
 
@@ -100,7 +100,7 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, changed)
 
-		_, routes, _, err = BuildComputeRouting(ctx, edgeCtx)
+		_, routes, _, err = BuildRollingComputeRouting(ctx, edgeCtx)
 		require.NoError(t, err)
 		require.Len(t, routes, 1)
 		require.Equal(t, pathKindEdgeIngress, routes[0].Replicas[0].Paths[0].Kind)
@@ -113,7 +113,7 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 			HasComputeEdgeIngress: true,
 			HasEdgeMeshCompute:    true,
 		}
-		_, routes, _, err = BuildComputeRouting(ctx, remoteCtx)
+		_, routes, _, err = BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
 		require.Len(t, routes, 1)
 		require.Equal(t, []string{edge.NodeID}, routes[0].Replicas[0].Paths[0].MeshPeers)
@@ -164,7 +164,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 			OwnerUserID:     localEdge.OwnerUserID,
 			HostFingerprint: localEdge.HostFingerprint,
 		}
-		_, routes, _, err := BuildComputeRouting(ctx, localCtx)
+		_, routes, _, err := BuildRollingComputeRouting(ctx, localCtx)
 		require.NoError(t, err)
 		require.Len(t, routes, 1)
 		require.Len(t, routes[0].Replicas, 1)
@@ -185,11 +185,11 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 			OwnerUserID:     remoteEdge.OwnerUserID,
 			HostFingerprint: remoteEdge.HostFingerprint,
 		}
-		active, remoteRoutes, _, err := BuildComputeRouting(ctx, remoteCtx)
+		active, remoteRoutes, _, err := BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
 		require.Empty(t, remoteRoutes)
 		require.Equal(t, []cpcompute.Release{{
-			ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: 1,
+			ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: 1, Rolling: true,
 		}}, active)
 
 		for _, n := range []*fixtures.OpenFlareNode{&localEdge, &remoteEdge} {
@@ -203,12 +203,12 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		remoteCtx.OFCPeerPort = 19943
 		remoteCtx.HasEdgeMeshCompute = true
 
-		_, localRoutes, _, err := BuildComputeRouting(ctx, localCtx)
+		_, localRoutes, _, err := BuildRollingComputeRouting(ctx, localCtx)
 		require.NoError(t, err)
 		localPath := localRoutes[0].Replicas[0].Paths[0]
 		require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), localPath.MeshKey)
 
-		active, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
+		active, remoteRoutes, _, err = BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
 		require.Len(t, remoteRoutes, 1)
 		require.Equal(t, active[0].DeploymentID, remoteRoutes[0].DeploymentID)
@@ -220,7 +220,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Empty(t, meshPath.MeshKey)
 		require.NotEmpty(t, meshPath.Grant)
 
-		// Verify rolling vs non-rolling separation on a second deployment revision in region 0 and regional targets.
+		// A new regional target must not hide a ready replica still serving the previous package.
 		dep2 := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 2, Runtime: "wasi-http", PackageSHA256: "def", PackageSize: 16}
 		require.NoError(t, conn.Create(&dep2).Error)
 		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
@@ -231,25 +231,22 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Equal(t, dep2.ID, rollingActive[0].DeploymentID)
 		require.True(t, rollingActive[0].Rolling)
 		require.Len(t, rollingRoutes, 1)
+		require.Equal(t, dep2.ID, rollingRoutes[0].DeploymentID)
+		require.Len(t, rollingRoutes[0].Replicas, 1)
 		require.Equal(t, dep.ID, rollingRoutes[0].Replicas[0].DeploymentID)
-
-		// Non-rolling Edge hides old deployment replicas when target points to dep2.
-		_, nonRollingRoutes, _, err := BuildComputeRouting(ctx, remoteCtx)
-		require.NoError(t, err)
-		require.Empty(t, nonRollingRoutes)
 
 		// Restore target to dep and verify quarantine suppresses OFC path.
 		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
 			Updates(map[string]any{"deployment_id": dep.ID, "revision": 1}).Error)
 		require.NoError(t, conn.Model(&localEdge).Update("quarantined_at", &now).Error)
-		_, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
+		_, remoteRoutes, _, err = BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
 		require.Empty(t, remoteRoutes)
 
 		// The published pointer remains authoritative when every replica loses readiness.
 		require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
 			Update("ready_until", nil).Error)
-		active, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
+		active, remoteRoutes, _, err = BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
 		require.Len(t, active, 1)
 		require.Equal(t, dep.ID, active[0].DeploymentID)
@@ -264,5 +261,71 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		}, now)
 		require.NoError(t, err)
 		require.False(t, directive.RelayRequired)
+	})
+}
+
+func TestComputeRoutingOrdersRegionsAndOmitsUnreachableGroups(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		now := time.Now().UTC()
+		until := now.Add(time.Minute)
+		create := func(row any) {
+			t.Helper()
+			require.NoError(t, conn.Create(row).Error)
+		}
+		const owner, west = 42, 92
+		create(&fixtures.OpenFlareNodeTag{ID: west, OwnerUserID: owner, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"})
+		for _, id := range []uint{88, 77, 66, 55, 44, 33} {
+			node := fixtures.OpenFlareNode{
+				ID: id, OwnerUserID: owner, NodeID: fmt.Sprintf("node-%d", id), Engine: cpnode.EnginePingora,
+				NodeType: cpnode.ComputeNodeType, AccessToken: fmt.Sprintf("fixture-%032d", id), LastSeenAt: &now,
+				HostFingerprint: "same-host", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
+			}
+			switch id {
+			case 55:
+				node.NodeType = cpnode.EdgeNodeType
+			case 44:
+				node.HostFingerprint = "unreachable"
+			}
+			create(&node)
+			if id == 88 || id == 66 {
+				create(&fixtures.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: west})
+			}
+		}
+		for _, project := range []uint{22, 11} {
+			create(&fixtures.ComputeProject{ID: project, OwnerUserID: owner, Name: fmt.Sprintf("app-%d", project)})
+		}
+		// Deployment and insertion order differ from the published project/region order.
+		for i, g := range []struct {
+			project, region uint
+			nodes           []uint
+		}{{22, west, []uint{88}}, {11, 0, []uint{77, 55, 33}}, {22, 0, []uint{44}}, {11, west, []uint{88, 66}}} {
+			dep := uint(i + 100)
+			create(&fixtures.ComputeDeployment{ID: dep, ProjectID: g.project, UploadID: uint64(dep), Runtime: "wasi-http"})
+			create(&fixtures.ComputeTarget{ProjectID: g.project, DeploymentID: dep, RegionID: g.region, Revision: 2})
+			create(&fixtures.ProxyRoute{SiteName: fmt.Sprintf("app-%d.example", dep), UpstreamType: "compute",
+				ComputeProjectID: &g.project, ComputeRegionID: g.region, Enabled: true})
+			for _, id := range g.nodes {
+				create(&fixtures.ComputePreparation{DeploymentID: dep, ExecutorNodeID: id, RegionID: g.region, Serving: true, ReadyUntil: &until})
+			}
+		}
+
+		edge := cpnode.EdgeRoutingContext{ID: 55, NodeID: "node-55", OwnerUserID: owner, HostFingerprint: "same-host"}
+		releases, routes, probes, err := BuildRollingComputeRouting(t.Context(), edge)
+		require.NoError(t, err)
+		require.Len(t, releases, 4)
+		require.Len(t, routes, 3)
+		require.Equal(t, uint(101), routes[0].LocalDeployment)
+		var got [][3]uint
+		for _, route := range routes {
+			for _, replica := range route.Replicas {
+				got = append(got, [3]uint{route.ProjectID, route.RegionID, replica.NodeID})
+			}
+		}
+		require.Equal(t, [][3]uint{{11, 0, 33}, {11, 0, 77}, {11, west, 66}, {11, west, 88}, {22, west, 88}}, got)
+		var probeIDs []uint
+		for _, probe := range probes {
+			probeIDs = append(probeIDs, probe.NodeID)
+		}
+		require.Equal(t, []uint{33, 66, 77, 88}, probeIDs)
 	})
 }

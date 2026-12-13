@@ -221,10 +221,12 @@ func (s *gormLogStore) IPSummaries(ctx context.Context, query model.OpenFlareAcc
 // CountIPSummaries 返回匹配过滤的 distinct IP 数量。
 func (s *gormLogStore) CountIPSummaries(ctx context.Context, query model.OpenFlareAccessLogQuery) (int64, error) {
 	f := toNodeAccessLogFilter(query)
+	db := s.db.WithContext(ctx)
+	ips := applyNodeAccessLogFilter(db.Model(&analyticsmodel.NodeAccessLog{}), f).
+		Where("remote_addr != ''").Select("1").Group("remote_addr")
+	// GORM 的分组 Count 会逐行读取每个 IP。对子查询计数只返回一行，PostgreSQL 仍可用哈希聚合。
 	var total int64
-	q := applyNodeAccessLogFilter(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), f)
-	q = q.Where("remote_addr != ''")
-	if err := q.Group("remote_addr").Count(&total).Error; err != nil {
+	if err := db.Table("(?) AS profile_ips", ips).Count(&total).Error; err != nil {
 		return 0, err
 	}
 	return total, nil

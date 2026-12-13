@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
-	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -136,7 +135,7 @@ func TestGetOverviewStructure(t *testing.T) {
 		StatusCode: 502,
 		BytesSent:  10,
 	})
-	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, logs))
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, logs))
 
 	_, _, err = logstore.SweepCapacityHours(ctx, nil)
 	require.NoError(t, err)
@@ -240,8 +239,8 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 		{NodeID: "edge-a", LoggedAt: now.Add(-25 * time.Hour), RemoteAddr: "192.0.2.3", StatusCode: 404},
 		{NodeID: "edge-a", LoggedAt: now.Add(time.Hour), RemoteAddr: "192.0.2.4", StatusCode: 403},
 	}
-	if err := cpobs.InsertAccessLogsBatch(ctx, logs); err != nil {
-		t.Fatalf("InsertOpenFlareAccessLogsBatch() error = %v", err)
+	if err := testhelper.SeedAccessLogs(ctx, logs); err != nil {
+		t.Fatalf("SeedAccessLogs() error = %v", err)
 	}
 	view, err := buildOverviewView(ctx)
 	if err != nil {
@@ -263,7 +262,7 @@ func TestTrafficDistributionsRespectNodeScope(t *testing.T) {
 		require.NoError(t, db.DB(ctx).Create(node).Error)
 	}
 	loggedAt := time.Now().Add(-time.Minute)
-	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, []*model.OpenFlareAccessLog{
 		{NodeID: activeNode.NodeID, LoggedAt: loggedAt, Host: "app.example.com", StatusCode: 200},
 		{NodeID: otherNode.NodeID, LoggedAt: loggedAt, Host: "app.example.com", StatusCode: 200},
 		{NodeID: otherNode.NodeID, LoggedAt: loggedAt, Host: "other.example.com", StatusCode: 404},
@@ -290,7 +289,7 @@ func TestOverviewCountryLatencies(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 
-	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, []*model.OpenFlareAccessLog{
 		{NodeID: "n1", LoggedAt: now.Add(-time.Minute), Region: "Japan", StatusCode: 200, RequestTimeMs: 40, TCPRTTUs: 12000},
 		{NodeID: "n2", LoggedAt: now.Add(-time.Minute), Region: "Japan", StatusCode: 200, RequestTimeMs: 80, TCPRTTUs: 24000},
 		{NodeID: "n1", LoggedAt: now.Add(-time.Minute), Region: "Germany", StatusCode: 200, RequestTimeMs: 220, TCPRTTUs: 0},
@@ -326,7 +325,7 @@ func TestDashboardOverviewStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	at := time.Now().UTC().Add(-time.Minute)
-	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, []*model.OpenFlareAccessLog{
 		{NodeID: "edge", LoggedAt: at, Host: "a.example", RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 20, RequestLength: 8},
 		{NodeID: "edge", LoggedAt: at, Host: "b.example", RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 30, RequestLength: 12},
 		{NodeID: "edge", LoggedAt: at, Host: "c.example", RemoteAddr: "192.0.2.2", StatusCode: 404},

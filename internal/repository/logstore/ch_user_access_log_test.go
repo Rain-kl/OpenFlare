@@ -6,6 +6,7 @@ package logstore
 import (
 	"context"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -151,7 +152,7 @@ type chMockBatch struct {
 func (m *chMockBatch) Abort() error { return nil }
 
 func (m *chMockBatch) Append(v ...any) error {
-	m.rows = append(m.rows, v)
+	m.rows = append(m.rows, slices.Clone(v))
 	return nil
 }
 

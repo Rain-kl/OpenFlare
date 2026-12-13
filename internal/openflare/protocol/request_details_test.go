@@ -53,6 +53,26 @@ func TestAccessDetailAttachmentAssociation(t *testing.T) {
 	require.Empty(t, p.AccessLogDetails.Projection(b, detailRequest))
 }
 
+func TestAccessDetailItemsStayIndependent(t *testing.T) {
+	t.Parallel()
+	const secondID = "cccccccccccccccccccccccccccccccc"
+	second := strings.NewReplacer(detailRequest, secondID, "53", "17").Replace(detailEntry)
+	// A partial item must not inherit identifiers or fields from either neighbor.
+	raw := "[" + detailEntry + `,{"headers":[],"body_state":"absent"},` + second + "]"
+	var details AccessLogDetails
+	require.NoError(t, json.Unmarshal([]byte(raw), &details))
+	require.Len(t, details.projections, 2)
+	require.Contains(t, details.projections[detailKey{detailBatch, detailRequest}], "53")
+	require.Contains(t, details.projections[detailKey{detailBatch, secondID}], "17")
+
+	// A reused receiver must not retain old details or publish an over-limit prefix.
+	for _, replacement := range []string{"[]", "{}", "[" + detailEntry + strings.Repeat(",null", maxDetailAttachments) + "]"} {
+		require.NoError(t, json.Unmarshal([]byte(raw), &details))
+		require.NoError(t, json.Unmarshal([]byte(replacement), &details))
+		require.Empty(t, details.projections)
+	}
+}
+
 func TestAccessDetailRejectionNeverChangesReceiptIdentity(t *testing.T) {
 	original := detailPayload(t, "null")
 	expected := original.AccessLogBatches[0].Digest

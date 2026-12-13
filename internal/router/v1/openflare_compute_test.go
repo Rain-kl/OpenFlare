@@ -169,8 +169,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 		embeddedClient := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: embedded.AccessToken}
 		outsider := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: outsiderNode.AccessToken}
 
-		embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
-			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
+		embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"schema_version":%d,"access_log_batches":[],"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
+			protocol.EdgeSchemaVersion, edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
 		embeddedClient.expectAssignments(embedded, first.ID)
 		outsider.expectAssignments(outsiderNode)
 
@@ -402,22 +402,29 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	mainClient.expectAssignments(main, next.ID)
 	start(mainClient, next.ID, project.IntentRevision, true)
 
-	// Non-rolling Edge wire compat derives main-region active target & matching replicas.
-	legacyReleases, legacyRoutes, _, err := publication.BuildComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
-	require.NoError(t, err)
-	require.Len(t, legacyReleases, 1)
-	require.Equal(t, next.ID, legacyReleases[0].DeploymentID)
-	require.Equal(t, project.IntentRevision, legacyReleases[0].ReleaseSequence)
-	require.False(t, legacyReleases[0].Rolling)
-	require.Len(t, legacyRoutes, 1)
-	require.Len(t, legacyRoutes[0].Replicas, 1)
-	require.Equal(t, main.ID, legacyRoutes[0].Replicas[0].NodeID)
+	active, serving := flattenRollingReplicas(t, edgeNode)
+	require.Contains(t, active, cpcompute.Release{ProjectID: project.ID, DeploymentID: next.ID, ReleaseSequence: project.IntentRevision, Rolling: true})
+	require.Contains(t, serving, observedRouteReplica{NodeID: main.ID, DeploymentID: next.ID})
 
-	// Disabling main site binding hides main routes while regional routes stay active.
+	// With the main binding disabled, a heartbeat still publishes both targets
+	// but only the West replicas, each pinned to its own ready package.
 	require.NoError(t, conn.Model(&mainRoute).Update("enabled", false).Error)
-	_, mainDisabledRoutes, _, err := publication.BuildComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
-	require.NoError(t, err)
-	require.Empty(t, mainDisabledRoutes)
+	edgeClient := computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: edgeNode.AccessToken}
+	var heartbeat agent.HeartbeatResponse
+	edgeClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"schema_version":%d,"access_log_batches":[],"ip":"192.0.2.12","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_routing_supported":true,"host_fingerprint":%q}`,
+		protocol.EdgeSchemaVersion, edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, edgeNode.HostFingerprint), http.StatusOK).decode(&heartbeat)
+	require.NotNil(t, heartbeat.ComputeReleases)
+	require.Equal(t, active, *heartbeat.ComputeReleases)
+	require.NotNil(t, heartbeat.ComputeRoutes)
+	require.Len(t, *heartbeat.ComputeRoutes, 1)
+	west := (*heartbeat.ComputeRoutes)[0]
+	require.Equal(t, region.ID, west.RegionID)
+	require.Equal(t, old.ID, west.DeploymentID)
+	require.Len(t, west.Replicas, 2)
+	require.Equal(t, a.ID, west.Replicas[0].NodeID)
+	require.Equal(t, next.ID, west.Replicas[0].DeploymentID)
+	require.Equal(t, b.ID, west.Replicas[1].NodeID)
+	require.Equal(t, old.ID, west.Replicas[1].DeploymentID)
 	require.NoError(t, conn.Model(&mainRoute).Update("enabled", true).Error)
 
 	// Moving node a from sub-region to main region converges its running assignments.

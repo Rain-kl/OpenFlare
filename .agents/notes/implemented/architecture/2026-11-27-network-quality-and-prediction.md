@@ -32,6 +32,8 @@ CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端
 
 `loadPaginatedQualitySamples` 用 `(captured_at, id)` 键集分页拉最近 24h 样本（每页 5,000、上限 100,000），兼容 PostgreSQL、SQLite 与 ClickHouse `logstore`；同时统计 10 分钟即时窗、45 分钟短期窗（20 分钟半衰期）与 24 小时基线窗（6 小时半衰期），以及基于 `tcp_min_rtt_ms` / `geo_base_rtt_ms` 的无拥塞预测 `predicted_rtt_ms`。
 
+网络质量和网络工具测试共用 `testhelper.SetupNetworkQualityDB`。SQLite 按文本比较矩阵行的 `updated_at` 和 UTC 清理边界。测试库的 GORM 自动时间戳要和生产一样使用 UTC。否则，宿主机时区为负偏移时可能提前删除新样本，正偏移时可能保留过期样本。
+
 ### 四态状态机
 
 `quality_state` ∈ {`healthy`, `degraded`, `recovering`, `stale`}：
@@ -53,6 +55,8 @@ Go 与 Rust 数据面只在 `from_ecs == true` 的查询上启用基于 `(client
 `pkg/netintel/upstream.go` 提取 AS 上游画像（直接上游、Tier-1、类型、国家、标签）；上游与标签都缺失时明确返回 `Known: false`，只共享 Tier-1 时给低权，避免无依据相似迁移。
 
 分级：`exact_region` → `country_rollup` → `inferred_upstream`（严格同 `network_group` 过滤且阻断 `AnycastConfirmed` 跨泛化）→ `similar_node`（同城 ≤ 50 km 且同组）→ `geo_prior`，配 `pkg/cache/ram` 有界 TTL 缓存与留一法 P80 `ErrorCalibration`。`predictor_eval_test.go` 用六类场景（随机缺口、未见 ASN、跨国未见国家、冷启动同城同组继承、时序划分、同 ASN 异质区域/IPv6）验证显著优于旧 `as_hops*14+12` 估算。
+
+多个请求会共享同一个 `Predictor`。L3 推断只对本次调用的残差和权重原地排序，保留共享矩阵的行序。最近观测时间从有效候选中取最大值，按值复制到结果，不与矩阵行共用时间指针。
 
 ### 全局开关
 

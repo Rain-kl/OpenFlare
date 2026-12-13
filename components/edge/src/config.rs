@@ -138,6 +138,24 @@ pub struct AppliedConfig {
     upstream_cursors: Arc<HashMap<u64, std::sync::atomic::AtomicUsize>>,
 }
 
+/// The slot is meaningful only in the snapshot that selected it. Neither
+/// the slot nor the Arc can be replaced independently by request hooks.
+#[derive(Debug)]
+pub(crate) struct MatchedRoute {
+    snapshot: Arc<AppliedConfig>,
+    slot: usize,
+}
+
+impl MatchedRoute {
+    pub fn route(&self) -> &Route {
+        &self.snapshot.config.routes[self.slot]
+    }
+
+    pub fn snapshot(&self) -> &AppliedConfig {
+        &self.snapshot
+    }
+}
+
 impl AppliedConfig {
     pub fn merge_ip_groups(&mut self, groups: &[WafIPGroup]) -> bool {
         let mut changed = false;
@@ -204,8 +222,17 @@ impl AppliedConfig {
         digests
     }
 
-    pub fn route_for_host(&self, host: &str) -> Option<&Route> {
-        find_route(self.routes(), host)
+    fn route_for_host(&self, host: &str) -> Option<&Route> {
+        let routes = &self.config.routes;
+        find_route_slot(routes, host).map(|slot| &routes[slot])
+    }
+
+    pub fn bind_route(self: &Arc<Self>, host: &str) -> Option<MatchedRoute> {
+        let slot = find_route_slot(&self.config.routes, host)?;
+        Some(MatchedRoute {
+            snapshot: Arc::clone(self),
+            slot,
+        })
     }
 }
 
@@ -408,13 +435,16 @@ fn load_certificates(config: &Config) -> Result<HashMap<u64, LoadedCertificate>>
     Ok(certificates)
 }
 
-fn find_route<'a>(routes: impl Iterator<Item = &'a Route>, host: &str) -> Option<&'a Route> {
+fn find_route_slot(routes: &[Route], host: &str) -> Option<usize> {
     let host = normalize_host(host);
     routes
-        .flat_map(|route| route.domains.iter().map(move |domain| (route, domain)))
+        .iter()
+        .enumerate()
+        .filter(|(_, route)| route.enabled)
+        .flat_map(|(slot, route)| route.domains.iter().map(move |domain| (slot, domain)))
         .filter(|(_, domain)| domain_matches(domain, &host))
         .max_by_key(|(_, domain)| !domain.starts_with("*."))
-        .map(|(route, _)| route)
+        .map(|(slot, _)| slot)
 }
 
 fn domain_matches(domain: &str, host: &str) -> bool {
@@ -779,19 +809,49 @@ mod tests {
         ];
         let exact_first = [routes[1].clone(), routes[0].clone()];
         let wildcard_first = [routes[0].clone(), routes[1].clone()];
-        assert_eq!(
-            find_route(exact_first.iter(), "api.example.com").map(|r| r.id),
-            Some(2)
-        );
-        assert_eq!(
-            find_route(wildcard_first.iter(), "a.example.com").map(|r| r.id),
-            Some(1)
-        );
-        assert!(find_route(wildcard_first.iter(), "a.b.example.com").is_none());
+        assert_eq!(find_route_slot(&exact_first, "api.example.com"), Some(0));
+        assert_eq!(find_route_slot(&wildcard_first, "a.example.com"), Some(0));
+        assert!(find_route_slot(&wildcard_first, "a.b.example.com").is_none());
         assert_eq!(routes[0].certificate_id_for_host("a.example.com"), Some(10));
         assert_eq!(
             routes[1].certificate_id_for_host("api.example.com"),
             Some(20)
+        );
+    }
+
+    #[test]
+    fn request_route_keeps_its_snapshot_across_reordered_releases() {
+        let store = SnapshotStore::default();
+        let state = tempfile::tempdir().unwrap();
+        let publish = |seq, ids: &[u64]| {
+            let mut doc: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+            let route = doc["snapshot"]["routes"][0].clone();
+            doc["snapshot"]["routes"] = ids
+                .iter()
+                .map(|id| {
+                    let mut entry = route.clone();
+                    entry["id"] = (*id).into();
+                    entry["enabled"] = (*id != 0).into();
+                    entry
+                })
+                .collect();
+            let body = doc.to_string();
+            let digest = hex::encode(Sha256::digest(body.as_bytes()));
+            let snapshot = decode("v", "checksum", seq, &digest, &body).unwrap();
+            store.commit(state.path(), snapshot).unwrap();
+            store.current().unwrap().bind_route("EXAMPLE.COM.").unwrap()
+        };
+
+        // A disabled entry must not shift the slot. The last enabled tie wins.
+        let first = publish(1, &[0, 1, 2, 0]);
+        let second = publish(2, &[3]);
+        assert_eq!(
+            (first.snapshot().release_sequence, first.route().id),
+            (1, 2)
+        );
+        assert_eq!(
+            (second.snapshot().release_sequence, second.route().id),
+            (2, 3)
         );
     }
 

@@ -12,7 +12,7 @@ pub use listener::run_server;
 pub(crate) use prebuffer::PrebufferedHttpProxy;
 
 use crate::{
-    config::{AppliedConfig, SnapshotStore},
+    config::{MatchedRoute, SnapshotStore},
     policy::{self, RateLimiter},
     protocol::config::TunnelEdgeRelayEndpoint,
     runtime::{performance::LivePolicy, tunnel_routing::LiveTunnelRouting},
@@ -45,7 +45,7 @@ pub struct RequestLogContext {
     peer_addr: Option<std::net::IpAddr>,
     forwarded_client_ip: bool,
     user_agent: String,
-    snapshot: Option<Arc<AppliedConfig>>,
+    matched: Option<MatchedRoute>,
     upstream_index: usize,
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
@@ -87,7 +87,7 @@ impl Default for RequestLogContext {
             peer_addr: None,
             forwarded_client_ip: false,
             user_agent: String::new(),
-            snapshot: None,
+            matched: None,
             upstream_index: 0,
             upstream_start: 0,
             tunnel_relays: Vec::new(),
@@ -320,48 +320,14 @@ impl ProxyHttp for ProxyService {
                 });
             ctx.cache_validation = Some(response.clone());
         }
-        let write_succeeded = !session.req_header().method.is_safe()
-            && (response.status.is_success() || response.status.is_redirection());
-        let revalidation_turned_uncacheable = session.cache.enabled()
-            && session.cache.maybe_cache_meta().is_some()
-            && cache::response_forbids_caching(response);
-        if write_succeeded || ctx.cache_validation_changed_vary || revalidation_turned_uncacheable {
-            if let Some(snapshot) = ctx.snapshot.as_ref() {
-                if let Some(route) = snapshot
-                    .route_for_host(&ctx.host)
-                    .filter(|route| route.cache.is_some() && !route.is_pages())
-                {
-                    let cache_pair = snapshot.config.cache.as_ref().zip(route.cache.as_ref());
-                    let path_is_cacheable = |path: &str| {
-                        cache_pair.is_some_and(|(policy, route_cache)| {
-                            cache::path_matches_route(policy, route_cache, path)
-                        })
-                    };
-                    self.cache.notify_write(
-                        route.id,
-                        &ctx.host,
-                        session.req_header(),
-                        path_is_cacheable(session.req_header().uri.path())
-                            || ctx.cache_validation_changed_vary
-                            || revalidation_turned_uncacheable,
-                    );
-                    if write_succeeded {
-                        for target in
-                            cache::invalidation_targets(session.req_header(), response, &ctx.host)
-                        {
-                            let target_path = std::str::from_utf8(&target)
-                                .ok()
-                                .map(|s| s.split('?').next().unwrap_or(s));
-                            self.cache.notify_write_target(
-                                route.id,
-                                &ctx.host,
-                                &target,
-                                target_path.is_some_and(path_is_cacheable),
-                            );
-                        }
-                    }
-                }
-            }
+        if let Some(matched) = &ctx.matched {
+            self.cache.invalidate_after_response(
+                session,
+                response,
+                matched,
+                &ctx.host,
+                ctx.cache_validation_changed_vary,
+            );
         }
         if let Some(attempt) = ctx
             .remote_compute
@@ -452,35 +418,33 @@ impl ProxyHttp for ProxyService {
     }
 
     fn request_cache_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<()> {
-        if let Some(snapshot) = ctx.snapshot.as_ref() {
-            if let Some(policy) = snapshot.config.cache.as_ref() {
-                if let Some(route) = snapshot
-                    .route_for_host(&ctx.host)
-                    .filter(|route| !route.is_pages())
-                {
-                    if route.is_compute()
-                        && (ctx
-                            .compute_release
-                            .as_ref()
-                            .is_none_or(|release| release.rolling)
-                            || !cache::allows_compute_request(session.req_header()))
-                    {
-                        return Ok(());
-                    }
-                    if let Some(route_cache) = route.cache.as_ref() {
-                        if route.site_auth_ttl_hours == 0 && !route.basic_auth_enabled {
-                            let performance = self.performance.current();
-                            self.cache.enable(
-                                session,
-                                policy,
-                                route_cache,
-                                performance.policy.settings.as_ref().map(|s| &s.cache),
-                            );
-                        }
-                    }
-                }
-            }
+        let Some(matched) = &ctx.matched else {
+            return Ok(());
+        };
+        let route = matched.route();
+        let (Some(policy), Some(route_cache)) = (&matched.snapshot().config.cache, &route.cache)
+        else {
+            return Ok(());
+        };
+        if route.is_pages() || route.site_auth_ttl_hours != 0 || route.basic_auth_enabled {
+            return Ok(());
         }
+        if route.is_compute()
+            && (ctx
+                .compute_release
+                .as_ref()
+                .is_none_or(|release| release.rolling)
+                || !cache::allows_compute_request(session.req_header()))
+        {
+            return Ok(());
+        }
+        let performance = self.performance.current();
+        self.cache.enable(
+            session,
+            policy,
+            route_cache,
+            performance.policy.settings.as_ref().map(|s| &s.cache),
+        );
         Ok(())
     }
 
@@ -489,15 +453,14 @@ impl ProxyHttp for ProxyService {
         session: &Session,
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::CacheKey> {
-        let snapshot = ctx
-            .snapshot
+        let matched = ctx
+            .matched
             .as_ref()
             .ok_or_else(|| Error::explain(InternalError, "cache snapshot disappeared"))?;
         let max_object = session.cache.max_file_size_bytes().unwrap_or_default();
-        let route = snapshot
-            .route_for_host(&ctx.host)
-            .ok_or_else(|| Error::explain(InternalError, "cache route disappeared"))?;
-        let route_revision = snapshot
+        let route = matched.route();
+        let route_revision = matched
+            .snapshot()
             .cache_routes
             .get(&route.id)
             .ok_or_else(|| Error::explain(InternalError, "cache route revision disappeared"))?;
@@ -553,10 +516,9 @@ impl ProxyHttp for ProxyService {
         request: &pingora_http::RequestHeader,
     ) -> Option<pingora::cache::key::HashBinary> {
         let custom_headers = ctx
-            .snapshot
+            .matched
             .as_ref()
-            .and_then(|snapshot| snapshot.route_for_host(&ctx.host))
-            .map_or(&[][..], |route| route.custom_headers.as_slice());
+            .map_or(&[][..], |matched| matched.route().custom_headers.as_slice());
         cache::variance(meta, request, custom_headers)
     }
 
@@ -593,9 +555,9 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::RespCacheable> {
         let Some(policy) = ctx
-            .snapshot
+            .matched
             .as_ref()
-            .and_then(|snapshot| snapshot.config.cache.as_ref())
+            .and_then(|matched| matched.snapshot().config.cache.as_ref())
         else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };

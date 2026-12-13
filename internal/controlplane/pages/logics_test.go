@@ -315,7 +315,7 @@ func TestUploadDeploymentStoresPackageInUploadFramework(t *testing.T) {
 	assert.NotContains(t, uploadRecord.Metadata.Extra, "format")
 }
 
-func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
+func TestOpenProjectLatestPackageHydratesLegacyArtifactPath(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
 	_, disableStorage := setupPagesStorageMock(t)
@@ -364,7 +364,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 		CreatedBy:        "test",
 	}).Error)
 
-	packageObj, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
+	packageObj, err := OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	defer packageObj.Body.Close()
 	assert.Equal(t, fmt.Sprintf("pages-deployment-%d.zip", deployment.ID), packageObj.FileName)
@@ -385,7 +385,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Model(&model.Upload{}).Count(&uploadCount).Error)
 	assert.Equal(t, int64(1), uploadCount)
 
-	packageObj2, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
+	packageObj2, err := OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	defer packageObj2.Body.Close()
 	body2, err := io.ReadAll(packageObj2.Body)
@@ -393,7 +393,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	assert.Equal(t, body, body2)
 }
 
-func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
+func TestOpenProjectLatestPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
 	_, disableStorage := setupPagesStorageMock(t)
@@ -415,7 +415,7 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	_, err = ActivateDeployment(ctx, project.ID, deployment.ID)
 	require.NoError(t, err)
 
-	_, err = OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
+	_, err = OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "active configuration")
 
@@ -428,20 +428,15 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 		CreatedBy:        "test",
 	}).Error)
 
-	packageObj, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
+	packageObj, err := OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	defer packageObj.Body.Close()
 	assert.Equal(t, fmt.Sprintf("pages-deployment-%d.zip", deployment.ID), packageObj.FileName)
 
-	// Latest-by-project resolves the active package once the project is on active config.
-	depID, hash, err := GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
+	metadata, err := GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, deployment.ID, depID)
-	assert.NotEmpty(t, hash)
-
-	latestPkg, err := OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
-	require.NoError(t, err)
-	defer latestPkg.Body.Close()
+	assert.Equal(t, deployment.ID, metadata.DeploymentID)
+	assert.Equal(t, deployment.Checksum, metadata.Hash)
 
 	body, err := io.ReadAll(packageObj.Body)
 	require.NoError(t, err)
@@ -451,7 +446,7 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	assert.Equal(t, "index.html", reader.File[0].Name)
 }
 
-func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
+func TestProjectLatestRequiresPublishedEnabledProjectAndCurrentPackage(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
 	_, disableStorage := setupPagesStorageMock(t)
@@ -468,14 +463,14 @@ func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
 	require.NoError(t, err)
 
 	// No active main config → reject.
-	_, _, err = GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
+	_, err = GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.Error(t, err)
 
 	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version: "v-gate",
 		SnapshotJSON: fmt.Sprintf(
 			`{"routes":[{"upstream_type":"pages","pages_project_id":%d,"pages_deployment":{"project_id":%d,"deployment_id":%d}}]}`,
-			project.ID, project.ID, d2.ID,
+			project.ID, project.ID, d1.ID,
 		),
 		SupportFilesJSON: "[]",
 		Checksum:         "c-gate",
@@ -483,18 +478,26 @@ func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
 		CreatedBy:        "test",
 	}).Error)
 
-	// Non-active historical deployment must not be downloadable.
-	_, err = OpenDeploymentPackage(ctx, readTestActiveSnapshot, d1.ID)
-	require.Error(t, err)
+	// The snapshot may still reference the previous deployment. Only the
+	// current package is downloadable, even with the old package's ETag.
+	stale, err := OpenPinnedProjectPackage(ctx, readTestActiveSnapshot, project.ID, fmt.Sprintf("%q", d1.Checksum), "")
+	require.ErrorIs(t, err, ErrPackageVersionMismatch)
+	require.Nil(t, stale.Body)
 
-	// Active latest works.
-	_, hash, err := GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
+	metadata, err := GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
-	assert.NotEmpty(t, hash)
+	require.Equal(t, d2.ID, metadata.DeploymentID)
+	require.Equal(t, d2.Checksum, metadata.Hash)
+	current, err := OpenPinnedProjectPackage(ctx, readTestActiveSnapshot, project.ID, fmt.Sprintf("%q", metadata.Hash), "")
+	require.NoError(t, err)
+	require.NoError(t, current.Body.Close())
+	require.Equal(t, fmt.Sprintf("pages-deployment-%d.zip", d2.ID), current.FileName)
 
 	// Disabled project rejects.
 	require.NoError(t, db.DB(ctx).Model(&store.PagesProject{}).Where("id = ?", project.ID).Update("enabled", false).Error)
-	_, _, err = GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
+	_, err = GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
+	require.Error(t, err)
+	_, err = OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.Error(t, err)
 }
 

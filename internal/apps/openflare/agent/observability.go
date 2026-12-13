@@ -36,22 +36,14 @@ const (
 	accessLogCacheStatusMaxLength = 32
 )
 
-func validAccessBatches(payload protocol.NodePayload) bool {
-	if payload.AccessLogBatches == nil {
-		return true
-	}
-	if len(payload.AccessLogBatches) > maxHeartbeatBatches || len(payload.AccessLogs) > 0 {
+func validAccessBatches(batches []protocol.AccessLogBatch) bool {
+	if batches == nil || len(batches) > maxHeartbeatBatches {
 		return false
 	}
-	for _, record := range payload.Buffered {
-		if len(record.AccessLogs) > 0 {
-			return false
-		}
-	}
-	seen := make(map[string]struct{}, len(payload.AccessLogBatches))
+	seen := make(map[string]struct{}, len(batches))
 	total := 0
-	for i := range payload.AccessLogBatches {
-		batch := &payload.AccessLogBatches[i]
+	for i := range batches {
+		batch := &batches[i]
 		if !protocol.ValidLogID(batch.BatchID) || batch.IssuedAt <= 0 || len(batch.Logs) == 0 || len(batch.Logs) > logstore.MaxAccessBatchItems {
 			return false
 		}
@@ -76,7 +68,7 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payloa
 	}
 	ctx, cancel := context.WithTimeout(ctx, accessReceiptBudget)
 	defer cancel()
-	// An empty batch array explicitly advertises receipt support on an idle Edge.
+	// An idle Edge still needs a fresh detail scope.
 	policy := readDetailPolicy(ctx, reportedAt)
 	var receipts []string
 	scope := requestSiteScope(ctx, node)
@@ -88,11 +80,7 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payloa
 		b := &batches[i]
 		d := logstore.AccessDelivery{NodeID: node.NodeID, BatchID: b.BatchID, IssuedAt: b.IssuedAt, Digest: b.Digest, ItemCount: len(b.Logs)}
 		committed, err := logstore.SubmitAccessDelivery(ctx, d, func(readback bool) ([]*model.OpenFlareAccessLog, error) {
-			content := summaryOnly
-			if readback {
-				content = verifySummary
-			}
-			records, err := buildAccessRecords(ctx, node.NodeID, b.Logs, nil, reportedAt, scope, quality(), content)
+			records, err := buildAccessRecords(ctx, node.NodeID, b.Logs, reportedAt, scope, quality(), readback)
 			if err == nil && !readback {
 				policy.attach(payload.AccessLogDetails, b, records)
 			}
@@ -107,54 +95,26 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payloa
 	return receipts, policy.scope
 }
 
-// persistHeartbeatObservability stores profile, host metrics, and access logs.
+// Access logs have their own receipt path; host metrics never wait for it.
 func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) {
 	if node == nil || strings.TrimSpace(node.NodeID) == "" {
 		return
 	}
 	nodeID := node.NodeID
-	if payload.Profile == nil &&
-		payload.HostMetrics == nil &&
-		len(payload.AccessLogs) == 0 &&
-		len(payload.Buffered) == 0 &&
-		payload.HealthEvents == nil {
+	if payload.Profile == nil && payload.HostMetrics == nil && len(payload.HealthEvents) == 0 {
 		return
 	}
-
-	accessLogRecords, err := buildNodeAccessLogRecords(ctx, node, payload.AccessLogs, payload.Buffered, reportedAt)
-	if err != nil {
-		zap.L().Error("build heartbeat access logs failed", zap.String("node_id", nodeID), zap.Error(err))
-		return
-	}
-
 	if err := orchestrator.PersistHeartbeatFacts(ctx, nodeID, payload.Profile, payload.HealthEvents, reportedAt); err != nil {
 		zap.L().Error("persist heartbeat observability failed", zap.String("node_id", nodeID), zap.Error(err))
 		return
 	}
 
-	if err := persistBufferedObservability(ctx, nodeID, payload.Buffered, reportedAt); err != nil {
-		zap.L().Error("persist buffered observability failed", zap.String("node_id", nodeID), zap.Error(err))
-	}
 	if err := observability.RecordHostMetrics(ctx, nodeID, payload.HostMetrics, reportedAt); err != nil {
 		zap.L().Error("persist metric snapshot failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
-
-	if err := persistNodeAccessLogs(ctx, accessLogRecords); err != nil {
-		zap.L().Error("persist heartbeat access logs failed", zap.String("node_id", nodeID), zap.Error(err))
-	}
 }
 
-func persistBufferedObservability(ctx context.Context, nodeID string, records []protocol.BufferedObservabilityRecord, reportedAt time.Time) error {
-	for _, record := range records {
-		if err := observability.RecordHostMetrics(ctx, nodeID, record.HostMetrics, reportedAt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Buffered and direct logs share a single lookup. Old agents, missing route
-// claims and non-edge nodes do not query site publications.
+// All batches on this heartbeat share one lazy publication lookup.
 func requestSiteScope(ctx context.Context, node *cpnode.OpenFlareNode) func() *publication.SiteScope {
 	return sync.OnceValue(func() *publication.SiteScope {
 		if node.NodeType != nodeTypeEdge || node.Engine != enginePingora || node.IsQuarantined() {
@@ -168,150 +128,96 @@ func requestSiteScope(ctx context.Context, node *cpnode.OpenFlareNode) func() *p
 	})
 }
 
-func buildNodeAccessLogRecords(ctx context.Context, node *cpnode.OpenFlareNode, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
-	if len(direct) == 0 && len(buffered) == 0 {
-		return nil, nil
-	}
-	return buildAccessRecords(ctx, node.NodeID, direct, buffered, reportedAt, requestSiteScope(ctx, node), settings.IsNetworkQualityEnabled(ctx), legacyPreview)
-}
-
-type accessContent uint8
-
-const (
-	summaryOnly accessContent = iota
-	legacyPreview
-	verifySummary
-)
-
-// Request previews and query strings have a different lifetime and access
-// policy. Keep them out of the summary at the producer, before admission.
-func requestSummary(item protocol.NodeAccessLog) protocol.NodeAccessLog {
-	if end := strings.IndexAny(item.Path, "?#"); end >= 0 {
-		item.Path = item.Path[:end]
-	}
-	if item.WAF != nil {
-		item.WAF = &protocol.WAFAudit{WAFAuditSummary: item.WAF.WAFAuditSummary}
-	}
-	return item
-}
-
-// Reuse the same publication and quality setting across all batches in one heartbeat.
-func buildAccessRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time, scope func() *publication.SiteScope, qualityEnabled bool, content accessContent) ([]*model.OpenFlareAccessLog, error) {
-	total := len(direct)
-	for _, record := range buffered {
-		total += len(record.AccessLogs)
-	}
-	if total == 0 {
-		return nil, nil
-	}
-
-	records := make([]*model.OpenFlareAccessLog, 0, total)
-	appendLogs := func(logs []protocol.NodeAccessLog) error {
-		for _, item := range logs {
-			if content != legacyPreview {
-				item = requestSummary(item)
-			}
-			wafAction, wafAudit, err := serializeWAFAudit(item.WAF)
-			if err != nil {
-				return err
-			}
-			path := truncateForDatabase(strings.TrimSpace(item.Path), accessLogPathMaxLength)
-			if wafAction != "" {
-				path = attackRequestPath(item.Path)
-			}
-			bytesSent := max(item.BytesSent, 0)
-			requestLength := max(item.RequestLength, 0)
-			requestTimeMs := max(item.RequestTimeMs, 0)
-			normalizedIP := normalizeAccessLogIP(item.RemoteAddr)
-			var clientASN uint32
-			var clientCountry, clientRegion, ipFamily, geoSource string
-			var clientLat, clientLon *float64
-			var geoAccuracyKm float64
-			if qualityEnabled && normalizedIP != "" {
-				ipFamily = pkgnetintel.DetectIPFamily(normalizedIP)
-				if lookup := netintel.LookupIP(normalizedIP); lookup != nil {
-					clientASN = lookup.ASN
-					clientCountry = lookup.CountryISO
-					clientRegion = lookup.RegionCode
-					clientLat = lookup.Latitude
-					clientLon = lookup.Longitude
-					geoAccuracyKm = lookup.AccuracyRadiusKm
-					geoSource = lookup.GeoSource
-				}
-			}
-			record := &model.OpenFlareAccessLog{
-				NodeID:        nodeID,
-				LoggedAt:      accessLogTime(&item, reportedAt),
-				RemoteAddr:    strings.TrimSpace(item.RemoteAddr),
-				Region:        resolveAccessLogRegion(ctx, item.RemoteAddr),
-				Host:          strings.TrimSpace(item.Host),
-				Path:          path,
-				WAFAction:     wafAction,
-				WAFAudit:      wafAudit,
-				UserAgent:     truncateForDatabase(strings.TrimSpace(item.UserAgent), accessLogUserAgentMaxLength),
-				CacheStatus:   truncateForDatabase(strings.TrimSpace(item.CacheStatus), accessLogCacheStatusMaxLength),
-				StatusCode:    item.StatusCode,
-				BytesSent:     bytesSent,
-				RequestLength: requestLength,
-				RequestTimeMs: requestTimeMs,
-				ClientASN:     clientASN,
-				TCPRTTUs:      item.TCPRTTUs,
-			}
-			attachRequestContext(record, &item, normalizedIP, content, scope)
-			if content != verifySummary && qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
-				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
-					NodeID:        nodeID,
-					ClientIP:      normalizedIP,
-					ClientASN:     clientASN,
-					ClientCountry: clientCountry,
-					ClientRegion:  clientRegion,
-					IPFamily:      ipFamily,
-					ClientLat:     clientLat,
-					ClientLon:     clientLon,
-					GeoAccuracyKm: geoAccuracyKm,
-					GeoSource:     geoSource,
-					TCPRTTUs:      item.TCPRTTUs,
-					TCPMinRTTUs:   item.TCPMinRTTUs,
-					TCPRetrans:    item.TCPRetrans,
-					TCPSegsOut:    item.TCPSegsOut,
-					TLSHandshake:  item.TLSHandshakeMs,
-				})
-			}
-			records = append(records, record)
-		}
-		return nil
-	}
-	if err := appendLogs(direct); err != nil {
-		return nil, err
-	}
-	for _, record := range buffered {
-		if err := appendLogs(record.AccessLogs); err != nil {
+// Readback must reproduce the stored projection without reporting passive
+// samples a second time. Never mutate a frozen batch while projecting it.
+func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.NodeAccessLog, reportedAt time.Time, scope func() *publication.SiteScope, qualityEnabled, readback bool) ([]*model.OpenFlareAccessLog, error) {
+	records := make([]*model.OpenFlareAccessLog, 0, len(logs))
+	for i := range logs {
+		item := &logs[i]
+		wafAction, wafAudit, err := serializeWAFAudit(item.WAF)
+		if err != nil {
 			return nil, err
 		}
+		path := item.Path
+		if end := strings.IndexAny(path, "?#"); end >= 0 {
+			path = path[:end]
+		}
+		pathLimit := accessLogPathMaxLength
+		if wafAction != "" {
+			pathLimit = wafAuditPathLength
+		}
+		bytesSent := max(item.BytesSent, 0)
+		requestLength := max(item.RequestLength, 0)
+		requestTimeMs := max(item.RequestTimeMs, 0)
+		normalizedIP, remoteIP := normalizeAccessLogIP(item.RemoteAddr)
+		var clientASN uint32
+		var clientCountry, clientRegion, ipFamily, geoSource string
+		var clientLat, clientLon *float64
+		var geoAccuracyKm float64
+		if qualityEnabled && normalizedIP != "" {
+			ipFamily = pkgnetintel.DetectIPFamily(normalizedIP)
+			if lookup := netintel.LookupIP(normalizedIP); lookup != nil {
+				clientASN = lookup.ASN
+				clientCountry = lookup.CountryISO
+				clientRegion = lookup.RegionCode
+				clientLat = lookup.Latitude
+				clientLon = lookup.Longitude
+				geoAccuracyKm = lookup.AccuracyRadiusKm
+				geoSource = lookup.GeoSource
+			}
+		}
+		record := &model.OpenFlareAccessLog{
+			NodeID:        nodeID,
+			LoggedAt:      accessLogTime(item, reportedAt),
+			RemoteAddr:    strings.TrimSpace(item.RemoteAddr),
+			Region:        resolveAccessLogRegion(ctx, remoteIP),
+			Host:          strings.TrimSpace(item.Host),
+			Path:          truncateForDatabase(path, pathLimit),
+			WAFAction:     wafAction,
+			WAFAudit:      wafAudit,
+			UserAgent:     truncateForDatabase(item.UserAgent, accessLogUserAgentMaxLength),
+			CacheStatus:   truncateForDatabase(item.CacheStatus, accessLogCacheStatusMaxLength),
+			StatusCode:    item.StatusCode,
+			BytesSent:     bytesSent,
+			RequestLength: requestLength,
+			RequestTimeMs: requestTimeMs,
+			ClientASN:     clientASN,
+			TCPRTTUs:      item.TCPRTTUs,
+		}
+		attachRequestContext(record, item, normalizedIP, scope)
+		if !readback && qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
+			netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
+				NodeID:        nodeID,
+				ClientIP:      normalizedIP,
+				ClientASN:     clientASN,
+				ClientCountry: clientCountry,
+				ClientRegion:  clientRegion,
+				IPFamily:      ipFamily,
+				ClientLat:     clientLat,
+				ClientLon:     clientLon,
+				GeoAccuracyKm: geoAccuracyKm,
+				GeoSource:     geoSource,
+				TCPRTTUs:      item.TCPRTTUs,
+				TCPMinRTTUs:   item.TCPMinRTTUs,
+				TCPRetrans:    item.TCPRetrans,
+				TCPSegsOut:    item.TCPSegsOut,
+				TLSHandshake:  item.TLSHandshakeMs,
+			})
+		}
+		records = append(records, record)
 	}
 	return records, nil
 }
 
-func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccessLog) error {
-	if len(records) == 0 {
-		return nil
-	}
-	return observability.InsertAccessLogsBatch(ctx, records)
-}
-
 // A partial or old report can still contribute to traffic totals. Never invent
 // identifiers, attribute a direct connection, or derive a start from its duration.
-func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string, content accessContent, scope func() *publication.SiteScope) {
+func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeAccessLog, clientIP string, scope func() *publication.SiteScope) {
 	if protocol.ValidLogID(item.RequestID) {
 		record.RequestID = item.RequestID
 		attachDetectionEvents(record, item.Detections)
-		// New optional metadata must not alter a legacy projection or grant an
-		// attachment to a request without a recorded security action.
-		if content != legacyPreview {
-			record.HTTPMethod = string(item.HTTPMethod)
-			if item.DetailState != protocol.DetailCollected || record.WAFAction != "" {
-				record.DetailState = string(item.DetailState)
-			}
+		record.HTTPMethod = string(item.HTTPMethod)
+		if item.DetailState != protocol.DetailCollected || record.WAFAction != "" {
+			record.DetailState = string(item.DetailState)
 		}
 		if match := item.SiteMatch; match != nil && scope().Confirms(record.Host, match) {
 			record.SiteRouteID = match.RouteID
@@ -322,8 +228,14 @@ func attachRequestContext(record *model.OpenFlareAccessLog, item *protocol.NodeA
 	if item.StartedAtUnixUs > 0 && item.StartedAtUnixUs <= record.LoggedAt.UnixMicro() {
 		record.StartedAtUnixUs = item.StartedAtUnixUs
 	}
-	peer := normalizeAccessLogIP(item.PeerAddr)
-	if peer == "" || clientIP == "" || (!item.ForwardedClientIP && peer != clientIP) {
+	if clientIP == "" {
+		return
+	}
+	peer := clientIP
+	if item.PeerAddr != item.RemoteAddr {
+		peer, _ = normalizeAccessLogIP(item.PeerAddr)
+	}
+	if peer == "" || (!item.ForwardedClientIP && peer != clientIP) {
 		return
 	}
 	record.PeerAddr = peer

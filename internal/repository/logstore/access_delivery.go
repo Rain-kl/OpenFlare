@@ -181,7 +181,7 @@ func SubmitAccessDelivery(ctx context.Context, d AccessDelivery, build func(read
 	if err != nil {
 		return false, err
 	}
-	rows := accessRows(records)
+	rows := AccessRows(records)
 	if err := d.checkRows(rows); err != nil {
 		return false, err
 	}
@@ -272,7 +272,7 @@ func prepareAccessReceipt(ctx context.Context, st *Store, d AccessDelivery, rows
 		}
 		ids[i] = rows[i].ID
 	}
-	if _, err := bindRequestEvents(rows); err != nil {
+	if _, err := validatedEventCount(rows); err != nil {
 		return r, err
 	}
 	ch, ok := st.AccessLogs.(*clickhouseLogStore)
@@ -308,6 +308,11 @@ func commitReservedAccess(ctx context.Context, d AccessDelivery, rows []m.NodeAc
 		}
 		return resolveAccessReceipt(ctx, d, manifest, func() error {
 			inserted = true
+			// This receipt holds SQLite's only connection. Don't wait for a
+			// second batching window in ClickHouse while other callers queue.
+			if db.DB(ctx).Name() == dbNameSQLite {
+				ctx = chSyncInsert(ctx)
+			}
 			return st.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
 		})
 	})

@@ -12,14 +12,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
-
-// InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），不直接落库。
-func (s *clickhouseLogStore) InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error {
-	return enqueueNodeAccessLogs(ctx, s.ensureWritable, records)
-}
 
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：CH 原生批量写入。
 func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {
@@ -65,12 +59,16 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 		query = strings.TrimSuffix(query, ")") + ",rollup_input)"
 	}
 	return chBatchInsert(ctx, s, query, len(logs), func(batch driver.Batch, now time.Time) error {
-		for _, logItem := range logs {
+		// Append consumes the arguments synchronously, so only the current row needs storage.
+		const rowCapacity = 30 // 29 request fields plus rollup_input on import
+		row := make([]any, 0, rowCapacity)
+		for i := range logs {
+			logItem := &logs[i]
 			createdAt := logItem.CreatedAt
 			if createdAt.IsZero() {
 				createdAt = now
 			}
-			v := []any{
+			row = append(row[:0],
 				logItem.ID,
 				logItem.NodeID,
 				logTimestamp(logItem.LoggedAt),
@@ -100,11 +98,11 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 				logItem.DetectionsTruncated,
 				logItem.DetailState,
 				logItem.HTTPMethod,
-			}
+			)
 			if imported {
-				v = append(v, uint8(0))
+				row = append(row, uint8(0))
 			}
-			if err := batch.Append(v...); err != nil {
+			if err := batch.Append(row...); err != nil {
 				return fmt.Errorf("append node access log to batch: %w", err)
 			}
 		}

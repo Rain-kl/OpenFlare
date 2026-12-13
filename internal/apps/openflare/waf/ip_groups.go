@@ -270,18 +270,6 @@ func normalizeIPList(items []string) ([]string, error) {
 	return sortedUnique(normalized), nil
 }
 
-func decodeStringList(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var items []string
-	if err := json.Unmarshal([]byte(text), &items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 func validateSubscriptionURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" {
@@ -414,7 +402,7 @@ func buildIPGroupView(group *cpsecurity.WAFIPGroup, referenceCount int) (IPGroup
 	if group == nil {
 		return IPGroupView{}, errors.New("waf ip group is nil")
 	}
-	ips, err := decodeStringList(group.IPList)
+	ips, err := cpsecurity.DecodeWAFIPList(group.IPList)
 	if err != nil {
 		return IPGroupView{}, err
 	}

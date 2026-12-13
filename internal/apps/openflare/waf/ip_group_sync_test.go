@@ -14,7 +14,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
-	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
@@ -289,7 +288,7 @@ func seedWAFAccessLogs(t *testing.T, ctx context.Context, loggedAt time.Time, re
 			StatusCode: statusCode,
 		})
 	}
-	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, records))
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, records))
 }
 
 func TestParseIPGroupAutoConfigLookback(t *testing.T) {

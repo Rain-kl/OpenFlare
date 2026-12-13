@@ -21,6 +21,14 @@ var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 // have committed. Reconcile identities before replaying, never retry blindly.
 var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation")
 
+// logRows is the cursor shared by database/sql and the native ClickHouse driver.
+type logRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+	Close() error
+}
+
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
 	AssessmentWindow(context.Context, uint64, time.Time) (uint64, int64, error)
@@ -43,8 +51,6 @@ type AccessLogStore interface {
 	RequestIDByEvent(ctx context.Context, eventID string) (string, error)
 	// CheckAccessLogExport verifies raw paging keys before the separate hourly transfer.
 	CheckAccessLogExport(ctx context.Context, now time.Time) error
-	// InsertBatch 为写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
-	InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error
 	// BatchInsertNodeAccessLogs 为 batchwriter flush 目标：直接批量写入当前存储。
 	BatchInsertNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error
 	// ImportNodeAccessLogs copies existing raw details while frozen. It never feeds the hourly counter.

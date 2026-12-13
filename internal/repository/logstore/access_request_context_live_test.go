@@ -25,6 +25,28 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestAccessDeliveryInsertWaitLiveCH(t *testing.T) {
+	testdb.OpenMigratedSQLite(t)
+	openCHWithShortInsertWait(t)
+	ctx := t.Context()
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "clickhouse"))
+	d, rows := deliveryFixture("fixed-batch")
+	rows[0].DetectionCount = 1
+	rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: primaryEvent, Reason: "policy"}}
+
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, committed)
+	st, err := logstore.Active(ctx)
+	require.NoError(t, err)
+	found, err := st.AccessLogs.List(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID, RequestID: rows[0].RequestID})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Len(t, found[0].SecurityEvents, 1)
+	require.Equal(t, primaryEvent, found[0].SecurityEvents[0].EventID)
+}
+
 func TestAccessDeliveryLiveCH(t *testing.T) {
 	ch := testdb.OpenMigratedClickHouse(t)
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
@@ -326,6 +348,9 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, event)
 		require.NoError(t, store.AccessLogs.ImportNodeAccessLogs(ctx, exported))
+		var counted uint64
+		require.NoError(t, ch.QueryRow(ctx, "SELECT sum(rollup_input) FROM of_node_access_logs").Scan(&counted))
+		require.Zero(t, counted, "imported requests must not be counted again")
 		restored, err := store.AccessLogs.ListForMigration(ctx, 100, 2)
 		require.NoError(t, err)
 		require.Equal(t, exported, restored)

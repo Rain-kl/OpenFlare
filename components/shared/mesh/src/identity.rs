@@ -440,7 +440,7 @@ impl PeerDirectory {
         self.snapshot().to_vec()
     }
 
-    /// Immutable snapshot for hot-path routing; no certificate buffers are cloned.
+    /// Immutable snapshot ordered by node ID; no certificate buffers are cloned.
     pub(crate) fn snapshot(&self) -> Arc<[PeerDescriptor]> {
         self.inner
             .read()

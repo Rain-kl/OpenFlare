@@ -15,7 +15,9 @@ func (s *clickhouseLogStore) BatchInsertTemporal(ctx context.Context, rows []m.T
 	if err := validateTemporal(rows); err != nil {
 		return err
 	}
-	return chBatchInsert(ctx, s, m.TemporalEvidence{}.BatchInsertSQL(), len(rows), func(batch driver.Batch, _ time.Time) error {
+	// The worker has already batched these rows. Waiting in ClickHouse's
+	// async queue can exhaust its 75 ms budget before the write is confirmed.
+	return chBatchInsert(chSyncInsert(ctx), s, m.TemporalEvidence{}.BatchInsertSQL(), len(rows), func(batch driver.Batch, _ time.Time) error {
 		for _, r := range rows {
 			if err := batch.Append(r.EvidenceID, r.LoggedAt, r.StartedAtUnixUs, r.AvailableAtUnixUs, r.SiteRouteID, r.Host, r.RemoteAddr, r.NodeID, r.Scenario, r.ScenarioVersion, r.EventCount, r.RequestIDs); err != nil {
 				return err

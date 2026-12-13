@@ -293,7 +293,7 @@ impl Mesh {
         }
         let mut links = Vec::new();
         if self.is_active() {
-            for peer in self.peers.peers() {
+            for peer in self.peers.snapshot().iter() {
                 let rtt = self
                     .quality
                     .quantized_rtt_micros(&peer.node_id, self.config.cache_transport)
@@ -303,12 +303,11 @@ impl Mesh {
                     });
                 if let Some(rtt_micros) = rtt {
                     links.push(LinkObservation {
-                        node_id: peer.node_id,
+                        node_id: peer.node_id.clone(),
                         rtt_micros,
                     });
                 }
             }
-            links.sort_unstable_by(|a, b| a.node_id.cmp(&b.node_id));
         }
         Some(Advertisement {
             port,
@@ -467,6 +466,34 @@ mod tests {
                 metadata,
             })
         }
+    }
+
+    #[tokio::test]
+    async fn advertisement_keeps_order_and_only_reports_authorized_sampled_links() {
+        let mesh = Mesh::bind("local", 0, MeshConfig::default()).unwrap();
+        let peers = ["c", "b", "a"].map(|id| Mesh::bind(id, 0, MeshConfig::default()).unwrap());
+        let entries = peers
+            .iter()
+            .map(|p| peer_entry_for_test(p).unwrap())
+            .collect();
+        mesh.reconcile_peers(entries).await.unwrap();
+
+        mesh.record_probe_rtt("a", TransportKind::Quic, Duration::from_millis(17));
+        mesh.record_probe_rtt("c", TransportKind::Quic, Duration::from_millis(22));
+        mesh.record_probe_rtt("c", TransportKind::Grpc, Duration::from_millis(9));
+        mesh.record_probe_rtt("d", TransportKind::Grpc, Duration::from_millis(4));
+        let prior = Arc::downgrade(&mesh.peers.snapshot());
+        let ad = mesh.advertisement().unwrap();
+        let samples: Vec<_> = ad
+            .links
+            .iter()
+            .map(|link| (link.node_id.as_str(), link.rtt_micros))
+            .collect();
+        assert_eq!(samples, [("a", 20_000), ("c", 10_000)]);
+
+        mesh.revoke_inner().await;
+        assert!(prior.upgrade().is_none());
+        assert!(mesh.advertisement().unwrap().links.is_empty());
     }
 
     #[tokio::test]

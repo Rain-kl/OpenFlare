@@ -249,6 +249,7 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 		heartbeat := func(cursor string) protocol.ConfigResource {
 			t.Helper()
 			rec := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+				SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 				Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion,
 				LatestConfigVersion: cursor, Version: "test",
 			}, headers)
@@ -457,6 +458,7 @@ func TestMemoryOnlyTLSKeysAndQuarantineFlow(t *testing.T) {
 
 	agentHeaders := map[string]string{"X-Agent-Token": oldToken}
 	hbResp := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 		Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion,
 		Version: "test",
 	}, agentHeaders)
@@ -513,6 +515,7 @@ func TestMemoryOnlyTLSKeysAndQuarantineFlow(t *testing.T) {
 
 	// Cached token must be invalidated immediately across agent endpoints.
 	staleHB := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 		Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion,
 		Version: "test",
 	}, agentHeaders)
@@ -538,6 +541,7 @@ func TestMemoryOnlyTLSKeysAndQuarantineFlow(t *testing.T) {
 	assert.Equal(t, nodePublicID, unqData["node_id"])
 
 	freshHB := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
 		Engine: "pingora", ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion,
 		Version: "test",
 	}, map[string]string{"X-Agent-Token": newToken})

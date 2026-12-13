@@ -67,6 +67,6 @@ func pullConfigResponse(c *gin.Context, node *cpnode.OpenFlareNode, key string) 
 		response.AbortInternal(c, "Could not load configuration resource")
 	default:
 		c.Header("Cache-Control", "private, no-store")
-		c.Data(http.StatusOK, "application/json", []byte(body))
+		c.Data(http.StatusOK, "application/json", body)
 	}
 }

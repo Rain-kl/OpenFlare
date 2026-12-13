@@ -67,14 +67,6 @@ type snapshotDocument struct {
 	WAF          waf.CompiledSiteSnapshot `json:"waf"`
 }
 
-type configBundle struct {
-	SnapshotRoutes   []snapshotRoute
-	WAFSnapshot      waf.CompiledSiteSnapshot
-	SnapshotJSON     string
-	SupportFilesJSON string
-	Checksum         string
-}
-
 func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
 	routes, err := site.ListSnapshotRoutes(ctx)
 	if err != nil {
@@ -95,32 +87,11 @@ func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshotDoc := snapshotDocument{
+	return renderSnapshotConfig(ctx, snapshotDocument{
 		Routes:       snapshotRoutes,
 		EdgeSettings: edgeSettings,
 		WAF:          wafSnapshot,
-	}
-	snapshotJSON, err := json.Marshal(snapshotDoc)
-	if err != nil {
-		return nil, err
-	}
-	certificateFiles, err := buildCertificateSupportFiles(ctx, snapshotRoutes)
-	if err != nil {
-		return nil, err
-	}
-
-	rendered, err := renderSnapshotConfig(string(snapshotJSON), certificateFiles)
-	if err != nil {
-		return nil, err
-	}
-
-	return &configBundle{
-		SnapshotRoutes:   snapshotRoutes,
-		WAFSnapshot:      wafSnapshot,
-		SnapshotJSON:     string(snapshotJSON),
-		SupportFilesJSON: rendered.SupportFilesJSON,
-		Checksum:         rendered.Checksum,
-	}, nil
+	})
 }
 
 func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]snapshotRoute, error) {
@@ -360,12 +331,26 @@ func buildCertificateSupportFiles(ctx context.Context, routes []snapshotRoute) (
 		}
 	}
 	if len(certIDSet) == 0 {
-		return nil, nil
+		return []SupportFile{}, nil
 	}
 	certIDs := make([]uint, 0, len(certIDSet))
 	for certID := range certIDSet {
 		certIDs = append(certIDs, certID)
 	}
 	slices.Sort(certIDs)
-	return oftls.SnapshotCertificateFiles(ctx, certIDs)
+	files, leaves, err := oftls.SnapshotCertificateFiles(ctx, certIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, route := range routes {
+		for index, id := range route.DomainCertIDs {
+			if id == 0 || index >= len(route.Domains) {
+				continue
+			}
+			if err := leaves[id].VerifyHostname(route.Domains[index]); err != nil {
+				return nil, fmt.Errorf("certificate %d does not cover %s: %w", id, route.Domains[index], err)
+			}
+		}
+	}
+	return files, nil
 }

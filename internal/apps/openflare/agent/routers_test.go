@@ -6,9 +6,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
@@ -65,4 +68,37 @@ func TestAgentReportApplyLogErrorMappingAndDBSanitization(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, failure.Code, failure.Body.String())
 	assert.Contains(t, failure.Body.String(), errAgentOperationFailed)
 	assert.NotContains(t, failure.Body.String(), "database")
+}
+
+func TestPullConfigVerifiesJSONAtInlineBoundary(t *testing.T) {
+	const key = "test.v1"
+	var current configResource
+	previous := configProviders
+	configProviders = []configProvider{{key: key, describe: func(context.Context, *cpnode.OpenFlareNode) (map[string]configResource, error) {
+		return map[string]configResource{key: current}, nil
+	}}}
+	t.Cleanup(func() { configProviders = previous })
+	node := &cpnode.OpenFlareNode{NodeType: nodeTypeEdge, Engine: enginePingora}
+	for _, size := range []int{maxInlineConfigBytes, maxInlineConfigBytes + 1} {
+		value := strings.Repeat("a", size-2) // JSON quotes count against the limit.
+		expected, err := json.Marshal(value)
+		require.NoError(t, err)
+		sum := sha256.Sum256(expected)
+		digest := hex.EncodeToString(sum[:])
+		current, err = inlineResource(value, "v1")
+		require.NoError(t, err)
+		ref := configManifest(t.Context(), node, "").Resources[key]
+		require.Equal(t, digest, ref.SHA256)
+		require.Equal(t, size <= maxInlineConfigBytes, ref.InlineJSON != "")
+		body, err := pullConfigResource(t.Context(), node, key, digest)
+		require.NoError(t, err)
+		require.Equal(t, expected, body)
+		if current.InlineJSON != "" {
+			current.InlineJSON = "null"
+		} else {
+			current.body = []byte("null")
+		}
+		_, err = pullConfigResource(t.Context(), node, key, digest)
+		require.ErrorIs(t, err, errConfigResourceChanged)
+	}
 }

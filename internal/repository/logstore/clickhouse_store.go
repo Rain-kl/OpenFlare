@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -49,6 +50,10 @@ const chLogTimeParam = "fromUnixTimestamp64Micro(?, 'UTC')"
 // Round up to a stored microsecond for inclusive lower and exclusive upper bounds.
 func chLogTimeBoundary(t time.Time) int64 {
 	return ceilLogMicrosecond(t).UnixMicro()
+}
+
+func chSyncInsert(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"async_insert": 0}))
 }
 
 func chConn() (driver.Conn, error) {

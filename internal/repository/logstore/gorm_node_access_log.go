@@ -28,11 +28,6 @@ func (s *gormLogStore) CheckAccessLogExport(ctx context.Context, _ time.Time) er
 	})
 }
 
-// InsertBatch 节点访问日志写入入口：冻结检查后经 hook 入队（异步），与现状一致。
-func (s *gormLogStore) InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error {
-	return enqueueNodeAccessLogs(ctx, s.ensureWritable, records)
-}
-
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：GORM 分批落库。
 func (s *gormLogStore) BatchInsertNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
 	if len(rows) == 0 {

@@ -10,8 +10,8 @@ Metrics from the three layers carry distinct physical semantics and are never ex
 
 | Layer | Question Answered | Primary Source | Storage Target | Typical Product Metrics |
 | :--- | :--- | :--- | :--- | :--- |
-| **L1 Business Delivery** | How many requests and response bytes did the proxy deliver? | Per-request records from `openflare-edge` (`access_logs`) | `of_node_access_logs` (with ClickHouse `of_access_log_hourly` MV) | Data provided (`sum(bytes_sent)`), data received (`sum(request_length)`), requests, unique visitors (`uniqExact(remote_addr)`), status distribution, top domains, WAF audits, client region |
-| **L2 Edge Health** | Is the proxy healthy and how many sockets are open? | Edge heartbeat state + `edge_health` snapshot | Primary DB `of_nodes` (`edge_status`, `edge_message`, `edge_connections`) | Online/unhealthy badge, offline detection, current connected socket count |
+| **L1 Business Delivery** | How many requests and response bytes did the proxy deliver? | Per-request records from `openflare-edge` (`access_log_batches[].logs[]`) | `of_node_access_logs` (with ClickHouse `of_access_log_hourly` MV) | Data provided (`sum(bytes_sent)`), data received (`sum(request_length)`), requests, unique visitors (`uniqExact(remote_addr)`), status distribution, top domains, WAF audits, client region |
+| **L2 Edge Health** | Is the proxy healthy and how many sockets are open? | Edge heartbeat state + `edge_connections` snapshot | Primary DB `of_nodes` (`edge_status`, `edge_message`, `edge_connections`) | Online/unhealthy badge, offline detection, current connected socket count |
 | **L3 Host Capacity & Active Probes** | How loaded is the host OS and what is its latency? | `openflare-probe` OS metrics (Komari-aligned) + isolated probe worker | `of_node_metric_snapshots`, `of_node_system_profiles`, `of_node_ping_records` | CPU/GPU/RAM/swap/load/temp/disk I/O, host NIC `net_in`/`net_out`/`net_total_*`, Ping task latency curves |
 
 Passive `tcp_rtt_us` and `tcp_retrans` signals also feed the [Network Intelligence & Link Quality Architecture](./network-quality-design.md) (`of_network_quality_samples`), whereas `runtime_logs` stream transiently on demand over WebSocket/SSE without writing to analytical tables.
@@ -37,7 +37,7 @@ flowchart TB
   end
 
   subgraph server [OpenFlare Server]
-    INGEST["/api/v1/agent/* Heartbeat / WS Ingest"]
+    INGEST["/api/v1/agent/* HTTP heartbeat"]
     GEO["NetIntel ASN & GeoIP enrichment + passive buckets"]
     REL[("Primary DB<br/>of_nodes / profiles / health_events")]
     LS[("logstore<br/>ClickHouse or PG/SQLite")]
@@ -45,7 +45,7 @@ flowchart TB
     SSE["GET /api/v1/d/nodes/:id/runtime-logs (SSE)"]
   end
 
-  SUP -->|HTTP heartbeat / WS status<br/>default 3000 ms| INGEST
+  SUP -->|HTTP heartbeat<br/>default 3000 ms| INGEST
   INGEST --> REL
   INGEST --> GEO --> LS --> AGG
   SUP -->|Live log frames| SSE
@@ -55,11 +55,11 @@ flowchart TB
 
 | Stage | Behavior and Defaults | Notes |
 | :--- | :--- | :--- |
-| **Access logs (L1)** | `AccessLogBuffer` (`2048` entries / `16 MiB` memory semaphore) flushes every `256` entries or `100 ms` under `flock` to `$STATE_DIR/access-logs.jsonl` (`0600`, capped at `2048` entries / `4 MiB`) | Heartbeats peek up to `1024` records and truncate acknowledged prefixes only after a control-plane HTTP 200 response; `TCP_INFO` reads are skipped when queue headroom is exhausted |
+| **Access logs (L1)** | `AccessLogBuffer` (`2048` entries / `16 MiB` memory semaphore) flushes every `256` entries or `100 ms` under `flock` to `$STATE_DIR/access-logs.jsonl` (`0600`, capped at `2048` entries / `4 MiB`) | Heartbeats peek up to `1024` records and remove only sent batches explicitly listed in the database receipts; `TCP_INFO` reads are skipped when queue headroom is exhausted |
 | **Connection count (L2)** | Counts `connected` sockets in `/proc/self/fd` | Stored directly as latest state on `of_nodes`; the legacy `of_node_edge_health` time-series table has been removed |
 | **Host metrics (L3)** | Collected by `openflare_probe::ProbeCollector` on each report tick (Komari schema) | `net_total_up`, `net_total_down`, `disk_read_bytes`, and `disk_write_bytes` report raw cumulative OS counters; negative deltas across reboots treat that segment as `0` |
-| **Offline backfill** | `buffered[]` preserves window snapshots of `host_metrics`, `edge_health`, and `access_logs` | Retained for `observability_replay_minutes` (default `60` minutes) and ingested through the same server pipeline upon reconnection |
-| **Heartbeat & offline** | Default heartbeat `3000 ms` (`agent_heartbeat_interval`); marked offline after `60000 ms` (`node_offline_threshold`) | When WebSocket is connected, `status` messages carry `NodePayload` at the same interval without duplicate HTTP heartbeats |
+| **Offline replay** | Reopen frozen batches from `access-logs.inflight.json` after reconnect or restart | Keep the same IDs and bytes until matching receipts arrive. There is no historical host/connection replay. |
+| **Heartbeat & offline** | Default heartbeat `3000 ms` (`agent_heartbeat_interval`); marked offline after `60000 ms` (`node_offline_threshold`) | Reports use HTTP. WebSocket notifications can wake the control loop. [Upgrade all roles together](../deployment/upgrade.md#edge-report-schema-v3). |
 
 ### 2.2 On-Demand Runtime Log Streaming
 

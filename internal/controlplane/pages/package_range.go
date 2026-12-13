@@ -35,11 +35,8 @@ type PinnedPackage struct {
 // OpenPinnedProjectPackage resolves the active pointer once and uses that same
 // upload record for the validator and body. It accepts one strong validator.
 func OpenPinnedProjectPackage(ctx context.Context, readSnapshot ActiveSnapshotReader, projectID uint, ifMatch, rangeHeader string) (PinnedPackage, error) {
-	deployment, err := resolveProjectActiveDeploymentForAgent(ctx, readSnapshot, projectID)
+	deployment, err := resolveDownloadDeployment(ctx, readSnapshot, projectID)
 	if err != nil {
-		return PinnedPackage{}, err
-	}
-	if err := ensureDeploymentUploadRecord(ctx, deployment); err != nil {
 		return PinnedPackage{}, err
 	}
 	record, err := upload.GetActiveUpload(ctx, deployment.UploadID)
