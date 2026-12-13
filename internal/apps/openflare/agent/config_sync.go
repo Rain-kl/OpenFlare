@@ -226,17 +226,17 @@ func describePerformancePolicy(ctx context.Context, node *cpnode.OpenFlareNode) 
 }
 
 func describeIPGroups(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]configResource, error) {
-	groups, err := validatedAgentWAFIPGroups(ctx, nil, true, enginePingora)
+	groups, err := activeWAFIPGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
 	resources := make(map[string]configResource, len(groups))
-	for _, group := range groups {
+	for id, group := range groups {
 		resource, err := inlineResource(group, group.Checksum)
 		if err != nil {
 			return nil, err
 		}
-		resources[ipGroupPrefix+strconv.FormatUint(uint64(group.ID), 10)] = resource
+		resources[ipGroupPrefix+id] = resource
 	}
 	return resources, nil
 }
