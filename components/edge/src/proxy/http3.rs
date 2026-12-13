@@ -574,10 +574,9 @@ async fn forward(
     if bodyless && declared_size.is_some_and(|size| size != 0) {
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
-    // Strip untrusted forwarding headers. Pingora receives the real QUIC peer
-    // via CustomSession::client_addr(), not via synthetic privileged headers.
+    // The QUIC peer is carried by the session. The shared request filter uses
+    // that peer, not a header, to decide whether to accept a client IP claim.
     for private in [
-        "cf-connecting-ip",
         "x-forwarded-for",
         "x-real-ip",
         "x-openflare-internal-h3-auth",
