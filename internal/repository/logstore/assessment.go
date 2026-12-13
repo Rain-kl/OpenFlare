@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -27,7 +28,7 @@ const (
 	assessmentHistory      = " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= "
 	assessmentQuery        = "SELECT " + assessmentColumns + assessmentHistory
 	assessmentCounts       = "SELECT remote_addr, COUNT(*)" + assessmentHistory
-	assessmentRequestPage  = " ORDER BY logged_at DESC, id DESC LIMIT ?"
+	assessmentRequestPage  = " ORDER BY logged_at DESC, id DESC LIMIT "
 	intelligenceTables     = " IN ('of_node_access_logs','of_request_security_events','of_temporal_evidence','of_request_details') ORDER BY 1"
 )
 
@@ -159,7 +160,10 @@ func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error
 }
 
 func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
-	rows, err := s.db.WithContext(ctx).Raw(assessmentQuery+"?"+assessmentRequestPage, ips, high, since, AssessmentRequestLimit+1).Rows()
+	// Expose the fixed lookahead to PostgreSQL's generic plan. An unknown
+	// LIMIT can favor scanning in time order over looking up sparse sources.
+	query := assessmentQuery + "?" + assessmentRequestPage + strconv.Itoa(AssessmentRequestLimit+1)
+	rows, err := s.db.WithContext(ctx).Raw(query, ips, high, since).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +182,7 @@ func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []strin
 	if err != nil {
 		return nil, err
 	}
-	const query = assessmentQuery + chLogTimeParam + assessmentRequestPage + chExactReadSettings
+	const query = assessmentQuery + chLogTimeParam + assessmentRequestPage + "?" + chExactReadSettings
 	rows, err := c.Query(ctx, query, ips, high, chLogTimeBoundary(since), AssessmentRequestLimit+1)
 	if err != nil {
 		return nil, err

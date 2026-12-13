@@ -216,3 +216,33 @@ func TestAccessDelivery(t *testing.T) {
 		require.ErrorIs(t, err, logstore.ErrDeliveryExpired)
 	})
 }
+
+func TestAssessmentRequestLookahead(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+		ctx := t.Context()
+		st, err := logstore.BuildForMigration(ctx, dialect)
+		require.NoError(t, err)
+		const limit = logstore.AssessmentRequestLimit
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		ips := []string{"192.0.2.8", "::ffff:192.0.2.8"}
+		logs := make([]m.NodeAccessLog, limit+1)
+		for i := range logs {
+			logs[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: ips[0], LoggedAt: now}
+		}
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, logs))
+
+		// One extra row asks the worker to split the page. A single source
+		// keeps the newest rows, with id breaking the equal-time tie.
+		page, err := st.AccessLogs.AssessmentRequests(ctx, ips, limit, now, false)
+		require.NoError(t, err)
+		require.Len(t, page, limit)
+		require.EqualValues(t, 1, page[limit-1].ID)
+		_, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, false)
+		require.ErrorIs(t, err, logstore.ErrAssessmentPageFull)
+		page, err = st.AccessLogs.AssessmentRequests(ctx, ips, limit+1, now, true)
+		require.NoError(t, err)
+		require.Len(t, page, limit)
+		require.EqualValues(t, limit+1, page[0].ID)
+		require.EqualValues(t, 2, page[limit-1].ID)
+	})
+}
