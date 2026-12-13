@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
@@ -15,6 +16,9 @@ func (s *clickhouseLogStore) BatchInsertTemporal(ctx context.Context, rows []m.T
 	if err := validateTemporal(rows); err != nil {
 		return err
 	}
+	// The worker has already batched these rows. Waiting in ClickHouse's
+	// async queue can exhaust its 75 ms budget before the write is confirmed.
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"async_insert": 0}))
 	return chBatchInsert(ctx, s, m.TemporalEvidence{}.BatchInsertSQL(), len(rows), func(batch driver.Batch, _ time.Time) error {
 		for _, r := range rows {
 			if err := batch.Append(r.EvidenceID, r.LoggedAt, r.StartedAtUnixUs, r.AvailableAtUnixUs, r.SiteRouteID, r.Host, r.RemoteAddr, r.NodeID, r.Scenario, r.ScenarioVersion, r.EventCount, r.RequestIDs); err != nil {
