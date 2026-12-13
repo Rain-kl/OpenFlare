@@ -14,6 +14,7 @@ use http::uri::PathAndQuery;
 use hyper_util::rt::TokioIo;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     convert::Infallible,
     future::Future,
@@ -215,7 +216,8 @@ pub struct GrpcTransport {
     server_active: Arc<AtomicBool>,
     inbound_conns: Arc<Mutex<HashMap<String, Vec<InboundConn>>>>,
     next_inbound_id: Arc<AtomicU64>,
-    clients: Mutex<HashMap<(String, ChannelKind), ClientEntry>>,
+    // Store owned IDs and borrow them for lookup without allocating a temporary String.
+    clients: Mutex<HashMap<(Cow<'static, str>, ChannelKind), ClientEntry>>,
     peer_server_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
     probe_notify: Arc<Notify>,
 }
@@ -249,20 +251,16 @@ impl GrpcTransport {
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .get(&(peer_id.to_owned(), channel))
+            .get(&(Cow::Borrowed(peer_id), channel))
             .map(|entry| (entry.channel.clone(), entry.permits.clone()))
     }
 
     fn probe_target(&self, peer_id: &str) -> Option<(Channel, Arc<AtomicBool>)> {
-        let channel = self
-            .active_channels
-            .first()
-            .copied()
-            .unwrap_or(ChannelKind::CacheRpc);
+        let channel = self.probe_channel();
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .get(&(peer_id.to_owned(), channel))
+            .get(&(Cow::Borrowed(peer_id), channel))
             .map(|entry| (entry.channel.clone(), entry.warmed.clone()))
     }
 
@@ -345,7 +343,7 @@ impl MeshTransport for GrpcTransport {
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
-            .contains_key(&(peer_id.to_owned(), channel))
+            .contains_key(&(Cow::Borrowed(peer_id), channel))
     }
 
     fn connected_peers(&self) -> Vec<(String, Duration)> {
@@ -353,7 +351,7 @@ impl MeshTransport for GrpcTransport {
             .lock()
             .expect("mesh gRPC clients lock poisoned")
             .keys()
-            .map(|(id, _)| (id.clone(), Duration::ZERO))
+            .map(|(id, _)| (id.to_string(), Duration::ZERO))
             .collect()
     }
 
@@ -391,19 +389,20 @@ impl MeshTransport for GrpcTransport {
                 }
             });
 
-        // Build channels outside lock if needed, then reconcile map (dropping removed channels gracefully sends GOAWAY).
+        // Stage replacements, then publish removals and new channels together.
         let identity_sha256 = identity.cert_sha256().to_owned();
         let mut new_channels = Vec::new();
         {
             let clients = self.clients.lock().expect("mesh gRPC clients lock poisoned");
             for (id, peer) in &active_map {
                 for &channel in &self.active_channels {
-                    let unchanged = clients.get(&(id.clone(), channel)).is_some_and(|existing| {
+                    let key = (Cow::Borrowed(id.as_str()), channel);
+                    let unchanged = clients.get(&key).is_some_and(|existing| {
                         &existing.endpoint == peer && existing.identity_sha256 == identity_sha256
                     });
                     if !unchanged {
                         match build_channel(identity, peer) {
-                            Ok(ch) => new_channels.push(((id.clone(), channel), peer.clone(), ch)),
+                            Ok(ch) => new_channels.push((id.clone(), channel, peer.clone(), ch)),
                             Err(err) => {
                                 tracing::warn!(peer_id = %id, %err, "build mesh gRPC channel failed");
                             }
@@ -417,17 +416,18 @@ impl MeshTransport for GrpcTransport {
         clients.retain(|(id, channel), entry| {
             self.active_channels.contains(channel)
                 && entry.identity_sha256 == identity_sha256
-                && active_map.get(id).is_some_and(|p| p == &entry.endpoint)
+                && active_map
+                    .get(id.as_ref())
+                    .is_some_and(|p| p == &entry.endpoint)
         });
-        for (key, peer, channel) in new_channels {
-            let limit = key.1.per_peer_limit();
+        for (id, kind, peer, channel) in new_channels {
             clients.insert(
-                key,
+                (Cow::Owned(id), kind),
                 ClientEntry {
                     channel,
                     endpoint: peer,
                     identity_sha256: identity_sha256.clone(),
-                    permits: Arc::new(Semaphore::new(limit)),
+                    permits: Arc::new(Semaphore::new(kind.per_peer_limit())),
                     warmed: Arc::new(AtomicBool::new(false)),
                 },
             );
@@ -937,6 +937,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn grpc_channels_remain_distinct_across_peer_rejoins() {
+        let cfg = MeshConfig {
+            bind_quic: false,
+            compute_transport: TransportKind::Grpc,
+            ..MeshConfig::default()
+        };
+        let a = Mesh::bind("a", 0, cfg.clone()).unwrap();
+        let b = Mesh::bind("b", 0, cfg).unwrap();
+        let entry = peer_entry_for_test(&b).unwrap();
+        a.reconcile_peers(vec![entry.clone()]).await.unwrap();
+        let transport = a.grpc.as_ref().unwrap();
+        let channel = |kind| transport.client_channel(b.node_id(), kind);
+        let (_, cache) = channel(ChannelKind::CacheRpc).unwrap();
+        let (_, compute) = channel(ChannelKind::ComputeRelay).unwrap();
+        assert!(!Arc::ptr_eq(&cache, &compute));
+        assert!(channel(ChannelKind::TunnelRelay).is_none());
+
+        a.reconcile_peers(vec![]).await.unwrap();
+        assert!(channel(ChannelKind::CacheRpc).is_none());
+        assert!(transport.probe_target(b.node_id()).is_none());
+        a.reconcile_peers(vec![entry]).await.unwrap();
+        let (_, fresh) = channel(ChannelKind::CacheRpc).unwrap();
+        assert!(!Arc::ptr_eq(&cache, &fresh));
+        assert!(transport.is_connected(b.node_id(), ChannelKind::CacheRpc));
+    }
+
+    #[tokio::test]
     async fn rpc_deadline_covers_waiting_for_channel_capacity() {
         let config = MeshConfig {
             bind_quic: false,
@@ -958,7 +985,7 @@ mod tests {
         held.ready().await.unwrap();
         let permits = {
             let mut clients = transport.clients.lock().unwrap();
-            let entry = clients.get_mut(&("b".to_string(), kind)).unwrap();
+            let entry = clients.get_mut(&(Cow::Borrowed("b"), kind)).unwrap();
             entry.channel = channel;
             entry.permits.clone()
         };
