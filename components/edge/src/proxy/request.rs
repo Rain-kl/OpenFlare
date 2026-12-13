@@ -140,11 +140,12 @@ impl ProxyService {
         }
         // A resumed TLS session or an existing HTTP/2 connection must not
         // bypass expiry just because no certificate callback runs again.
+        let cert_id = matched.certificate_id();
         if ctx.https
             && self.offline_tls.as_ref().is_some_and(|offline| {
-                config
-                    .certificate_for_host(&host)
-                    .is_none_or(|(_, cert)| !offline.allowed(&config, cert))
+                cert_id
+                    .and_then(|id| config.certificate_by_id(id))
+                    .is_none_or(|cert| !offline.allowed(&config, cert))
             })
         {
             session.respond_error(503).await?;
@@ -170,8 +171,8 @@ impl ProxyService {
             ctx.pages_api = pages_target();
             return Ok(false);
         }
-        let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
-        if !ctx.https && has_tls && (route.redirect_http || route.site_auth_ttl_hours > 0) {
+        if !ctx.https && cert_id.is_some() && (route.redirect_http || route.site_auth_ttl_hours > 0)
+        {
             let location = format!(
                 "https://{}{}",
                 host,
@@ -191,7 +192,7 @@ impl ProxyService {
             )
             .await;
         }
-        if ctx.https && !has_tls {
+        if ctx.https && cert_id.is_none() {
             session.respond_error(404).await?;
             return Ok(true);
         }
@@ -242,7 +243,6 @@ impl ProxyService {
         } else {
             InspectionCapability::HeadersOnly
         };
-        let binding = matched.waf_binding();
         let initial_phase = if has_body {
             InspectionPhase::HeadersOnly
         } else {
@@ -250,7 +250,7 @@ impl ProxyService {
         };
         let mut result = match self
             .eval_waf(
-                &binding,
+                matched,
                 waf_request(&context, session.req_header(), ctx.https, false),
                 initial_phase,
                 headers_capability,
@@ -271,7 +271,7 @@ impl ProxyService {
                 &mut context,
                 ctx.request_limit,
                 pages_local,
-                &binding.route().site_name,
+                &matched.waf_route().site_name,
             )
             .await?
             {
@@ -286,7 +286,7 @@ impl ProxyService {
             };
             result = match self
                 .eval_waf(
-                    &binding,
+                    matched,
                     waf_request(&context, session.req_header(), ctx.https, body_truncated),
                     InspectionPhase::FullRequest,
                     capability,
@@ -488,12 +488,12 @@ impl ProxyService {
         pow_valid: bool,
     ) -> std::result::Result<policy::WafPrecheck, String> {
         let config = binding.snapshot();
-        let route = binding.route();
+        let route = binding.waf_route();
         let evaluate = move |site: &MatchedRoute, input: policy::WafRequest<'_>| {
             let cfg = site.snapshot();
             cfg.waf.evaluate(
                 &cfg.config.waf,
-                site.route(),
+                site.waf_route(),
                 input,
                 pow_valid,
                 phase,

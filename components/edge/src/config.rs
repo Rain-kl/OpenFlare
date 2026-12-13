@@ -8,6 +8,7 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
@@ -172,38 +173,102 @@ pub struct AppliedConfig {
     pub certificates: HashMap<u64, LoadedCertificate>,
     pub pages_releases: HashMap<u64, String>,
     pub(crate) cache_routes: Arc<HashMap<u64, String>>,
+    hosts: Arc<HostIndex>,
     upstream_cursors: Arc<HashMap<u64, std::sync::atomic::AtomicUsize>>,
 }
 
-/// The slot is meaningful only in the snapshot that selected it. Neither
-/// the slot nor the Arc can be replaced independently by request hooks.
+// Ordering is the matching contract: literal first, then last route, then
+// last domain in that route. The policy slot is fixed for a given route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct HostMatch {
+    literal: bool,
+    slot: usize,
+    domain: usize,
+    policy: usize,
+}
+
+impl HostMatch {
+    fn certificate_id(self, routes: &[Route]) -> Option<u64> {
+        let route = &routes[self.slot];
+        let id = route.domain_cert_ids[self.domain];
+        (route.enable_https && id != 0).then_some(id)
+    }
+}
+
+#[derive(Debug, Default)]
+struct HostIndex {
+    exact: HashMap<String, HostMatch>,
+    wildcard: HashMap<String, HostMatch>,
+}
+
+impl HostIndex {
+    fn compile(routes: &[Route]) -> Self {
+        let mut index = Self::default();
+        let mut policies = HashMap::new();
+        for (slot, route) in routes.iter().enumerate().filter(|(_, r)| r.enabled) {
+            // WAF uses the first enabled record for the ID, not the last host match.
+            let policy = *policies.entry(route.id).or_insert(slot);
+            for (domain, name) in route.domains.iter().enumerate() {
+                // Priority uses the original spelling; matching uses the normalized name.
+                let target = HostMatch {
+                    literal: !name.starts_with("*."),
+                    slot,
+                    domain,
+                    policy,
+                };
+                let normalized = normalize_host(name);
+                let best = match normalized.strip_prefix("*.") {
+                    Some(suffix) => index.wildcard.entry(suffix.to_owned()),
+                    None => index.exact.entry(normalized.into_owned()),
+                }
+                .or_insert(target);
+                *best = target.max(*best);
+            }
+        }
+        index
+    }
+
+    fn lookup(&self, host: &str) -> Option<HostMatch> {
+        let host = normalize_host(host);
+        let wildcard = host
+            .split_once('.')
+            .filter(|(label, _)| !label.is_empty())
+            .and_then(|(_, suffix)| self.wildcard.get(suffix));
+        self.exact.get(host.as_ref()).max(wildcard).copied()
+    }
+}
+
+fn normalize_host(value: &str) -> Cow<'_, str> {
+    let host = value.trim().trim_end_matches('.');
+    if host.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(host.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(host)
+    }
+}
+
+/// All slots are meaningful only in the snapshot that selected them.
 #[derive(Debug, Clone)]
 pub(crate) struct MatchedRoute {
     snapshot: Arc<AppliedConfig>,
-    slot: usize,
+    target: HostMatch,
 }
 
 impl MatchedRoute {
     pub fn route(&self) -> &Route {
-        &self.snapshot.config.routes[self.slot]
+        &self.snapshot.config.routes[self.target.slot]
     }
 
     pub fn snapshot(&self) -> &AppliedConfig {
         &self.snapshot
     }
 
-    /// WAF bindings use the first enabled record for this id, whereas host
-    /// selection breaks equal domain matches in favor of the last record.
-    pub fn waf_binding(&self) -> Self {
-        let id = self.route().id;
-        let slot = self.snapshot.config.routes[..self.slot]
-            .iter()
-            .position(|route| route.enabled && route.id == id)
-            .unwrap_or(self.slot);
-        Self {
-            snapshot: Arc::clone(&self.snapshot),
-            slot,
-        }
+    pub fn waf_route(&self) -> &Route {
+        &self.snapshot.config.routes[self.target.policy]
+    }
+
+    pub fn certificate_id(&self) -> Option<u64> {
+        self.target.certificate_id(&self.snapshot.config.routes)
     }
 }
 
@@ -250,11 +315,10 @@ impl AppliedConfig {
     }
 
     pub fn certificate_for_host(&self, host: &str) -> Option<(u64, &LoadedCertificate)> {
-        let route = self.route_for_host(host)?;
-        if !route.enable_https {
-            return None;
-        }
-        let cert_id = route.certificate_id_for_host(host)?;
+        let cert_id = self
+            .hosts
+            .lookup(host)?
+            .certificate_id(&self.config.routes)?;
         let cert = self.certificates.get(&cert_id)?;
         Some((cert_id, cert))
     }
@@ -274,15 +338,14 @@ impl AppliedConfig {
     }
 
     fn route_for_host(&self, host: &str) -> Option<&Route> {
-        let routes = &self.config.routes;
-        find_route_slot(routes, host).map(|slot| &routes[slot])
+        let target = self.hosts.lookup(host)?;
+        Some(&self.config.routes[target.slot])
     }
 
     pub fn bind_route(self: &Arc<Self>, host: &str) -> Option<MatchedRoute> {
-        let slot = find_route_slot(&self.config.routes, host)?;
         Some(MatchedRoute {
+            target: self.hosts.lookup(host)?,
             snapshot: Arc::clone(self),
-            slot,
         })
     }
 }
@@ -338,6 +401,7 @@ pub fn decode(
         release_sequence,
         payload_checksum: digest,
         payload_json: payload_json.to_owned(),
+        hosts: Arc::new(HostIndex::compile(&config.routes)),
         config,
         waf,
         certificates,
@@ -486,36 +550,6 @@ fn load_certificates(config: &Config) -> Result<HashMap<u64, LoadedCertificate>>
     Ok(certificates)
 }
 
-fn find_route_slot(routes: &[Route], host: &str) -> Option<usize> {
-    let host = normalize_host(host);
-    routes
-        .iter()
-        .enumerate()
-        .filter(|(_, route)| route.enabled)
-        .flat_map(|(slot, route)| route.domains.iter().map(move |domain| (slot, domain)))
-        .filter(|(_, domain)| domain_matches(domain, &host))
-        .max_by_key(|(_, domain)| !domain.starts_with("*."))
-        .map(|(slot, _)| slot)
-}
-
-fn domain_matches(domain: &str, host: &str) -> bool {
-    let domain = normalize_host(domain);
-    if domain == host {
-        return true;
-    }
-    let Some(prefix) = domain.strip_prefix("*.") else {
-        return false;
-    };
-    let Some((first, rest)) = host.split_once('.') else {
-        return false;
-    };
-    !first.is_empty() && rest == prefix
-}
-
-fn normalize_host(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -541,18 +575,6 @@ impl Route {
         } else {
             &self.upstreams
         }
-    }
-
-    pub fn certificate_id_for_host(&self, host: &str) -> Option<u64> {
-        let normalized_host = normalize_host(host);
-        self.domains
-            .iter()
-            .enumerate()
-            .filter(|(_, domain)| domain_matches(domain, &normalized_host))
-            .max_by_key(|(_, domain)| !domain.starts_with("*."))
-            .map(|(index, _)| index)
-            .and_then(|index| self.domain_cert_ids.get(index).copied())
-            .filter(|id| *id != 0)
     }
 
     pub fn is_pages(&self) -> bool {
@@ -860,14 +882,69 @@ mod tests {
         ];
         let exact_first = [routes[1].clone(), routes[0].clone()];
         let wildcard_first = [routes[0].clone(), routes[1].clone()];
-        assert_eq!(find_route_slot(&exact_first, "api.example.com"), Some(0));
-        assert_eq!(find_route_slot(&wildcard_first, "a.example.com"), Some(0));
-        assert!(find_route_slot(&wildcard_first, "a.b.example.com").is_none());
-        assert_eq!(routes[0].certificate_id_for_host("a.example.com"), Some(10));
+        let index = HostIndex::compile(&exact_first);
+        let matched = index.lookup("API.EXAMPLE.COM.").unwrap();
+        assert_eq!(matched.slot, 0);
+        assert_eq!(matched.certificate_id(&exact_first), Some(20));
+        let index = HostIndex::compile(&wildcard_first);
+        let matched = index.lookup("a.example.com").unwrap();
+        assert_eq!(matched.slot, 0);
+        assert_eq!(matched.certificate_id(&wildcard_first), Some(10));
+        assert!(index.lookup("a.b.example.com").is_none());
+        assert!(index.lookup("example.com").is_none());
+        assert!(index.lookup(".example.com").is_none());
+    }
+
+    #[test]
+    fn same_site_keeps_last_matching_domain_and_its_own_certificate() {
+        let routes = [Route {
+            enabled: true,
+            enable_https: true,
+            domains: [
+                "*.Example.com.",
+                "www.example.com",
+                "WWW.EXAMPLE.COM.",
+                "*.example.com",
+            ]
+            .map(String::from)
+            .to_vec(),
+            domain_cert_ids: vec![1, 2, 0, 3],
+            ..Route::default()
+        }];
+        let index = HostIndex::compile(&routes);
+        // A more specific domain with no certificate never borrows the wildcard key.
         assert_eq!(
-            routes[1].certificate_id_for_host("api.example.com"),
-            Some(20)
+            index
+                .lookup("www.example.com")
+                .unwrap()
+                .certificate_id(&routes),
+            None
         );
+        assert_eq!(
+            index
+                .lookup("img.example.com")
+                .unwrap()
+                .certificate_id(&routes),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn domain_priority_uses_the_declared_spelling_before_normalization() {
+        let routes = [Route {
+            enabled: true,
+            enable_https: true,
+            domains: ["api.example.com", " *.Example.com. ", "*.example.com"]
+                .map(String::from)
+                .to_vec(),
+            domain_cert_ids: vec![1, 2, 3],
+            ..Route::default()
+        }];
+        let index = HostIndex::compile(&routes);
+        // Trimming is for comparison only. The old selector ranked the second
+        // entry as literal, so it wins both an equal-priority tie and a wildcard.
+        assert_eq!(index.lookup("api.example.com").unwrap().domain, 1);
+        assert_eq!(index.lookup("cdn.example.com").unwrap().domain, 1);
     }
 
     #[test]
@@ -908,22 +985,26 @@ mod tests {
 
     #[test]
     fn policy_keeps_first_enabled_binding_for_a_repeated_id() {
-        let json = payload(0);
+        let mut doc: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        let route = doc["snapshot"]["routes"][0].clone();
+        doc["snapshot"]["routes"] = [(43, false), (15, true), (43, true), (43, true)]
+            .into_iter()
+            .map(|(id, enabled)| {
+                let mut entry = route.clone();
+                entry["id"] = id.into();
+                entry["enabled"] = enabled.into();
+                entry
+            })
+            .collect();
+        let json = doc.to_string();
         let digest = hex::encode(Sha256::digest(json.as_bytes()));
-        let mut snapshot = decode("v1", "chk", 1, &digest, &json).unwrap();
-        let mut route = snapshot.config.routes[0].clone();
-        route.id = 43;
-        let mut disabled = route.clone();
-        disabled.enabled = false;
-        let mut other = route.clone();
-        other.id = 15;
-        snapshot.config.routes = vec![disabled, other, route.clone(), route];
-        let snapshot = Arc::new(snapshot);
+        let snapshot = Arc::new(decode("v1", "chk", 1, &digest, &json).unwrap());
         let matched = snapshot.bind_route("example.com").unwrap();
-        let binding = matched.waf_binding();
         assert!(std::ptr::eq(matched.route(), &snapshot.config.routes[3]));
-        assert!(std::ptr::eq(binding.route(), &snapshot.config.routes[2]));
-        assert!(std::ptr::eq(matched.snapshot(), binding.snapshot()));
+        assert!(std::ptr::eq(
+            matched.waf_route(),
+            &snapshot.config.routes[2]
+        ));
     }
 
     #[test]
