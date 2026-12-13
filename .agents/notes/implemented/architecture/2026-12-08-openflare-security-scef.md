@@ -37,6 +37,8 @@ L4 组合引擎支持 `RequestCooccurrence`、`SameLogicalField`、`CompatibleVi
 
 `behavior` 模块只消费独立 `BehaviorSignalKind` 信号（禁用单请求 `display_score`），支持 `DirectIp` / `TrustedProxyClientIp` / `AuthenticatedSubject` / `KeyedTokenDigest` / `SharedNatIp` 身份建模、共享 NAT 降权禁封、多起独立事件门禁、指数时间衰减、时间窗口动作预算降级与有界容量驱逐——**单次请求评分与长期跨请求封禁严格隔离**。
 
+Edge 在 `WafAudit::take_detections` 合并完全部事件后，才给首条攻击防护事件写入 `effective_attack_rule: true`。它只确认预设规则（essential、balanced、strict）在完整评分后实际阻断了请求：主规则 ID 有效，候选与实际动作都为阻断，最终编排也保留了阻断。观察、接管、证据截断、检查失败或缺失的记录省略该字段。次事件保留命中信息，不独立声明请求被阻断。时序引擎据此识别一次主阻断，不累加各条规则的单请求分值。
+
 ### 准入调度与缓冲生命周期
 
 `BoundedSecurityExecutor` 对 `spawn_blocking` 采用异步通知 + `CancelToken`，任务退出后在 `worker_done` 释放 `QueuePermit` / `ExecutionPermit` / `BufferReservation`，调用方超时或 Drop `ExecutionHandle` 时迟到结果被丢弃且许可不早泄。`TenantQueueSet` 轮转调度，工作线程包 `catch_unwind` 防 panic 丢线程。
@@ -61,10 +63,14 @@ Pingora 0.9.1 的 `ServerSession::finish_body` 会在 `HttpProxy::logging()` 之
 
 **对残缺请求照样给分**。管理员会看到一个"看起来正常"的分数，实际只检测了前 64 KiB；宁可置空 `display_score` 并标 `Partial`，也不给不可信的分值。
 
+**由主控根据审计重建预设阻断**。这能省去新增的事件字段，但新主控在重收旧冻结批次时会改变已写事件的投影，导致中断的批次无法按原摘要对账。Edge 仅为新日志生成事实；旧批次缺失该字段时原样重试。
+
 ## Consequences
 
 收益：弱特征不再单条致命，强关联仍能组合越线；残缺请求明确标为不完整而不是给一个假分值；检测逻辑可脱离 Pingora 单测（`FixtureEngine`）；快照签名与序号单调把"回滚到旧策略"变成需要显式授权的动作。
 
 代价：256 条规则的语义组/家族/权重映射是人工维护的资产，CRS 升级必须逐条复核；四层聚合 + 组合增益 + 行为引擎叠加后，"为什么这条请求得了 65 分"需要专门的解释路径；`WafAudit` 通过 `#[serde(flatten)] scef: Option<SecurityAudit>` 透出全部 §11.5 字段，`display_score: Option<f64>` 使 `WafAudit` 与 `WafPrecheck` 失去 `Eq` 派生（只保留 `PartialEq`）；Go 端 `protocol.WAFAuditSummary` 用 `*float64` / `*bool` 区分缺失与零值，前端据 `inspection_status` / `raw_block_boundary` 在旧 `anomaly_score / 5` 与新风险指数之间切换。
+
+符合条件的请求只在首事件增加 29 个 JSON 字节。节点名在事件生成后只读，改用 `Box<str>` 后，64 位构建的事件结构仍为 128 字节。批次按序列化后的实际大小切分，密集阻断时单批可容纳的记录数会略减；大于批次目标的单条记录仍单独发送。
 
 已知边界：`max_eval_duration` 在 debug 构建下设为 5 s（release 2 s），因为 libxml2 对 64 KiB XML 做 DOM 解析约需 0.9 s——这是测试可运行性妥协，不是生产预算；校准结论只覆盖离线统计，真实流量下的 NP 边界需要持续采样。

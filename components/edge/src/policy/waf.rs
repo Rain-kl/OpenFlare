@@ -13,6 +13,7 @@ use openflare_security::{
     features::{CompiledIpSet, CompiledUaCheck, UaCheckConfig},
     normalize::skips_body_for_content_type,
     request::{InspectionCapability, InspectionPhase, SecurityRequest},
+    scoring::{Decision, DecisionBranch},
     InspectionFailureReason, InspectionStatus, SnapshotRegistry, SnapshotVerifyKeyRing,
 };
 use regex::Regex;
@@ -70,7 +71,7 @@ const MAX_DETECTIONS: usize = 32;
 struct DetectionEvent {
     event_id: String,
     flow_id: u64,
-    flow_node_id: String,
+    flow_node_id: Box<str>,
     reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack_group_id: Option<u64>,
@@ -78,6 +79,8 @@ struct DetectionEvent {
     rule_id: Option<u32>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     rule_level: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    effective_attack_rule: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -94,7 +97,7 @@ impl DetectionBatch {
                 .iter()
                 .map(|event| {
                     event.event_id.capacity()
-                        + event.flow_node_id.capacity()
+                        + event.flow_node_id.len()
                         + event.reason.capacity()
                         + event.rule_level.capacity()
                 })
@@ -153,18 +156,38 @@ impl WafAudit {
             self.detections.events.push(DetectionEvent {
                 event_id: crate::telemetry::new_log_id(),
                 flow_id: self.flow_id,
-                flow_node_id: node.to_owned(),
+                flow_node_id: node.into(),
                 reason: self.reason.clone(),
                 attack_group_id: self.attack_group_id,
                 rule_id: rule.map(|r| r.id),
                 rule_level: rule.map(|r| r.level.clone()).unwrap_or_default(),
+                effective_attack_rule: false,
             });
         }
     }
 
     pub(crate) fn take_detections(&mut self) -> DetectionBatch {
         self.collect_detections();
-        std::mem::take(&mut self.detections)
+        let mut batch = std::mem::take(&mut self.detections);
+        // Only the final primary can attest a preset block. An earlier match
+        // can still be observed, superseded, or truncated while merging.
+        if let (Some(first), Some(score)) = (batch.events.first_mut(), &self.scef) {
+            first.effective_attack_rule = !batch.truncated
+                && self.action == "blocked"
+                && first.reason == "attack_protection"
+                && first.rule_id.is_some_and(|id| id != 0)
+                && matches!(
+                    first.rule_level.as_str(),
+                    "essential" | "balanced" | "strict"
+                )
+                && score.score_complete
+                && score.inspection_status == InspectionStatus::Complete.as_str()
+                && score.inspection_failure_reason.is_none()
+                && score.decision_branch == DecisionBranch::Scoring.as_str()
+                && score.candidate_decision == Decision::Block.as_str()
+                && score.actual_action == Decision::Block.as_str();
+        }
+        batch
     }
 
     fn include(&mut self, mut other: Self) {
@@ -174,7 +197,8 @@ impl WafAudit {
             self.detections.truncated = true;
             return;
         }
-        let batch = other.take_detections();
+        other.collect_detections();
+        let batch = other.detections;
         self.detections.truncated |= batch.truncated || batch.events.len() > remaining;
         self.detections
             .events
@@ -1230,6 +1254,64 @@ mod detection_tests {
                 .collect();
         }
         audit
+    }
+
+    #[test]
+    fn only_a_complete_final_preset_block_attests_the_primary_event() {
+        let mut primary = audit(1, &[1, 2]);
+        primary.action = "blocked".into();
+        primary.reason = "attack_protection".into();
+        primary.scef = Some(
+            serde_json::from_value(serde_json::json!({
+                "snapshot_id": "test", "policy_id": "test", "scale_id": "test",
+                "inspection_status": "complete", "calibration_status": "uncalibrated_preset",
+                "raw_units": 80, "raw_block_boundary": 70, "protection_contract_version": "test",
+                "inspection_capability": "buffered_full", "decision_branch": "scoring",
+                "max_evidence_weight": 80, "group_count": 1, "decision_reason": "threshold",
+                "candidate_decision": "block", "actual_action": "block", "score_complete": true
+            }))
+            .unwrap(),
+        );
+        for level in ["essential", "strict", "balanced"] {
+            primary.rules[0].level = level.into();
+            let mut combined =
+                terminal_audit(Some(primary.clone()), Some(primary.clone())).unwrap();
+            let wire = serde_json::to_value(combined.take_detections()).unwrap();
+            let events = wire["events"].as_array().unwrap();
+            assert_eq!(events[0]["effective_attack_rule"], true);
+            assert!(events[1..]
+                .iter()
+                .all(|e| e.get("effective_attack_rule").is_none()));
+            let retry = serde_json::from_value::<DetectionBatch>(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(retry).unwrap(), wire);
+        }
+
+        let omit = |mut audit: WafAudit| {
+            let wire = serde_json::to_string(&audit.take_detections()).unwrap();
+            assert!(!wire.contains("effective_attack_rule"));
+            let retry = serde_json::from_str::<DetectionBatch>(&wire).unwrap();
+            assert_eq!(serde_json::to_string(&retry).unwrap(), wire);
+        };
+        for level in ["observe", "enabled", "hard_block"] {
+            let mut other = primary.clone();
+            other.rules[0].level = level.into();
+            omit(other);
+        }
+        let mut late_allow = primary.clone();
+        late_allow.include(primary.clone());
+        late_allow.mark_observed();
+        omit(late_allow);
+        let mut truncated = primary.clone();
+        truncated.include(audit(2, &[3; MAX_DETECTIONS]));
+        omit(truncated);
+        let mut partial = primary.clone();
+        partial.scef.as_mut().unwrap().score_complete = false;
+        omit(partial);
+        let mut failed = primary.clone();
+        failed.scef.as_mut().unwrap().decision_branch = "failure_policy".into();
+        omit(failed);
+        primary.rules.clear();
+        omit(primary);
     }
 
     #[test]
