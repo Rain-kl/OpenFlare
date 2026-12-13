@@ -110,6 +110,7 @@ func TestGetOverviewStructure(t *testing.T) {
 		StorageTotalBytes: 10,
 	}))
 	// Business traffic from access logs (L1 authority): 12 requests, 1 server error, 4 unique IPs.
+	const testUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 	logs := make([]*model.OpenFlareAccessLog, 0, 12)
 	for i := 0; i < 11; i++ {
 		logs = append(logs, &model.OpenFlareAccessLog{
@@ -118,6 +119,7 @@ func TestGetOverviewStructure(t *testing.T) {
 			RemoteAddr: "10.0.0." + string(rune('1'+i%4)), // rough; fixed below
 			Host:       "app.example.com",
 			Path:       "/",
+			UserAgent:  testUserAgent,
 			StatusCode: 200,
 			BytesSent:  100,
 		})
@@ -132,6 +134,7 @@ func TestGetOverviewStructure(t *testing.T) {
 		RemoteAddr: ips[0],
 		Host:       "app.example.com",
 		Path:       "/err",
+		UserAgent:  testUserAgent,
 		StatusCode: 502,
 		BytesSent:  10,
 	})
@@ -153,6 +156,8 @@ func TestGetOverviewStructure(t *testing.T) {
 	assert.Equal(t, int64(12), overview.Traffic.RequestCount)
 	assert.Equal(t, int64(4), overview.Traffic.UniqueVisitors)
 	assert.Equal(t, int64(1), overview.Traffic.ErrorCount)
+	assert.Equal(t, int64(1110), overview.Traffic.BytesProvided)
+	assert.Equal(t, int64(0), overview.Traffic.BytesReceived)
 	// QPS over 24h window
 	assert.InDelta(t, 12.0/(24*3600.0), overview.Traffic.EstimatedQPS, 0.0001)
 	assert.Equal(t, 1, overview.Traffic.ReportedNodes)
@@ -169,10 +174,15 @@ func TestGetOverviewStructure(t *testing.T) {
 	require.NotNil(t, overview.Distributions.StatusCodes)
 	require.NotNil(t, overview.Distributions.TopDomains)
 	require.NotNil(t, overview.Distributions.SourceCountries)
-	// Status/top domains come from access logs.
+	// Status/top domains/client breakdown come from access logs.
 	assert.NotEmpty(t, overview.Distributions.StatusCodes)
 	assert.NotEmpty(t, overview.Distributions.TopDomains)
 	assert.Empty(t, overview.Distributions.SourceCountries)
+	assert.Equal(t, [][]any{{"/", int64(11)}, {"/err", int64(1)}}, overview.Distributions.TopPaths)
+	assert.Equal(t, [][]any{{"Desktop", int64(12)}}, overview.Distributions.DeviceTypes)
+	assert.Equal(t, [][]any{{"Chrome", int64(12)}}, overview.Distributions.TopBrowsers)
+	assert.Equal(t, [][]any{{"macOS", int64(12)}}, overview.Distributions.TopOperatingSystems)
+	assert.Equal(t, [][]any{{testUserAgent, int64(12)}}, overview.Distributions.TopUserAgents)
 
 	require.Len(t, overview.Trends.Traffic24h, 24)
 	require.Len(t, overview.Trends.Capacity24h, 24)
@@ -229,15 +239,15 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	logs := []*model.OpenFlareAccessLog{
-		{NodeID: "edge-a", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 200},
-		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 399},
+		{NodeID: "edge-a", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 100, RequestLength: 10},
+		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 399, BytesSent: 200, RequestLength: 20},
 		// Include the oldest partial hour of the rolling 24-hour window.
-		{NodeID: "edge-a", LoggedAt: now.Add(-24*time.Hour + time.Minute), RemoteAddr: "192.0.2.2", StatusCode: 400},
-		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.2", StatusCode: 499},
-		{NodeID: "edge-a", LoggedAt: now.Add(-time.Minute), RemoteAddr: "", StatusCode: 500},
-		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 599},
-		{NodeID: "edge-a", LoggedAt: now.Add(-25 * time.Hour), RemoteAddr: "192.0.2.3", StatusCode: 404},
-		{NodeID: "edge-a", LoggedAt: now.Add(time.Hour), RemoteAddr: "192.0.2.4", StatusCode: 403},
+		{NodeID: "edge-a", LoggedAt: now.Add(-24*time.Hour + time.Minute), RemoteAddr: "192.0.2.2", StatusCode: 400, BytesSent: 300, RequestLength: 30},
+		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.2", StatusCode: 499, BytesSent: 400, RequestLength: 40},
+		{NodeID: "edge-a", LoggedAt: now.Add(-time.Minute), RemoteAddr: "", StatusCode: 500, BytesSent: 500, RequestLength: 50},
+		{NodeID: "edge-b", LoggedAt: now.Add(-time.Minute), RemoteAddr: "192.0.2.1", StatusCode: 599, BytesSent: 600, RequestLength: 60},
+		{NodeID: "edge-a", LoggedAt: now.Add(-25 * time.Hour), RemoteAddr: "192.0.2.3", StatusCode: 404, BytesSent: 999, RequestLength: 99},
+		{NodeID: "edge-a", LoggedAt: now.Add(time.Hour), RemoteAddr: "192.0.2.4", StatusCode: 403, BytesSent: 888, RequestLength: 88},
 	}
 	if err := testhelper.SeedAccessLogs(ctx, logs); err != nil {
 		t.Fatalf("SeedAccessLogs() error = %v", err)
@@ -247,8 +257,8 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 		t.Fatalf("buildOverviewView() error = %v", err)
 	}
 	got := view.Traffic
-	if got.RequestCount != 6 || got.UniqueVisitors != 2 || got.Status4xxCount != 2 || got.ErrorCount != 2 {
-		t.Errorf("buildOverviewView(mixed status/window logs).Traffic = %+v, want requests=6, unique IPs=2, 4xx=2, 5xx=2", got)
+	if got.RequestCount != 6 || got.UniqueVisitors != 2 || got.Status4xxCount != 2 || got.ErrorCount != 2 || got.BytesProvided != 2100 || got.BytesReceived != 210 {
+		t.Errorf("buildOverviewView(mixed status/window logs).Traffic = %+v, want requests=6, unique IPs=2, 4xx=2, 5xx=2, provided=2100, received=210", got)
 	}
 }
 
@@ -375,6 +385,8 @@ func TestDashboardOverviewStream(t *testing.T) {
 	var overview streamOverview
 	require.NoError(t, json.Unmarshal([]byte(frames["overview"]), &overview))
 	assert.Equal(t, int64(3), overview.Traffic.RequestCount, "overview is unfiltered")
+	assert.Equal(t, int64(50), overview.Traffic.BytesProvided)
+	assert.Equal(t, int64(20), overview.Traffic.BytesReceived)
 	var provided, received float64
 	for _, row := range overview.Network24h {
 		received += row[1].(float64)

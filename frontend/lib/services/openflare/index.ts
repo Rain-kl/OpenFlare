@@ -74,6 +74,7 @@ export type {
   ReleaseChannel,
   CompactDashboardCountryLatency,
   DashboardCountryLatency,
+  DashboardDistributions,
   DashboardOverview,
   DashboardPressure,
   DashboardNodeHealth,

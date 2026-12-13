@@ -28,6 +28,13 @@ function decodeOverview(data: string): DashboardOverview {
       source_countries: decodeDistribution(distributions.source_countries),
       status_codes: decodeDistribution(distributions.status_codes),
       top_domains: decodeDistribution(distributions.top_domains),
+      top_paths: decodeDistribution(distributions.top_paths ?? []),
+      device_types: decodeDistribution(distributions.device_types ?? []),
+      top_browsers: decodeDistribution(distributions.top_browsers ?? []),
+      top_operating_systems: decodeDistribution(
+        distributions.top_operating_systems ?? [],
+      ),
+      top_user_agents: decodeDistribution(distributions.top_user_agents ?? []),
     },
     country_latencies: country_latencies.map(
       ([region, request_count, avg_request_time_ms, avg_tcp_rtt_ms]) => ({

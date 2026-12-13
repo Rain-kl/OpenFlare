@@ -40,7 +40,7 @@ function AccessLogsPageContent() {
   const params = useSearchParams();
   const tab = params.get('tab');
   if (tab === 'ips' || tab === 'list') return <LegacyAccessLogs tab={tab} />;
-  if (tab !== null) redirect('/access-overview');
+  if (tab !== null) redirect('/');
   return (
     <RequestWorkbench key={params.toString()} initial={params.toString()} />
   );

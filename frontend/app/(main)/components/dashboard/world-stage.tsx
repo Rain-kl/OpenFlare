@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   Activity,
-  CircleAlert,
+  ArrowUpDown,
   Gauge,
   Globe2,
   LayoutDashboard,
   Server,
-  ServerCrash,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 
@@ -32,7 +32,7 @@ import type {
 } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
-import { formatCompactNumber } from './dashboard-utils';
+import { formatBytes, formatCompactNumber } from './dashboard-utils';
 import { LATENCY_LEGEND, LatencyStageContent } from './latency-stage';
 import { StageMetricTile, useViewportVisible } from './stage-shared';
 
@@ -72,16 +72,30 @@ export function WorldStage({
     'countries',
   );
 
-  const status4xxCount =
-    traffic.status_4xx_count ?? (traffic.request_count === 0 ? 0 : undefined);
-  const requestRate = (count: number | undefined) => {
-    if (count === undefined) return '—';
-    const rate = traffic.request_count > 0 ? count / traffic.request_count : 0;
-    return rate.toLocaleString(getFormattingLocale(), {
+  const bytesProvided =
+    traffic.bytes_provided ?? (traffic.request_count === 0 ? 0 : undefined);
+  const bytesReceived =
+    traffic.bytes_received ?? (traffic.request_count === 0 ? 0 : undefined);
+  const hasRequests = traffic.request_count > 0;
+  const formatRatio = (ratio: number | undefined) => {
+    if (ratio === undefined) return '—';
+    return ratio.toLocaleString(getFormattingLocale(), {
       style: 'percent',
       maximumFractionDigits: 2,
     });
   };
+  const successRatio = hasRequests
+    ? Math.max(
+        0,
+        Math.min(
+          1,
+          (traffic.request_count - traffic.error_count) / traffic.request_count,
+        ),
+      )
+    : undefined;
+  const errorRatio = hasRequests
+    ? Math.max(0, Math.min(1, traffic.error_count / traffic.request_count))
+    : undefined;
   const headlineMetrics = [
     {
       label: t('requests24h'),
@@ -100,16 +114,21 @@ export function WorldStage({
       icon: Users,
     },
     {
-      label: t('requests4xx'),
-      value: formatCompactNumber(status4xxCount),
-      hint: t('requestShare', { rate: requestRate(status4xxCount) }),
-      icon: CircleAlert,
+      label: t('trafficServed'),
+      value: formatBytes(bytesProvided),
+      hint: t('trafficServedHint', { received: formatBytes(bytesReceived) }),
+      icon: ArrowUpDown,
     },
     {
-      label: t('requests5xx'),
-      value: formatCompactNumber(traffic.error_count),
-      hint: t('requestShare', { rate: requestRate(traffic.error_count) }),
-      icon: ServerCrash,
+      label: t('requestSuccessRate'),
+      value: formatRatio(successRatio),
+      hint: hasRequests
+        ? t('successRateHint', {
+            count: formatCompactNumber(traffic.error_count),
+            rate: formatRatio(errorRatio),
+          })
+        : t('noRequestsHint'),
+      icon: ShieldCheck,
     },
   ] as const;
 

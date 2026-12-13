@@ -784,27 +784,6 @@
       "trendFailed": "加载趋势失败",
       "trendEmpty": "该 IP 在{range}内没有访问记录。"
     },
-    "overview": {
-      "loadingTitle": "加载访问概览",
-      "loadingDesc": "正在聚合请求量、访问量与带宽趋势...",
-      "loadFailed": "加载访问概览失败",
-      "emptyTitle": "暂无概览数据",
-      "emptyDesc": "当前时间范围内没有可展示的访问统计。",
-      "uniqueVisitors": "{hint} · 独立访客",
-      "served": "{hint} · 已提供数据",
-      "requestsHint": "监测请求量是否出现异常升高或下降。",
-      "requests": "请求量",
-      "deviceDesc": "按设备类型统计请求占比。",
-      "deviceEmpty": "暂无设备类型数据",
-      "statusDesc": "按 HTTP 状态码统计请求占比。",
-      "statusEmpty": "暂无状态码分布数据",
-      "topPathsDesc": "访问量最高的请求路径。",
-      "topHostsDesc": "流量集中的访问域名。",
-      "topIpsDesc": "请求次数最多的来源 IP。",
-      "browsersDesc": "按浏览器聚合的请求排行。",
-      "osDesc": "按操作系统聚合的请求排行。",
-      "uaDesc": "原始 User-Agent 请求排行。"
-    },
     "toolbar": {
       "hostsFiltered": "已筛选 {count} 个域名",
       "filterByHost": "按域名筛选",

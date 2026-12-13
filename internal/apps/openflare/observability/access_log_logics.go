@@ -269,6 +269,15 @@ type AccessLogOverviewTrends struct {
 	Bandwidth []AccessLogOverviewMetricPoint `json:"bandwidth"`
 }
 
+// AccessDistributionBreakdown groups path and client (UA) distributions.
+type AccessDistributionBreakdown struct {
+	TopPaths            []DistributionItem `json:"top_paths"`
+	DeviceTypes         []DistributionItem `json:"device_types"`
+	TopBrowsers         []DistributionItem `json:"top_browsers"`
+	TopOperatingSystems []DistributionItem `json:"top_operating_systems"`
+	TopUserAgents       []DistributionItem `json:"top_user_agents"`
+}
+
 // AccessLogOverview is the access-log analytics overview payload.
 type AccessLogOverview struct {
 	GeneratedAt         time.Time                `json:"generated_at"`
@@ -371,7 +380,7 @@ func GetAccessLogOverview(ctx context.Context, input AccessLogOverviewQuery) (*A
 	requestPoints, visitPoints, bandwidthPoints := buildAccessLogOverviewTrends(
 		ctx, now, normalized.Hours, normalized.BucketMinutes, query,
 	)
-	deviceTypes, topBrowsers, topOSes, topUserAgents := buildAccessLogUADistributions(ctx, query)
+	breakdown := buildAccessDistributionBreakdown(ctx, query)
 
 	return &AccessLogOverview{
 		GeneratedAt:   now,
@@ -387,13 +396,13 @@ func GetAccessLogOverview(ctx context.Context, input AccessLogOverviewQuery) (*A
 			Visits:    visitPoints,
 			Bandwidth: bandwidthPoints,
 		},
-		TopPaths:            valueCountDistribution(ctx, query, "path", accessLogOverviewTopLimit),
+		TopPaths:            breakdown.TopPaths,
 		TopHosts:            valueCountDistribution(ctx, query, "host", accessLogOverviewTopLimit),
 		TopIPs:              valueCountDistribution(ctx, query, "remote_addr", accessLogOverviewTopLimit),
-		DeviceTypes:         deviceTypes,
-		TopBrowsers:         topBrowsers,
-		TopOperatingSystems: topOSes,
-		TopUserAgents:       topUserAgents,
+		DeviceTypes:         breakdown.DeviceTypes,
+		TopBrowsers:         breakdown.TopBrowsers,
+		TopOperatingSystems: breakdown.TopOperatingSystems,
+		TopUserAgents:       breakdown.TopUserAgents,
 		StatusCodes:         valueCountDistribution(ctx, query, "status_code", accessLogOverviewTopLimit),
 	}, nil
 }
@@ -483,6 +492,25 @@ func readValueCountDistribution(ctx context.Context, query model.OpenFlareAccess
 		items = append(items, DistributionItem{Key: row.Value, Value: row.Count})
 	}
 	return items, nil
+}
+
+func buildAccessDistributionBreakdown(ctx context.Context, query model.OpenFlareAccessLogQuery) AccessDistributionBreakdown {
+	deviceTypes, topBrowsers, topOSes, topUserAgents := buildAccessLogUADistributions(ctx, query)
+	return AccessDistributionBreakdown{
+		TopPaths:            valueCountDistribution(ctx, query, "path", accessLogOverviewTopLimit),
+		DeviceTypes:         deviceTypes,
+		TopBrowsers:         topBrowsers,
+		TopOperatingSystems: topOSes,
+		TopUserAgents:       topUserAgents,
+	}
+}
+
+// BuildAccessDistributionBreakdown builds path and client distributions for the given window.
+func BuildAccessDistributionBreakdown(ctx context.Context, since, until time.Time) AccessDistributionBreakdown {
+	return buildAccessDistributionBreakdown(ctx, model.OpenFlareAccessLogQuery{
+		Since: since,
+		Until: until,
+	})
 }
 
 func buildAccessLogUADistributions(

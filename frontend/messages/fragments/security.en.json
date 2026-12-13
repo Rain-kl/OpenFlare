@@ -784,27 +784,6 @@
       "trendFailed": "Failed to load trend",
       "trendEmpty": "This IP has no requests in {range}."
     },
-    "overview": {
-      "loadingTitle": "Loading traffic overview",
-      "loadingDesc": "Aggregating requests, visits, and bandwidth trends...",
-      "loadFailed": "Failed to load traffic overview",
-      "emptyTitle": "No overview data",
-      "emptyDesc": "There are no traffic stats in the current time range.",
-      "uniqueVisitors": "{hint} · unique visitors",
-      "served": "{hint} · data served",
-      "requestsHint": "Watch for unusual spikes or drops in request volume.",
-      "requests": "Requests",
-      "deviceDesc": "Request share by device type.",
-      "deviceEmpty": "No device-type data",
-      "statusDesc": "Request share by HTTP status code.",
-      "statusEmpty": "No status-code data",
-      "topPathsDesc": "Most requested paths.",
-      "topHostsDesc": "Hosts with the most traffic.",
-      "topIpsDesc": "Source IPs with the most requests.",
-      "browsersDesc": "Requests aggregated by browser.",
-      "osDesc": "Requests aggregated by operating system.",
-      "uaDesc": "Requests ranked by raw User-Agent."
-    },
     "toolbar": {
       "hostsFiltered": "{count} hosts filtered",
       "filterByHost": "Filter by host",

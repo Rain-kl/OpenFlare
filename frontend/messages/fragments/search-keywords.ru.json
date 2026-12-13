@@ -26,7 +26,6 @@
         "console-ip-groups": "ip|ip группа",
         "console-security-settings": "глобальные настройки|безопасность|лимиты|скорость|ограничение|limit_conn|limit_rate",
         "console-pages": "страницы|cdn|статические|pages|static",
-        "console-access-overview": "обзор данных|трафик|запросы|уникальные посетители|аналитика",
         "console-access-logs": "журнал|журналы",
         "console-apply-logs": "применить|журнал|журналы",
         "console-performance": "производительность",

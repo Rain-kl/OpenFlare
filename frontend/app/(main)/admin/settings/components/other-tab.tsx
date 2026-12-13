@@ -150,12 +150,6 @@ const MENU_GROUPS: MenuGroup[] = [
         icon: FileText,
       },
       {
-        path: '/access-overview',
-        labelKey: 'accessOverview',
-        descKey: 'descAccessOverview',
-        icon: Activity,
-      },
-      {
         path: '/access-logs',
         labelKey: 'accessLogs',
         descKey: 'descAccessLogs',

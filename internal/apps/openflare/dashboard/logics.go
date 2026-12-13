@@ -33,6 +33,8 @@ type Traffic struct {
 	Status4xxCount int64   `json:"status_4xx_count"`
 	UniqueVisitors int64   `json:"unique_visitors"`
 	ErrorCount     int64   `json:"error_count"`
+	BytesProvided  int64   `json:"bytes_provided"`
+	BytesReceived  int64   `json:"bytes_received"`
 	EstimatedQPS   float64 `json:"estimated_qps"`
 	ReportedNodes  int     `json:"reported_nodes"`
 }
@@ -77,14 +79,15 @@ type CountryLatency struct {
 
 // OverviewView is the expanded dashboard overview payload.
 type OverviewView struct {
-	GeneratedAt      time.Time                          `json:"generated_at"`
-	Summary          Summary                            `json:"summary"`
-	Traffic          Traffic                            `json:"traffic"`
-	Capacity         Capacity                           `json:"capacity"`
-	Distributions    observability.TrafficDistributions `json:"distributions"`
-	CountryLatencies []CountryLatency                   `json:"country_latencies"`
-	Trends           observability.NodeTrends           `json:"trends"`
-	Nodes            []NodeHealth                       `json:"nodes"`
+	GeneratedAt      time.Time                                 `json:"generated_at"`
+	Summary          Summary                                   `json:"summary"`
+	Traffic          Traffic                                   `json:"traffic"`
+	Capacity         Capacity                                  `json:"capacity"`
+	Distributions    observability.TrafficDistributions        `json:"distributions"`
+	AccessBreakdown  observability.AccessDistributionBreakdown `json:"access_breakdown"`
+	CountryLatencies []CountryLatency                          `json:"country_latencies"`
+	Trends           observability.NodeTrends                  `json:"trends"`
+	Nodes            []NodeHealth                              `json:"nodes"`
 }
 
 // OverviewPayload is the compact legacy dashboard overview response.
@@ -100,9 +103,14 @@ type OverviewPayload struct {
 }
 
 type distributionsPayload struct {
-	StatusCodes     [][]any `json:"status_codes"`
-	TopDomains      [][]any `json:"top_domains"`
-	SourceCountries [][]any `json:"source_countries"`
+	StatusCodes         [][]any `json:"status_codes"`
+	TopDomains          [][]any `json:"top_domains"`
+	SourceCountries     [][]any `json:"source_countries"`
+	TopPaths            [][]any `json:"top_paths"`
+	DeviceTypes         [][]any `json:"device_types"`
+	TopBrowsers         [][]any `json:"top_browsers"`
+	TopOperatingSystems [][]any `json:"top_operating_systems"`
+	TopUserAgents       [][]any `json:"top_user_agents"`
 }
 
 type trendsPayload struct {
@@ -162,6 +170,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		Distributions: observability.BuildTrafficDistributionsFromAccessLogs(
 			ctx, "", since, now, dashboardDistributionLimit, accessLogRegions,
 		),
+		AccessBreakdown:  observability.BuildAccessDistributionBreakdown(ctx, since, now),
 		CountryLatencies: buildCountryLatencies(accessLogRegions),
 		Trends:           trends,
 	}
@@ -174,6 +183,8 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		view.Traffic.RequestCount = summary.RequestCount
 		view.Traffic.Status4xxCount = summary.Status4xxCount
 		view.Traffic.ErrorCount = summary.ErrorCount
+		view.Traffic.BytesProvided = summary.BytesSent
+		view.Traffic.BytesReceived = summary.RequestLength
 		view.Traffic.UniqueVisitors = summary.UniqueIPCount
 		view.Traffic.ReportedNodes = int(summary.NodeCount)
 		if summary.RequestCount > 0 {
@@ -181,8 +192,8 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 			view.Traffic.EstimatedQPS = float64(summary.RequestCount) / (24 * 3600)
 		}
 	} else {
-		// Fallback: sum hourly request/error buckets only (UV left from summary path).
-		applyTrafficTotalsFromTrend(&view.Traffic, view.Trends.Traffic24h)
+		// Fallback: sum hourly request/error/byte buckets only (UV left from summary path).
+		applyTrafficTotalsFromTrend(&view.Traffic, view.Trends.Traffic24h, view.Trends.Network24h)
 	}
 
 	nodeTraffic := map[string]analytics.OpenFlareAccessLogNodeAggregate{}
@@ -285,18 +296,24 @@ func applyNodeSnapshotMetrics(nodeHealth *NodeHealth, snapshot *model.OpenFlareM
 	return cpuNodeCount, memoryNodeCount
 }
 
-func applyTrafficTotalsFromTrend(traffic *Traffic, points []observability.TrafficTrendPoint) {
+func applyTrafficTotalsFromTrend(traffic *Traffic, points []observability.TrafficTrendPoint, networkPoints []observability.NetworkTrendPoint) {
 	if traffic == nil {
 		return
 	}
 	traffic.RequestCount = 0
 	traffic.Status4xxCount = 0
 	traffic.ErrorCount = 0
+	traffic.BytesProvided = 0
+	traffic.BytesReceived = 0
 	// Do not sum hourly unique visitors — that overcounts. UV must come from TrafficSummary.
 	for _, point := range points {
 		traffic.RequestCount += point.RequestCount
 		traffic.Status4xxCount += point.Status4xxCount
 		traffic.ErrorCount += point.ErrorCount
+	}
+	for _, point := range networkPoints {
+		traffic.BytesProvided += point.BytesProvided
+		traffic.BytesReceived += point.BytesReceived
 	}
 	if traffic.RequestCount > 0 && traffic.ReportedNodes == 0 {
 		traffic.ReportedNodes = 1
@@ -307,9 +324,14 @@ func compressOverview(view *OverviewView) *OverviewPayload {
 	if view == nil {
 		return &OverviewPayload{
 			Distributions: distributionsPayload{
-				StatusCodes:     [][]any{},
-				TopDomains:      [][]any{},
-				SourceCountries: [][]any{},
+				StatusCodes:         [][]any{},
+				TopDomains:          [][]any{},
+				SourceCountries:     [][]any{},
+				TopPaths:            [][]any{},
+				DeviceTypes:         [][]any{},
+				TopBrowsers:         [][]any{},
+				TopOperatingSystems: [][]any{},
+				TopUserAgents:       [][]any{},
 			},
 			CountryLatencies: [][]any{},
 			Trends: trendsPayload{
@@ -327,9 +349,14 @@ func compressOverview(view *OverviewView) *OverviewPayload {
 		Traffic:     view.Traffic,
 		Capacity:    view.Capacity,
 		Distributions: distributionsPayload{
-			StatusCodes:     compressDistributionItems(view.Distributions.StatusCodes),
-			TopDomains:      compressDistributionItems(view.Distributions.TopDomains),
-			SourceCountries: compressDistributionItems(view.Distributions.SourceCountries),
+			StatusCodes:         compressDistributionItems(view.Distributions.StatusCodes),
+			TopDomains:          compressDistributionItems(view.Distributions.TopDomains),
+			SourceCountries:     compressDistributionItems(view.Distributions.SourceCountries),
+			TopPaths:            compressDistributionItems(view.AccessBreakdown.TopPaths),
+			DeviceTypes:         compressDistributionItems(view.AccessBreakdown.DeviceTypes),
+			TopBrowsers:         compressDistributionItems(view.AccessBreakdown.TopBrowsers),
+			TopOperatingSystems: compressDistributionItems(view.AccessBreakdown.TopOperatingSystems),
+			TopUserAgents:       compressDistributionItems(view.AccessBreakdown.TopUserAgents),
 		},
 		CountryLatencies: compressCountryLatencies(view.CountryLatencies),
 		Trends: trendsPayload{

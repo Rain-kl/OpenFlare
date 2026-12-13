@@ -17,9 +17,14 @@ import {
 } from './access-logs/components/access-log-utils';
 import { OverviewToolbar } from './access-logs/components/overview-toolbar';
 import {
+  DeviceTypeDistributionChart,
   SourceDistributionChart,
   StatusCodeDistributionChart,
+  TopBrowserDistributionChart,
   TopDomainChart,
+  TopOperatingSystemDistributionChart,
+  TopPathDistributionChart,
+  TopUserAgentDistributionChart,
 } from './components/dashboard/distribution-rank-charts';
 import { NodeHealthTable } from './components/dashboard/node-health-table';
 import { RatePressureChart } from './components/dashboard/rate-pressure-chart';
@@ -161,6 +166,27 @@ export default function OpenFlareDashboardPage() {
             error={pressureError}
             hours={hours}
           />
+
+          <div className='grid gap-6 xl:grid-cols-2'>
+            <DeviceTypeDistributionChart
+              items={overview.distributions.device_types}
+            />
+            <TopPathDistributionChart
+              items={overview.distributions.top_paths}
+            />
+          </div>
+
+          <div className='grid gap-6 xl:grid-cols-3'>
+            <TopBrowserDistributionChart
+              items={overview.distributions.top_browsers}
+            />
+            <TopOperatingSystemDistributionChart
+              items={overview.distributions.top_operating_systems}
+            />
+            <TopUserAgentDistributionChart
+              items={overview.distributions.top_user_agents}
+            />
+          </div>
 
           <div className='grid gap-6'>
             <TrafficCapacityTrendChart

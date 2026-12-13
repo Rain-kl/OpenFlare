@@ -1525,6 +1525,8 @@ export interface DashboardTraffic {
   status_4xx_count?: number;
   unique_visitors: number;
   error_count: number;
+  bytes_provided?: number;
+  bytes_received?: number;
   estimated_qps: number;
   reported_nodes: number;
 }
@@ -1575,6 +1577,14 @@ export interface TrafficDistributions {
   source_countries: DistributionItem[];
 }
 
+export interface DashboardDistributions extends TrafficDistributions {
+  top_paths: DistributionItem[];
+  device_types: DistributionItem[];
+  top_browsers: DistributionItem[];
+  top_operating_systems: DistributionItem[];
+  top_user_agents: DistributionItem[];
+}
+
 export interface DashboardCountryLatency {
   region: string;
   request_count: number;
@@ -1612,7 +1622,7 @@ export interface DashboardNodeHealth {
 
 export interface DashboardOverview {
   traffic: DashboardTraffic;
-  distributions: TrafficDistributions;
+  distributions: DashboardDistributions;
   country_latencies: DashboardCountryLatency[];
   trends: DashboardTrends;
   nodes: DashboardNodeHealth[];
@@ -1656,6 +1666,11 @@ export interface DashboardOverviewCompact {
     status_codes: CompactDistributionItem[];
     top_domains: CompactDistributionItem[];
     source_countries: CompactDistributionItem[];
+    top_paths?: CompactDistributionItem[];
+    device_types?: CompactDistributionItem[];
+    top_browsers?: CompactDistributionItem[];
+    top_operating_systems?: CompactDistributionItem[];
+    top_user_agents?: CompactDistributionItem[];
   };
   country_latencies: CompactDashboardCountryLatency[];
   traffic_24h: CompactTrafficTrendPoint[];
