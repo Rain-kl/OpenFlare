@@ -21,6 +21,14 @@ var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 // have committed. Reconcile identities before replaying, never retry blindly.
 var ErrRequestCommitUnknown = errors.New("request commit requires reconciliation")
 
+// logRows is the cursor shared by database/sql and the native ClickHouse driver.
+type logRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+	Close() error
+}
+
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
 	AssessmentWindow(context.Context, uint64, time.Time) (uint64, int64, error)

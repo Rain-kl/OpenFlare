@@ -23,13 +23,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type hourRows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-	Close() error
-}
-
 // Preserve a read/write error as well as any error releasing the cursor or batch.
 func closeHourResource(c io.Closer, result *error) {
 	if e := c.Close(); e != nil {
@@ -38,7 +31,7 @@ func closeHourResource(c io.Closer, result *error) {
 }
 
 type hourBackend interface {
-	hourQuery(context.Context, string, ...any) (hourRows, error)
+	hourQuery(context.Context, string, ...any) (logRows, error)
 	hourSettings() string
 	putCarry(context.Context, []hourPart) error
 }
@@ -47,7 +40,7 @@ const hourFields = "request_count,error_count,bytes_sent,request_length,owned_re
 
 func (*gormLogStore) hourSettings() string       { return "" }
 func (*clickhouseLogStore) hourSettings() string { return chExactReadSettings }
-func (s *gormLogStore) hourQuery(ctx context.Context, q string, args ...any) (hourRows, error) {
+func (s *gormLogStore) hourQuery(ctx context.Context, q string, args ...any) (logRows, error) {
 	// If the freeze guard opened a transaction on this same application database, participate in it.
 	if tx, ok := ctx.Value(hourTxKey{}).(*gorm.DB); ok {
 		if e := sameHourPool(s.db, tx); e != nil {
@@ -57,7 +50,7 @@ func (s *gormLogStore) hourQuery(ctx context.Context, q string, args ...any) (ho
 	}
 	return s.db.WithContext(ctx).Raw(q, args...).Rows()
 }
-func (*clickhouseLogStore) hourQuery(ctx context.Context, q string, args ...any) (hourRows, error) {
+func (*clickhouseLogStore) hourQuery(ctx context.Context, q string, args ...any) (logRows, error) {
 	c, e := chConn()
 	if e != nil {
 		return nil, e

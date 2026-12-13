@@ -33,18 +33,21 @@ func attackEventSQL(bucket, epoch, where string) string {
 		bucket, epoch, epoch, (analyticsmodel.NodeAccessLog{}).TableName(), where)
 }
 
-const attackEventPageSQL = ` ORDER BY last_unix DESC, remote_addr, host, bucket_unix LIMIT ? OFFSET ?`
+// Count groups before LIMIT/OFFSET. Only a page past the end (or LIMIT 0)
+// can be empty without establishing that the total is zero.
+const attackEventPageSQL = `SELECT attack_events.*, COUNT(*) OVER () AS total FROM (%s) AS attack_events
+ ORDER BY last_unix DESC, remote_addr, host, bucket_unix LIMIT ? OFFSET ?`
 const attackEventCountSQL = `SELECT COUNT(*) FROM (%s) AS attack_events`
 
 func (s *gormLogStore) AttackEvents(ctx context.Context, query model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]model.OpenFlareAttackEvent, int64, error) {
 	where, args := buildNodeAccessLogFilterParts(s.db, toNodeAccessLogFilter(query))
 	sql := attackEventSQL(timeBucketSQL(s.db, "logged_at", bucketSeconds), epochSQL(s.db, "logged_at"), where)
-	var total int64
-	if err := s.db.WithContext(ctx).Raw(fmt.Sprintf(attackEventCountSQL, sql), args...).Scan(&total).Error; err != nil {
-		return nil, 0, err
+	db := s.db.WithContext(ctx)
+	page := db.Raw(fmt.Sprintf(attackEventPageSQL, sql), append(args, query.PageSize, query.Page*query.PageSize)...)
+	events, total, err := scanAttackEvents(page.Rows())
+	if err == nil && len(events) == 0 && (query.Page > 0 || query.PageSize == 0) {
+		err = db.Raw(fmt.Sprintf(attackEventCountSQL, sql), args...).Scan(&total).Error
 	}
-	events := make([]model.OpenFlareAttackEvent, 0)
-	err := s.db.WithContext(ctx).Raw(sql+attackEventPageSQL, append(args, query.PageSize, query.Page*query.PageSize)...).Scan(&events).Error
 	return events, total, err
 }
 
@@ -55,20 +58,25 @@ func (s *clickhouseLogStore) AttackEvents(ctx context.Context, query model.OpenF
 	}
 	where, args := buildCHNodeAccessLogFilterClause(toNodeAccessLogFilter(query))
 	sql := attackEventSQL(chNodeAccessLogBucketEpochExpr(bucketSeconds), chNodeAccessLogEpochExpr(), where)
-	var total uint64
-	if err := conn.QueryRow(ctx, fmt.Sprintf(attackEventCountSQL, sql), args...).Scan(&total); err != nil {
-		return nil, 0, err
+	page := fmt.Sprintf(attackEventPageSQL, sql)
+	events, total, err := scanAttackEvents(conn.Query(ctx, page, append(args, query.PageSize, query.Page*query.PageSize)...))
+	if err == nil && len(events) == 0 && (query.Page > 0 || query.PageSize == 0) {
+		total, err = countClickHouseRows(ctx, conn, fmt.Sprintf(attackEventCountSQL, sql), args)
 	}
-	rows, err := conn.Query(ctx, sql+attackEventPageSQL, append(args, query.PageSize, query.Page*query.PageSize)...)
+	return events, total, err
+}
+
+func scanAttackEvents(rows logRows, err error) ([]model.OpenFlareAttackEvent, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
 	events := make([]model.OpenFlareAttackEvent, 0)
+	var total uint64
 	for rows.Next() {
 		var event model.OpenFlareAttackEvent
 		var count uint64
-		if err := rows.Scan(&event.RemoteAddr, &event.Host, &event.BucketUnix, &event.FirstUnix, &event.LastUnix, &count); err != nil {
+		if err := rows.Scan(&event.RemoteAddr, &event.Host, &event.BucketUnix, &event.FirstUnix, &event.LastUnix, &count, &total); err != nil {
 			return nil, 0, err
 		}
 		event.Count = safeInt64Count(count)
