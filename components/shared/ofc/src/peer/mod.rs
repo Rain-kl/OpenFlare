@@ -149,11 +149,11 @@ impl RegionalCache {
             Err(_) => return,
         };
 
-        let targets = fill::select_targets(object, &routes);
+        let targets = fill::select_targets(object, routes);
         let mut resolved = vec![false; parts.len()];
         let required_count = required.min(parts.len());
 
-        for candidate in targets {
+        for candidate in targets.into_iter().flatten() {
             if Instant::now() >= deadline {
                 break;
             }
@@ -462,11 +462,11 @@ mod tests {
                 transport: TransportKind::Grpc,
             },
         ];
-        let order = fill::select_targets(object, &routes_hint);
-        let first_id = order[0].destination.as_str();
-        let second_id = order[1].destination.as_str();
+        let [Some(first), Some(second)] = fill::select_targets(object, routes_hint) else {
+            panic!("both distinct peer routes must be selected");
+        };
 
-        let (a_blocks, b_blocks) = if first_id == "node-a" {
+        let (a_blocks, b_blocks) = if first.destination == "node-a" {
             (HashMap::from([(1, b1.clone())]), HashMap::from([(0, b0.clone())]))
         } else {
             (HashMap::from([(0, b0.clone())]), HashMap::from([(1, b1.clone())]))
@@ -541,7 +541,7 @@ mod tests {
 
         assert_eq!(received.get(&0), expect_required.then_some(&b0));
         assert_eq!(received.get(&1), Some(&b1));
-        let backup_calls = if second_id == "node-a" {
+        let backup_calls = if second.destination == "node-a" {
             src_a.calls.lock().unwrap().clone()
         } else {
             src_b.calls.lock().unwrap().clone()

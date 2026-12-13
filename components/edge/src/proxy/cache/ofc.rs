@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use lru::LruCache;
 use openflare_mesh::{
-    Capability, ChannelKind, Mesh, MeshError, RouteCandidate, RouteFilter, RpcHandler, RpcRequest,
-    RpcResponse,
+    Capability, ChannelKind, Mesh, MeshError, RouteFilter, RpcHandler, RpcRequest, RpcResponse,
 };
+use openflare_ofc::peer::fill::select_http_peers;
 use openflare_ofc::{self as ofc, BlockKey, BlockRef, PinAllOutcome, BLOCK_SIZE};
 use pingora::cache::{
     eviction::CacheEntryId,
@@ -21,7 +21,6 @@ use pingora::cache::{
 };
 use pingora_error::{Error, ErrorType::InternalError, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
@@ -522,7 +521,7 @@ impl HttpStorage {
         if routes.is_empty() {
             return Ok(None);
         }
-        let targets = select_http_peers(mesh.node_id(), compact, &routes);
+        let targets = select_http_peers(mesh.node_id(), compact.primary, routes);
         let Ok(payload) = serde_json::to_vec(&HttpGetRequest {
             primary: compact.primary,
             variance: compact.variance.as_deref().copied(),
@@ -532,7 +531,7 @@ impl HttpStorage {
         };
         let payload = Bytes::from(payload);
 
-        for candidate in targets {
+        for candidate in targets.into_iter().flatten() {
             let resp = match mesh
                 .invoke_rpc(
                     &candidate,
@@ -1374,48 +1373,6 @@ impl RpcHandler for HttpCacheRpc {
     }
 }
 
-fn select_http_peers(
-    self_id: &str,
-    compact: &CompactCacheKey,
-    routes: &[RouteCandidate],
-) -> Vec<RouteCandidate> {
-    if routes.is_empty() {
-        return Vec::new();
-    }
-    let mut base = Sha256::new();
-    base.update(b"openflare-http-cache-v1");
-    base.update(compact.primary);
-    let score = |node_id: &str| -> [u8; 32] {
-        let mut h = base.clone();
-        h.update(node_id.as_bytes());
-        h.finalize().into()
-    };
-    let self_score = score(self_id);
-    let mut ranked: Vec<([u8; 32], usize)> = routes
-        .iter()
-        .enumerate()
-        .map(|(idx, route)| (score(&route.destination), idx))
-        .collect();
-    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-
-    let self_is_owner = self_score >= ranked[0].0;
-    let limit = if self_is_owner { 1 } else { 2 };
-    let mut selected = Vec::with_capacity(limit);
-    for (_, idx) in ranked {
-        let candidate = &routes[idx];
-        if !selected
-            .iter()
-            .any(|picked: &RouteCandidate| picked.destination == candidate.destination)
-        {
-            selected.push(candidate.clone());
-            if selected.len() == limit {
-                break;
-            }
-        }
-    }
-    selected
-}
-
 fn decode_http_response(
     payload: Bytes,
     expected_variance: Option<[u8; 16]>,
@@ -1474,8 +1431,10 @@ fn decode_http_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openflare_mesh::RouteCandidate;
     use pingora::cache::trace::Span;
     use pingora_http::ResponseHeader;
+    use sha2::{Digest, Sha256};
 
     fn local_storage(blocks: Arc<ofc::Cache>) -> &'static HttpStorage {
         Box::leak(Box::new(HttpStorage::new(blocks, None, None)))
@@ -2150,11 +2109,13 @@ mod tests {
         let owner_key = owner_key.expect("found self-owned HRW key");
         let mut remote_key = remote_key.expect("found peer-owned HRW key");
 
-        assert_eq!(select_http_peers("owner-self", &owner_key, &routes).len(), 1);
-        let picked_a = select_http_peers("owner-self", &remote_key, &routes);
-        assert_eq!(picked_a.len(), 2);
+        let select =
+            |key: &CompactCacheKey| select_http_peers("owner-self", key.primary, routes.clone());
+        assert!(matches!(select(&owner_key), [Some(_), None]));
+        let picked_a = select(&remote_key);
+        assert!(matches!(picked_a, [Some(_), Some(_)]));
         remote_key.variance = Some(Box::new([99; 16]));
-        let picked_b = select_http_peers("owner-self", &remote_key, &routes);
+        let picked_b = select(&remote_key);
         // Variance does not split HRW routing.
         assert_eq!(picked_a, picked_b);
 

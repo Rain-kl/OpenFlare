@@ -40,6 +40,8 @@ Pingora 完成响应准入后，Edge 用上游 `Age`、`Date` 与请求到响应
 
 本机响应头发送前读取首块，20 ms 内读不到就按未命中处理；已通过校验的首块直接用于本次响应，后续正文按已有块流读取。`WireHttpMeta` 用紧凑二进制编解码与零拷贝 `Bytes` 切片；`serve_peer_get` 单次分配拼装载荷并使用独立信号量；内存块免占 `hits` 信号量；`select_http_peers` 只对 primary 做 HRW 并纳入 `self_id`（owner 只探测 1 个次选，非 owner 取 HRW top-2），次级槽位 Miss 时回查主槽位匹配 `meta.variance()`。
 
+HTTP 与 Pages 数据块共用 `peer::fill::hrw_pair`。一次遍历只保留得分最高的两个不同目的节点，同分保留输入中较早的路由。读取前移出选中路由，释放其余路径；若借用原列表，慢调用会一直持有所有候选。两类缓存保留各自的散列种子，Pages 仍按项目、部署和制品摘要选择数据块邻居；索引直接取 RTT 排序的前两条。
+
 ### 韧性与资源
 
 OFC 磁盘 `flock` 支持 120 秒后台重连；OFPD 预签名不可达 30 秒退避；发布预检免受并发限流；`sites.v1` 异常时允许续租目录。`cache_lock_wait_timeout` 校验 1..=60，`cache_max_lock_retries` ≤ 16。`Cache::stage` 在磁盘写入失败/超时/未挂载时回退内存层；`admit_remote_hit` 本地落盘失败时保留瞬态 `Hit`，不丢弃已下载响应。

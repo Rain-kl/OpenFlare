@@ -2,46 +2,68 @@ use super::{Kind, Object};
 use openflare_mesh::RouteCandidate;
 use sha2::{Digest, Sha256};
 
-/// Selects at most two distinct `<20ms` peers for a read-only OFC lookup using HRW (Rendezvous
-/// hashing) over candidate destinations for `Kind::Data` objects.
-pub(super) fn select_targets(object: Object, candidates: &[RouteCandidate]) -> Vec<RouteCandidate> {
-    if candidates.is_empty() {
-        return Vec::new();
+/// Index reads keep the input RTT order. Data reads use the artifact's HRW affinity.
+pub(super) fn select_targets(
+    object: Object,
+    routes: Vec<RouteCandidate>,
+) -> [Option<RouteCandidate>; 2] {
+    if object.kind == Kind::Index {
+        let mut routes = routes.into_iter();
+        return [routes.next(), routes.next()];
     }
-    if object.kind != Kind::Data {
-        return candidates.iter().take(2).cloned().collect();
-    }
-
     let mut base = Sha256::new();
     base.update(b"openflare-ofc-fill-v1");
     base.update(object.project.to_be_bytes());
     base.update(object.deployment.to_be_bytes());
     base.update(object.artifact);
-    let mut ranked: Vec<([u8; 32], usize)> = candidates
-        .iter()
-        .enumerate()
-        .map(|(idx, route)| {
-            let mut h = base.clone();
-            h.update(route.destination.as_bytes());
-            (h.finalize().into(), idx)
-        })
-        .collect();
-    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    hrw_pair(routes, base, None)
+}
 
-    let mut selected = Vec::with_capacity(2);
-    for (_, idx) in ranked {
-        let route = &candidates[idx];
-        if !selected
-            .iter()
-            .any(|picked: &RouteCandidate| picked.destination == route.destination)
-        {
-            selected.push(route.clone());
-            if selected.len() == 2 {
-                break;
-            }
+/// HTTP affinity is shared across Vary variants. The local owner needs only one backup.
+pub fn select_http_peers(
+    self_id: &str,
+    primary: [u8; 16],
+    routes: Vec<RouteCandidate>,
+) -> [Option<RouteCandidate>; 2] {
+    let mut base = Sha256::new();
+    base.update(b"openflare-http-cache-v1");
+    base.update(primary);
+    hrw_pair(routes, base, Some(self_id))
+}
+
+// Strict comparisons preserve route order on ties. Move the winners out so a
+// stalled peer read retains neither a full route list nor cloned paths.
+fn hrw_pair(
+    routes: Vec<RouteCandidate>,
+    base: Sha256,
+    local: Option<&str>,
+) -> [Option<RouteCandidate>; 2] {
+    let score =
+        |id: &str| -> [u8; 32] { base.clone().chain_update(id.as_bytes()).finalize().into() };
+    let mut routes = routes.into_iter();
+    let Some(first) = routes.next() else {
+        return [None, None];
+    };
+    if routes.as_slice().is_empty() {
+        return [Some(first), None];
+    }
+    let mut best = (score(&first.destination), first);
+    let mut backup = None;
+    for route in routes {
+        if route.destination == best.1.destination {
+            continue;
+        }
+        let candidate = (score(&route.destination), route);
+        if candidate.0 > best.0 {
+            backup = Some(std::mem::replace(&mut best, candidate));
+        } else if backup.as_ref().is_none_or(|(s, _)| candidate.0 > *s) {
+            backup = Some(candidate);
         }
     }
-    selected
+    if local.is_some_and(|id| score(id) >= best.0) {
+        backup = None;
+    }
+    [Some(best.1), backup.map(|(_, route)| route)]
 }
 
 #[cfg(test)]
@@ -74,11 +96,19 @@ mod tests {
             candidate("edge-2", 8),
             candidate("edge-3", 12),
         ];
-        let a = select_targets(object, &candidates);
-        let b = select_targets(object, &candidates);
-        assert_eq!(a.len(), 2);
-        assert_eq!(a[0].destination, b[0].destination);
-        assert_eq!(a[1].destination, b[1].destination);
-        assert_ne!(a[0].destination, a[1].destination);
+        // Pin the original HRW order, including duplicate paths with different RTTs.
+        let first = [Some(candidates[1].clone()), Some(candidates[0].clone())];
+        assert_eq!(select_targets(object, candidates.clone()), first);
+        let mut duplicate = candidates.clone();
+        duplicate.push(candidate("edge-2", 18));
+        assert_eq!(select_targets(object, duplicate), first);
+        let by_rtt = [Some(candidates[0].clone()), Some(candidates[1].clone())];
+        let mut other_project = object;
+        other_project.project = 43;
+        assert_eq!(select_targets(other_project, candidates.clone()), by_rtt);
+
+        let mut index = object;
+        index.kind = Kind::Index;
+        assert_eq!(select_targets(index, candidates), by_rtt);
     }
 }
