@@ -20,6 +20,18 @@ import { Button } from '@/components/ui/button';
 import { formatBytes } from '@/lib/utils/metrics';
 import type { IPProfilePage } from '@/lib/services/openflare';
 
+function abbreviateRequestCount(
+  count: number,
+  fmt: ReturnType<typeof useFormatter>,
+) {
+  // Promote a unit as soon as rounding to one decimal would display 1,000.
+  const options = { maximumFractionDigits: 1 };
+  if (count >= 999_950_000)
+    return `${fmt.number(count / 1_000_000_000, options)}b`;
+  if (count >= 999_950) return `${fmt.number(count / 1_000_000, options)}m`;
+  return `${fmt.number(count / 1_000, options)}k`;
+}
+
 type Props = {
   pages: IPProfilePage[];
   active?: string;
@@ -131,6 +143,7 @@ export function ProfileList({
               const a = row.assessment;
               const selected = active === ip;
               const ratio = row.success_ratio;
+              const requests = fmt.number(row.total_requests);
               return (
                 <TableRow
                   key={ip}
@@ -154,7 +167,17 @@ export function ProfileList({
                     <ProfileScore assessment={a} />
                   </TableCell>
                   <TableCell>
-                    {fmt.number(row.total_requests)} /{' '}
+                    {row.total_requests > 10_000 ? (
+                      <span title={requests}>
+                        <span aria-hidden='true'>
+                          {abbreviateRequestCount(row.total_requests, fmt)}
+                        </span>
+                        <span className='sr-only'>{requests}</span>
+                      </span>
+                    ) : (
+                      requests
+                    )}
+                    {' / '}
                     <span
                       className={
                         ratio === 1
