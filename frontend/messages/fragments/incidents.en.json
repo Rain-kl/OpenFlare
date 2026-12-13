@@ -8,6 +8,7 @@
     "active": "Ongoing events",
     "blocks": "Blocked in the last hour",
     "quiet": "Sites without ongoing events",
+    "loadedSites": "Showing {n} of {total} sites",
     "posture": "Site security",
     "scope": "Enabled sites with verified attribution. The active window is {minutes} minutes.",
     "outside": "Outside the inventory: {n} requests with unknown, disabled or deleted routes.",

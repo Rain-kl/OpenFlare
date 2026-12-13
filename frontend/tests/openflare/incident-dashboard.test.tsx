@@ -40,7 +40,7 @@ const common = {
   as_of: '2026-12-10T09:01:02Z',
   gap_seconds: 300,
   page: 0,
-  page_size: 6,
+  page_size: 30,
   has_more: false,
 };
 function mount() {
@@ -172,7 +172,7 @@ it('uses backend states and preserves a fixed time window when paging', async ()
   expect(screen.getByText('0 / 1', { selector: 'td' })).toBeVisible();
   await user.click(inspect);
   expect(screen.queryByText(messages.temporal.rate)).toBeNull();
-  await user.click(screen.getAllByText(messages.requestDesk.next)[1]);
+  await user.click(screen.getByText(messages.requestDesk.next));
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith(
       expect.objectContaining({ p: 1, until: common.as_of }),
@@ -188,4 +188,71 @@ it('never displays a failed inventory or log query as healthy', async () => {
   expect(await screen.findByText(t.sitesError)).toBeVisible();
   expect(await screen.findByText(t.eventsError)).toBeVisible();
   expect(screen.queryByText(t.noRecent)).toBeNull();
+});
+it('appends site pages of thirty, preserves loaded sites on error, and deduplicates a moving site', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  try {
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+      site_route_id: String(index + 1),
+      name: `site-${index + 1}.example.test`,
+      requests: 0,
+      ongoing: 0,
+      blocked: 0,
+    }));
+    const summary = {
+      ...common,
+      sites: 31,
+      active_sites: 0,
+      quiet_sites: 31,
+      ongoing: 0,
+      blocked: 0,
+      outside_roster: 0,
+    };
+    const sites = vi
+      .spyOn(AccessLogService, 'sitePosture')
+      .mockResolvedValueOnce({
+        ...summary,
+        page: 0,
+        has_more: true,
+        items: rows.slice(0, 30),
+      })
+      .mockRejectedValueOnce(new Error('temporary read failure'))
+      .mockResolvedValueOnce({
+        ...summary,
+        page: 1,
+        has_more: false,
+        items: rows.slice(29),
+      });
+    const events = vi.spyOn(AccessLogService, 'incidents').mockResolvedValue({
+      ...common,
+      items: [],
+      since: common.as_of,
+      until: common.as_of,
+    });
+    mount();
+    expect(await screen.findByText(rows[29].name)).toBeVisible();
+    expect(sites).toHaveBeenCalledWith({ p: 0, page_size: 30 });
+    await user.click(
+      screen.getByRole('button', { name: messages.requestDesk.loadMore }),
+    );
+    expect(await screen.findByText(t.sitesError)).toBeVisible();
+    expect(screen.getByText(rows[0].name)).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: messages.common.retry }),
+    );
+    expect(await screen.findByText(rows[30].name)).toBeVisible();
+    expect(screen.getAllByText(rows[29].name)).toHaveLength(1);
+    expect(sites.mock.calls.map(([q]) => q)).toEqual([
+      { p: 0, page_size: 30 },
+      { p: 1, page_size: 30 },
+      { p: 1, page_size: 30 },
+    ]);
+    expect(events).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole('button', { name: messages.requestDesk.loadMore }),
+    ).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
