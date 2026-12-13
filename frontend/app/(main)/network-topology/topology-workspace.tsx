@@ -12,6 +12,7 @@ import {
   PageContainer,
   PageHeader,
   SearchInput,
+  StatusBadge,
 } from '@/components/common';
 import {
   Select,
@@ -20,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   NetworkToolsService,
@@ -42,6 +44,8 @@ export function TopologyWorkspace() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('all');
   const [view, setView] = useState('graph');
+  const [linkStatus, setLinkStatus] = useState('all');
+  const [showAllLatency, setShowAllLatency] = useState(false);
   const inspector = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const inspectionTrigger = useRef<HTMLElement | SVGElement>(null);
@@ -97,7 +101,7 @@ export function TopologyWorkspace() {
   const inspectionId = selectedLink?.id ?? selected?.id;
   useEffect(() => {
     if (inspectionId && window.innerWidth < 1024) {
-      inspector.current?.focus({ preventScroll: view === 'graph' });
+      inspector.current?.focus();
     }
   }, [inspectionId, view]);
 
@@ -117,11 +121,13 @@ export function TopologyWorkspace() {
           node.region,
           node.address,
           node.node_id,
+          ...(node.tags ?? []).map((tag) => tag.name),
         ].some((value) => value?.toLocaleLowerCase().includes(filter)),
     );
     const matchedIds = new Set(matches.map((node) => node.id));
     const graphIds = new Set(matchedIds);
     const scopedLinks = links.filter((link) => {
+      if (linkStatus !== 'all' && link.status !== linkStatus) return false;
       const related = topologyLinkNodes(link);
       if (!related.some((id) => matchedIds.has(id))) return false;
       for (const id of related) {
@@ -130,7 +136,7 @@ export function TopologyWorkspace() {
       return true;
     });
     return { matches, graphIds, links: scopedLinks };
-  }, [inventory, links, names, filter, kind, snapshot]);
+  }, [inventory, links, names, filter, kind, linkStatus, snapshot]);
 
   const setNodeInUrl = (id?: string) => {
     const url = new URL(window.location.href);
@@ -211,6 +217,7 @@ export function TopologyWorkspace() {
     setKind('all');
     setSearch('');
     setView('graph');
+    setLinkStatus('all');
     setMeasured(samples);
     selectLink(
       samples.find((link) => link.status === 'connected')?.id ?? samples[0].id,
@@ -220,6 +227,7 @@ export function TopologyWorkspace() {
   const resetFilters = () => {
     setSearch('');
     setKind('all');
+    setLinkStatus('all');
   };
   const empty = (
     <EmptyStateWithBorder
@@ -243,7 +251,7 @@ export function TopologyWorkspace() {
       className={cn(
         'min-w-0 rounded-lg border bg-card text-card-foreground focus-visible:outline-2 focus-visible:outline-ring',
         view === 'graph'
-          ? 'absolute right-2 bottom-2 z-20 max-h-[45%] w-56 max-w-[calc(100%-1rem)] overflow-y-auto overscroll-contain shadow-md lg:top-2 lg:bottom-auto lg:max-h-[calc(100%-1rem)]'
+          ? 'min-h-0 overflow-y-auto overscroll-contain border-dashed'
           : 'scroll-mt-5 border-dashed',
       )}
     >
@@ -251,33 +259,40 @@ export function TopologyWorkspace() {
         node={selected}
         link={selectedLink}
         names={names}
+        links={links}
         nodes={inventory}
+        capturedAt={snapshot?.captured_at}
+        onSelectLink={selectLink}
         onSelectNode={selectNode}
         onMeasured={selectMeasurement}
         onClose={closeInspection}
       />
     </aside>
   );
+  const observed = scope.links.filter((link) => link.protocol !== 'heartbeat');
+  const pending = observed.filter(
+    ({ status }) => status === 'candidate' || status === 'stale',
+  ).length;
+  const legend = [
+    ['border-t-2 border-success', t('status.connected')],
+    ['border-t-2 border-dotted border-warning', t('unverifiedLinks')],
+    ['border-t border-dashed border-muted-foreground', t('heartbeat')],
+    ['border-t-2 border-dashed border-destructive', t('status.failed')],
+  ];
+
   return (
-    <PageContainer compact fillViewport={view === 'graph'} className='gap-3'>
-      <PageHeader
-        title={t('title')}
-        icon={Workflow}
-        actions={
-          snapshot && (
-            <time
-              dateTime={snapshot.captured_at}
-              className='text-xs tabular-nums text-muted-foreground'
-            >
-              {t('snapshotTime', {
-                time: formatDateTime(snapshot.captured_at),
-              })}
-            </time>
-          )
-        }
-      />
-      {!snapshot && !disconnected && (
-        <LoadingStateWithBorder description={t('loading')} />
+    <PageContainer compact fillViewport={view === 'graph'} className='gap-2'>
+      {!snapshot && (
+        <>
+          <PageHeader
+            title={t('title')}
+            icon={Workflow}
+            description={t('description')}
+          />
+          {!disconnected && (
+            <LoadingStateWithBorder description={t('loading')} />
+          )}
+        </>
       )}
       {disconnected && (
         <ErrorInline
@@ -289,63 +304,129 @@ export function TopologyWorkspace() {
         <Tabs
           value={view}
           onValueChange={setView}
-          className='min-h-0 min-w-0 flex-1 gap-2'
+          className='min-h-0 min-w-0 flex-1 gap-3'
         >
-          <div className='min-w-0 border-b border-dashed'>
-            <TabsList
-              ref={tabs}
-              variant='line'
-              aria-label={t('views')}
-              className='max-w-full justify-start gap-1 px-0 sm:gap-3'
-            >
-              <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
-              <TabsTrigger value='nodes'>{t('list')}</TabsTrigger>
-              <TabsTrigger value='links'>{t('links')}</TabsTrigger>
-            </TabsList>
-          </div>
-          <div
-            className={cn(
-              'relative min-w-0',
-              view === 'graph' && 'flex min-h-80 flex-1 flex-col',
-            )}
-          >
-            <div
-              className={cn(
-                'flex min-w-0 items-center gap-2',
-                view === 'graph'
-                  ? 'absolute inset-x-2 top-2 z-10 sm:right-auto'
-                  : 'mb-2',
-              )}
-            >
-              <SearchInput
-                value={search}
-                onValueChange={setSearch}
-                aria-label={t('search')}
-                placeholder={t('search')}
-                containerClassName='min-w-0 flex-1 sm:flex-none'
-              />
-              <Select value={kind} onValueChange={setKind}>
-                <SelectTrigger
-                  aria-label={t('filterKind')}
-                  className='w-fit min-w-0 max-w-[45%] bg-background'
+          <PageHeader
+            title={t('title')}
+            description={t('description')}
+            icon={Workflow}
+            actions={
+              <>
+                <StatusBadge dot tone={disconnected ? 'warning' : 'success'}>
+                  {!disconnected && t('live')}{' '}
+                  <time
+                    className='tabular-nums'
+                    dateTime={snapshot.captured_at}
+                  >
+                    {formatDateTime(snapshot.captured_at)}
+                  </time>
+                </StatusBadge>
+                <TabsList
+                  ref={tabs}
+                  aria-label={t('views')}
+                  className='max-w-full justify-start'
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='all'>{t('allNodes')}</SelectItem>
-                  {nodeKinds.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(`kind.${value}`)}
+                  <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
+                  <TabsTrigger value='nodes'>
+                    {t('nodeTabCount', { count: scope.matches.length })}
+                  </TabsTrigger>
+                  <TabsTrigger value='links'>
+                    {t('linkTabCount', { count: scope.links.length })}
+                  </TabsTrigger>
+                </TabsList>
+              </>
+            }
+          />
+          <div className='flex min-w-0 shrink-0 flex-wrap items-center gap-2 rounded-lg border border-dashed px-2 py-2'>
+            <SearchInput
+              value={search}
+              onValueChange={setSearch}
+              aria-label={t('search')}
+              placeholder={t('search')}
+              containerClassName='min-w-0'
+            />
+            <Select value={kind} onValueChange={setKind}>
+              <SelectTrigger
+                aria-label={t('filterKind')}
+                className='w-fit min-w-0 max-w-full'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='all'>{t('allNodes')}</SelectItem>
+                {nodeKinds.map((kind) => (
+                  <SelectItem key={kind} value={kind}>
+                    {t(`kind.${kind}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={linkStatus} onValueChange={setLinkStatus}>
+              <SelectTrigger
+                aria-label={t('filterStatus')}
+                className='w-fit min-w-0 max-w-full'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='all'>{t('allLinks')}</SelectItem>
+                {(['connected', 'candidate', 'stale', 'failed'] as const).map(
+                  (status) => (
+                    <SelectItem key={status} value={status}>
+                      {t(`status.${status}`)}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                  ),
+                )}
+              </SelectContent>
+            </Select>
+            <div className='flex flex-wrap gap-1.5'>
+              <StatusBadge dot tone='success'>
+                {t('onlineCount', {
+                  count: scope.matches.filter(
+                    ({ status }) => status === 'online',
+                  ).length,
+                })}
+              </StatusBadge>
+              <StatusBadge tone='neutral'>
+                {t('connectedCount', {
+                  count: observed.filter(({ status }) => status === 'connected')
+                    .length,
+                })}
+              </StatusBadge>
+              <StatusBadge dot tone='warning'>
+                {t('pendingCount', { count: pending })}
+              </StatusBadge>
             </div>
-            <TabsContent
-              value='graph'
-              className='min-h-0 data-[state=active]:flex data-[state=active]:flex-col'
-            >
-              <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-dashed bg-card'>
+            {view === 'graph' && (
+              <div
+                className='ml-auto flex items-center gap-0.5 rounded-md bg-muted p-0.5'
+                role='group'
+                aria-label={t('rtt')}
+              >
+                {[false, true].map((showAll) => (
+                  <Button
+                    key={String(showAll)}
+                    variant={showAllLatency === showAll ? 'outline' : 'ghost'}
+                    size='sm'
+                    className='h-7 px-2 text-xs'
+                    onClick={() => setShowAllLatency(showAll)}
+                    aria-pressed={showAllLatency === showAll}
+                  >
+                    {t(showAll ? 'allLatency' : 'focusLatency')}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          <TabsContent
+            value='graph'
+            className='min-h-0 data-[state=active]:flex data-[state=active]:flex-col'
+          >
+            <div className='grid min-h-0 flex-1 content-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)] lg:grid-rows-[minmax(0,1fr)]'>
+              <section
+                aria-label={t('graph')}
+                className='flex min-h-80 min-w-0 flex-col overflow-hidden rounded-lg border border-dashed bg-card'
+              >
                 {scope.matches.length ? (
                   <>
                     <div className='relative min-h-0 flex-1'>
@@ -356,53 +437,45 @@ export function TopologyWorkspace() {
                         names={names}
                         selectedId={selected?.id}
                         selectedLinkId={selectedLink?.id}
+                        showAllLatency={showAllLatency}
                         onClearSelection={clearSelection}
                         onSelectNode={selectNode}
                         onSelectLink={selectLink}
                       />
-                      {inspection}
                     </div>
-                    <div className='flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed px-3 py-2 text-xs text-muted-foreground'>
-                      {[
-                        ['border-t-2 border-success', t('status.connected')],
-                        [
-                          'border-t-2 border-dashed border-destructive',
-                          t('status.failed'),
-                        ],
-                        [
-                          'border-t-2 border-dotted border-warning',
-                          t('unverifiedLinks'),
-                        ],
-                        ['border-t border-muted-foreground', t('heartbeat')],
-                      ].map(([style, label]) => (
+                    <div className='flex shrink-0 flex-wrap justify-end gap-x-3 gap-y-1 border-t border-dashed px-3 py-2 text-xs text-muted-foreground'>
+                      {legend.map(([style, label]) => (
                         <span
                           key={label}
                           className='inline-flex items-center gap-1.5'
                         >
                           <span
-                            className={cn('w-5', style)}
+                            className={cn('w-4', style)}
                             aria-hidden='true'
                           />
                           {label}
                         </span>
                       ))}
-                      <span className='ml-auto tabular-nums'>
-                        {t('nodeCount', { count: scope.graphIds.size })}
-                      </span>
                     </div>
                   </>
                 ) : (
-                  <div className='grid flex-1 place-items-center px-3 pt-14'>
+                  <div className='grid flex-1 place-items-center p-3'>
                     {empty}
                   </div>
                 )}
-              </div>
-            </TabsContent>
+              </section>
+              {inspection || (
+                <aside className='hidden rounded-lg border border-dashed p-4 text-sm text-muted-foreground lg:block'>
+                  {t('selectToInspect')}
+                </aside>
+              )}
+            </div>
+          </TabsContent>
+          {view !== 'graph' && (
             <div
               className={cn(
-                view === 'graph' ? 'hidden' : 'grid min-w-0 items-start gap-3',
-                view !== 'graph' &&
-                  inspectionId &&
+                'grid min-w-0 items-start gap-3',
+                inspectionId &&
                   'lg:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)]',
               )}
             >
@@ -431,9 +504,9 @@ export function TopologyWorkspace() {
                   )}
                 </TabsContent>
               </div>
-              {view !== 'graph' && inspection}
+              {inspection}
             </div>
-          </div>
+          )}
         </Tabs>
       )}
     </PageContainer>

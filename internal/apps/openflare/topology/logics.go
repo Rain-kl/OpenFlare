@@ -30,6 +30,13 @@ const (
 	linkStatusFailed    = "failed"
 )
 
+// NodeTag describes the display identity of an assigned node tag.
+type NodeTag struct {
+	TagID uint   `json:"tag_id"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+}
+
 // Node identifies an Edge, executor or connector without credentials.
 type Node struct {
 	ID             string     `json:"id"`
@@ -39,6 +46,7 @@ type Node struct {
 	Name           string     `json:"name"`
 	Region         string     `json:"region,omitempty"`
 	Group          string     `json:"group,omitempty"`
+	Tags           []NodeTag  `json:"tags,omitempty"`
 	Status         string     `json:"status"`
 	LastSeenAt     *time.Time `json:"last_seen_at,omitempty"`
 	Address        string     `json:"address,omitempty"`
@@ -100,6 +108,29 @@ func read(ctx context.Context) (*Snapshot, error) {
 	}
 	activeObs := filterEligibleComputeObservations(nodes, pathObs)
 	snapshot.addNodes(nodes, tunnels, activeObs, computeSessions, now)
+	ids := make([]string, 0, len(nodes))
+	owners := make(map[string]uint64, len(nodes))
+	for _, item := range nodes {
+		owners[item.NodeID] = item.OwnerUserID
+	}
+	for _, item := range snapshot.Nodes {
+		if item.NodeID != "" {
+			ids = append(ids, item.NodeID)
+		}
+	}
+	tags, err := cpnode.ListTagSummariesByNodeIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range snapshot.Nodes {
+		item := &snapshot.Nodes[i]
+		for _, tag := range tags[item.NodeID] {
+			if tag.OwnerUserID != owners[item.NodeID] {
+				continue
+			}
+			item.Tags = append(item.Tags, NodeTag{TagID: tag.TagID, Kind: tag.Kind, Name: tag.Name})
+		}
+	}
 	snapshot.addLinks(nodes, tunnels, activeObs, computeSessions, now)
 	return snapshot, nil
 }

@@ -1,9 +1,17 @@
-import { ArrowUpRight, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
-import { KeyValueGrid } from '@/components/common';
+import { KeyValueGrid, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type {
   NetToolsProbeTaskState,
   TopologyLink,
@@ -16,6 +24,8 @@ import {
   nodeDetailHref,
   TopologyAccess,
   topologyPath,
+  topologyLinkNodes,
+  statusTone,
   topologyProtocol,
   topologyRtt,
   TopologyStatus,
@@ -25,7 +35,10 @@ export function TopologyInspector({
   node,
   link,
   names,
+  links,
   nodes,
+  capturedAt,
+  onSelectLink,
   onSelectNode,
   onMeasured,
   onClose,
@@ -33,6 +46,9 @@ export function TopologyInspector({
   node?: TopologyNode;
   link?: TopologyLink;
   names: ReadonlyMap<string, string>;
+  links: TopologyLink[];
+  capturedAt?: string;
+  onSelectLink: (id: string) => void;
   nodes: TopologyNode[];
   onSelectNode: (id: string) => void;
   onMeasured: (
@@ -50,6 +66,29 @@ export function TopologyInspector({
   const group = node?.group !== node?.name ? node?.group : undefined;
   const detailHref = node && nodeDetailHref(node);
   const code = link?.diagnostic_code ?? node?.diagnostic_code;
+  const related = node
+    ? links.filter(
+        (item) =>
+          item.protocol !== 'heartbeat' &&
+          topologyLinkNodes(item).includes(node.id),
+      )
+    : [];
+  const connected = related.filter((item) => item.status === 'connected');
+  const samples = connected.flatMap((item) =>
+    item.rtt_ms == null ? [] : [item.rtt_ms],
+  );
+  const avgRtt = samples.length
+    ? samples.reduce((a, b) => a + b, 0) / samples.length
+    : undefined;
+  const seenSeconds =
+    node?.last_seen_at && capturedAt
+      ? Math.max(
+          0,
+          Math.floor(
+            (Date.parse(capturedAt) - Date.parse(node.last_seen_at)) / 1000,
+          ),
+        )
+      : undefined;
 
   return (
     <>
@@ -57,6 +96,19 @@ export function TopologyInspector({
         <div className='min-w-0 space-y-1.5'>
           <p className='text-xs text-muted-foreground'>{subtitle}</p>
           <h2 className='text-base font-semibold wrap-anywhere'>{name}</h2>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            {status && <TopologyStatus status={status} />}
+            {(node?.region || group) && (
+              <StatusBadge tone='neutral'>
+                {[node?.region, group].filter(Boolean).join(' · ')}
+              </StatusBadge>
+            )}
+            {node?.tags?.map((tag) => (
+              <StatusBadge key={tag.tag_id} tone='neutral'>
+                {tag.name}
+              </StatusBadge>
+            ))}
+          </div>
         </div>
         <Button
           variant='ghost'
@@ -69,7 +121,6 @@ export function TopologyInspector({
         </Button>
       </div>
       <div className='space-y-4 p-4'>
-        {status && <TopologyStatus status={status} />}
         {link ? (
           <>
             <KeyValueGrid
@@ -138,20 +189,102 @@ export function TopologyInspector({
         ) : (
           node && (
             <>
-              {(node.region || group) && (
-                <p className='text-xs text-muted-foreground wrap-anywhere'>
-                  {[node.region, group].filter(Boolean).join(' · ')}
-                </p>
-              )}
-              {node.last_seen_at && (
-                <time
-                  dateTime={node.last_seen_at}
-                  className='block text-xs tabular-nums text-muted-foreground'
-                >
-                  {t('heartbeatTime', {
-                    time: formatDateTime(node.last_seen_at),
-                  })}
-                </time>
+              <KeyValueGrid
+                dashed={false}
+                className='grid-cols-2 gap-1.5 [&>div]:bg-muted/40'
+                items={[
+                  {
+                    label: t('publicAddress'),
+                    value: node.address || '—',
+                    mono: true,
+                  },
+                  {
+                    label: t('lastHeartbeat'),
+                    value:
+                      node.last_seen_at &&
+                      seenSeconds !== undefined &&
+                      seenSeconds < 60 ? (
+                        <time
+                          dateTime={node.last_seen_at}
+                          title={formatDateTime(node.last_seen_at)}
+                        >
+                          {t('secondsAgo', { seconds: seenSeconds })}
+                        </time>
+                      ) : node.last_seen_at ? (
+                        <time dateTime={node.last_seen_at}>
+                          {formatDateTime(node.last_seen_at)}
+                        </time>
+                      ) : (
+                        '—'
+                      ),
+                  },
+                  {
+                    label: t('activeLinks'),
+                    value: t('connectedRatio', {
+                      connected: connected.length,
+                      total: related.length,
+                    }),
+                  },
+                  {
+                    label: t('averageRtt'),
+                    value: topologyRtt(t, avgRtt),
+                    mono: true,
+                  },
+                ]}
+              />
+              {related.length > 0 && (
+                <section>
+                  <h3 className='mb-2 text-sm font-semibold'>
+                    {t('relatedLinks', { count: related.length })}
+                  </h3>
+                  <ul className='max-h-56 space-y-1.5 overflow-y-auto overscroll-contain'>
+                    {related.map((observation) => {
+                      const otherId =
+                        observation.source === node.id
+                          ? observation.target
+                          : observation.source;
+                      const other = nodes.find((item) => item.id === otherId);
+                      return (
+                        <li key={observation.id}>
+                          <button
+                            type='button'
+                            onClick={() => onSelectLink(observation.id)}
+                            className='flex w-full items-center justify-between gap-2 rounded-md border border-dashed p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring'
+                          >
+                            <div className='min-w-0'>
+                              <span className='flex items-center gap-1 text-sm font-medium'>
+                                <ArrowRight
+                                  className='size-3 shrink-0'
+                                  aria-hidden='true'
+                                />
+                                <span className='truncate'>
+                                  {other?.name ?? otherId}
+                                </span>
+                              </span>
+                              <span className='block truncate text-xs text-muted-foreground'>
+                                {[
+                                  other && t(`kind.${other.kind}`),
+                                  topologyProtocol(t, observation.protocol),
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                            {observation.rtt_ms != null ? (
+                              <StatusBadge
+                                tone={statusTone(observation.status)}
+                              >
+                                {topologyRtt(t, observation.rtt_ms)}
+                              </StatusBadge>
+                            ) : (
+                              <TopologyStatus status={observation.status} />
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
               )}
               {node.access && (
                 <div className='space-y-1.5'>
@@ -166,6 +299,24 @@ export function TopologyInspector({
                   )}
                 </div>
               )}
+              {node.kind === 'edge' && node.status === 'online' ? (
+                <EdgeLinkDiagnostics
+                  key={node.id}
+                  source={node}
+                  nodes={nodes}
+                  links={related}
+                  onMeasured={onMeasured}
+                />
+              ) : (
+                node.kind !== 'controller' && (
+                  <TopologyDiagnostics
+                    key={node.id}
+                    target={node}
+                    nodes={nodes}
+                    onMeasured={onMeasured}
+                  />
+                )
+              )}
               {detailHref && (
                 <Link
                   href={detailHref}
@@ -176,18 +327,69 @@ export function TopologyInspector({
                   <ArrowUpRight className='size-3' aria-hidden='true' />
                 </Link>
               )}
-              {node.kind !== 'controller' && (
-                <TopologyDiagnostics
-                  key={node.id}
-                  target={node}
-                  nodes={nodes}
-                  onMeasured={onMeasured}
-                />
-              )}
             </>
           )
         )}
       </div>
     </>
+  );
+}
+
+function EdgeLinkDiagnostics({
+  source,
+  nodes,
+  links,
+  onMeasured,
+}: {
+  source: TopologyNode;
+  nodes: TopologyNode[];
+  links: TopologyLink[];
+  onMeasured: (
+    source: TopologyNode,
+    target: TopologyNode,
+    task: NetToolsProbeTaskState,
+  ) => void;
+}) {
+  const t = useTranslations('networkTopology');
+  const [targetId, setTargetId] = useState('');
+  const neighbors = new Set(links.flatMap((link) => topologyLinkNodes(link)));
+  const candidates = nodes.filter(
+    (node) =>
+      node.id !== source.id &&
+      neighbors.has(node.id) &&
+      (node.kind === 'compute' ||
+        (node.kind === 'edge' && Boolean(node.address))),
+  );
+  const target = candidates.find(({ id }) => id === targetId) ?? candidates[0];
+  if (!target)
+    return (
+      <TopologyDiagnostics
+        key={source.id}
+        target={source}
+        nodes={nodes}
+        onMeasured={onMeasured}
+      />
+    );
+  return (
+    <TopologyDiagnostics
+      key={target.id}
+      fixedSource={source}
+      target={target}
+      nodes={nodes}
+      onMeasured={onMeasured}
+    >
+      <Select value={target.id} onValueChange={setTargetId}>
+        <SelectTrigger aria-label={t('probeTarget')} className='w-full min-w-0'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {candidates.map((node) => (
+            <SelectItem key={node.id} value={node.id}>
+              {node.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </TopologyDiagnostics>
   );
 }

@@ -31,6 +31,8 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
 		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNodeTag{},
+		&fixtures.OpenFlareNodeTagBinding{},
 		&fixtures.Tunnel{},
 		&fixtures.TunnelConnector{},
 		&fixtures.TunnelAttachment{},
@@ -40,6 +42,23 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&fixtures.ComputePathObservation{},
 	))
 	return context.Background(), gdb
+}
+
+func TestTopologyReadsOnlyAssignedNodeTags(t *testing.T) {
+	ctx, db := setupTopologyTestDB(t)
+	edge := fixtures.OpenFlareNode{NodeID: "edge-tagged", Name: "Tagged", NodeType: "edge_node", OwnerUserID: 19}
+	require.NoError(t, db.Create(&edge).Error)
+	correct := fixtures.OpenFlareNodeTag{OwnerUserID: 19, Slug: "apac", Name: "Asia Pacific", Kind: "region"}
+	foreign := fixtures.OpenFlareNodeTag{OwnerUserID: 21, Slug: "other", Name: "Other tenant", Kind: "ordinary"}
+	require.NoError(t, db.Create(&correct).Error)
+	require.NoError(t, db.Create(&foreign).Error)
+	require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: edge.NodeID, TagID: correct.ID}).Error)
+	require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: edge.NodeID, TagID: foreign.ID}).Error)
+	got, err := read(ctx)
+	require.NoError(t, err)
+	require.Len(t, got.Nodes, 2)
+	require.Empty(t, got.Nodes[0].Tags)
+	require.Equal(t, []NodeTag{{TagID: correct.ID, Kind: "region", Name: "Asia Pacific"}}, got.Nodes[1].Tags)
 }
 
 func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testing.T) {

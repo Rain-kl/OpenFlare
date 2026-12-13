@@ -5,13 +5,35 @@ import {
 } from '@xyflow/react';
 import type { TopologyLink } from '@/lib/services/openflare';
 
-// Keep edges between peers in the same column outside their cards.
-export function linkPorts(source: XYPosition, target: XYPosition) {
-  if (Math.abs(source.x - target.x) < 170)
-    return [Position.Right, Position.Right] as const;
-  return source.x < target.x
-    ? ([Position.Right, Position.Left] as const)
-    : ([Position.Left, Position.Right] as const);
+// Face across columns for peers, or connect the lower/upper faces across rows.
+export function linkPorts(
+  source: XYPosition,
+  target: XYPosition,
+  vertical = false,
+) {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  if (!vertical && Math.abs(dx) >= 190 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+    return dx > 0
+      ? ([Position.Right, Position.Left] as const)
+      : ([Position.Left, Position.Right] as const);
+  }
+  return dy >= 0
+    ? ([Position.Bottom, Position.Top] as const)
+    : ([Position.Top, Position.Bottom] as const);
+}
+
+export function linkAnchor(box: Box, port: Position) {
+  return {
+    x:
+      box.x +
+      box.width *
+        (port === Position.Left ? 0 : port === Position.Right ? 1 : 0.5),
+    y:
+      box.y +
+      box.height *
+        (port === Position.Top ? 0 : port === Position.Bottom ? 1 : 0.5),
+  };
 }
 
 // A pair can carry a heartbeat, a mesh link or multiple observations at once.
@@ -43,17 +65,19 @@ export function topologyCurve(
     sourcePosition,
     targetPosition,
   } = params;
-  const reach = Math.max(
-    sourcePosition === targetPosition ? 150 : 60,
-    Math.min(180, Math.abs(tx - sx) * 0.38 + Math.abs(ty - sy) * 0.25),
-  );
-  const side = (port: Position | undefined) =>
-    port === Position.Left ? -1 : 1;
-  const same = sourcePosition === targetPosition;
-  const dx = same ? lane * 84 : 0,
-    dy = same ? 0 : lane * 36;
-  const c1 = { x: sx + side(sourcePosition) * reach + dx, y: sy + dy };
-  const c2 = { x: tx + side(targetPosition) * reach + dx, y: ty + dy };
+  const vertical =
+    sourcePosition === Position.Top || sourcePosition === Position.Bottom;
+  const length = Math.abs(vertical ? ty - sy : tx - sx);
+  const reach = Math.max(20, Math.min(140, length * 0.42));
+  const bend = lane * 50;
+  const control = (x: number, y: number, port: Position | undefined) => {
+    if (port === Position.Top || port === Position.Bottom) {
+      return { x: x + bend, y: y + (port === Position.Top ? -reach : reach) };
+    }
+    return { x: x + (port === Position.Left ? -reach : reach), y: y + bend };
+  };
+  const c1 = control(sx, sy, sourcePosition);
+  const c2 = control(tx, ty, targetPosition);
   const back = 1 - along;
   const point = (start: number, first: number, second: number, end: number) =>
     back ** 3 * start +

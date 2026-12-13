@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Activity, LoaderCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -24,10 +24,14 @@ import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 export function TopologyDiagnostics({
   target,
+  fixedSource,
+  children,
   nodes,
   onMeasured,
 }: {
   target: TopologyNode;
+  fixedSource?: TopologyNode;
+  children?: ReactNode;
   nodes: TopologyNode[];
   onMeasured: (
     source: TopologyNode,
@@ -45,7 +49,8 @@ export function TopologyDiagnostics({
     (node) =>
       node.kind === 'edge' && node.status === 'online' && node.id !== target.id,
   );
-  const source = sources.find((node) => node.id === sourceId) ?? sources[0];
+  const source =
+    fixedSource ?? sources.find((node) => node.id === sourceId) ?? sources[0];
   const probe = useMutation({
     mutationFn: async (origin: TopologyNode) => ({
       source: origin,
@@ -120,28 +125,31 @@ export function TopologyDiagnostics({
       <h3 className='text-sm font-semibold'>{t('diagnostics')}</h3>
       {canProbe ? (
         <>
-          <div className='space-y-1.5'>
-            <Label htmlFor='topology-probe-edge'>{t('probeSource')}</Label>
-            <Select
-              value={source?.id ?? ''}
-              onValueChange={setSourceId}
-              disabled={!sources.length || running}
-            >
-              <SelectTrigger
-                id='topology-probe-edge'
-                className='w-full min-w-0'
+          {children}
+          {!fixedSource && (
+            <div className='space-y-1.5'>
+              <Label htmlFor='topology-probe-edge'>{t('probeSource')}</Label>
+              <Select
+                value={source?.id ?? ''}
+                onValueChange={setSourceId}
+                disabled={!sources.length || running}
               >
-                <SelectValue placeholder={t('noOnlineEdge')} />
-              </SelectTrigger>
-              <SelectContent>
-                {sources.map((node) => (
-                  <SelectItem key={node.id} value={node.id}>
-                    {node.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                <SelectTrigger
+                  id='topology-probe-edge'
+                  className='w-full min-w-0'
+                >
+                  <SelectValue placeholder={t('noOnlineEdge')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {sources.map((node) => (
+                    <SelectItem key={node.id} value={node.id}>
+                      {node.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <p className='text-xs leading-relaxed text-muted-foreground'>
             {t(
               target.kind === 'compute'

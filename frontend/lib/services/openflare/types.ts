@@ -2295,6 +2295,7 @@ export interface TopologyNode {
   name: string;
   region?: string;
   group?: string;
+  tags?: Pick<NodeTagSummary, 'tag_id' | 'kind' | 'name'>[];
   status: string;
   last_seen_at?: string;
   address?: string;

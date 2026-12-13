@@ -93,9 +93,12 @@ describe('compute topology display and diagnostics', () => {
         }),
       );
     });
-    fireEvent.mouseDown(screen.getByRole('tab', { name: t.list }), {
-      button: 0,
-    });
+    fireEvent.mouseDown(
+      screen.getByRole('tab', { name: t.nodeTabCount.replace('{count}', '3') }),
+      {
+        button: 0,
+      },
+    );
     const table = within(await screen.findByRole('table', { name: t.list }));
     expect(table.getAllByRole('button', { name: 'Lab tunnel' })).toHaveLength(
       2,
@@ -168,9 +171,12 @@ describe('compute topology display and diagnostics', () => {
     fireEvent.change(screen.getByRole('textbox', { name: t.search }), {
       target: { value: 'Tokyo' },
     });
-    fireEvent.mouseDown(screen.getByRole('tab', { name: t.links }), {
-      button: 0,
-    });
+    fireEvent.mouseDown(
+      screen.getByRole('tab', { name: t.linkTabCount.replace('{count}', '2') }),
+      {
+        button: 0,
+      },
+    );
     const list = within(await screen.findByRole('table', { name: t.links }));
     const linkName = 'Edge Tokyo → Edge Seoul';
     expect(list.getByRole('button', { name: linkName })).toBeInTheDocument();
