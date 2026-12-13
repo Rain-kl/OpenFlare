@@ -25,7 +25,7 @@ sha2 = "0.10"
 tempfile = { version = "3", optional = true }
 thiserror = "2"
 url = "2"
-zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "5affe2fa601134676fe73901299a50bbf2fb6654", optional = true }
+zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "43b78662aef3a46050601ac751724185d772da16", optional = true }
 zstd = "0.14"
 
 [dev-dependencies]

@@ -18,13 +18,14 @@ use openflare_security::attack::{
 };
 use openflare_security::engine::zentinel::ZentinelEngine;
 use openflare_security::engine::DetectionEngine;
-use openflare_security::normalize::MAX_DECOMPRESSED_BODY_BYTES;
+use openflare_security::normalize::{prepare_body, MAX_DECOMPRESSED_BODY_BYTES};
 use openflare_security::request::{InspectionPhase, SecurityRequest};
 use openflare_security::scoring::{
     CompiledTopology, ProtectionCompiler, RuleAction, ScefAggregator,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
+use zentinel_modsec::variables::{Collection, RequestData};
 
 struct TestRequest {
     method: String,
@@ -827,7 +828,6 @@ fn proxy_truncated_body_marks_partial_and_omits_display_score_while_blocking_pre
 #[test]
 fn non_truncated_malformed_xml_and_json_are_not_repaired_and_oversized_uncompressed_clamps() {
     use openflare_security::engine::InspectionBudget;
-    use openflare_security::normalize::prepare_body;
     use openflare_security::InspectionCapability;
 
     // 1. Non-truncated malformed XML carrying trailing attack payload must NOT be truncated/repaired.
@@ -909,4 +909,74 @@ fn non_truncated_malformed_xml_and_json_are_not_repaired_and_oversized_uncompres
         clamped.audit.inspection_failure_reason.as_deref(),
         Some("decompression_truncated")
     );
+}
+
+#[test]
+fn structured_prefix_preserves_complete_json_fields_without_rewriting_input() {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    let document = br#"{"name":"tea","count":2,"unit":"box"}"#;
+    let next_key = document.windows(4).position(|s| s == b"unit").unwrap();
+    for end in [document.len(), next_key - 1, next_key + 2] {
+        let prep = prepare_body(&headers, Some(document), end, false);
+        assert!(!prep.repaired_truncated);
+        assert_eq!(prep.payload.as_deref(), Some(&document[..end]));
+        let mut data = RequestData::new();
+        data.body = prep.payload.unwrap().into_owned();
+        assert_eq!(data.parse_json_body().is_ok(), end == document.len());
+        assert_eq!(data.args_post.get("json.name"), Some(vec!["tea"]));
+        assert_eq!(data.args_post.get("json.count"), Some(vec!["2"]));
+        assert_eq!(data.body_error.is_some(), end < document.len());
+    }
+}
+
+#[test]
+fn structured_prefix_keeps_only_the_read_portion_of_json_string_values() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/problem+json"),
+    );
+    let document = r#"{"tags":["tea","日\"a\u0062茶x"]}"#.as_bytes();
+    let end = document.iter().position(|&b| b == b'x').unwrap();
+    let escape = document.windows(2).position(|s| s == br"\u").unwrap();
+    for (cut, expected) in [
+        (end, "日\"ab茶"),
+        (end - 1, "日\"ab"),
+        (escape + 5, "日\"a"),
+        (escape + 1, "日\"a"),
+        (escape, "日\"a"),
+    ] {
+        let prep = prepare_body(&headers, Some(&document[..cut]), usize::MAX, true);
+        assert!(prep.repaired_truncated, "cut {cut}");
+        let mut data = RequestData::new();
+        data.body = prep.payload.unwrap().into_owned();
+        assert!(data.parse_json_body().is_err()); // The enclosing object and array are still incomplete.
+        assert_eq!(data.args_post.get("json.tags.0"), Some(vec!["tea"]));
+        assert_eq!(
+            data.args_post.get("json.tags.1"),
+            Some(vec![expected]),
+            "cut {cut}"
+        );
+    }
+}
+
+#[test]
+fn structured_prefix_keeps_open_xml_element_text_on_a_known_cut_only() {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+    let document = br#"<order sku="A17">tea</order>"#;
+    let prefix = &document[..document.len() - b"</order>".len()];
+    for known_cut in [false, true] {
+        let prep = prepare_body(&headers, Some(prefix), usize::MAX, known_cut);
+        assert_eq!(prep.repaired_truncated, known_cut);
+        let mut data = RequestData::new();
+        data.body = prep.payload.unwrap().into_owned();
+        assert_eq!(data.parse_xml_body().is_ok(), known_cut);
+        assert_eq!(data.args_post.get("xml.order.@sku"), Some(vec!["A17"]));
+        assert_eq!(
+            data.args_post.get("xml.order"),
+            known_cut.then(|| vec!["tea"])
+        );
+    }
 }

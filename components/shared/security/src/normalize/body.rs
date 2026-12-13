@@ -47,13 +47,9 @@ pub fn prepare_body<'a>(
     let truncated_input = proxy_truncated || prep.decompressed_truncated;
     if truncated_input {
         if is_json_content_type(headers) {
-            if let Err(err) = serde_json::from_slice::<serde::de::IgnoredAny>(&inspected) {
-                if err.is_eof() {
-                    if let Some(repaired) = repair_truncated_json(&inspected) {
-                        prep.repaired_truncated = true;
-                        inspected = Cow::Owned(repaired);
-                    }
-                }
+            if let Some(repaired) = complete_json_string_prefix(&inspected) {
+                prep.repaired_truncated = true;
+                inspected = Cow::Owned(repaired);
             }
         } else if is_xml_content_type(headers) {
             if let Some(repaired) = repair_truncated_xml(&inspected) {
@@ -469,150 +465,55 @@ fn trim_truncated_plain_text(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(slice[..trimmed_end].to_vec())
 }
 
-fn repair_truncated_json(bytes: &[u8]) -> Option<Vec<u8>> {
-    let slice = valid_utf8_prefix(bytes)?;
-
-    #[derive(Clone, Copy)]
-    struct Frame {
-        kind: u8,
-        safe_len: usize,
-        expect_key: bool,
-    }
-
-    let mut stack: Vec<Frame> = Vec::new();
-    let mut in_string = false;
-    let mut string_is_key = false;
-    let mut string_start = 0usize;
-    let mut escape = false;
-    let mut unicode_rem = 0u8;
-
-    for (i, &b) in slice.iter().enumerate() {
-        if in_string {
-            if escape {
-                escape = false;
-                if b == b'u' {
-                    unicode_rem = 4;
-                }
-                continue;
-            }
-            if unicode_rem > 0 {
-                if b.is_ascii_hexdigit() {
-                    unicode_rem -= 1;
-                    continue;
-                }
-                return None;
-            }
-            match b {
-                b'\\' => escape = true,
-                b'"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match b {
-            b' ' | b'\t' | b'\r' | b'\n' => {}
-            b'{' => {
-                if let Some(top) = stack.last_mut() {
-                    if top.kind == b'{' {
-                        top.expect_key = false;
-                    }
-                }
-                stack.push(Frame {
-                    kind: b'{',
-                    safe_len: i + 1,
-                    expect_key: true,
-                });
-            }
-            b'[' => {
-                if let Some(top) = stack.last_mut() {
-                    if top.kind == b'{' {
-                        top.expect_key = false;
-                    }
-                }
-                stack.push(Frame {
-                    kind: b'[',
-                    safe_len: i + 1,
-                    expect_key: false,
-                });
-            }
+// Zentinel >= 0.18 emits complete scalars as it parses, even if the document ends early.
+// Its one missing value is a string cut by our inspection cap. Terminate only that token;
+// do not close containers, rewrite a dangling key, or discard earlier complete fields.
+fn complete_json_string_prefix(bytes: &[u8]) -> Option<Vec<u8>> {
+    let prefix = valid_utf8_prefix(bytes)?;
+    let mut tokens = prefix.iter().copied().enumerate();
+    let mut containers = Vec::new();
+    let mut previous = None;
+    while let Some((_, byte)) = tokens.next() {
+        match byte {
+            b'{' | b'[' => containers.push(byte),
             b'}' | b']' => {
-                let expected = if b == b'}' { b'{' } else { b'[' };
-                let top = stack.pop()?;
-                if top.kind != expected {
-                    return None;
-                }
+                containers.pop();
             }
             b'"' => {
-                in_string = true;
-                string_start = i;
-                string_is_key = stack
-                    .last()
-                    .is_some_and(|top| top.kind == b'{' && top.expect_key);
-                if let Some(top) = stack.last_mut() {
-                    if top.kind == b'{' {
-                        top.expect_key = false;
+                let is_value = containers.last() != Some(&b'{') || previous == Some(b':');
+                let cut = loop {
+                    match tokens.next() {
+                        None => break Some(prefix.len()),
+                        Some((_, b'"')) => break None,
+                        Some((slash, b'\\')) => match tokens.next() {
+                            None => break Some(slash),
+                            Some((_, b'u')) if prefix.len() - slash < 6 => {
+                                if !prefix[slash + 2..].iter().all(u8::is_ascii_hexdigit) {
+                                    return None;
+                                }
+                                break Some(slash);
+                            }
+                            _ => {}
+                        },
+                        _ => {}
                     }
-                }
-            }
-            b':' => {
-                if let Some(top) = stack.last_mut() {
-                    if top.kind == b'{' {
-                        top.expect_key = false;
+                };
+                if let Some(cut) = cut {
+                    if !is_value
+                        || !serde_json::from_slice::<serde::de::IgnoredAny>(prefix)
+                            .is_err_and(|err| err.is_eof())
+                    {
+                        return None;
                     }
+                    let mut out = prefix[..cut].to_vec();
+                    out.push(b'"');
+                    return Some(out);
                 }
             }
-            b',' => {
-                let top = stack.last_mut()?;
-                top.safe_len = i;
-                if top.kind == b'{' {
-                    top.expect_key = true;
-                }
-            }
-            _ => {
-                if let Some(top) = stack.last_mut() {
-                    if top.kind == b'{' {
-                        top.expect_key = false;
-                    }
-                }
-            }
+            b' ' | b'\t' | b'\r' | b'\n' => continue,
+            _ => {}
         }
+        previous = Some(byte);
     }
-
-    if stack.is_empty() && !in_string {
-        return None;
-    }
-
-    let close_stack = |buf: &mut Vec<u8>, frames: &[Frame]| {
-        for frame in frames.iter().rev() {
-            buf.push(if frame.kind == b'{' { b'}' } else { b']' });
-        }
-    };
-
-    if !in_string || !string_is_key {
-        let mut cut = slice.len();
-        if in_string {
-            if escape {
-                cut -= 1;
-            } else if unicode_rem > 0 {
-                if let Some(pos) = slice[string_start..].iter().rposition(|&b| b == b'\\') {
-                    cut = string_start + pos;
-                }
-            }
-        }
-        let mut candidate = slice[..cut].to_vec();
-        if in_string {
-            candidate.push(b'"');
-        }
-        close_stack(&mut candidate, &stack);
-        if serde_json::from_slice::<serde::de::IgnoredAny>(&candidate).is_ok() {
-            return Some(candidate);
-        }
-    }
-
-    let safe_len = stack.last()?.safe_len;
-    let mut candidate = slice[..safe_len].to_vec();
-    close_stack(&mut candidate, &stack);
-    serde_json::from_slice::<serde::de::IgnoredAny>(&candidate)
-        .is_ok()
-        .then_some(candidate)
+    None
 }
