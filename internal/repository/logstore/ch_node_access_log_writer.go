@@ -17,7 +17,9 @@ import (
 
 // BatchInsertNodeAccessLogs 是 batchwriter flush 目标：CH 原生批量写入。
 func (s *clickhouseLogStore) BatchInsertNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {
-	return s.insertNodeAccessLogs(ctx, logs, false)
+	// The delivery worker already owns a fixed batch. Waiting for a second
+	// batch in ClickHouse would hold the primary DB's receipt and cutover locks.
+	return s.insertNodeAccessLogs(chSyncInsert(ctx), logs, false)
 }
 
 func (s *clickhouseLogStore) ImportNodeAccessLogs(ctx context.Context, logs []analyticsmodel.NodeAccessLog) error {

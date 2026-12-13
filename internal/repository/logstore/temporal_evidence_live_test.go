@@ -15,7 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTemporalEvidenceLiveCH(t *testing.T) {
+func openCHWithShortInsertWait(t *testing.T) {
+	t.Helper()
 	original := testdb.OpenMigratedClickHouse(t)
 	// A queued insert would exceed the server's wait limit. Use a fixed
 	// queue timeout so this check doesn't depend on client scheduling.
@@ -26,7 +27,10 @@ func TestTemporalEvidenceLiveCH(t *testing.T) {
 	require.NoError(t, err)
 	db.SetChConnForTest(conn)
 	t.Cleanup(func() { db.SetChConnForTest(original); require.NoError(t, conn.Close()) })
+}
 
+func TestTemporalEvidenceLiveCH(t *testing.T) {
+	openCHWithShortInsertWait(t)
 	st, err := logstore.BuildForMigration(t.Context(), "clickhouse")
 	require.NoError(t, err)
 	checkEvidence(t, st.AccessLogs)
