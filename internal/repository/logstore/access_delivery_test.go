@@ -125,6 +125,16 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	require.Len(t, signals.Input(), 1)
 	require.Equal(t, rows[0].RequestID, (<-signals.Input()).RequestID)
 	require.EqualValues(t, 1, signals.Dropped())
+	// The same two requests must remain distinct when read back for assessment.
+	// Equal timestamps order by descending ID; private and non-scoring fields stay out.
+	page, err := st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now, true)
+	require.NoError(t, err)
+	require.Len(t, page, len(rows))
+	for i, got := range page {
+		want := rows[len(rows)-1-i]
+		want.Path, want.PeerAddr, want.CreatedAt = "", "", time.Time{}
+		require.Equal(t, want, got)
+	}
 	// Lose the ACK. A new queue admission may have different generated row IDs.
 	rows[0].ID, rows[1].ID = 0, 0
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))

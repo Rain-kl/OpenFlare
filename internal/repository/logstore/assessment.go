@@ -89,22 +89,48 @@ func chStringColumn(ctx context.Context, query string, args ...any) ([]string, e
 	return out, rows.Err()
 }
 
-func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
-	var rows []m.NodeAccessLog
-	err := s.db.WithContext(ctx).Raw(assessmentQuery, ips, high, since, assessmentRequestLimit+1).Scan(&rows).Error
-	if err != nil {
+// Both drivers return assessmentColumns in the same order. Scan into one
+// projection per page; append copies the values before the next row.
+func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error) {
+	defer func() { _ = rows.Close() }()
+	var out []m.NodeAccessLog
+	var r m.NodeAccessLog
+	dest := []any{
+		&r.ID, &r.NodeID, &r.LoggedAt, &r.RemoteAddr, &r.Host, &r.StatusCode, &r.WAFAction,
+		&r.RequestID, &r.StartedAtUnixUs, &r.ClientIPSource, &r.SiteRouteID, &r.SiteReleaseSequence,
+		&r.SitePayloadChecksum, &r.DetectionCount, &r.DetectionsTruncated,
+	}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(rows) > assessmentRequestLimit {
+	if len(out) > assessmentRequestLimit {
 		if !single {
 			return nil, ErrAssessmentPageFull
 		}
-		rows = rows[:assessmentRequestLimit]
+		out = out[:assessmentRequestLimit]
 	}
-	for i := range rows {
-		normalizeAccessLogTime(&rows[i])
+	return out, nil
+}
+
+func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
+	rows, err := s.db.WithContext(ctx).Raw(assessmentQuery, ips, high, since, assessmentRequestLimit+1).Rows()
+	if err != nil {
+		return nil, err
 	}
-	return rows, hydrateRequestEvents(ctx, s, rows)
+	out, err := scanAssessmentRequests(rows, single)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		normalizeAccessLogTime(&out[i])
+	}
+	return out, hydrateRequestEvents(ctx, s, out)
 }
 
 func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
@@ -116,23 +142,9 @@ func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []strin
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var out []m.NodeAccessLog
-	for rows.Next() {
-		var r m.NodeAccessLog
-		if err = rows.Scan(&r.ID, &r.NodeID, &r.LoggedAt, &r.RemoteAddr, &r.Host, &r.StatusCode, &r.WAFAction, &r.RequestID, &r.StartedAtUnixUs, &r.ClientIPSource, &r.SiteRouteID, &r.SiteReleaseSequence, &r.SitePayloadChecksum, &r.DetectionCount, &r.DetectionsTruncated); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	if err = rows.Err(); err != nil {
+	out, err := scanAssessmentRequests(rows, single)
+	if err != nil {
 		return nil, err
-	}
-	if len(out) > assessmentRequestLimit {
-		if !single {
-			return nil, ErrAssessmentPageFull
-		}
-		out = out[:assessmentRequestLimit]
 	}
 	// An external insert may be visible before its controller receipt commits.
 	// Retry this page if it includes any unresolved delivery.
