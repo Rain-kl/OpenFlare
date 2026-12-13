@@ -80,7 +80,7 @@ func TestIntelligenceReplay(t *testing.T) {
 				require.Equal(t, 539, r.Observed)
 				require.Equal(t, 1, r.ScanHits)
 				require.Equal(t, 1, *r.Episodes)
-				require.Equal(t, "behavior-episodes/v3", r.ModelVersion)
+				require.Equal(t, "behavior-episodes/v4", r.ModelVersion)
 			}
 			require.Equal(t, 1, *reviews[ip].Score)
 			require.Zero(t, reviews[ip].ScanScore)

@@ -133,3 +133,66 @@ func TestPipelineCancelsProducer(t *testing.T) {
 	}, func(Evidence) {}, failingDetector{}, defaultScan())
 	require.EqualError(t, err, "failed detector")
 }
+
+func TestRecurringScanPairs(t *testing.T) {
+	base := time.Now().UTC().Add(-36 * time.Hour)
+	pairs := func(n int, spacing time.Duration) []logstore.RequestSignal {
+		var rows []logstore.RequestSignal
+		for i := range n {
+			first, second := "/", "/.env"
+			if i%2 == 1 {
+				first, second = second, first
+			}
+			for j, path := range []string{first, second} {
+				s := signal(2*i+j+1, base.Add(time.Duration(i)*spacing+time.Duration(j)*time.Second))
+				s.AttackRule, s.StatusCode, s.Path = false, 404, path
+				rows = append(rows, s)
+			}
+		}
+		return rows
+	}
+	run := func(rows []logstore.RequestSignal) []Evidence {
+		t.Helper()
+		var out []Evidence
+		require.NoError(t, Replay(t.Context(), rows, func(e Evidence) { out = append(out, e) }))
+		return out
+	}
+	rows := pairs(10, time.Hour)
+	hits := run(rows)
+	require.Len(t, hits, 1)
+	require.Equal(t, ScanScenario, hits[0].Scenario)
+	require.Equal(t, "1.1", hits[0].Version)
+	require.NotEmpty(t, hits[0].ID)
+	require.EqualValues(t, 12, hits[0].Count)
+	require.Len(t, hits[0].RequestIDs, 12)
+	for i, id := range hits[0].RequestIDs {
+		require.Equal(t, rows[i].RequestID, id)
+	}
+	require.Equal(t, 50, ScanPeaks(rows, hits)[rows[0].IP])
+	require.Equal(t, hits, run(rows))
+	require.Empty(t, run(rows[:10]))
+	require.Empty(t, run(pairs(10, time.Second)))
+	require.Empty(t, run(pairs(6, 5*time.Hour)))
+	for _, tc := range []struct {
+		name   string
+		change func(*logstore.RequestSignal)
+	}{
+		{"successful home page", func(s *logstore.RequestSignal) { s.StatusCode = 200 }},
+		{"ordinary missing links", func(s *logstore.RequestSignal) { s.Path = "/help" }},
+		{"one repeated path", func(s *logstore.RequestSignal) { s.Path = "/.env" }},
+		{"authentication", func(s *logstore.RequestSignal) { s.StatusCode = 401 }},
+		{"another host", func(s *logstore.RequestSignal) { s.Host = "another.example" }},
+		{"another site", func(s *logstore.RequestSignal) { s.SiteRouteID++ }},
+		{"missing identity", func(s *logstore.RequestSignal) { s.LegacyID = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := pairs(10, time.Hour)
+			for i := range changed {
+				if changed[i].Path == "/" {
+					tc.change(&changed[i])
+				}
+			}
+			require.Empty(t, run(changed))
+		})
+	}
+}

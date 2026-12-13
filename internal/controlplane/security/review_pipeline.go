@@ -44,7 +44,7 @@ func reviewSignals(rows []m.NodeAccessLog, now int64, reviews map[netip.Addr]*st
 		}
 		ip = ip.Unmap()
 		if reviews[ip] == nil {
-			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, ModelVersion: "behavior-episodes/v3"}
+			reviews[ip] = &store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now, ModelVersion: "behavior-episodes/v4"}
 		}
 		reviews[ip].Observed++
 		s, ok := logstore.ProjectStored(r)
@@ -106,7 +106,7 @@ func scoreRequests(ctx context.Context, requests []m.NodeAccessLog) ([]store.Ass
 		row.ScanHits++
 		if e.Unverified {
 			row.LegacyHits++
-		} else if e.SiteRouteID == 0 {
+		} else {
 			scans = append(scans, e)
 		}
 		hits = append(hits, reviewHit{e.IP, e.SiteRouteID, e.Host, e.EndedAt.UnixMicro()})

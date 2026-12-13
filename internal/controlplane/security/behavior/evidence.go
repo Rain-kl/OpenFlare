@@ -31,6 +31,7 @@ type Evidence struct {
 	Count       int32
 	RequestIDs  []string
 	Unverified  bool
+	pairCount   int // Completed rounds for review; not a new wire or storage field.
 }
 
 func reportMatches(event pipeline.Event, scope bucketScope) bool {

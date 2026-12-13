@@ -55,8 +55,8 @@
     "share": "Share",
     "emptyRank": "No records to rank",
     "missing": "This address no longer has records for this period. Refresh the list.",
-    "scan": "Suspected path scans — {n}. Requests targeted multiple rejected paths or sensitive endpoints across products in a short period.",
-    "scanScore": "Peak score for multi-path 421 responses without a matching site: {n}. The higher of this score and the episode count is shown for review only. It does not trigger a ban.",
+    "scan": "Suspected path scans: {n}. These include bursts across paths or repeated pairs of failed requests to the home page and sensitive configuration files.",
+    "scanScore": "Peak scan intensity: {n}. The higher of this score and the episode count is shown for review only. It does not trigger a ban.",
     "unverified": "Incomplete request IDs, timestamps or source details affect {n} of these findings. Manual review only.",
     "crowd": "CrowdSec matches — {n}. Repeated blocks and 429 responses add no extra points."
   }

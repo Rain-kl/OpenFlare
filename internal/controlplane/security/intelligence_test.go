@@ -317,10 +317,69 @@ func TestScanScoreRefresh(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, more)
 		require.Equal(t, 1, n)
-		check(time.Now(), "behavior-episodes/v3", 87)
+		check(time.Now(), "behavior-episodes/v4", 87)
 		check(now, "behavior-episodes/v2", 2)
 		after, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 	})
+}
+
+func TestReviewSensitivePathIntensity(t *testing.T) {
+	rows := scanReviewRows()[:192]
+	for i := range rows {
+		rows[i].StatusCode = 404
+		rows[i].Path = []string{"/Citrix/sample", "/mail/owa/test", "/citrix/next", "/owa/index", "/citrix/help", "/owa/home"}[i%6]
+	}
+	check := func(input []m.NodeAccessLog, want int) {
+		t.Helper()
+		got, err := scoreRequests(t.Context(), input)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		r := review(got[0])
+		require.Equal(t, 1, r.Episodes)
+		require.Equal(t, want, r.ScanScore)
+		require.Equal(t, max(1, want), r.Score)
+	}
+	// Six canonical paths, two families, 192 failures. The busiest path
+	// accounts for 32 observations. Neither success nor duplicate IDs add risk.
+	check(rows, 83)
+	extra := slices.Clone(rows)
+	for i := range extra {
+		extra[i].NodeID = "other"
+	}
+	slices.Reverse(extra)
+	check(slices.Concat(extra, rows), 83)
+	for i := range extra {
+		extra[i].RequestID = fmt.Sprintf("%032x", 1001+i)
+		extra[i].StatusCode = 200
+	}
+	check(slices.Concat(extra, rows), 41)
+	for _, tc := range []struct {
+		name   string
+		change func(i int, r *m.NodeAccessLog)
+		want   int
+	}{
+		{"authentication challenges", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 401 }, 0},
+		{"unverified history", func(_ int, r *m.NodeAccessLog) { r.ClientIPSource = "" }, 0},
+		{"one incidental family", func(i int, r *m.NodeAccessLog) {
+			if i > 1 {
+				r.Path = fmt.Sprintf("/owa/item%d", i)
+			}
+		}, 0},
+		{"routed forbidden", func(_ int, r *m.NodeAccessLog) {
+			r.StatusCode = 403
+			r.SiteRouteID = 1
+			r.SiteReleaseSequence = 1
+			r.SitePayloadChecksum = strings.Repeat("a", 64)
+		}, 83},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := slices.Clone(rows)
+			for i := range changed {
+				tc.change(i, &changed[i])
+			}
+			check(changed, tc.want)
+		})
+	}
 }
