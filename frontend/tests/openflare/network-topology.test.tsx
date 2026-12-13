@@ -67,7 +67,52 @@ describe('compute topology display and diagnostics', () => {
     expect(accessTone('no_candidate_paths')).toBe('destructive');
   });
 
-  it('keeps neighboring nodes in the link view and shows heartbeats on request', async () => {
+  it('names connectors from their tunnel without merging instances or exposing a raw ID as the name', async () => {
+    const stream = Object.assign(new EventTarget(), { close: vi.fn() });
+    vi.spyOn(NetworkToolsService, 'openTopology').mockReturnValue(
+      stream as unknown as EventSource,
+    );
+    renderWithIntl(<TopologyWorkspace />);
+    const t = en.networkTopology;
+    act(() => {
+      stream.dispatchEvent(
+        new MessageEvent('topology', {
+          data: JSON.stringify({
+            captured_at: '2026-12-01T00:00:00Z',
+            nodes: [
+              {
+                id: 'connector:alpha',
+                name: 'host-alpha',
+                group: 'Lab tunnel',
+              },
+              { id: 'connector:beta', name: 'beta', group: 'Lab tunnel' },
+              { id: 'connector:gamma', name: 'gamma' },
+            ].map((item) => ({ ...item, kind: 'connector', status: 'online' })),
+            links: [],
+          }),
+        }),
+      );
+    });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: t.list }), {
+      button: 0,
+    });
+    const table = within(await screen.findByRole('table', { name: t.list }));
+    expect(table.getAllByRole('button', { name: 'Lab tunnel' })).toHaveLength(
+      2,
+    );
+    expect(
+      table.getByRole('button', { name: t.kind.connector }),
+    ).toBeInTheDocument();
+    expect(table.queryByRole('button', { name: 'gamma' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: t.search }), {
+      target: { value: 'host-alpha' },
+    });
+    expect(table.getAllByRole('button', { name: 'Lab tunnel' })).toHaveLength(
+      1,
+    );
+  });
+
+  it('keeps neighboring nodes in the link view and shows heartbeats by default', async () => {
     const stream = Object.assign(new EventTarget(), { close: vi.fn() });
     vi.spyOn(NetworkToolsService, 'openTopology').mockReturnValue(
       stream as unknown as EventSource,
@@ -129,9 +174,7 @@ describe('compute topology display and diagnostics', () => {
     const list = within(await screen.findByRole('table', { name: t.links }));
     const linkName = 'Edge Tokyo → Edge Seoul';
     expect(list.getByRole('button', { name: linkName })).toBeInTheDocument();
-    expect(list.queryByText('OpenFlare → Edge Tokyo')).toBeNull();
-
-    fireEvent.click(screen.getByRole('switch', { name: t.showHeartbeats }));
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(
       list.getByRole('button', { name: 'OpenFlare → Edge Tokyo' }),
     ).toBeInTheDocument();

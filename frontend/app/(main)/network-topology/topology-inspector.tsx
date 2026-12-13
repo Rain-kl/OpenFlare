@@ -47,6 +47,7 @@ export function TopologyInspector({
   const status = link?.status ?? node?.status;
   const name = link ? topologyPath(link, names) : node?.name;
   const subtitle = link ? t('linkObservation') : node && t(`kind.${node.kind}`);
+  const group = node?.group !== node?.name ? node?.group : undefined;
   const detailHref = node && nodeDetailHref(node);
   const code = link?.diagnostic_code ?? node?.diagnostic_code;
 
@@ -137,9 +138,9 @@ export function TopologyInspector({
         ) : (
           node && (
             <>
-              {(node.region || node.group) && (
+              {(node.region || group) && (
                 <p className='text-xs text-muted-foreground wrap-anywhere'>
-                  {[node.region, node.group].filter(Boolean).join(' · ')}
+                  {[node.region, group].filter(Boolean).join(' · ')}
                 </p>
               )}
               {node.last_seen_at && (

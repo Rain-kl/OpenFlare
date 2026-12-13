@@ -105,7 +105,6 @@
     "streamDisconnected": "Live observations disconnected. Reconnecting.",
     "views": "Topology views",
     "links": "Links",
-    "showHeartbeats": "Show controller heartbeats",
     "resetLayout": "Reset node layout",
     "resetFilters": "Clear filters",
     "noLinks": "There are no links to display in this scope.",

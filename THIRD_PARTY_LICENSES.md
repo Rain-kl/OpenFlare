@@ -13,7 +13,7 @@ Scope:
 
 Not covered: build toolchains, the Go standard library, software shipped by the operating system or the container base image, and dependencies used only for development or testing.
 
-1,264 third-party components in total: 259 Go modules, 700 Rust crates, 305 npm packages.
+1,264 third-party components in total: 258 Go modules, 700 Rust crates, 306 npm packages.
 
 ## License distribution
 
@@ -21,9 +21,9 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 
 | License | Components |
 | :--- | ---: |
-| MIT | 888 |
+| MIT | 889 |
 | Apache-2.0 | 646 |
-| BSD-3-Clause | 59 |
+| BSD-3-Clause | 58 |
 | ISC | 46 |
 | Unicode-3.0 | 20 |
 | BSD-2-Clause | 14 |
@@ -285,7 +285,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `golang.org/x/text` | v0.44.0 | BSD-3-Clause |
 | `golang.org/x/time` | v0.15.0 | BSD-3-Clause |
 | `golang.org/x/tools` | v0.52.0 | BSD-3-Clause |
-| `gonum.org/v1/gonum` | v0.17.0 | BSD-3-Clause |
 | `google.golang.org/genproto/googleapis/api` | v0.0.0-20260817212433-ac3dfec99bb1 | Apache-2.0 |
 | `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260817212433-ac3dfec99bb1 | Apache-2.0 |
 | `google.golang.org/grpc` | v1.85.0 | Apache-2.0 |
@@ -1174,8 +1173,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@types/use-sync-external-store` | 0.0.6 | MIT |
 | `@uiw/codemirror-extensions-basic-setup` | 4.25.11 | MIT |
 | `@uiw/react-codemirror` | 4.25.11 | MIT |
-| `@xyflow/react` | 12.11.2 | MIT |
-| `@xyflow/system` | 0.0.79 | MIT |
+| `@xyflow/react` | 13.1.0 | MIT |
+| `@xyflow/system` | 1.0.2 | MIT |
 | `agent-base` | 6.0.2 | MIT |
 | `aria-hidden` | 1.2.6 | MIT |
 | `asynckit` | 0.4.0 | MIT |
@@ -1279,6 +1278,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `proxy-from-env` | 2.1.0 | MIT |
 | `radix-ui` | 1.6.7 | MIT |
 | `react` | 19.2.8 | MIT |
+| `react-compiler-runtime` | 1.0.0 | MIT |
 | `react-day-picker` | 10.0.1 | MIT |
 | `react-dom` | 19.2.8 | MIT |
 | `react-hook-form` | 7.84.0 | MIT |
@@ -1318,7 +1318,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `yallist` | 3.1.1 | ISC |
 | `zod` | 4.6.6 | MIT |
 | `zrender` | 6.1.0 | BSD-3-Clause |
-| `zustand` | 4.5.7 | MIT |
+| `zustand` | 5.1.0 | MIT |
 
 ## License texts
 
@@ -1940,7 +1940,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### BSD-3-Clause
 
-Applies to 59 components.
+Applies to 58 components.
 
 Copyright notices:
 
@@ -1998,7 +1998,6 @@ Copyright notices:
 - Copyright © 2017-2018 Arm Limited
 - Copyright © fsnotify Authors. All rights reserved.
 - Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
-- Copyright ©2013 The Gonum Authors. All rights reserved.
 - Copyright 2001 Robert Penner
 - Copyright 2009 The Go Authors.
 - Copyright 2009 The Go Authors. All rights reserved. Use of this source code
@@ -3056,7 +3055,7 @@ The full text of this license is not shipped with the component sources. See the
 
 ### MIT
 
-Applies to 888 components.
+Applies to 889 components.
 
 Copyright notices:
 

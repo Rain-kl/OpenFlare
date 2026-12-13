@@ -11,7 +11,8 @@ import {
 import { useTranslations } from 'next-intl';
 import {
   addEdge,
-  applyEdgeChanges,
+  NodeChangeset,
+  EdgeChangeset,
   Background,
   Controls,
   MiniMap,
@@ -20,14 +21,12 @@ import {
   useNodesState,
   type Connection,
   type Edge,
-  type EdgeChange,
   type FitViewOptions,
   type Node,
-  type NodeChange,
   type ReactFlowInstance,
 } from '@xyflow/react';
 import { Trash2 } from 'lucide-react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 
 import type { WAFRuleEdge, WAFRuleGraph } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
@@ -127,11 +126,11 @@ export function RuleFlowCanvas({
   }, [focusTarget, graph.edges]);
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<FlowNode>[]) => {
-      const accepted = acceptedNodeChanges(graph.nodes, changes);
+    (changes: NodeChangeset<FlowNode>) => {
+      const accepted = acceptedNodeChanges(graph.nodes, changes.toArray());
       if (accepted.changes.length === 0) return;
 
-      applyFlowNodeChanges(accepted.changes);
+      applyFlowNodeChanges(new NodeChangeset(accepted.changes));
       if (!accepted.persistent) return;
 
       const removals = filterRemovableNodeIds(
@@ -168,12 +167,12 @@ export function RuleFlowCanvas({
   );
 
   const onEdgesChange = useCallback(
-    (changes: EdgeChange<FlowEdge>[]) => {
+    (changes: EdgeChangeset<FlowEdge>) => {
       applyFlowEdgeChanges(changes);
-      const persistent = changes.filter(isPersistentEdgeChange);
+      const persistent = changes.toArray().filter(isPersistentEdgeChange);
       if (persistent.length === 0) return;
 
-      const next = applyEdgeChanges(persistent, edges);
+      const next = new EdgeChangeset(persistent).applyTo(edges);
       onGraphChange({ ...graph, edges: next.map(toRuleEdge) });
       if (
         selectedEdgeId &&
