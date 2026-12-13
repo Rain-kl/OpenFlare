@@ -107,7 +107,6 @@ type distributionsPayload struct {
 	TopDomains          [][]any `json:"top_domains"`
 	SourceCountries     [][]any `json:"source_countries"`
 	TopPaths            [][]any `json:"top_paths"`
-	DeviceTypes         [][]any `json:"device_types"`
 	TopBrowsers         [][]any `json:"top_browsers"`
 	TopOperatingSystems [][]any `json:"top_operating_systems"`
 	TopUserAgents       [][]any `json:"top_user_agents"`
@@ -328,7 +327,6 @@ func compressOverview(view *OverviewView) *OverviewPayload {
 				TopDomains:          [][]any{},
 				SourceCountries:     [][]any{},
 				TopPaths:            [][]any{},
-				DeviceTypes:         [][]any{},
 				TopBrowsers:         [][]any{},
 				TopOperatingSystems: [][]any{},
 				TopUserAgents:       [][]any{},
@@ -353,7 +351,6 @@ func compressOverview(view *OverviewView) *OverviewPayload {
 			TopDomains:          compressDistributionItems(view.Distributions.TopDomains),
 			SourceCountries:     compressDistributionItems(view.Distributions.SourceCountries),
 			TopPaths:            compressDistributionItems(view.AccessBreakdown.TopPaths),
-			DeviceTypes:         compressDistributionItems(view.AccessBreakdown.DeviceTypes),
 			TopBrowsers:         compressDistributionItems(view.AccessBreakdown.TopBrowsers),
 			TopOperatingSystems: compressDistributionItems(view.AccessBreakdown.TopOperatingSystems),
 			TopUserAgents:       compressDistributionItems(view.AccessBreakdown.TopUserAgents),

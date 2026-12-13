@@ -1579,7 +1579,6 @@ export interface TrafficDistributions {
 
 export interface DashboardDistributions extends TrafficDistributions {
   top_paths: DistributionItem[];
-  device_types: DistributionItem[];
   top_browsers: DistributionItem[];
   top_operating_systems: DistributionItem[];
   top_user_agents: DistributionItem[];
@@ -1667,7 +1666,6 @@ export interface DashboardOverviewCompact {
     top_domains: CompactDistributionItem[];
     source_countries: CompactDistributionItem[];
     top_paths?: CompactDistributionItem[];
-    device_types?: CompactDistributionItem[];
     top_browsers?: CompactDistributionItem[];
     top_operating_systems?: CompactDistributionItem[];
     top_user_agents?: CompactDistributionItem[];

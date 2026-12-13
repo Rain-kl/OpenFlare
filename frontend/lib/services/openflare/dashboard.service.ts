@@ -29,7 +29,6 @@ function decodeOverview(data: string): DashboardOverview {
       status_codes: decodeDistribution(distributions.status_codes),
       top_domains: decodeDistribution(distributions.top_domains),
       top_paths: decodeDistribution(distributions.top_paths ?? []),
-      device_types: decodeDistribution(distributions.device_types ?? []),
       top_browsers: decodeDistribution(distributions.top_browsers ?? []),
       top_operating_systems: decodeDistribution(
         distributions.top_operating_systems ?? [],

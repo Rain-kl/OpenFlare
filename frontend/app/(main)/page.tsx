@@ -17,12 +17,10 @@ import {
 } from './access-logs/components/access-log-utils';
 import { OverviewToolbar } from './access-logs/components/overview-toolbar';
 import {
-  DeviceTypeDistributionChart,
-  SourceDistributionChart,
+  OperatingSystemDistributionChart,
   StatusCodeDistributionChart,
   TopBrowserDistributionChart,
   TopDomainChart,
-  TopOperatingSystemDistributionChart,
   TopPathDistributionChart,
   TopUserAgentDistributionChart,
 } from './components/dashboard/distribution-rank-charts';
@@ -122,14 +120,9 @@ export default function OpenFlareDashboardPage() {
             countryLatencies={overview.country_latencies}
           />
 
-          <div className='grid gap-6'>
-            <TrafficTrendChart
-              points={overview.trends.traffic_24h}
-              metricStyle
-            />
-          </div>
+          <TrafficTrendChart points={overview.trends.traffic_24h} metricStyle />
 
-          <div className='grid gap-6'>
+          <section className='flex flex-col gap-4'>
             <RatePressureChart
               data={pressure?.data}
               hours={hours}
@@ -148,52 +141,41 @@ export default function OpenFlareDashboardPage() {
                 />
               }
             />
-          </div>
 
-          <div className='grid gap-6 xl:grid-cols-3'>
-            <SourceDistributionChart
-              items={overview.distributions.source_countries}
+            <RateRankCards
+              data={pressure?.data}
+              loading={pressureLoading}
+              error={pressureError}
+              hours={hours}
             />
+          </section>
+
+          <div className='grid gap-6 lg:grid-cols-2'>
             <StatusCodeDistributionChart
               items={overview.distributions.status_codes}
             />
-            <TopDomainChart items={overview.distributions.top_domains} />
+            <OperatingSystemDistributionChart
+              items={overview.distributions.top_operating_systems}
+            />
           </div>
 
-          <RateRankCards
-            data={pressure?.data}
-            loading={pressureLoading}
-            error={pressureError}
-            hours={hours}
-          />
-
-          <div className='grid gap-6 xl:grid-cols-2'>
-            <DeviceTypeDistributionChart
-              items={overview.distributions.device_types}
-            />
+          <div className='grid gap-6 lg:grid-cols-2'>
+            <TopDomainChart items={overview.distributions.top_domains} />
             <TopPathDistributionChart
               items={overview.distributions.top_paths}
             />
-          </div>
-
-          <div className='grid gap-6 xl:grid-cols-3'>
             <TopBrowserDistributionChart
               items={overview.distributions.top_browsers}
-            />
-            <TopOperatingSystemDistributionChart
-              items={overview.distributions.top_operating_systems}
             />
             <TopUserAgentDistributionChart
               items={overview.distributions.top_user_agents}
             />
           </div>
 
-          <div className='grid gap-6'>
-            <TrafficCapacityTrendChart
-              networkPoints={overview.trends.network_24h}
-              capacityPoints={overview.trends.capacity_24h}
-            />
-          </div>
+          <TrafficCapacityTrendChart
+            networkPoints={overview.trends.network_24h}
+            capacityPoints={overview.trends.capacity_24h}
+          />
 
           <NodeHealthTable nodes={overview.nodes} />
         </>

@@ -179,7 +179,6 @@ func TestGetOverviewStructure(t *testing.T) {
 	assert.NotEmpty(t, overview.Distributions.TopDomains)
 	assert.Empty(t, overview.Distributions.SourceCountries)
 	assert.Equal(t, [][]any{{"/", int64(11)}, {"/err", int64(1)}}, overview.Distributions.TopPaths)
-	assert.Equal(t, [][]any{{"Desktop", int64(12)}}, overview.Distributions.DeviceTypes)
 	assert.Equal(t, [][]any{{"Chrome", int64(12)}}, overview.Distributions.TopBrowsers)
 	assert.Equal(t, [][]any{{"macOS", int64(12)}}, overview.Distributions.TopOperatingSystems)
 	assert.Equal(t, [][]any{{testUserAgent, int64(12)}}, overview.Distributions.TopUserAgents)
