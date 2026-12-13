@@ -384,6 +384,23 @@ func TestBuildNodeAccessLogRecordsPreservesBytesSent(t *testing.T) {
 	}
 }
 
+func TestBuildNodeAccessLogRecordsBoundsTextByRune(t *testing.T) {
+	t.Parallel()
+	path := "/" + strings.Repeat("图", accessLogPathMaxLength-2) + "🧭"
+	ua := strings.Repeat("β", accessLogUserAgentMaxLength-2)
+	entry := protocol.NodeAccessLog{
+		Path:        "\u3000" + path + "suffix?private",
+		UserAgent:   " " + ua + "\xff\xfeextra",
+		CacheStatus: "  HIT\u00a0",
+	}
+	rows, err := buildAccessRecords(t.Context(), "edge", []protocol.NodeAccessLog{entry}, time.Now(), nil, false, false)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, path, rows[0].Path)
+	require.Equal(t, ua+"\uFFFD\uFFFD", rows[0].UserAgent)
+	require.Equal(t, "HIT", rows[0].CacheStatus)
+}
+
 func TestBuildNodeAccessLogRecordsPreservesWAFDecisionAndStripsQuery(t *testing.T) {
 	audit := &protocol.WAFAudit{
 		WAFAuditSummary: protocol.WAFAuditSummary{

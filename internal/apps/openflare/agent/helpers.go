@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -165,15 +166,25 @@ func applyComputeHostOnboarding(node *cpnode.OpenFlareNode, payload protocol.Nod
 	}
 }
 
-func truncateForDatabase(value string, maxVal int) string {
-	if maxVal <= 0 {
+func truncateForDatabase(value string, maxRunes int) string {
+	if maxRunes <= 0 {
 		return ""
 	}
-	runes := []rune(strings.TrimSpace(value))
-	if len(runes) <= maxVal {
-		return string(runes)
+	value = strings.TrimSpace(value)
+	if len(value) > maxRunes {
+		for i := range value {
+			if maxRunes == 0 {
+				value = value[:i]
+				break
+			}
+			maxRunes--
+		}
 	}
-	return string(runes[:maxVal])
+	if !utf8.ValidString(value) {
+		return string([]rune(value))
+	}
+	// A short field must not retain its original URI or discarded suffix.
+	return strings.Clone(value)
 }
 
 func resolveReportedNodeIP(reportedIP string, remoteAddr string) string {
@@ -259,7 +270,7 @@ func normalizeApplyLogPayload(payload protocol.ApplyLogPayload) protocol.ApplyLo
 	payload.NodeID = strings.TrimSpace(payload.NodeID)
 	payload.Version = strings.TrimSpace(payload.Version)
 	payload.Result = strings.ToLower(strings.TrimSpace(payload.Result))
-	payload.Message = truncateForDatabase(strings.TrimSpace(payload.Message), maxDatabaseTextLength)
+	payload.Message = truncateForDatabase(payload.Message, maxDatabaseTextLength)
 	payload.Checksum = strings.TrimSpace(payload.Checksum)
 	payload.MainConfigChecksum = strings.TrimSpace(payload.MainConfigChecksum)
 	payload.RouteConfigChecksum = strings.TrimSpace(payload.RouteConfigChecksum)

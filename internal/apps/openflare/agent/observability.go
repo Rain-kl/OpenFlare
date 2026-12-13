@@ -142,10 +142,9 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 		if end := strings.IndexAny(path, "?#"); end >= 0 {
 			path = path[:end]
 		}
+		pathLimit := accessLogPathMaxLength
 		if wafAction != "" {
-			path = truncateForDatabase(path, wafAuditPathLength)
-		} else {
-			path = truncateForDatabase(strings.TrimSpace(path), accessLogPathMaxLength)
+			pathLimit = wafAuditPathLength
 		}
 		bytesSent := max(item.BytesSent, 0)
 		requestLength := max(item.RequestLength, 0)
@@ -173,11 +172,11 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 			RemoteAddr:    strings.TrimSpace(item.RemoteAddr),
 			Region:        resolveAccessLogRegion(ctx, item.RemoteAddr),
 			Host:          strings.TrimSpace(item.Host),
-			Path:          path,
+			Path:          truncateForDatabase(path, pathLimit),
 			WAFAction:     wafAction,
 			WAFAudit:      wafAudit,
-			UserAgent:     truncateForDatabase(strings.TrimSpace(item.UserAgent), accessLogUserAgentMaxLength),
-			CacheStatus:   truncateForDatabase(strings.TrimSpace(item.CacheStatus), accessLogCacheStatusMaxLength),
+			UserAgent:     truncateForDatabase(item.UserAgent, accessLogUserAgentMaxLength),
+			CacheStatus:   truncateForDatabase(item.CacheStatus, accessLogCacheStatusMaxLength),
 			StatusCode:    item.StatusCode,
 			BytesSent:     bytesSent,
 			RequestLength: requestLength,
