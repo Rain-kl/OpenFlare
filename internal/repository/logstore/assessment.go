@@ -23,7 +23,8 @@ const (
 	AssessmentRequestLimit = 8192
 	assessmentWindow       = " FROM of_node_access_logs WHERE id > ? AND remote_addr <> '' AND logged_at >= "
 	assessmentSources      = "SELECT DISTINCT remote_addr" + assessmentWindow
-	assessmentSourcePage   = " AND id <= ? AND remote_addr > ? ORDER BY remote_addr LIMIT 128"
+	assessmentSourceOrder  = " AND remote_addr > ? ORDER BY remote_addr LIMIT 128"
+	assessmentSourcePage   = " AND id <= ?" + assessmentSourceOrder
 	assessmentColumns      = "id, node_id, logged_at, remote_addr, host, substr(path, 1, 256) AS path, status_code, waf_action, request_id, started_at_unix_us, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated"
 	assessmentHistory      = " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= "
 	assessmentQuery        = "SELECT " + assessmentColumns + assessmentHistory
@@ -52,7 +53,13 @@ func (s *clickhouseLogStore) AssessmentWindow(ctx context.Context, after uint64,
 
 func (s *gormLogStore) AssessmentSources(ctx context.Context, after, high uint64, last string, since time.Time) ([]string, error) {
 	var out []string
-	err := s.db.WithContext(ctx).Raw(assessmentSources+"?"+assessmentSourcePage, after, since, high, last).Scan(&out).Error
+	query := assessmentSources + "?" + assessmentSourcePage
+	// A full replay covers almost all IDs. Keep SQLite on the ordered source
+	// index instead of sorting the whole ID range for each page after ANALYZE.
+	if after == 0 && !isPostgresDialect(s.db) {
+		query = assessmentSources + "? AND likely(id <= ?)" + assessmentSourceOrder
+	}
+	err := s.db.WithContext(ctx).Raw(query, after, since, high, last).Scan(&out).Error
 	return out, err
 }
 
