@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react';
 import { useTranslations, useFormatter } from 'next-intl';
 import { ChevronRight } from 'lucide-react';
 import {
+  ErrorInline,
   StatusBadge,
   DataTableFrame,
   ListActions,
@@ -19,23 +21,61 @@ import { formatBytes } from '@/lib/utils/metrics';
 import type { IPProfilePage } from '@/lib/services/openflare';
 
 type Props = {
-  data: IPProfilePage;
+  pages: IPProfilePage[];
   active?: string;
   select: (ip: string) => void;
-  change: (page: number) => void;
+  onVisiblePage: (page: number) => void;
+  more: boolean;
+  loading: boolean;
+  failed: boolean;
+  load: () => void;
 };
-export function ProfileList({ data, active, select, change }: Props) {
+export function ProfileList({
+  pages,
+  active,
+  select,
+  onVisiblePage,
+  more,
+  loading,
+  failed,
+  load,
+}: Props) {
   const t = useTranslations('ipProfiles');
   const td = useTranslations('requestDesk');
   const fmt = useFormatter();
+  const scroll = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    const root = scroll.current,
+      target = sentinel.current;
+    if (
+      !root ||
+      !target ||
+      !more ||
+      loading ||
+      failed ||
+      typeof IntersectionObserver === 'undefined'
+    )
+      return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) load();
+      },
+      { root },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [more, loading, failed, load]);
+  const seen = new Set<string>();
   return (
     <DataTableFrame
-      className='min-w-0'
+      className='min-h-0 min-w-0 gap-2'
+      frameClassName='flex min-h-0 flex-1 flex-col'
       toolbar={
         <>
           <h2 className='text-sm font-semibold'>{t('list')}</h2>
           <span className='text-xs text-muted-foreground'>
-            {t('total', { n: data.total_ip })}
+            {t('total', { n: pages[0].total_ip })}
           </span>
         </>
       }
@@ -44,30 +84,55 @@ export function ProfileList({ data, active, select, change }: Props) {
           <span className='text-xs text-muted-foreground flex-1 min-w-44'>
             {t('hint')}
           </span>
-          <div className='flex gap-2 items-center'>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={data.page === 0}
-              onClick={() => change(data.page - 1)}
-            >
-              {td('prev')}
-            </Button>
-            <span className='text-sm tabular-nums'>{data.page + 1}</span>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={!data.has_more || data.page >= 10000}
-              onClick={() => change(data.page + 1)}
-            >
-              {td('next')}
-            </Button>
-          </div>
+          {loading && (
+            <span role='status' className='text-xs text-muted-foreground'>
+              {td('loading')}
+            </span>
+          )}
+          {failed ? (
+            <ErrorInline message={t('failed')} onRetry={load} />
+          ) : (
+            more &&
+            typeof IntersectionObserver === 'undefined' && (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={load}
+                disabled={loading}
+              >
+                {td('next')}
+              </Button>
+            )
+          )}
         </>
       }
     >
-      <Table>
-        <TableHeader>
+      <Table
+        containerProps={{
+          ref: scroll,
+          role: 'region',
+          'aria-label': t('list'),
+          tabIndex: 0,
+          className: 'min-h-0 flex-1 overflow-auto overscroll-contain',
+          onScroll: ({ currentTarget }) => {
+            const table = currentTarget.querySelector('table');
+            if (!table) return;
+            const top =
+              currentTarget.getBoundingClientRect().top +
+              (table.tHead?.offsetHeight ?? 0);
+            for (const group of table.tBodies) {
+              if (
+                group.dataset.page !== undefined &&
+                group.getBoundingClientRect().bottom > top
+              ) {
+                onVisiblePage(Number(group.dataset.page));
+                break;
+              }
+            }
+          },
+        }}
+      >
+        <TableHeader className='sticky top-0 z-10 bg-background'>
           <TableRow>
             {(['address', 'risk', 'ratio', 'traffic', 'last'] as const).map(
               (k) => (
@@ -79,91 +144,102 @@ export function ProfileList({ data, active, select, change }: Props) {
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
-          {data.items.map((row) => {
-            const ip = row.remote_addr;
-            const a = row.assessment;
-            const selected = active === ip;
-            const ratio = row.success_ratio;
-            return (
-              <TableRow
-                key={ip}
-                aria-selected={selected}
-                data-state={selected ? 'selected' : undefined}
-                className='cursor-pointer tabular-nums'
-                onClick={() => select(ip)}
-              >
-                <TableCell>
-                  <span className='block max-w-44 whitespace-normal break-all font-mono text-xs'>
-                    {ip}
-                  </span>
-                  <div
-                    className='text-xs text-muted-foreground max-w-44 truncate'
-                    title={row.region}
-                  >
-                    {row.region || '—'}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <StatusBadge
-                    tone={a.status === 'scored' ? 'info' : 'neutral'}
-                  >
-                    {a.status === 'scored' && a.score !== null
-                      ? a.score + ' · '
-                      : ''}
-                    {t(a.status)}
-                  </StatusBadge>
-                </TableCell>
-                <TableCell>
-                  {fmt.number(row.total_requests)} /{' '}
-                  <span
-                    className={
-                      ratio === 1
-                        ? 'text-success'
-                        : ratio === 0
-                          ? 'text-destructive'
-                          : 'text-foreground'
-                    }
-                  >
-                    {row.total_requests
-                      ? fmt.number(ratio, {
-                          style: 'percent',
-                          maximumFractionDigits: 1,
-                        })
-                      : '—'}
-                  </span>
-                </TableCell>
-                <TableCell className='text-xs'>
-                  <div>↓ {formatBytes(row.bytes_received)}</div>
-                  <div className='text-muted-foreground'>
-                    ↑ {formatBytes(row.bytes_sent)}
-                  </div>
-                </TableCell>
-                <TableCell className='text-xs'>
-                  <time title={row.last_seen_at} dateTime={row.last_seen_at}>
-                    {fmt.dateTime(new Date(row.last_seen_at), {
-                      month: '2-digit',
-                      day: '2-digit',
-                    })}
-                    <br />
-                    {fmt.dateTime(new Date(row.last_seen_at), {
-                      timeStyle: 'medium',
-                    })}
-                  </time>
-                </TableCell>
-                <TableCell>
-                  <ListActions align='center' stopPropagation>
-                    <ListActionButton
-                      label={t('open', { ip })}
-                      icon={ChevronRight}
-                      onClick={() => select(ip)}
-                    />
-                  </ListActions>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
+        {pages.map((data, index) => (
+          <TableBody key={data.page} data-page={index}>
+            {data.items.map((row) => {
+              const ip = row.remote_addr;
+              if (seen.has(ip)) return null;
+              seen.add(ip);
+              const a = row.assessment;
+              const selected = active === ip;
+              const ratio = row.success_ratio;
+              return (
+                <TableRow
+                  key={ip}
+                  aria-selected={selected}
+                  data-state={selected ? 'selected' : undefined}
+                  className='cursor-pointer tabular-nums'
+                  onClick={() => select(ip)}
+                >
+                  <TableCell>
+                    <span className='block max-w-44 whitespace-normal break-all font-mono text-xs'>
+                      {ip}
+                    </span>
+                    <div
+                      className='text-xs text-muted-foreground max-w-44 truncate'
+                      title={row.region}
+                    >
+                      {row.region || '—'}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge
+                      tone={a.status === 'scored' ? 'info' : 'neutral'}
+                    >
+                      {a.status === 'scored' && a.score !== null
+                        ? a.score + ' · '
+                        : ''}
+                      {t(a.status)}
+                    </StatusBadge>
+                  </TableCell>
+                  <TableCell>
+                    {fmt.number(row.total_requests)} /{' '}
+                    <span
+                      className={
+                        ratio === 1
+                          ? 'text-success'
+                          : ratio === 0
+                            ? 'text-destructive'
+                            : 'text-foreground'
+                      }
+                    >
+                      {row.total_requests
+                        ? fmt.number(ratio, {
+                            style: 'percent',
+                            maximumFractionDigits: 1,
+                          })
+                        : '—'}
+                    </span>
+                  </TableCell>
+                  <TableCell className='text-xs'>
+                    <div>↓ {formatBytes(row.bytes_received)}</div>
+                    <div className='text-muted-foreground'>
+                      ↑ {formatBytes(row.bytes_sent)}
+                    </div>
+                  </TableCell>
+                  <TableCell className='text-xs'>
+                    <time title={row.last_seen_at} dateTime={row.last_seen_at}>
+                      {fmt.dateTime(new Date(row.last_seen_at), {
+                        month: '2-digit',
+                        day: '2-digit',
+                      })}
+                      <br />
+                      {fmt.dateTime(new Date(row.last_seen_at), {
+                        timeStyle: 'medium',
+                      })}
+                    </time>
+                  </TableCell>
+                  <TableCell>
+                    <ListActions align='center' stopPropagation>
+                      <ListActionButton
+                        label={t('open', { ip })}
+                        icon={ChevronRight}
+                        onClick={() => select(ip)}
+                      />
+                    </ListActions>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        ))}
+        {more && !failed && (
+          <TableBody aria-hidden='true'>
+            <TableRow ref={sentinel}>
+              <TableCell colSpan={6} className='h-px p-0' />
+            </TableRow>
+          </TableBody>
+        )}
       </Table>
     </DataTableFrame>
   );

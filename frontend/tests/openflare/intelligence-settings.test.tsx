@@ -24,6 +24,9 @@ afterEach(() => {
 });
 
 it('shows replay progress and refreshes only after the selected global policy is saved', async () => {
+  const trend = vi
+    .spyOn(AccessLogService, 'assessmentTrend')
+    .mockResolvedValue([]);
   const t = messages.intelligence;
   const user = userEvent.setup();
   const data: IntelligenceStatus = {
@@ -97,6 +100,14 @@ it('shows replay progress and refreshes only after the selected global policy is
   expect(
     screen.getByRole('link', { name: '192.0.2.1' }).getAttribute('href'),
   ).toBe('/ip-profiles?remote_addr=192.0.2.1&hours=720');
+  expect(await screen.findByText(t.trendEmpty)).toBeVisible();
+  await user.click(
+    screen.getByRole('button', {
+      name: messages.requestDesk.hours.replace('{n}', '6'),
+      pressed: false,
+    }),
+  );
+  await waitFor(() => expect(trend).toHaveBeenLastCalledWith(6));
   const rerun = screen.getByRole('button', { name: t.replay });
   expect(rerun.hasAttribute('disabled')).toBe(true);
   data.processing = false;

@@ -189,3 +189,38 @@ func ReadProgress(ctx context.Context) (AnalysisProgress, error) {
 	}
 	return v, err
 }
+
+// AssessmentPoint counts IPs with stored scores, not every input a worker visited.
+// A nil count marks a bucket without retained observations.
+type AssessmentPoint struct {
+	At  time.Time `json:"at"`
+	IPs *int64    `json:"ips"`
+}
+
+func AssessmentTrend(ctx context.Context, hours int, now time.Time) ([]AssessmentPoint, error) {
+	var step time.Duration
+	switch hours {
+	case 1:
+		step = time.Minute
+	case 6:
+		step = 5 * time.Minute
+	case 24:
+		step = 30 * time.Minute
+	default:
+		return nil, errors.New("unsupported assessment trend window")
+	}
+	until := now.UTC().Truncate(time.Minute)
+	from := until.Add(-time.Duration(hours) * time.Hour)
+	rows, err := store.AssessmentBuckets(ctx, from.UnixMicro(), until.UnixMicro(), step.Microseconds())
+	if err != nil {
+		return nil, err
+	}
+	points := make([]AssessmentPoint, int(until.Sub(from)/step))
+	for i := range points {
+		points[i].At = from.Add(time.Duration(i) * step)
+	}
+	for _, r := range rows {
+		points[r.Slot].IPs = &r.IPs
+	}
+	return points, nil
+}

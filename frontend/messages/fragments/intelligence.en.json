@@ -1,6 +1,6 @@
 {
   "intelligence": {
-    "title": "Intelligence settings",
+    "title": "Analysis engine",
     "subtitle": "Monitor live detection and historical analysis. Status updates every 5 seconds.",
     "analysis": "IP analysis and scoring",
     "processing": "Processing",
@@ -42,6 +42,9 @@
     "finished": "Last rerun completed. Requested at {at}.",
     "replayError": "Could not start analysis. Check that the engine is enabled and idle and no log migration is in progress.",
     "scan": "Suspected path scan",
-    "legacyScan": "Suspected scan · incomplete records"
+    "legacyScan": "Suspected scan · incomplete records",
+    "trendTitle": "IPs scored",
+    "trendScope": "Distinct IPs with a stored score in each interval. Updates every minute; gaps indicate no retained scores.",
+    "trendEmpty": "No retained scores in this time range."
   }
 }

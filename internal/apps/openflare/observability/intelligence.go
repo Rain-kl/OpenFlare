@@ -7,6 +7,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security"
@@ -125,4 +126,37 @@ func ReplayIntelligenceHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
+}
+
+// AssessmentTrendHandler reads retained scoring results, separately from the fast status poll.
+// @Summary 按时段查询完成评分的不同来源 IP 数量
+// @Tags openflare-observability
+// @Produce json
+// @Security SessionCookie
+// @Param hours query int false "时间范围（小时）" Enums(1,6,24) default(1)
+// @Success 200 {object} response.Any{data=[]security.AssessmentPoint}
+// @Failure 400 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 503 {object} response.Any
+// @Router /api/v1/d/access-logs/intelligence/trend [get]
+func AssessmentTrendHandler(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if _, ok := requestAdmin(c); !ok {
+		return
+	}
+	hours, err := strconv.Atoi(c.DefaultQuery("hours", "1"))
+	if err != nil || (hours != 1 && hours != 6 && hours != 24) {
+		response.AbortWithError(c, http.StatusBadRequest, "hours must be 1, 6 or 24")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	points, err := security.AssessmentTrend(ctx, hours, time.Now())
+	if err != nil {
+		logger.ErrorF(ctx, "[Observability] assessment trend: %v", err)
+		response.AbortWithError(c, http.StatusServiceUnavailable, errObservabilityOperation)
+		return
+	}
+	c.JSON(http.StatusOK, response.OK(points))
 }

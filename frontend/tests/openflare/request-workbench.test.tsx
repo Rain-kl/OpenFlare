@@ -19,11 +19,6 @@ import {
 } from '@/lib/services/openflare';
 import messages from '@/messages/zh-CN.json';
 
-vi.mock('@/components/data/trend-chart', () => ({
-  TrendChart: ({ series }: { series: { values: number[] }[] }) => (
-    <output>{JSON.stringify(series.map((s) => s.values))}</output>
-  ),
-}));
 const t = messages.requestDesk;
 const id = '1'.repeat(32);
 const other = '2'.repeat(32);
@@ -130,7 +125,7 @@ it('round-trips literal field values, rejects ambiguous input, and honors a fixe
   expect(initialRequestSearch('since=2026-12-10T15:00:00Z').valid).toBe(false);
 });
 
-it('reads the full-window trend and exact event list without fetching protected details until the tab is selected', async () => {
+it('keeps rows collapsed until selected and loads protected details only on demand', async () => {
   const user = userEvent.setup();
   const search = vi
     .spyOn(AccessLogService, 'searchRequests')
@@ -171,7 +166,19 @@ it('reads the full-window trend and exact event list without fetching protected 
     .spyOn(AccessLogService, 'temporal')
     .mockRejectedValueOnce(new Error('not available'));
   const client = mount();
-  expect(await screen.findByText('[[100],[80]]')).toBeVisible();
+  const first = await screen.findByRole('button', {
+    name: 'GET /demo',
+    expanded: false,
+  });
+  expect(screen.queryByText(id)).toBeNull();
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(search.mock.calls[0][0]).not.toHaveProperty('trend');
+  first.focus();
+  await user.keyboard('{Enter}');
+  expect(first).toHaveAttribute('aria-expanded', 'true');
+  expect(first.closest('tr')?.nextElementSibling).toContainElement(
+    await screen.findByText(id),
+  );
   expect(await screen.findByText(id)).toBeVisible();
   await user.click(screen.getByRole('tab', { name: t.evidence }));
   expect(await screen.findByText(event)).toBeVisible();
@@ -203,6 +210,15 @@ it('reads the full-window trend and exact event list without fetching protected 
   await user.click(screen.getByRole('tab', { name: t.headers }));
   expect(screen.getByText(t.disabled)).toBeVisible();
   expect(read).not.toHaveBeenCalledWith(other);
+  const second = screen.getByRole('button', {
+    name: 'GET /two',
+    expanded: true,
+  });
+  second.focus();
+  await user.keyboard(' ');
+  expect(screen.queryByText(other)).toBeNull();
+  expect(second).toHaveAttribute('aria-expanded', 'false');
+  expect(second).toHaveFocus();
   await waitFor(() =>
     expect(
       client.getQueryData(['openflare', 'request-detail', id]),
@@ -253,6 +269,7 @@ it('keeps protected data hidden on expiry and retries only on an explicit action
       Object.assign(new Error('ignored'), { statusCode: 404 }),
     );
   mount();
+  await user.click(await screen.findByRole('button', { name: 'GET /demo' }));
   await user.click(await screen.findByRole('tab', { name: t.body }));
   expect(await screen.findByText(t.expired)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(1);

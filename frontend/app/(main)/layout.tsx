@@ -37,7 +37,7 @@ export default function MainLayout({
         <VersionNoticeModal />
         <div className='flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden overscroll-y-contain min-w-0 hide-scrollbar'>
           <div
-            className={`w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 min-w-0 transition-all duration-300 ease-in-out ${!isFullWidth ? 'max-w-[1320px]' : 'max-w-full'}`}
+            className={`w-full has-[[data-viewport-page]]:h-full has-[[data-viewport-page]]:shrink-0 mx-auto px-4 sm:px-6 md:px-8 lg:px-12 min-w-0 transition-all duration-300 ease-in-out ${!isFullWidth ? 'max-w-[1320px]' : 'max-w-full'}`}
           >
             <motion.div
               key={pathname}
@@ -47,7 +47,7 @@ export default function MainLayout({
                 duration: 0.5,
                 ease: 'easeOut',
               }}
-              className='w-full'
+              className='w-full has-[[data-viewport-page]]:h-full'
             >
               {children}
             </motion.div>

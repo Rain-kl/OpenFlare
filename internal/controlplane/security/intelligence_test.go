@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -145,4 +146,35 @@ func TestReviewStrategyIndependence(t *testing.T) {
 		rows[i].Path = fmt.Sprintf("/.env?request=%d", i)
 	}
 	check(0, 0, 0)
+}
+
+func TestAssessmentTrendCountsRetainedScoresPerWindow(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		now := time.Date(2026, 12, 1, 12, 1, 40, 0, time.UTC)
+		start := now.Truncate(time.Minute).Add(-time.Hour)
+		for _, v := range []struct {
+			ip string
+			at time.Duration
+		}{
+			{"192.0.2.1", -time.Microsecond}, {"192.0.2.1", 0}, {"192.0.2.1", time.Second}, {"2001:db8::2", time.Second}, {"192.0.2.1", time.Minute}, {"2001:db8::3", time.Hour},
+		} {
+			require.NoError(t, conn.Create(&store.AssessmentRow{RemoteAddr: v.ip, AssessedUs: start.Add(v.at).UnixMicro(), ModelVersion: "example"}).Error)
+		}
+		points, err := AssessmentTrend(t.Context(), 1, now)
+		require.NoError(t, err)
+		require.Len(t, points, 60)
+		require.Equal(t, start, points[0].At)
+		require.EqualValues(t, 2, *points[0].IPs)
+		require.EqualValues(t, 1, *points[1].IPs)
+		for _, p := range points[2:] {
+			require.Nil(t, p.IPs)
+		}
+		for hours, n := range map[int]int{6: 72, 24: 48} {
+			p, e := AssessmentTrend(t.Context(), hours, now)
+			require.NoError(t, e)
+			require.Len(t, p, n)
+		}
+		_, err = AssessmentTrend(t.Context(), 48, now)
+		require.Error(t, err)
+	})
 }

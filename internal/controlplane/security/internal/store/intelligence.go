@@ -113,3 +113,17 @@ func PublishAssessments(ctx context.Context, p IntelligenceProgress, rows []Asse
 		return tx.Create(&rows).Error
 	})
 }
+
+// AssessmentBucket counts distinct canonical addresses with a committed review in one time bucket.
+type AssessmentBucket struct {
+	Slot int
+	IPs  int64
+}
+
+func AssessmentBuckets(ctx context.Context, from, until, step int64) ([]AssessmentBucket, error) {
+	var buckets []AssessmentBucket
+	err := db.DB(ctx).Raw(`SELECT (assessed_us - CAST(? AS BIGINT)) / CAST(? AS BIGINT) AS slot,
+        COUNT(DISTINCT remote_addr) AS ips FROM of_ip_assessments
+        WHERE assessed_us >= ? AND assessed_us < ? GROUP BY 1 ORDER BY 1`, from, step, from, until).Scan(&buckets).Error
+	return buckets, err
+}

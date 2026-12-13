@@ -92,7 +92,7 @@ function RequestOverview({ item }: { item: RequestSummary }) {
         </div>
       )}
       <KeyValueGrid
-        columns={1}
+        columns={3}
         items={[
           {
             label: t('methodPath'),
@@ -166,7 +166,7 @@ function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
           <span className='text-xs text-muted-foreground'>{t('event_id')}</span>
           <Identifier value={event.event_id} />
           <KeyValueGrid
-            columns={1}
+            columns={2}
             items={[
               {
                 label: t('rule_id'),

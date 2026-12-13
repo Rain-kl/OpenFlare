@@ -23,6 +23,7 @@ import {
   StatusBadge,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { AssessmentTrend } from './components/assessment-trend';
 import { Progress } from '@/components/ui/progress';
 import {
   Table,
@@ -342,12 +343,14 @@ function Settings() {
       )}
       {data && (
         <>
-          <div className='grid gap-4 lg:grid-cols-2'>
+          <AssessmentTrend />
+          <div className='grid min-w-0 gap-4 lg:grid-cols-2'>
             <Analysis data={data} />
             <SectionCard
               title={t('controls')}
               icon={SlidersHorizontal}
-              contentClassName='space-y-4'
+              className='h-80 min-w-0 gap-3'
+              contentClassName='min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4'
             >
               {(['enabled', 'capture'] as const).map((policy) => (
                 <div

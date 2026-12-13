@@ -2,7 +2,8 @@
   "ipProfiles": {
     "title": "IP profiles",
     "subtitle": "Inspect observed sources, risk status and traffic trends.",
-    "export": "Export page summary",
+    "export": "Export",
+    "exportScope": "Export the summary for the current visible page",
     "search": "Search by IP or CIDR range",
     "submit": "Search",
     "scope": "All actions",

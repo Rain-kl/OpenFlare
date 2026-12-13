@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 export interface PageContainerProps {
   children: ReactNode;
   compact?: boolean;
+  fillViewport?: boolean;
   className?: string;
 }
 
@@ -15,13 +16,16 @@ export interface PageContainerProps {
 export function PageContainer({
   children,
   compact = false,
+  fillViewport = false,
   className,
 }: PageContainerProps) {
   return (
     <div
+      data-viewport-page={fillViewport || undefined}
       className={cn(
         'flex w-full flex-col gap-6 px-1',
         compact ? 'py-4' : 'py-6',
+        fillViewport && 'h-full min-h-0',
         className,
       )}
     >

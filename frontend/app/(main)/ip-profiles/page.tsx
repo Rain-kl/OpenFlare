@@ -4,7 +4,7 @@ import { useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { RequireAdminAuth } from '@/components/auth/require-auth';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { Fingerprint, Download, RefreshCw } from 'lucide-react';
 import {
@@ -41,7 +41,6 @@ import { ProfileList } from './components/profile-list';
 import { RiskTab } from './components/risk-tab';
 import { TrafficTab } from './components/traffic-tab';
 import { addressBits } from '@/lib/utils/ip-profile';
-import { formatDateTime } from '@/lib/utils';
 import {
   validProfileSearch,
   exportProfilePage,
@@ -123,25 +122,35 @@ function Profiles({
     remote_addr: initial || undefined,
     until: cutoff,
     hours,
-    p: 0,
     page_size: 10,
   });
   const [generation, setGeneration] = useState(0);
   const [selected, setSelected] = useState('');
   const valid = validProfileSearch(params.remote_addr ?? '');
-  const result = useQuery({
+  const [visiblePage, setVisiblePage] = useState(0);
+  const result = useInfiniteQuery({
     queryKey: ['openflare', 'access-logs', 'ip-profiles', params, generation],
-    queryFn: () => AccessLogService.ipProfiles(params),
+    initialPageParam: { p: 0, until: params.until },
+    queryFn: ({ pageParam }) =>
+      AccessLogService.ipProfiles({ ...params, ...pageParam }),
+    getNextPageParam: (last) =>
+      last.has_more && last.items.length && last.page < 10000
+        ? { p: last.page + 1, until: last.until }
+        : undefined,
     enabled: valid,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-  const data = result.data;
+  const pages = result.data?.pages;
+  const data = pages?.[0];
+  const exportPage = pages?.[visiblePage];
   const current =
-    data?.items.find((row) => row.remote_addr === selected) ??
+    pages
+      ?.map((p) => p.items.find((r) => r.remote_addr === selected))
+      .find(Boolean) ??
     (!mobile
-      ? (data?.items.find((row) => row.remote_addr === params.remote_addr) ??
+      ? (data?.items.find((r) => r.remote_addr === params.remote_addr) ??
         data?.items[0])
       : undefined);
   const active =
@@ -158,11 +167,12 @@ function Profiles({
     ) : null;
   function apply(changes: IPProfileFilters) {
     setSelected('');
-    setParams({ ...params, p: 0, until: undefined, ...changes });
+    setVisiblePage(0);
+    setParams({ ...params, until: undefined, ...changes });
     setGeneration((n) => n + 1);
   }
   return (
-    <PageContainer>
+    <PageContainer fillViewport className='gap-3 sm:gap-4'>
       <PageHeader
         icon={Fingerprint}
         title={t('title')}
@@ -172,8 +182,16 @@ function Profiles({
             <Button
               variant='outline'
               size='sm'
-              disabled={!data?.items.length || !!result.error}
-              onClick={() => data && exportProfilePage(data, params)}
+              disabled={!exportPage?.items.length}
+              title={t('exportScope')}
+              onClick={() =>
+                exportPage &&
+                exportProfilePage(exportPage, {
+                  ...params,
+                  p: exportPage.page,
+                  until: visiblePage === 0 ? params.until : exportPage.until,
+                })
+              }
             >
               <Download className='size-4' />
               {t('export')}
@@ -252,28 +270,18 @@ function Profiles({
           </SelectContent>
         </Select>
       </div>
-      {data && !result.error && (
-        <p className='text-xs text-muted-foreground tabular-nums'>
-          <time dateTime={data.since} title={data.since}>
-            {formatDateTime(data.since)}
-          </time>{' '}
-          –{' '}
-          <time dateTime={data.until} title={data.until}>
-            {formatDateTime(data.until)}
-          </time>
-        </p>
-      )}
       {!valid ? (
         <ErrorInline message={t('invalid')} />
       ) : result.isPending ? (
         <LoadingStateWithBorder title={td('loading')} />
-      ) : result.error ? (
+      ) : result.error && !data ? (
         <ErrorInline
           message={t('failed')}
           onRetry={() => void result.refetch()}
         />
       ) : (
         data &&
+        pages &&
         (!data.items.length && data.page === 0 ? (
           <EmptyInline
             message={
@@ -283,12 +291,16 @@ function Profiles({
             }
           />
         ) : (
-          <div className='grid items-start gap-4 min-w-0 md:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]'>
+          <div className='grid flex-1 min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1fr)_clamp(16rem,30%,24rem)]'>
             <ProfileList
-              data={data}
+              pages={pages}
               active={current?.remote_addr}
               select={setSelected}
-              change={(p) => apply({ p, until: data.until })}
+              onVisiblePage={setVisiblePage}
+              more={result.hasNextPage}
+              loading={result.isFetchingNextPage}
+              failed={result.isFetchNextPageError}
+              load={() => void result.fetchNextPage({ cancelRefetch: false })}
             />
             {mobile ? (
               <Sheet
@@ -306,7 +318,7 @@ function Profiles({
               </Sheet>
             ) : (
               active && (
-                <aside className='min-w-0 rounded-lg border border-dashed p-4 md:sticky md:top-3 max-h-[82dvh] overflow-y-auto'>
+                <aside className='min-h-0 min-w-0 overflow-y-auto overscroll-contain rounded-lg border border-dashed p-3 lg:p-4'>
                   {active}
                 </aside>
               )

@@ -5,8 +5,6 @@
     "analytics": "Traffic and maintenance",
     "columns": "Columns",
     "refresh": "Refresh",
-    "save": "Copy filter link",
-    "saved": "Filter link copied",
     "copyFailed": "Copy failed",
     "copy": "Copy identifier",
     "copied": "Copied",
@@ -79,14 +77,12 @@
     "body": "Body",
     "evidence": "Evidence",
     "loadFailed": "Could not load request records",
-    "trend": "Requests and security hits",
     "allRequests": "All requests",
     "hits": "Security hits",
     "methodPath": "Method / path",
     "totals": "Requests: {n} · IPs: {ips} · Page {page}",
     "prev": "Previous",
     "next": "Next",
-    "empty": "No requests in this period",
-    "pick": "Select a request to inspect it"
+    "empty": "No requests in this period"
   }
 }

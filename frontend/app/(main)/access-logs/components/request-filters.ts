@@ -162,7 +162,6 @@ export function requestQuery(
     ...(detail_state
       ? { detail_state: detail_state as RequestFilters['detail_state'] }
       : {}),
-    trend: !clauses.request_id && !clauses.event_id,
     p: page,
     page_size: 12,
   };
