@@ -139,6 +139,9 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 		want.PeerAddr, want.CreatedAt = "", time.Time{}
 		require.Equal(t, want, got)
 	}
+	counts, err := st.AccessLogs.AssessmentRequestCounts(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, now)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{rows[0].RemoteAddr: 2}, counts)
 	// Moving the inclusive lower bound by one microsecond must also drop
 	// the source and its high-water mark, not just the page contents.
 	since := now.Add(time.Microsecond)
@@ -149,6 +152,9 @@ func checkDeliveryReplay(t *testing.T, target, node string) {
 	ips, err := st.AccessLogs.AssessmentSources(ctx, rows[0].ID, rows[1].ID, "", since)
 	require.NoError(t, err)
 	require.Empty(t, ips)
+	counts, err = st.AccessLogs.AssessmentRequestCounts(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since)
+	require.NoError(t, err)
+	require.Empty(t, counts)
 	page, err = st.AccessLogs.AssessmentRequests(ctx, []string{rows[0].RemoteAddr}, rows[1].ID, since, true)
 	require.NoError(t, err)
 	require.Empty(t, page)

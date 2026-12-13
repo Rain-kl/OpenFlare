@@ -19,12 +19,14 @@ var ErrAssessmentPageFull = errors.New("too many requests for one assessment pag
 // Bound the working set independently of the number of retained requests.
 // Re-read the selected sources, including earlier hits that a late row may join.
 const (
-	assessmentRequestLimit = 8192
+	AssessmentRequestLimit = 8192
 	assessmentWindow       = " FROM of_node_access_logs WHERE id > ? AND remote_addr <> '' AND logged_at >= "
 	assessmentSources      = "SELECT DISTINCT remote_addr" + assessmentWindow
 	assessmentSourcePage   = " AND id <= ? AND remote_addr > ? ORDER BY remote_addr LIMIT 128"
 	assessmentColumns      = "id, node_id, logged_at, remote_addr, host, substr(path, 1, 256) AS path, status_code, waf_action, request_id, started_at_unix_us, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated"
-	assessmentQuery        = "SELECT " + assessmentColumns + " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= "
+	assessmentHistory      = " FROM of_node_access_logs WHERE remote_addr IN ? AND id <= ? AND logged_at >= "
+	assessmentQuery        = "SELECT " + assessmentColumns + assessmentHistory
+	assessmentCounts       = "SELECT remote_addr, COUNT(*)" + assessmentHistory
 	assessmentRequestPage  = " ORDER BY logged_at DESC, id DESC LIMIT ?"
 	intelligenceTables     = " IN ('of_node_access_logs','of_request_security_events','of_temporal_evidence','of_request_details') ORDER BY 1"
 )
@@ -92,6 +94,41 @@ func chStringColumn(ctx context.Context, query string, args ...any) ([]string, e
 	return out, rows.Err()
 }
 
+func (s *gormLogStore) AssessmentRequestCounts(ctx context.Context, ips []string, high uint64, since time.Time) (map[string]uint64, error) {
+	rows, err := s.db.WithContext(ctx).Raw(assessmentCounts+"? GROUP BY remote_addr", ips, high, since).Rows()
+	if err != nil {
+		return nil, err
+	}
+	return scanAssessmentCounts(rows)
+}
+
+func (s *clickhouseLogStore) AssessmentRequestCounts(ctx context.Context, ips []string, high uint64, since time.Time) (map[string]uint64, error) {
+	c, err := chConn()
+	if err != nil {
+		return nil, err
+	}
+	const query = assessmentCounts + chLogTimeParam + " GROUP BY remote_addr" + chExactReadSettings
+	rows, err := c.Query(ctx, query, ips, high, chLogTimeBoundary(since))
+	if err != nil {
+		return nil, err
+	}
+	return scanAssessmentCounts(rows)
+}
+
+func scanAssessmentCounts(rows logRows) (map[string]uint64, error) {
+	defer func() { _ = rows.Close() }()
+	counts := make(map[string]uint64)
+	var ip string
+	var n uint64
+	for rows.Next() {
+		if err := rows.Scan(&ip, &n); err != nil {
+			return nil, err
+		}
+		counts[ip] = n
+	}
+	return counts, rows.Err()
+}
+
 // Both drivers return assessmentColumns in the same order. Scan into one
 // projection per page; append copies the values before the next row.
 func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error) {
@@ -112,17 +149,17 @@ func scanAssessmentRequests(rows logRows, single bool) ([]m.NodeAccessLog, error
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(out) > assessmentRequestLimit {
+	if len(out) > AssessmentRequestLimit {
 		if !single {
 			return nil, ErrAssessmentPageFull
 		}
-		out = out[:assessmentRequestLimit]
+		out = out[:AssessmentRequestLimit]
 	}
 	return out, nil
 }
 
 func (s *gormLogStore) AssessmentRequests(ctx context.Context, ips []string, high uint64, since time.Time, single bool) ([]m.NodeAccessLog, error) {
-	rows, err := s.db.WithContext(ctx).Raw(assessmentQuery+"?"+assessmentRequestPage, ips, high, since, assessmentRequestLimit+1).Rows()
+	rows, err := s.db.WithContext(ctx).Raw(assessmentQuery+"?"+assessmentRequestPage, ips, high, since, AssessmentRequestLimit+1).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +179,7 @@ func (s *clickhouseLogStore) AssessmentRequests(ctx context.Context, ips []strin
 		return nil, err
 	}
 	const query = assessmentQuery + chLogTimeParam + assessmentRequestPage + chExactReadSettings
-	rows, err := c.Query(ctx, query, ips, high, chLogTimeBoundary(since), assessmentRequestLimit+1)
+	rows, err := c.Query(ctx, query, ips, high, chLogTimeBoundary(since), AssessmentRequestLimit+1)
 	if err != nil {
 		return nil, err
 	}
