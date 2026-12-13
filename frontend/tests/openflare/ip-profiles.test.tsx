@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
+import { getRuntimeTranslator } from '@/i18n/runtime';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
 import IPProfilesPage from '@/app/(main)/ip-profiles/page';
 import {
@@ -250,6 +251,55 @@ it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a
     ),
   );
 });
+it('appends on a list-root intersection, preserves earlier rows on failure, and stops on the last page', async () => {
+  let intersect = () => {};
+  let root: Element | Document | null | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(
+        cb: (entries: { isIntersecting: boolean }[]) => void,
+        options?: IntersectionObserverInit,
+      ) {
+        root = options?.root;
+        intersect = () => cb([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const user = userEvent.setup();
+  const { list } = mount();
+  await screen.findByRole('button', {
+    name: t.open.replace('{ip}', row.remote_addr),
+  });
+  expect(root).toBe(screen.getByRole('region', { name: t.list }));
+  expect(
+    screen.queryByRole('button', { name: messages.requestDesk.next }),
+  ).toBeNull();
+  list.mockRejectedValueOnce(new Error('temporary'));
+  act(() => intersect());
+  await screen.findByText(t.failed);
+  expect(screen.getByText(scored.remote_addr)).toBeVisible();
+  const nextIp = '2001:db8::a';
+  list.mockResolvedValueOnce({
+    ...data,
+    page: 1,
+    has_more: false,
+    items: [scored, { ...row, remote_addr: nextIp }],
+  });
+  await user.click(
+    screen.getByText(getRuntimeTranslator('zh-CN')('retry_b8784c8d')),
+  );
+  expect(await screen.findByText(nextIp)).toBeVisible();
+  expect(screen.getAllByText(scored.remote_addr)).toHaveLength(1);
+  expect(list.mock.calls.map(([q]) => [q.p, q.until])).toEqual([
+    [0, undefined],
+    [1, data.until],
+    [1, data.until],
+  ]);
+});
+
 it('keeps exact IPv6, action and UTC microseconds when drilling down', () => {
   const ip = '2001:db8::12';
   const link = requestHref({

@@ -2,7 +2,8 @@
   "ipProfiles": {
     "title": "IP 画像",
     "subtitle": "查看已有请求记录的来源 IP、风险状态和访问趋势。",
-    "export": "导出本页摘要",
+    "export": "导出",
+    "exportScope": "导出列表当前可见页的摘要",
     "search": "搜索 IP 或 CIDR 网段",
     "submit": "搜索",
     "scope": "全部防护动作",
