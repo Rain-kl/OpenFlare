@@ -49,7 +49,7 @@
       "accessLogs": "Журнал запросов",
       "performance": "Политики производительности",
       "applyLogs": "Журнал применения",
-      "intelligenceSettings": "Настройки",
+      "intelligenceSettings": "Движок анализа",
       "ipProfiles": "Профили IP"
     },
     "groups": {
@@ -156,7 +156,7 @@
         "securityAuditDesc": "Операции записи CLI и MCP, ошибки запросов и повторная выдача результатов.",
         "logsDesc": "Просмотр системных журналов и журналов выполнения фоновых задач (только администратор)",
         "attackLogsDesc": "Состояние защиты сайтов и серии срабатываний",
-        "intelligenceSettingsDesc": "Настройки анализа угроз",
+        "intelligenceSettingsDesc": "Движок анализа",
         "ipProfilesDesc": "Поиск профилей и статистики трафика по IP или CIDR"
       }
     },

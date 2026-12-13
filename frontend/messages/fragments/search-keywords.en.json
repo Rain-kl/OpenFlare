@@ -42,7 +42,7 @@
         "admin-security-audit": "audit|security|automation|retry|idempotency|cli|mcp",
         "admin-logs": "admin|logs|system log|terminal",
         "console-attack-logs": "attacks|events|security|incidents",
-        "console-intelligence-settings": "Intelligence settings|Record request bodies|Detection engine",
+        "console-intelligence-settings": "Analysis engine|Intelligence settings|Record request bodies|Detection engine",
         "console-ip-profiles": "ip|profile|cidr|risk|traffic"
       }
     }

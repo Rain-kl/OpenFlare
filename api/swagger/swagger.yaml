@@ -11038,6 +11038,13 @@ definitions:
       version:
         type: string
     type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_security.AssessmentPoint:
+    properties:
+      at:
+        type: string
+      ips:
+        type: integer
+    type: object
   github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag:
     properties:
       id:
@@ -24306,6 +24313,53 @@ paths:
       security:
       - SessionCookie: []
       summary: 重新分析近 30 天保留的请求
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/intelligence/trend:
+    get:
+      parameters:
+      - default: 1
+        description: 时间范围（小时）
+        enum:
+        - 1
+        - 6
+        - 24
+        in: query
+        name: hours
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.AssessmentPoint'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 按时段查询完成评分的不同来源 IP 数量
       tags:
       - openflare-observability
   /api/v1/d/access-logs/ip-profiles:

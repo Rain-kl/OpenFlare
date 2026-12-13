@@ -50,6 +50,12 @@ function buildSearchParams(filters: object): Record<string, unknown> {
 export class AccessLogService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/access-logs';
 
+  static assessmentTrend(
+    hours: 1 | 6 | 24,
+  ): Promise<{ at: string; ips: number | null }[]> {
+    return this.get('/intelligence/trend', { hours });
+  }
+
   static replayIntelligence(): Promise<void> {
     return this.post<void>('/intelligence/replay', {});
   }
