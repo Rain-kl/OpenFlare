@@ -48,8 +48,12 @@ class InspectOrigin(Controller):
             self.answer(self.headers.get("Cookie", "").encode(), headers=(("X-App-Labels", labels),))
             return
         if self.path == "/set-cookies":
-            self.answer(b"cookies", headers=(("Set-Cookie", "a=1; Path=/"),
-                                              ("Set-Cookie", "b=2; HttpOnly")))
+            self.answer(b"cookies", headers=(
+                ("Set-Cookie", "a=1; Path=/"),
+                ("X-Real-IP", "192.0.2.1"),
+                ("X-Report-Title", "weekly"),
+                ("Set-Cookie", "b=2; HttpOnly"),
+            ))
             return
         if self.path == "/range":
             self.answer(b"2345", 206, headers=(("Content-Range", "bytes 2-5/8"),))
@@ -353,6 +357,8 @@ def main(edge_binary: str, h3_binary: str):
                     multi = probe(path="/set-cookies")
                     assert multi["status"] == 200 and multi["set_cookies"] == [
                         "a=1; Path=/", "b=2; HttpOnly"], multi
+                    assert multi["headers"]["x-report-title"] == "weekly", multi
+                    assert "x-real-ip" not in multi["headers"], multi
                     ranged = probe(path="/range", headers=["range: bytes=2-5"])
                     assert ranged["status"] == 206 and ranged["body"] == "2345", ranged
                     assert ranged["headers"]["content-range"] == "bytes 2-5/8", ranged

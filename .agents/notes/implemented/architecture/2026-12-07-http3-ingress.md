@@ -16,6 +16,8 @@ Pingora 0.9.1 没有原生 HTTP/3 下游监听器。要让 Edge 支持 H3 只有
 
 H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，把请求的 `http::request::Parts` 交给 `RequestHeader::from`。Pingora 直接接收 h3 已解析的 URI、HTTP/3 版本和请求头，保留同名字段的值顺序，无需重新解析路径或逐项复制。
 
+普通响应和上传结束前暂存的响应共用 `H3Session::encode_header`。Pingora 保留原响应头，H3 只复制允许发送的字段，按原顺序追加同名值（如多条 `Set-Cookie`）。`http` 1.5 的 `HeaderMap` 首次插入可容纳六个不同键。超过六个键才预先统计过滤后的键数，避免按原始字段总数为被剔除的来源字段和重复值多分配空间。这个阈值只决定是否预分配，不限制响应头数量。
+
 `pingora::protocols::http::custom::server::Session` 还提供 QUIC 对端的 `client_addr`、一个**合成的 TLS 1.3 `SslDigest`**（只用于把这条已认证的 H3 会话标记为 HTTPS，不记录协商的密码套件或握手元数据）、请求/响应流式、超时、完成与中止钩子。WAF / IP 日志、站点认证、PoW、缓存、Pages 与 Controller 审计全部留在同一个 Pingora 代理里。
 
 删除 localhost TLS relay 配置与能力文件生成、旧 relay verifier、token/pool 逻辑与冗余的来源 IP / 协议版本变换。保留 421 跨 SNI 拒绝、0-RTT 拒绝、UDP 准入、有界正文与优雅排空。**HTTP/3 不再要求 TLS 监听限制在 loopback/wildcard**，因为已经没有内部回环跳。

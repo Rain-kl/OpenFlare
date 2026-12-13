@@ -226,15 +226,26 @@ impl H3Session {
     }
 
     fn encode_header(header: &ResponseHeader) -> Result<Response<()>> {
-        let mut response = Response::builder().status(header.status);
-        for (name, value) in header.headers.iter() {
+        let invalid = |_| Self::write_error("invalid HTTP/3 response headers");
+        let mut response = Response::new(());
+        *response.status_mut() = header.status;
+        let fields = response.headers_mut();
+        // The first insert already gives http 1.5's HeaderMap six key slots.
+        // Only larger responses can save a resize by counting forwarded keys.
+        if header.headers.keys_len() > 6 {
+            let keys = header
+                .headers
+                .keys()
+                .filter(|name| !super::hop_by_hop(name))
+                .count();
+            fields.try_reserve(keys).map_err(invalid)?;
+        }
+        for (name, value) in &header.headers {
             if !super::hop_by_hop(name) {
-                response = response.header(name, value);
+                fields.try_append(name, value.clone()).map_err(invalid)?;
             }
         }
-        response
-            .body(())
-            .map_err(|_| Self::write_error("invalid HTTP/3 response headers"))
+        Ok(response)
     }
 
     async fn emit_header(&mut self, header: &ResponseHeader) -> Result<()> {
