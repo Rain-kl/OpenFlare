@@ -40,7 +40,7 @@ Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、JD
 3. **5% 防抖粘滞保护（Hysteresis）**：对相同决策键在 `10 分钟` 窗口内记录现役节点；若候选最优节点分值相比当前粘滞节点未超过 `1.05×`（`5%` 门限）且现役节点未过载，则保留原节点以抑制 DNS 抖动。
 4. **分支回退**。已配置为仅在分支内调度的动作，先从主池返回，主池无可用节点时才从备用池返回。启用过载切换时，两池都剔除 CPU、带宽或连接利用率任一超过 `80%` 的节点。每次应答只使用一个池及其应答数和 TTL。两池耗尽时返回 `NODATA`。既有未启用分支限制的动作保留策略级回退链。
 
-* **热路径无 SQL / 质量关闭降级**：当全局配置 `network_quality_enabled` 为关闭（默认策略）时，`netquality.QualityProvider` 自动回落至 `qualityapi.FallbackProvider`（返回统一的固定先验延迟 `120 ms` / `S_lat = 0.4` 与空的 `CompactQualitySnapshot`）；Go 与 Rust（`openflare-dns`）数据面无需改动评分协议或引入额外分支，各候选节点天然以相同的延迟常量分参与加权，从而实际仅按节点负载 `S_load` 与地理邻近度 `S_geo` 排序选点，同时通过 GeoIP 与国家质心表补充节点与客户端坐标。
+* **热路径无 SQL / 按版本复用与质量关闭降级**：`QualityProvider` 将控制面 `ExportSnapshot`（默认 10 秒轮询）与质量矩阵/AS 拓扑更新解耦——节点在线与负载指标按每次构建实时刷新，实测质量矩阵、`CompactQualitySnapshot` 与 AS 拓扑邻接表分别随多主控共享版本令牌（`netquality:matrix_version` / `netquality:topology_version` 及 Pub/Sub 失效通知）和节点静态地理/ASN 元数据按需重载并复用原对象指针，`DNSSnapshotManager` 同步复用未变更 `CompactQualitySnapshot` 指针的序列化字节以消除每 10 秒的双次全量 JSON 编码。当全局配置 `network_quality_enabled` 为关闭（默认策略）时，`netquality.QualityProvider` 自动回落至 `qualityapi.FallbackProvider`（返回统一的固定先验延迟 `120 ms` / `S_lat = 0.4` 与空的 `CompactQualitySnapshot`）；Go 与 Rust（`openflare-dns`）数据面无需改动评分协议或引入额外分支，各候选节点天然以相同的延迟常量分参与加权，从而实际仅按节点负载 `S_load` 与地理邻近度 `S_geo` 排序选点，同时通过 GeoIP 与国家质心表补充节点与客户端坐标。
 
 ---
 

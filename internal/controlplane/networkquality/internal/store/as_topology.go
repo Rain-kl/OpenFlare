@@ -24,7 +24,8 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Transaction(func(tx *gorm.DB) error {
+	mutated := false
+	err := conn.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		for _, edge := range edges {
 			if edge.SrcASN == 0 || edge.DstASN == 0 || edge.SrcASN == edge.DstASN {
@@ -58,6 +59,7 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 				if createErr := tx.Create(&row).Error; createErr != nil {
 					return createErr
 				}
+				mutated = true
 				continue
 			}
 
@@ -83,9 +85,14 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 			}).Error; err != nil {
 				return err
 			}
+			mutated = true
 		}
 		return nil
 	})
+	if err == nil && mutated {
+		BumpTopologyVersion(ctx)
+	}
+	return err
 }
 
 // ListOpenFlareASTopologyEdges lists observed AS topology edges ordered by sample count desc.

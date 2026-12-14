@@ -53,11 +53,14 @@ type DNSSnapshotSettings struct {
 
 // DNSSnapshotManager compiles, versions, and caches the authoritative SmartDNS snapshot.
 type DNSSnapshotManager struct {
-	settings      func(context.Context) DNSSnapshotSettings
-	lookupCountry func(string) string
-	mu            sync.Mutex
-	current       atomic.Pointer[CompiledDNSSnapshot]
-	dirtyCh       chan struct{}
+	settings            func(context.Context) DNSSnapshotSettings
+	lookupCountry       func(string) string
+	mu                  sync.Mutex
+	current             atomic.Pointer[CompiledDNSSnapshot]
+	dirtyCh             chan struct{}
+	lastQualityPtr      *qualityapi.CompactQualitySnapshot
+	lastQualityJSON     json.RawMessage
+	lastQualityHashJSON json.RawMessage
 }
 
 // NewDNSSnapshotManager creates an isolated manager using the given settings and GeoIP lookup.
@@ -98,7 +101,7 @@ func (m *DNSSnapshotManager) Build(ctx context.Context) (*CompiledDNSSnapshot, e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	env, contentETag, err := m.assembleSnapshotEnvelope(ctx)
+	env, contentETag, qualityWireJSON, err := m.assembleSnapshotEnvelope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +118,7 @@ func (m *DNSSnapshotManager) Build(ctx context.Context) (*CompiledDNSSnapshot, e
 	env.Version = version
 	env.ETag = contentETag
 
-	jsonBytes, err := json.Marshal(env)
+	jsonBytes, err := marshalEnvelopeWithRawQuality(env, qualityWireJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -198,21 +201,25 @@ func (m *DNSSnapshotManager) runSnapshotLoop(loopCtx context.Context, done chan 
 	}
 }
 
-func (m *DNSSnapshotManager) assembleSnapshotEnvelope(ctx context.Context) (*protocol.DNSSnapshotEnvelope, string, error) {
+func (m *DNSSnapshotManager) assembleSnapshotEnvelope(ctx context.Context) (*protocol.DNSSnapshotEnvelope, string, json.RawMessage, error) {
 	settings := m.settings(ctx)
 	snapNodes, edgeNodeIDs, err := m.collectSnapshotNodes(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	snapPolicies, err := cpdns.ListSnapshotPolicies(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	domainRoutes, err := ListSmartDNSDomainRoutes(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	qualitySnap := loadQualitySnapshotWithFallback(ctx, edgeNodeIDs)
+	qualityWireJSON, qualityHashJSON, err := m.marshalQualitySnapshot(qualitySnap)
+	if err != nil {
+		return nil, "", nil, err
+	}
 
 	env := &protocol.DNSSnapshotEnvelope{
 		GeneratedAt:      time.Now().UTC(),
@@ -224,11 +231,65 @@ func (m *DNSSnapshotManager) assembleSnapshotEnvelope(ctx context.Context) (*pro
 		DomainRoutes:     domainRoutes,
 		Quality:          qualitySnap,
 	}
-	etag, err := computeSnapshotContentETag(env)
+	etag, err := computeSnapshotContentETag(env, qualityHashJSON)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return env, etag, nil
+	return env, etag, qualityWireJSON, nil
+}
+
+func (m *DNSSnapshotManager) marshalQualitySnapshot(q *qualityapi.CompactQualitySnapshot) (wireJSON, hashJSON json.RawMessage, err error) {
+	if q == nil {
+		m.lastQualityPtr = nil
+		m.lastQualityJSON = nil
+		m.lastQualityHashJSON = nil
+		return nil, nil, nil
+	}
+	if m.lastQualityPtr == q {
+		return m.lastQualityJSON, m.lastQualityHashJSON, nil
+	}
+	wireBytes, err := json.Marshal(q)
+	if err != nil {
+		return nil, nil, err
+	}
+	qc := *q
+	qc.GeneratedAt = time.Time{} // ignore build timestamp for ETag stability
+	hashBytes, err := json.Marshal(&qc)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.lastQualityPtr = q
+	m.lastQualityJSON = json.RawMessage(wireBytes)
+	m.lastQualityHashJSON = json.RawMessage(hashBytes)
+	return m.lastQualityJSON, m.lastQualityHashJSON, nil
+}
+
+func marshalEnvelopeWithRawQuality(env *protocol.DNSSnapshotEnvelope, qualityWireJSON json.RawMessage) ([]byte, error) {
+	// Keep field names, order, and JSON tags identical to protocol.DNSSnapshotEnvelope.
+	type wireDNSSnapshotEnvelope struct {
+		Version          uint64                            `json:"version"`
+		ETag             string                            `json:"etag"`
+		GeneratedAt      time.Time                         `json:"generated_at"`
+		DelegationDomain string                            `json:"delegation_domain"`
+		NSHosts          []string                          `json:"ns_hosts"`
+		DefaultTTL       int                               `json:"default_ttl"`
+		Nodes            []protocol.DNSSnapshotNode        `json:"nodes"`
+		Policies         []protocol.DNSSnapshotPolicy      `json:"policies"`
+		DomainRoutes     []protocol.DNSSnapshotDomainRoute `json:"domain_routes"`
+		Quality          json.RawMessage                   `json:"quality"`
+	}
+	return json.Marshal(wireDNSSnapshotEnvelope{
+		Version:          env.Version,
+		ETag:             env.ETag,
+		GeneratedAt:      env.GeneratedAt,
+		DelegationDomain: env.DelegationDomain,
+		NSHosts:          env.NSHosts,
+		DefaultTTL:       env.DefaultTTL,
+		Nodes:            env.Nodes,
+		Policies:         env.Policies,
+		DomainRoutes:     env.DomainRoutes,
+		Quality:          qualityWireJSON,
+	})
 }
 
 func (m *DNSSnapshotManager) collectSnapshotNodes(ctx context.Context) ([]protocol.DNSSnapshotNode, []string, error) {
@@ -339,21 +400,15 @@ func splitNodeIPs(raw string) (string, string) {
 	return "", ip.String()
 }
 
-func computeSnapshotContentETag(env *protocol.DNSSnapshotEnvelope) (string, error) {
+func computeSnapshotContentETag(env *protocol.DNSSnapshotEnvelope, qualityHashJSON json.RawMessage) (string, error) {
 	type hashInput struct {
-		DelegationDomain string                             `json:"delegation_domain"`
-		NSHosts          []string                           `json:"ns_hosts"`
-		DefaultTTL       int                                `json:"default_ttl"`
-		Nodes            []protocol.DNSSnapshotNode         `json:"nodes"`
-		Policies         []protocol.DNSSnapshotPolicy       `json:"policies"`
-		DomainRoutes     []protocol.DNSSnapshotDomainRoute  `json:"domain_routes"`
-		Quality          *qualityapi.CompactQualitySnapshot `json:"quality"`
-	}
-	var qualityCopy *qualityapi.CompactQualitySnapshot
-	if env.Quality != nil {
-		qc := *env.Quality
-		qc.GeneratedAt = time.Time{} // ignore build timestamp for ETag stability
-		qualityCopy = &qc
+		DelegationDomain string                            `json:"delegation_domain"`
+		NSHosts          []string                          `json:"ns_hosts"`
+		DefaultTTL       int                               `json:"default_ttl"`
+		Nodes            []protocol.DNSSnapshotNode        `json:"nodes"`
+		Policies         []protocol.DNSSnapshotPolicy      `json:"policies"`
+		DomainRoutes     []protocol.DNSSnapshotDomainRoute `json:"domain_routes"`
+		Quality          json.RawMessage                   `json:"quality"`
 	}
 	b, err := json.Marshal(hashInput{
 		DelegationDomain: env.DelegationDomain,
@@ -362,7 +417,7 @@ func computeSnapshotContentETag(env *protocol.DNSSnapshotEnvelope) (string, erro
 		Nodes:            env.Nodes,
 		Policies:         env.Policies,
 		DomainRoutes:     env.DomainRoutes,
-		Quality:          qualityCopy,
+		Quality:          qualityHashJSON,
 	})
 	if err != nil {
 		return "", err

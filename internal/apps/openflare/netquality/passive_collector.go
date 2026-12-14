@@ -137,6 +137,7 @@ func ResetCollectorForTest() {
 	resetAutoProbeTracking()
 	predictionCache.InvalidateAll()
 	clearLiveQualityProviders()
+	networkquality.ResetVersionStateForTest()
 }
 
 // ReleaseMemory drops all in-memory passive buckets, cached node ASNs, prediction cache entries,
@@ -153,6 +154,7 @@ func ReleaseMemory() {
 	resetAutoProbeTracking()
 	predictionCache.InvalidateAll()
 	clearLiveQualityProviders()
+	networkquality.ResetVersionStateForTest()
 }
 
 // GetPassiveCollectorStats returns current buffered bucket count and drop/eviction counters.

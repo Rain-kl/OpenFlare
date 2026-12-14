@@ -21,7 +21,10 @@ func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*OpenF
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	_, err := upsertNetworkQualityMatrixTx(conn, rows)
+	written, err := upsertNetworkQualityMatrixTx(conn, rows)
+	if err == nil && written > 0 {
+		BumpMatrixVersion(ctx)
+	}
 	return err
 }
 
@@ -32,10 +35,15 @@ func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*O
 	if conn == nil {
 		return 0, db.ErrDatabaseNotInitialized
 	}
-	var pruned int64
+	var (
+		written int
+		pruned  int64
+	)
 	err := conn.Transaction(func(tx *gorm.DB) error {
-		if _, err := upsertNetworkQualityMatrixTx(tx, rows); err != nil {
-			return err
+		var upsertErr error
+		written, upsertErr = upsertNetworkQualityMatrixTx(tx, rows)
+		if upsertErr != nil {
+			return upsertErr
 		}
 		cutoff := staleCutoff.UTC()
 		res := tx.Where(
@@ -51,6 +59,9 @@ func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*O
 		pruned = res.RowsAffected
 		return nil
 	})
+	if err == nil && (written > 0 || pruned > 0) {
+		BumpMatrixVersion(ctx)
+	}
 	return pruned, err
 }
 

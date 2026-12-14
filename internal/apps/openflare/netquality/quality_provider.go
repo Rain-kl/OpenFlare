@@ -6,19 +6,20 @@ package netquality
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
-
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
@@ -30,17 +31,41 @@ const (
 	medianDivisor         = 2.0
 )
 
-type predictorSnapshot struct {
-	predictor  *Predictor
-	generation uint64
-	loadedAt   time.Time
+type nodeQualityMeta struct {
+	nodeID            string
+	ownerUserID       uint64
+	ip                string
+	asn               uint32
+	hasGeo            bool
+	geoLat            float64
+	geoLon            float64
+	geoSource         string
+	geoManualOverride bool
+}
+
+type providerCache struct {
+	predictor         *Predictor
+	generation        uint64
+	rollupGen         uint64
+	matrixToken       string
+	topologyToken     string
+	netIntelGen       uint64
+	syncedAt          time.Time
+	nodes             []cpnode.OpenFlareNode
+	nodesMeta         []nodeQualityMeta
+	measuredRows      []*networkquality.OpenFlareNetworkQualityMatrix
+	observedAdj       map[uint32][]uint32
+	allEntries        []qualityapi.CompactQualityEntry
+	medianExtraByNode map[string]float64
+	exportFilterKey   string
+	exportSnapshot    *qualityapi.CompactQualitySnapshot
 }
 
 // QualityProvider adapts the internal 5-level Predictor and matrix repository
 // to the stable qualityapi.Provider interface consumed by SmartDNS.
 type QualityProvider struct {
 	mu       sync.Mutex
-	snapshot atomic.Pointer[predictorSnapshot]
+	snapshot atomic.Pointer[providerCache]
 	live     bool
 }
 
@@ -80,10 +105,10 @@ func NewQualityProvider() *QualityProvider {
 func NewStaticQualityProvider(predictor *Predictor) *QualityProvider {
 	p := &QualityProvider{}
 	if predictor != nil {
-		p.snapshot.Store(&predictorSnapshot{
+		p.snapshot.Store(&providerCache{
 			predictor:  predictor,
 			generation: predictor.generation,
-			loadedAt:   time.Now().UTC(),
+			syncedAt:   time.Now().UTC(),
 		})
 	}
 	return p
@@ -152,68 +177,258 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 	return out
 }
 
-// ExportSnapshot exports measured matrix rows and per-node priors in CompactQualitySnapshot v1 format.
+// ExportSnapshot exports measured matrix rows and per-node priors in CompactQualitySnapshot v1 format,
+// reusing cached matrix rows, AS topology, and built CompactQualitySnapshot pointers when versions match.
 func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) (*qualityapi.CompactQualitySnapshot, error) {
 	if p.live && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 	}
-	nodes, measuredRows, fallback, err := p.loadSnapshotInputs(ctx, nodeIDs)
+	if !p.live {
+		return p.exportStaticSnapshot(ctx, nodeIDs)
+	}
+	if !db.Available(ctx) {
+		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	tokens := networkquality.SyncVersionTokens(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if fallback != nil {
-		return fallback, nil
+
+	now := time.Now().UTC()
+	next, err := p.refreshCacheLocked(ctx, p.snapshot.Load(), tokens, nodes, now)
+	if err != nil {
+		return nil, err
 	}
 
-	allowed := makeNodeFilterSet(nodeIDs)
-	entries, extrasByNode := buildCompactQualityEntries(measuredRows, allowed)
-	nodeDefaults := buildCompactNodePriors(nodes, allowed, extrasByNode)
+	filterKey := canonicalNodeFilterKey(nodeIDs)
+	if next.exportSnapshot != nil && next.exportFilterKey == filterKey {
+		p.snapshot.Store(next)
+		return next.exportSnapshot, nil
+	}
 
+	compiled := buildCompactSnapshotFromCache(next.nodes, next.allEntries, next.medianExtraByNode, nodeIDs, p.Generation())
+	next.exportSnapshot = compiled
+	next.exportFilterKey = filterKey
+	p.snapshot.Store(next)
+	return compiled, nil
+}
+
+func (p *QualityProvider) exportStaticSnapshot(ctx context.Context, nodeIDs []string) (*qualityapi.CompactQualitySnapshot, error) {
+	snap := p.snapshot.Load()
+	if snap == nil || snap.predictor == nil {
+		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
+	}
+	nodes := make([]cpnode.OpenFlareNode, 0, len(snap.predictor.nodes))
+	for _, n := range snap.predictor.nodes {
+		nodes = append(nodes, n)
+	}
+	var measuredRows []*networkquality.OpenFlareNetworkQualityMatrix
+	for _, rows := range snap.predictor.rowsByNode {
+		measuredRows = append(measuredRows, rows...)
+	}
+	allEntries, medianExtraByNode := precomputeCompactMatrix(measuredRows)
+	return buildCompactSnapshotFromCache(nodes, allEntries, medianExtraByNode, nodeIDs, p.Generation()), nil
+}
+
+func (p *QualityProvider) refreshCacheLocked(
+	ctx context.Context,
+	prev *providerCache,
+	tokens networkquality.VersionTokens,
+	nodes []cpnode.OpenFlareNode,
+	now time.Time,
+) (*providerCache, error) {
+	curRollup := CurrentRollupGeneration()
+	curNetIntel := netintel.Generation()
+	enrichedNodes, nodesMeta := extractNodeQualityMeta(nodes)
+
+	matrixChanged := prev == nil || prev.matrixToken != tokens.Matrix || prev.rollupGen != curRollup
+	topologyChanged := prev == nil || prev.topologyToken != tokens.Topology
+	nodesChanged := prev == nil || !equalNodeQualityMeta(prev.nodesMeta, nodesMeta)
+	netIntelChanged := prev == nil || prev.netIntelGen != curNetIntel
+
+	if !matrixChanged && !topologyChanged && !nodesChanged && !netIntelChanged && prev.predictor != nil {
+		refreshed := *prev
+		refreshed.syncedAt = now
+		return &refreshed, nil
+	}
+
+	var (
+		measuredRows      []*networkquality.OpenFlareNetworkQualityMatrix
+		allEntries        []qualityapi.CompactQualityEntry
+		medianExtraByNode map[string]float64
+	)
+	if matrixChanged {
+		var err error
+		measuredRows, err = networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+		if err != nil {
+			return nil, err
+		}
+		allEntries, medianExtraByNode = precomputeCompactMatrix(measuredRows)
+	} else {
+		measuredRows = prev.measuredRows
+		allEntries = prev.allEntries
+		medianExtraByNode = prev.medianExtraByNode
+	}
+
+	var observedAdj map[uint32][]uint32
+	if topologyChanged {
+		edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
+		if err != nil {
+			logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
+		}
+		observedAdj = buildObservedAdjacency(edges)
+	} else {
+		observedAdj = prev.observedAdj
+	}
+
+	var predictor *Predictor
+	if matrixChanged || topologyChanged || nodesChanged || netIntelChanged || prev == nil || prev.predictor == nil {
+		predictor = newLivePredictorWithAdj(enrichedNodes, measuredRows, observedAdj)
+	} else {
+		predictor = prev.predictor
+	}
+
+	var (
+		exportSnap *qualityapi.CompactQualitySnapshot
+		filterKey  string
+	)
+	if prev != nil && !matrixChanged && !nodesChanged {
+		exportSnap = prev.exportSnapshot
+		filterKey = prev.exportFilterKey
+	}
+
+	return &providerCache{
+		predictor:         predictor,
+		generation:        curRollup,
+		rollupGen:         curRollup,
+		matrixToken:       tokens.Matrix,
+		topologyToken:     tokens.Topology,
+		netIntelGen:       curNetIntel,
+		syncedAt:          now,
+		nodes:             enrichedNodes,
+		nodesMeta:         nodesMeta,
+		measuredRows:      measuredRows,
+		observedAdj:       observedAdj,
+		allEntries:        allEntries,
+		medianExtraByNode: medianExtraByNode,
+		exportFilterKey:   filterKey,
+		exportSnapshot:    exportSnap,
+	}, nil
+}
+
+func precomputeCompactMatrix(
+	measuredRows []*networkquality.OpenFlareNetworkQualityMatrix,
+) ([]qualityapi.CompactQualityEntry, map[string]float64) {
+	allEntries, extrasByNode := buildCompactQualityEntries(measuredRows, nil)
+	medianExtraByNode := make(map[string]float64, len(extrasByNode))
+	for nodeID, extras := range extrasByNode {
+		medianExtraByNode[nodeID] = round2(medianFloat64(extras))
+	}
+	return allEntries, medianExtraByNode
+}
+
+func buildCompactSnapshotFromCache(
+	nodes []cpnode.OpenFlareNode,
+	allEntries []qualityapi.CompactQualityEntry,
+	medianExtraByNode map[string]float64,
+	nodeIDs []string,
+	gen uint64,
+) *qualityapi.CompactQualitySnapshot {
+	allowed := makeNodeFilterSet(nodeIDs)
+	entries := allEntries
+	if len(allowed) > 0 {
+		entries = make([]qualityapi.CompactQualityEntry, 0, len(allEntries))
+		for _, entry := range allEntries {
+			if allowed[entry.NodeID] {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	nodeDefaults := make(map[string]qualityapi.CompactNodePrior, len(nodes))
+	for _, n := range nodes {
+		if len(allowed) > 0 && !allowed[n.NodeID] {
+			continue
+		}
+		nodeDefaults[n.NodeID] = qualityapi.CompactNodePrior{
+			ASN:         n.ASN,
+			Latitude:    n.GeoLatitude,
+			Longitude:   n.GeoLongitude,
+			MedianExtra: medianExtraByNode[n.NodeID],
+		}
+	}
 	return &qualityapi.CompactQualitySnapshot{
 		SchemaVersion: qualityapi.CompactSnapshotSchemaVersion,
-		Generation:    p.Generation(),
+		Generation:    gen,
 		GeneratedAt:   time.Now().UTC(),
 		ProviderName:  QualityProviderName,
 		Entries:       entries,
 		NodeDefaults:  nodeDefaults,
-	}, nil
+	}
 }
 
-func (p *QualityProvider) loadSnapshotInputs(
-	ctx context.Context,
-	nodeIDs []string,
-) ([]cpnode.OpenFlareNode, []*networkquality.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
-	snap := p.snapshot.Load()
-	if snap != nil && snap.predictor != nil && !p.live {
-		nodes := make([]cpnode.OpenFlareNode, 0, len(snap.predictor.nodes))
-		for _, n := range snap.predictor.nodes {
-			nodes = append(nodes, n)
+func extractNodeQualityMeta(nodes []cpnode.OpenFlareNode) ([]cpnode.OpenFlareNode, []nodeQualityMeta) {
+	enriched := make([]cpnode.OpenFlareNode, len(nodes))
+	metas := make([]nodeQualityMeta, 0, len(nodes))
+	for i := range nodes {
+		n := nodes[i]
+		n.NodeID = strings.TrimSpace(n.NodeID)
+		n.IP = strings.TrimSpace(n.IP)
+		n.GeoSource = strings.TrimSpace(n.GeoSource)
+		if n.ASN == 0 && n.IP != "" {
+			netintel.EnrichNodeASN(&n)
 		}
-		var measuredRows []*networkquality.OpenFlareNetworkQualityMatrix
-		for _, rows := range snap.predictor.rowsByNode {
-			measuredRows = append(measuredRows, rows...)
-		}
-		return nodes, measuredRows, nil, nil
-	}
+		enriched[i] = n
 
-	if !db.Available(ctx) {
-		fb, err := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
-		return nil, nil, fb, err
+		meta := nodeQualityMeta{
+			nodeID:            n.NodeID,
+			ownerUserID:       n.OwnerUserID,
+			ip:                n.IP,
+			asn:               n.ASN,
+			geoSource:         n.GeoSource,
+			geoManualOverride: n.GeoManualOverride,
+		}
+		if n.GeoLatitude != nil && n.GeoLongitude != nil && isValidCoord(*n.GeoLatitude, *n.GeoLongitude) {
+			meta.hasGeo = true
+			meta.geoLat = *n.GeoLatitude
+			meta.geoLon = *n.GeoLongitude
+		}
+		metas = append(metas, meta)
 	}
-	nodes, measuredRows, err := loadQualityInputs(ctx)
-	if err != nil {
-		return nil, nil, nil, err
+	slices.SortFunc(metas, func(a, b nodeQualityMeta) int {
+		return strings.Compare(a.nodeID, b.nodeID)
+	})
+	return enriched, metas
+}
+
+func equalNodeQualityMeta(a, b []nodeQualityMeta) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	if p.live {
-		// Preserve query order in the exported snapshot and build the predictor
-		// from exactly those rows, even during a concurrent matrix rollup.
-		loaded := newLivePredictor(ctx, nodes, measuredRows)
-		p.snapshot.Store(&predictorSnapshot{
-			predictor: loaded, generation: loaded.generation, loadedAt: time.Now().UTC(),
-		})
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
 	}
-	return nodes, measuredRows, nil, nil
+	return true
+}
+
+func canonicalNodeFilterKey(nodeIDs []string) string {
+	allowed := makeNodeFilterSet(nodeIDs)
+	if len(allowed) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(allowed))
+	for id := range allowed {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, "\x00")
 }
 
 func buildCompactQualityEntries(
@@ -289,24 +504,19 @@ func buildCompactQualityEntries(
 	return entries, extrasByNode
 }
 
-func buildCompactNodePriors(
-	nodes []cpnode.OpenFlareNode,
-	allowed map[string]bool,
-	extrasByNode map[string][]float64,
-) map[string]qualityapi.CompactNodePrior {
-	nodeDefaults := make(map[string]qualityapi.CompactNodePrior, len(nodes))
-	for _, n := range nodes {
-		if len(allowed) > 0 && !allowed[n.NodeID] {
-			continue
-		}
-		nodeDefaults[n.NodeID] = qualityapi.CompactNodePrior{
-			ASN:         n.ASN,
-			Latitude:    n.GeoLatitude,
-			Longitude:   n.GeoLongitude,
-			MedianExtra: round2(medianFloat64(extrasByNode[n.NodeID])),
-		}
+func (p *QualityProvider) isCacheFreshForPredict(snap *providerCache, now time.Time) bool {
+	if snap == nil || snap.predictor == nil {
+		return false
 	}
-	return nodeDefaults
+	if !p.live {
+		return true
+	}
+	curTokens := networkquality.CurrentVersionTokens()
+	return snap.matrixToken == curTokens.Matrix &&
+		snap.topologyToken == curTokens.Topology &&
+		snap.rollupGen == CurrentRollupGeneration() &&
+		snap.netIntelGen == netintel.Generation() &&
+		now.Sub(snap.syncedAt) <= cachedPredictorMaxAge
 }
 
 func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
@@ -314,12 +524,9 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 		p.snapshot.Store(nil)
 		return nil
 	}
-	curGen := CurrentRollupGeneration()
 	now := time.Now().UTC()
-	if snap := p.snapshot.Load(); snap != nil && snap.predictor != nil {
-		if snap.generation == curGen && now.Sub(snap.loadedAt) <= cachedPredictorMaxAge {
-			return snap.predictor
-		}
+	if snap := p.snapshot.Load(); p.isCacheFreshForPredict(snap, now) {
+		return snap.predictor
 	}
 	if !p.live || !db.Available(ctx) {
 		if snap := p.snapshot.Load(); snap != nil {
@@ -331,26 +538,29 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	curGen = CurrentRollupGeneration()
 	now = time.Now().UTC()
-	if snap := p.snapshot.Load(); snap != nil && snap.predictor != nil {
-		if snap.generation == curGen && now.Sub(snap.loadedAt) <= cachedPredictorMaxAge {
-			return snap.predictor
-		}
+	prev := p.snapshot.Load()
+	if p.isCacheFreshForPredict(prev, now) {
+		return prev.predictor
 	}
-	loaded, err := LoadLivePredictor(ctx)
-	if err != nil || loaded == nil {
-		if snap := p.snapshot.Load(); snap != nil {
-			return snap.predictor
+
+	tokens := networkquality.SyncVersionTokens(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
+	if err != nil {
+		if prev != nil {
+			return prev.predictor
 		}
 		return nil
 	}
-	p.snapshot.Store(&predictorSnapshot{
-		predictor:  loaded,
-		generation: curGen,
-		loadedAt:   now,
-	})
-	return loaded
+	next, err := p.refreshCacheLocked(ctx, prev, tokens, nodes, now)
+	if err != nil || next == nil || next.predictor == nil {
+		if prev != nil {
+			return prev.predictor
+		}
+		return nil
+	}
+	p.snapshot.Store(next)
+	return next.predictor
 }
 
 func toPredictQuery(nodeID string, client qualityapi.ClientProfile) PredictQuery {

@@ -86,7 +86,7 @@ func (p *Predictor) scoreCandidateRow(
 	} else {
 		obsTime = row.UpdatedAt
 	}
-	age := max(time.Duration(0), p.now.Sub(obsTime))
+	age := max(time.Duration(0), p.currentTime().Sub(obsTime))
 	if age > inferredMaxCandidateAge {
 		return weightedCandidate{}, time.Time{}, false
 	}

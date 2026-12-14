@@ -20,9 +20,9 @@ CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端
 
 在 JP-OCI-A1 的 ARM64 独立进程上用线上同一份数据交替运行三轮：BGP 优化后 NetIntel 回收后常驻堆中位数约 311 → 165 MiB，热更新峰值 RSS 约 936 → 530 MiB，热更新耗时约 4.48 → 3.35 秒；CAIDA 邻接表优化后常驻堆约 469 → 311 MiB，峰值 RSS 约 1,261 → 926 MiB，路径搜索 P95 约 9.25 → 8.02 ms。内置 SmartDNS 处理器在同数据、每版三轮、每轮每种记录类型 2 万次请求（全走缓存未命中）下，A 记录 P95/P99 中位数 38.20/106.68 → 32.72/57.64 µs，AAAA 40.84/116.64 → 35.00/85.68 µs（只测请求处理器，不含套接字传输）。
 
-### SmartDNS 质量快照
+### SmartDNS 质量快照与分域版本复用
 
-导出快照和刷新预测器共享一次节点、实测矩阵读取。直接遍历预测器的节点映射会打乱查询顺序，影响快照摘要。跨轮次复用旧数据又会延迟节点变更，因此只复用本次读取结果。
+`store` 对实测矩阵（`UpsertOpenFlareNetworkQualityMatrixBatch` / `ReplaceOpenFlareNetworkQualityMatrixSnapshot`）和 AS 拓扑（`UpsertOpenFlareASTopologyEdges`）在事务提交后通过唯一令牌（`<instanceID>:<seq>`）更新 `versionState` 并经 Redis `netquality:matrix_version`、`netquality:topology_version` 及 `db.NewPubSubListener` 跨主控同步（`SyncVersionTokens` 采用独立 `matrixBumpEpoch` / `topologyBumpEpoch` 计数防止丢失并发本地递增，且在 `db.Redis == nil` 时不消耗监听启动守卫）。`QualityProvider` 按矩阵版本、拓扑版本、节点静态元数据（忽略心跳/状态等高频波动字段）与 `netintel.Generation()` 独立缓存并复用条目、拓扑、实时时钟 `Predictor`（各自持递增 `cacheGen` 隔离 L1 预测缓存）及不可变 `CompactQualitySnapshot` 指针；`DNSSnapshotManager` 按指针命中复用 `json.RawMessage`，消除 10 秒快照周期内的重复读库与双倍 JSON 序列化。导出快照继续按节点表查询顺序构建以稳定 `NodeDefaults` 与摘要哈希。
 
 ### 三层数据源，各自隔离
 
