@@ -202,8 +202,8 @@ export function InfoTab() {
             ) : null}
           </CardContent>
         </Card>
+        <VersionHistoryCard />
       </div>
-      <VersionHistoryCard />
     </div>
   );
 }

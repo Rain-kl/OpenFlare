@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { NextIntlClientProvider } from 'next-intl';
@@ -189,7 +189,8 @@ describe('Platform version upgrade modal and history', () => {
     expect(getPendingUpgradeNoticesMock).not.toHaveBeenCalled();
   });
 
-  it('renders admin version upgrade history table with apply, failure, and confirmation states', async () => {
+  it('shows release notes and upgrade time without exposing internal statuses', async () => {
+    const user = userEvent.setup();
     getVersionUpgradesMock.mockResolvedValue({
       current_version: '4.3.0',
       build_version: 'v4.3.0',
@@ -226,11 +227,31 @@ describe('Platform version upgrade modal and history', () => {
 
     expect(await screen.findByText('v4.3.0')).toBeInTheDocument();
     expect(screen.getByText('v4.2.0')).toBeInTheDocument();
-    expect(screen.getByText('待确认')).toBeInTheDocument();
-    expect(screen.getByText('已确认')).toBeInTheDocument();
-    expect(screen.getByText('已应用')).toBeInTheDocument();
-    expect(screen.getByText('应用失败')).toBeInTheDocument();
-    expect(screen.getByText('timeout syncing snapshot')).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: '平台版本升级记录' });
+    expect(
+      within(region)
+        .getAllByRole('columnheader')
+        .map((column) => column.textContent),
+    ).toEqual(['版本号', '更新说明', '升级时间']);
+    expect(within(region).getByText('Compute release')).toBeInTheDocument();
+    expect(within(region).getByText('SmartDNS release')).toBeInTheDocument();
+    const [, pending, applied] = within(region).getAllByRole('row');
+    expect(within(pending).getByText('-')).toBeInTheDocument();
+    expect(applied.querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-10T01:00:00Z',
+    );
+    expect(
+      screen.queryByText('timeout syncing snapshot'),
+    ).not.toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByRole('button', { name: '刷新' })).toHaveFocus();
+    await user.tab();
+    expect(region).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() =>
+      expect(getVersionUpgradesMock).toHaveBeenCalledTimes(2),
+    );
 
     const a11yResults = await axe.run(container, {
       rules: { 'color-contrast': { enabled: false } },

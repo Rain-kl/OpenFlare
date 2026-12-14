@@ -10,7 +10,6 @@ import {
   ErrorInline,
   LoadingStateWithBorder,
   SectionCard,
-  StatusBadge,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -24,7 +23,6 @@ import {
 } from '@/components/ui/table';
 import type { AppLocale } from '@/i18n/config';
 import services from '@/lib/services';
-import type { VersionHistoryItem } from '@/lib/services/admin';
 import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 function formatVersionLabel(version: string): string {
@@ -45,39 +43,12 @@ export function VersionHistoryCard() {
 
   const items = historyQuery.data?.items ?? [];
 
-  const renderApplyBadge = (item: VersionHistoryItem) => {
-    if (item.apply_error) {
-      return (
-        <StatusBadge tone='destructive' dot>
-          {t('applyFailed')}
-        </StatusBadge>
-      );
-    }
-    if (item.is_applied) {
-      return (
-        <StatusBadge tone='success' dot>
-          {t('applied')}
-        </StatusBadge>
-      );
-    }
-    return (
-      <StatusBadge tone='warning' dot>
-        {t('pendingApply')}
-      </StatusBadge>
-    );
-  };
-
-  const renderConfirmBadge = (item: VersionHistoryItem) => {
-    if (item.is_confirmed) {
-      return <StatusBadge tone='success'>{t('confirmed')}</StatusBadge>;
-    }
-    return <StatusBadge tone='warning'>{t('awaitingConfirm')}</StatusBadge>;
-  };
-
+  // Let the neighboring version card set the desktop grid row height.
   return (
     <SectionCard
       title={t('title')}
-      description={t('description')}
+      className='min-w-0 lg:[contain:size]'
+      contentClassName='flex min-h-0 flex-1 flex-col'
       icon={History}
       action={
         <Button
@@ -111,50 +82,59 @@ export function VersionHistoryCard() {
           compact
         />
       ) : (
-        <DataTableFrame>
-          <Table>
-            <TableHeader>
+        <DataTableFrame
+          className='min-h-0'
+          frameClassName='flex min-h-0 flex-col'
+        >
+          <Table
+            className='table-fixed'
+            containerProps={{
+              role: 'region',
+              'aria-label': t('title'),
+              tabIndex: 0,
+              className:
+                'max-h-96 min-h-0 overflow-auto focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ring lg:max-h-none',
+            }}
+          >
+            <TableHeader className='sticky top-0 z-10 bg-background'>
               <TableRow>
-                <TableHead className='w-32'>{t('colVersion')}</TableHead>
-                <TableHead>{t('colSummary')}</TableHead>
-                <TableHead className='w-32'>{t('colApplyStatus')}</TableHead>
-                <TableHead className='w-36'>{t('colConfirmStatus')}</TableHead>
-                <TableHead className='w-44'>{t('colAppliedAt')}</TableHead>
+                <TableHead className='w-1/5 whitespace-normal'>
+                  {t('colVersion')}
+                </TableHead>
+                <TableHead className='whitespace-normal'>
+                  {t('colSummary')}
+                </TableHead>
+                <TableHead className='w-1/3 whitespace-normal'>
+                  {t('colAppliedAt')}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell className='align-top font-mono text-xs font-semibold tabular-nums'>
+                  <TableCell className='align-top font-mono text-xs font-semibold tabular-nums wrap-anywhere whitespace-normal'>
                     {formatVersionLabel(item.version)}
                   </TableCell>
-                  <TableCell className='max-w-md align-top whitespace-normal'>
+                  <TableCell className='align-top wrap-anywhere whitespace-normal'>
                     <div className='space-y-1'>
                       {item.title ? (
                         <p className='text-xs font-medium text-foreground'>
                           {item.title}
                         </p>
                       ) : null}
-                      <p className='text-xs leading-relaxed text-muted-foreground'>
+                      <p className='text-xs leading-relaxed whitespace-pre-line text-muted-foreground'>
                         {item.summary.trim() || t('noSummary')}
                       </p>
-                      {item.apply_error ? (
-                        <p className='font-mono text-[11px] break-all text-destructive'>
-                          {item.apply_error}
-                        </p>
-                      ) : null}
                     </div>
                   </TableCell>
-                  <TableCell className='align-top'>
-                    {renderApplyBadge(item)}
-                  </TableCell>
-                  <TableCell className='align-top'>
-                    {renderConfirmBadge(item)}
-                  </TableCell>
-                  <TableCell className='align-top font-mono text-xs tabular-nums text-muted-foreground'>
-                    {item.applied_at
-                      ? formatDateTime(item.applied_at, locale)
-                      : '-'}
+                  <TableCell className='align-top font-mono text-xs tabular-nums wrap-anywhere whitespace-normal text-muted-foreground'>
+                    {item.applied_at ? (
+                      <time dateTime={item.applied_at}>
+                        {formatDateTime(item.applied_at, locale)}
+                      </time>
+                    ) : (
+                      '-'
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
