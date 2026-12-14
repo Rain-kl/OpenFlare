@@ -31,12 +31,21 @@ export const attackRuleActions = ['off', 'enabled', 'observe'] as const;
 export type AttackRuleAction = (typeof attackRuleActions)[number];
 export type AttackRuleOverrides = Partial<Record<number, AttackRuleAction>>;
 
+export const defaultAttackBlockThreshold = 70;
+export const minAttackBlockThreshold = 1;
+export const maxAttackBlockThreshold = 1000;
+
 export type AttackGroupInput = {
   name: string;
   levels: Partial<Record<AttackCategory, AttackLevel>>;
   rule_overrides?: AttackRuleOverrides;
+  block_threshold?: number;
 };
-export type AttackGroup = AttackGroupInput & { id: number; updated_at: string };
+export type AttackGroup = AttackGroupInput & {
+  id: number;
+  block_threshold: number;
+  updated_at: string;
+};
 
 export const whitelistPathMatches = [
   'exact',

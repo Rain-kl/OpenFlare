@@ -5,6 +5,9 @@
     "editGroup": "Edit attack protection group",
     "edit": "Edit",
     "name": "Group name",
+    "blockThreshold": "Block threshold",
+    "blockThresholdHelp": "Default {defaultThreshold} (range {min}–{max}); blocks once cumulative units reach this value.",
+    "blockThresholdInvalid": "Enter an integer between {min} and {max}.",
     "group": "Attack protection group",
     "manage": "Manage protection groups",
     "selectGroup": "Select a rule group",
@@ -17,7 +20,7 @@
     "applyAll": "Set all levels",
     "levelHelp": "Essential protection enables only high-precision, low-false-positive rules. Balanced adds common attack detection. Configure the level to suit your traffic.",
     "legacy": "This node uses its existing detection settings. Selecting a group applies its detection levels.",
-    "branches": "Requests enter the false branch when they trigger a protocol violation, a hard-block rule, or reach the raw evidence boundary (70 units). Observe-only matches and sub-threshold scores record an audit log and continue down the true branch.",
+    "branches": "Requests enter the false branch when they trigger a protocol violation, a hard-block rule, or reach the group's raw evidence threshold ({threshold} units). Observe-only matches and sub-threshold scores record an audit log and continue down the true branch.",
     "save": "Save",
     "cancel": "Cancel",
     "categories": {

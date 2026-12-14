@@ -71,7 +71,7 @@ openflare node list --node-type edge_node --status online --include-health
 ```
 
 - 站点写入不会修改公网 DNS 或自动签发证书；可在 `node list --node-record-id "$ID"` 检查 `detail.node.current_version` 与 `desired_site_version`（或 `config_sync: synced`）确认快照已应用。
-- `site set-waf` 一次仅传 `flow_ids`、`add_flow_id` 或 `remove_flow_id` 之一；`attack-group save`（MCP `openflare_attack_group_save`）省略 `rule_overrides` 时保留原覆盖配置，传 `{}` 则清空。
+- `site set-waf` 一次仅传 `flow_ids`、`add_flow_id` 或 `remove_flow_id` 之一；`attack-group save`（MCP `openflare_attack_group_save`）可设置 `block_threshold`（`1–1000`，默认 `70`，更新省略时保留原阈值），省略 `rule_overrides` 时保留原覆盖配置，传 `{}` 则清空。
 - `site update` 的 `limits` 中传 `0` 或 `""` 表示继承默认阈值，传 `-1` / `"-1"` 表示关闭该限流；`site set-auth` 支持 `--password-stdin`，切回 `off` 会清除口令。
 - WAF、攻击组、IP 组与 PoW 分别依赖 `security:read` / `security:write` 作用域；升级后已连接 OAuth 须重新授权生效。
 - `site overview` 默认返回近 24 小时前 50 个站点（大结果按 `until` + `next_offset` 翻页），并可通过 `unmatched_requests` 排查未绑定域名的访问。

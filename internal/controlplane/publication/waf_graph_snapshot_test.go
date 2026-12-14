@@ -213,4 +213,16 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 	compiled, err := json.Marshal(snapshot.RuleGroups[0].Graph.Nodes["inspect"].Config)
 	require.NoError(t, err)
 	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":"essential","xxe":"strict","csrf":"balanced"},"rule_overrides":{"942100":"observe","11071":"enabled","11151":"observe"}}`, group.ID), string(compiled))
+
+	// Custom block threshold is propagated in runtime snapshots; omitted update keeps it intact.
+	customThreshold := 140
+	_, err = waf.SaveAttackGroup(ctx, group.ID, waf.AttackGroupInput{
+		Name: group.Name, Levels: map[string]string{"sql_injection": "balanced"}, BlockThreshold: &customThreshold,
+	})
+	require.NoError(t, err)
+	snapshot, err = buildSnapshotWAFDocument(ctx, nil)
+	require.NoError(t, err)
+	compiled, err = json.Marshal(snapshot.RuleGroups[0].Graph.Nodes["inspect"].Config)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"Ruleset","levels":{"sql_injection":"balanced"},"rule_overrides":{"942100":"observe","11071":"enabled","11151":"observe"},"block_threshold":140}`, group.ID), string(compiled))
 }

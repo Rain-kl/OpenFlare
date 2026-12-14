@@ -9,7 +9,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
 )
 
-// AttackGroup contains default category levels and overrides for individual rules.
+// DefaultAttackGroupBlockThreshold is the default cumulative raw evidence threshold before blocking.
+const DefaultAttackGroupBlockThreshold = store.DefaultAttackGroupBlockThreshold
+
+// AttackGroup contains default category levels, rule overrides, and block threshold.
 type AttackGroup = store.AttackGroup // @name model.OpenFlareAttackGroup
 
 // ErrAttackGroupReferenced indicates deletion would leave a dangling WAF reference.

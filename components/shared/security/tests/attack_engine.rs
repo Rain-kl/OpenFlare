@@ -980,3 +980,60 @@ fn structured_prefix_keeps_open_xml_element_text_on_a_known_cut_only() {
         );
     }
 }
+
+#[test]
+fn per_group_block_threshold_overrides_boundary_and_anchors_display_score() {
+    let mut pool = AttackEnginePool::with_default_zentinel();
+    let levels = HashMap::from([
+        ("xxe".to_owned(), Level::Balanced),
+        ("template_injection".to_owned(), Level::Balanced),
+        ("command_injection".to_owned(), Level::Balanced),
+    ]);
+
+    assert!(matches!(
+        pool.compile_with_threshold(Some((1, "zero".into())), levels.clone(), Default::default(), 0),
+        Err(openflare_security::SecurityError::ZeroBlockBoundary)
+    ));
+
+    let relaxed = pool
+        .compile_with_threshold(Some((2, "relaxed".into())), levels.clone(), Default::default(), 100)
+        .unwrap();
+    let default_group = pool
+        .compile(Some((3, "default".into())), levels, Default::default())
+        .unwrap();
+
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+    let xxe_req = TestRequest {
+        method: "POST".into(),
+        path: "/xml".into(),
+        body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+        ..TestRequest::default()
+    };
+
+    let default_res = inspect(&default_group, &xxe_req, &headers, Version::HTTP_2, true);
+    assert!(default_res.blocked);
+    assert_eq!(default_res.raw_block_boundary, 70);
+    assert!(default_res.display_score.is_some_and(|s| s >= 70.0));
+
+    let relaxed_single = inspect(&relaxed, &xxe_req, &headers, Version::HTTP_2, true);
+    assert!(!relaxed_single.blocked);
+    assert_eq!(relaxed_single.raw_units, 80);
+    assert_eq!(relaxed_single.raw_block_boundary, 100);
+    assert!(relaxed_single.display_score.is_some_and(|s| s < 70.0));
+    assert_eq!(relaxed_single.audit.scale_id, "anchor-70-b100-crs430-v1");
+
+    // Adding an independent command-injection signal exceeds threshold 100 and anchors display_score >= 70.
+    let multi_req = TestRequest {
+        method: "POST".into(),
+        path: "/xml".into(),
+        query: "cmd=echo%20pwned%7Csh".into(),
+        body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+        ..TestRequest::default()
+    };
+    let relaxed_multi = inspect(&relaxed, &multi_req, &headers, Version::HTTP_2, true);
+    assert!(relaxed_multi.blocked);
+    assert!(relaxed_multi.raw_units >= 100);
+    assert_eq!(relaxed_multi.raw_block_boundary, 100);
+    assert!(relaxed_multi.display_score.is_some_and(|s| s >= 70.0));
+}

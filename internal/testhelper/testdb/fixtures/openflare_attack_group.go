@@ -5,13 +5,14 @@ package fixtures
 
 import "time"
 
-// OpenFlareAttackGroup stores category levels and individual rule overrides.
+// OpenFlareAttackGroup stores category levels, rule overrides, and block threshold.
 type OpenFlareAttackGroup struct {
-	ID            uint              `json:"id" gorm:"primaryKey"`
-	Name          string            `json:"name"`
-	Levels        map[string]string `json:"levels" gorm:"serializer:json;type:text"`
-	RuleOverrides map[string]string `json:"rule_overrides,omitempty" gorm:"serializer:json;type:text"`
-	UpdatedAt     time.Time         `json:"updated_at"`
+	ID             uint              `json:"id" gorm:"primaryKey"`
+	Name           string            `json:"name"`
+	Levels         map[string]string `json:"levels" gorm:"serializer:json;type:text"`
+	RuleOverrides  map[string]string `json:"rule_overrides,omitempty" gorm:"serializer:json;type:text"`
+	BlockThreshold uint              `json:"block_threshold" gorm:"not null;default:70"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 // TableName returns the attack group configuration table.

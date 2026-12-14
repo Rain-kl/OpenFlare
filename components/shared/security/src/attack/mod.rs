@@ -72,7 +72,11 @@ pub enum RuleOverride {
 }
 
 pub type RuleOverrides = BTreeMap<u32, RuleOverride>;
-type PoolKey = (Levels, RuleOverrides);
+type PoolKey = (Levels, RuleOverrides, u64);
+
+const fn default_block_threshold() -> u64 {
+    DEFAULT_RAW_BLOCK_BOUNDARY
+}
 
 /// Deserialized runtime configuration for an `attack_protection` WAF graph node.
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +87,8 @@ pub struct AttackGroupConfig {
     pub levels: HashMap<String, Level>,
     #[serde(default)]
     pub rule_overrides: RuleOverrides,
+    #[serde(default = "default_block_threshold")]
+    pub block_threshold: u64,
 }
 
 /// Legacy `security_check` boolean configuration migrated to `Level::Balanced`.
@@ -329,13 +335,27 @@ impl AttackEnginePool {
         Ok(self.catalog.as_ref().expect("catalog initialized"))
     }
 
-    /// Compiles category levels and per-rule overrides into a cached SCEF v2.1 [`AttackDetector`].
+    /// Compiles category levels and per-rule overrides into a cached SCEF v2.1 [`AttackDetector`] using the default threshold (`70`).
     pub fn compile(
         &mut self,
         group: Option<(u64, String)>,
         levels: HashMap<String, Level>,
-        mut rule_overrides: RuleOverrides,
+        rule_overrides: RuleOverrides,
     ) -> Result<AttackDetector, SecurityError> {
+        self.compile_with_threshold(group, levels, rule_overrides, DEFAULT_RAW_BLOCK_BOUNDARY)
+    }
+
+    /// Compiles category levels, per-rule overrides, and an explicit raw block threshold into a cached SCEF v2.1 [`AttackDetector`].
+    pub fn compile_with_threshold(
+        &mut self,
+        group: Option<(u64, String)>,
+        levels: HashMap<String, Level>,
+        mut rule_overrides: RuleOverrides,
+        block_threshold: u64,
+    ) -> Result<AttackDetector, SecurityError> {
+        if block_threshold == 0 {
+            return Err(SecurityError::ZeroBlockBoundary);
+        }
         for key in levels.keys() {
             if !CATEGORIES.contains(&key.as_str()) && !RETIRED_CATEGORIES.contains(&key.as_str()) {
                 return Err(SecurityError::UnknownCategory(key.clone()));
@@ -346,6 +366,7 @@ impl AttackEnginePool {
         let key = (
             CATEGORIES.map(|category| levels.get(category).copied().unwrap_or_default()),
             rule_overrides,
+            block_threshold,
         );
         if let Some(bundle) = self.compiled.get(&key) {
             return Ok(AttackDetector {
@@ -461,29 +482,36 @@ impl AttackEnginePool {
                 rule_specs,
             ))?);
 
-            // Preserve §6.7 pattern enforcement across all patterns whose semantic groups are active in Score mode.
-            let protected_patterns: Vec<ProtectedPattern> = if can_block {
-                crs_default_protected_patterns()
-                    .into_iter()
-                    .filter(|pattern| {
-                        pattern
-                            .required_groups
-                            .iter()
-                            .all(|rg| active_scoring_groups.contains(&rg.semantic_id))
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            // Preserve §6.7 pattern enforcement up to the preset boundary (70); explicit higher
+            // thresholds intentionally require stronger or correlated evidence before blocking.
+            let protected_patterns: Vec<ProtectedPattern> =
+                if can_block && block_threshold <= DEFAULT_RAW_BLOCK_BOUNDARY {
+                    crs_default_protected_patterns()
+                        .into_iter()
+                        .filter(|pattern| {
+                            pattern
+                                .required_groups
+                                .iter()
+                                .all(|rg| active_scoring_groups.contains(&rg.semantic_id))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
 
             let (mode, raw_block_boundary, display_scale) = if can_block {
+                let scale_id = if block_threshold == DEFAULT_RAW_BLOCK_BOUNDARY {
+                    "anchor-70-crs430-v1".to_owned()
+                } else {
+                    format!("anchor-70-b{block_threshold}-crs430-v1")
+                };
                 (
                     Mode::Enforce,
-                    Some(DEFAULT_RAW_BLOCK_BOUNDARY),
+                    Some(block_threshold),
                     DisplayScale::ThresholdAnchor {
                         anchor_score: 70.0,
-                        raw_block_boundary: DEFAULT_RAW_BLOCK_BOUNDARY,
-                        scale_id: "anchor-70-crs430-v1".to_owned(),
+                        raw_block_boundary: block_threshold,
+                        scale_id,
                     },
                 )
             } else {

@@ -5,6 +5,9 @@
     "editGroup": "编辑攻击防护规则组",
     "edit": "编辑",
     "name": "规则组名称",
+    "blockThreshold": "拦截阈值",
+    "blockThresholdHelp": "默认 {defaultThreshold}（可选 {min}–{max}），达到该值时触发拦截。",
+    "blockThresholdInvalid": "请输入 {min} 至 {max} 之间的整数。",
     "group": "攻击防护规则组",
     "manage": "管理攻击防护规则组",
     "selectGroup": "选择规则组",
@@ -17,7 +20,7 @@
     "applyAll": "批量设置等级",
     "levelHelp": "必要防护仅启用高精度、低误报规则；平衡防护补充常用攻击检测。根据实际情况进行配置。",
     "legacy": "此节点正在使用原有的检测设置。选择规则组后，节点将采用该组的检测等级。",
-    "branches": "当请求触发协议异常、硬拦截或启用的拦截规则累计证据单位达到拦截边界（70）时进入 false 分支并触发拦截动作；仅命中观察规则或累计证据低于阈值时，仅记录审计日志并继续沿 true 分支放行。",
+    "branches": "当请求触发协议异常、硬拦截或启用的拦截规则累计证据单位达到规则组拦截阈值（{threshold}）时进入 false 分支并触发拦截动作；仅命中观察规则或累计证据低于阈值时，仅记录审计日志并继续沿 true 分支放行。",
     "save": "保存",
     "cancel": "取消",
     "categories": {

@@ -2032,6 +2032,130 @@ mod tests {
     }
 
     #[test]
+    fn attack_protection_respects_custom_block_threshold() {
+        let route = route();
+        let make_doc = |config: serde_json::Value| WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "custom-threshold".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "inspect".into(),
+                    nodes: HashMap::from([
+                        (
+                            "inspect".into(),
+                            WafNode {
+                                node_type: "attack_protection".into(),
+                                config,
+                                next: HashMap::from([
+                                    ("true".into(), "allow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "block".into(),
+                            WafNode {
+                                node_type: "block".into(),
+                                config: serde_json::json!({"status_code": 403}),
+                                next: HashMap::new(),
+                            },
+                        ),
+                        (
+                            "allow".into(),
+                            WafNode {
+                                node_type: "allow".into(),
+                                config: serde_json::Value::Null,
+                                next: HashMap::new(),
+                            },
+                        ),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+
+        assert!(waf::compile(&make_doc(serde_json::json!({
+            "id": 9,
+            "name": "Zero invalid",
+            "levels": { "xxe": "balanced" },
+            "block_threshold": 0
+        })))
+        .is_err());
+
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/xml"),
+        );
+        let entity_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ..context()
+        };
+
+        // Omitted block_threshold defaults to 70 and blocks 80-unit XXE hit.
+        let default_waf = waf::compile(&make_doc(serde_json::json!({
+            "id": 9,
+            "name": "Default",
+            "levels": { "xxe": "balanced" }
+        })))
+        .unwrap();
+        let (decision, audit) = default_waf
+            .execute(
+                &make_doc(serde_json::json!({"id": 9, "name": "Default", "levels": {"xxe": "balanced"}})),
+                &route,
+                WafRequest {
+                    context: &entity_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                    body_truncated: false,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
+        assert_eq!(audit.unwrap().scef.unwrap().raw_block_boundary, 70);
+
+        // Raising block_threshold to 100 lets an 80-unit hit pass down the true branch with an observed audit.
+        let relaxed_doc = make_doc(serde_json::json!({
+            "id": 9,
+            "name": "Relaxed",
+            "levels": { "xxe": "balanced" },
+            "block_threshold": 100
+        }));
+        let relaxed_waf = waf::compile(&relaxed_doc).unwrap();
+        let (decision, audit) = relaxed_waf
+            .execute(
+                &relaxed_doc,
+                &route,
+                WafRequest {
+                    context: &entity_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                    body_truncated: false,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Allow));
+        let audit = audit.unwrap();
+        assert_eq!(audit.action, "observed");
+        let scef = audit.scef.unwrap();
+        assert_eq!(scef.raw_units, 80);
+        assert_eq!(scef.raw_block_boundary, 100);
+    }
+
+    #[test]
     fn signed_policy_and_shadow_snapshots_enforce_verify_and_isolate_shadow() {
         use openflare_security::scoring::{
             Aggregation, CalibrationStatus, Confidence, DisplayScale, FailurePolicy, FamilySpec,

@@ -294,6 +294,9 @@
         "results": {
           "items": {
             "properties": {
+              "block_threshold": {
+                "type": "integer"
+              },
               "group_id": {
                 "type": "string"
               },
@@ -332,8 +335,18 @@
     "path": "/waf/attack-groups",
     "scope": "security:write",
     "effect": "write",
-    "description": "Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.",
+    "description": "Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; block_threshold (1-1000, default 70) is preserved on update when omitted; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.",
     "parameters": [
+      {
+        "name": "block_threshold",
+        "in": "body",
+        "description": "Cumulative raw evidence threshold triggering block (1-1000, default 70). Omit on update to preserve existing threshold.",
+        "schema": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
       {
         "name": "group_id",
         "in": "body",
@@ -381,6 +394,9 @@
       "properties": {
         "group": {
           "properties": {
+            "block_threshold": {
+              "type": "integer"
+            },
             "group_id": {
               "type": "string"
             },

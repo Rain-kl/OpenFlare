@@ -980,6 +980,8 @@ definitions:
     type: object
   apps_openflare_automation.AttackGroup:
     properties:
+      block_threshold:
+        type: integer
       group_id:
         type: string
       levels:
@@ -1002,6 +1004,12 @@ definitions:
     type: object
   apps_openflare_automation.AttackGroupSaveBody:
     properties:
+      block_threshold:
+        description: Cumulative raw evidence threshold triggering block (1-1000, default
+          70). Omit on update to preserve existing threshold.
+        maximum: 1000
+        minimum: 1
+        type: integer
       group_id:
         description: Optional decimal group ID; omit to create or supply to update
           an existing group.
@@ -8529,6 +8537,12 @@ definitions:
     type: object
   apps_openflare_waf.AttackGroupInput:
     properties:
+      block_threshold:
+        description: Cumulative raw evidence threshold triggering block (1-1000, default
+          70). Omit on update to retain existing threshold.
+        maximum: 1000
+        minimum: 1
+        type: integer
       levels:
         additionalProperties:
           type: string
@@ -13329,6 +13343,8 @@ definitions:
     type: object
   model.OpenFlareAttackGroup:
     properties:
+      block_threshold:
+        type: integer
       id:
         type: integer
       levels:
@@ -22889,8 +22905,8 @@ paths:
       - application/json
       description: Create an attack protection group, or supply group_id to update
         an existing group used in WAF security check nodes. Omitted categories are
-        disabled; omit rule_overrides to preserve existing per-rule settings or pass
-        {} to clear them.
+        disabled; block_threshold (1-1000, default 70) is preserved on update when omitted;
+        omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.
       operationId: openflare_attack_group_save
       parameters:
       - description: Attack protection group settings
@@ -33619,7 +33635,7 @@ paths:
       tags:
       - openflare-waf
     post:
-      description: 可按类别配置防护等级。rule_overrides 以规则 ID 为键，支持 off（关闭）、enabled（开启）、observe（记录），优先于类别等级。
+      description: 可按类别配置防护等级、拦截阈值（1-1000，默认 70）及单规则覆盖。rule_overrides 以规则 ID 为键，支持 off（关闭）、enabled（开启）、observe（记录），优先于类别等级。
       parameters:
       - description: 规则组
         in: body
@@ -33660,7 +33676,7 @@ paths:
       - openflare-waf
   /api/v1/d/waf/attack-groups/{id}/update:
     post:
-      description: 替换规则组等级配置，省略的类别按禁用处理。rule_overrides 支持 off、enabled、observe；省略字段时保留已有逐条设置，传入空对象时清空。
+      description: 替换规则组等级配置，省略的类别按禁用处理。block_threshold 为 1-1000（默认 70），省略时保留原阈值。rule_overrides 支持 off、enabled、observe；省略字段时保留已有逐条设置，传入空对象时清空。
       parameters:
       - description: 规则组 ID
         in: path

@@ -110,6 +110,8 @@ type AttackGroupSaveBody struct {
 	Levels map[string]string `json:"levels" binding:"required"`
 	// Decimal CRS rule IDs mapped to off, enabled, or observe. Omit to preserve existing overrides.
 	RuleOverrides map[string]string `json:"rule_overrides"`
+	// Cumulative raw evidence threshold triggering block (1-1000, default 70). Omit on update to preserve existing threshold.
+	BlockThreshold *int `json:"block_threshold" minimum:"1" maximum:"1000"`
 }
 
 // WAFAttackLogsOutput wraps aggregated attack events, individual logs, or a redacted request preview.
@@ -148,12 +150,13 @@ type WAFFlowList struct {
 	Detail       *WAFRuleSummary `json:"detail,omitempty"`
 }
 
-// AttackGroup describes the category levels and rule overrides used by a WAF flow.
+// AttackGroup describes the category levels, rule overrides, and block threshold used by a WAF flow.
 type AttackGroup struct {
-	GroupID       string            `json:"group_id"`
-	Name          string            `json:"name"`
-	Levels        map[string]string `json:"levels"`
-	RuleOverrides map[string]string `json:"rule_overrides"`
+	GroupID        string            `json:"group_id"`
+	Name           string            `json:"name"`
+	Levels         map[string]string `json:"levels"`
+	RuleOverrides  map[string]string `json:"rule_overrides"`
+	BlockThreshold uint              `json:"block_threshold"`
 }
 
 // AttackGroupList contains existing attack protection groups.
@@ -168,7 +171,17 @@ type AttackGroupSaved struct {
 }
 
 func summarizeAttackGroup(item cpsecurity.AttackGroup) AttackGroup {
-	return AttackGroup{GroupID: decimalID(item.ID), Name: item.Name, Levels: item.Levels, RuleOverrides: item.RuleOverrides}
+	threshold := item.BlockThreshold
+	if threshold == 0 {
+		threshold = cpsecurity.DefaultAttackGroupBlockThreshold
+	}
+	return AttackGroup{
+		GroupID:        decimalID(item.ID),
+		Name:           item.Name,
+		Levels:         item.Levels,
+		RuleOverrides:  item.RuleOverrides,
+		BlockThreshold: threshold,
+	}
 }
 
 func summarizeWAFRule(view *waf.RuleView) WAFRuleSummary {
@@ -369,7 +382,7 @@ func listAttackGroups(ctx context.Context, _ identity, _ map[string]string) (any
 
 // @ID openflare_attack_group_save
 // @Summary Create or update an attack protection rule group
-// @Description Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.
+// @Description Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; block_threshold (1-1000, default 70) is preserved on update when omitted; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.
 // @Tags automation
 // @Accept json
 // @Produce json
@@ -393,7 +406,7 @@ func saveAttackGroup(ctx context.Context, _ identity, input map[string]string) (
 		id = parsed
 	}
 	item, err := waf.SaveAttackGroup(ctx, id, waf.AttackGroupInput{
-		Name: body.Name, Levels: body.Levels, RuleOverrides: body.RuleOverrides,
+		Name: body.Name, Levels: body.Levels, RuleOverrides: body.RuleOverrides, BlockThreshold: body.BlockThreshold,
 	})
 	if err != nil {
 		var validation *waf.RuleValidationError

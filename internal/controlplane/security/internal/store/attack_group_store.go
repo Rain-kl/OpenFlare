@@ -43,6 +43,13 @@ func DeleteAttackGroup(ctx context.Context, id uint, referenced func(string) (bo
 	})
 }
 
+func normalizeBlockThreshold(threshold uint) uint {
+	if threshold == 0 {
+		return DefaultAttackGroupBlockThreshold
+	}
+	return threshold
+}
+
 // ListAttackGroups returns all groups or only those matching ids.
 func ListAttackGroups(ctx context.Context, ids []uint) ([]AttackGroup, error) {
 	conn := db.DB(ctx)
@@ -56,6 +63,7 @@ func ListAttackGroups(ctx context.Context, ids []uint) ([]AttackGroup, error) {
 	err := conn.Order("id ASC").Find(&rows).Error
 	groups := make([]AttackGroup, len(rows))
 	for i, row := range rows {
+		row.BlockThreshold = normalizeBlockThreshold(row.BlockThreshold)
 		groups[i] = AttackGroup(row)
 	}
 	return groups, err
@@ -72,11 +80,15 @@ func SaveAttackGroup(ctx context.Context, group *AttackGroup) error {
 		if group.RuleOverrides == nil {
 			group.RuleOverrides = map[string]string{}
 		}
+		row.BlockThreshold = normalizeBlockThreshold(row.BlockThreshold)
 		return conn.Create(row).Error
 	}
 	fields := []string{"Name", "Levels", "UpdatedAt"}
 	if group.RuleOverrides != nil {
 		fields = append(fields, "RuleOverrides")
+	}
+	if group.BlockThreshold != 0 {
+		fields = append(fields, "BlockThreshold")
 	}
 	result := conn.Model(row).Clauses(clause.Returning{}).Select(fields).Updates(row)
 	if result.Error != nil {
@@ -85,5 +97,6 @@ func SaveAttackGroup(ctx context.Context, group *AttackGroup) error {
 	if result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
+	row.BlockThreshold = normalizeBlockThreshold(row.BlockThreshold)
 	return nil
 }

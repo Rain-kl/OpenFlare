@@ -20,11 +20,13 @@ Edge 安装快照时编译 ModSecurity 规则，相同等级组合在同一快�
 
 目录由 Edge 的 `attack-rule-catalog` 命令生成，前端静态资产由同一条命令产出：`cargo run --locked --manifest-path components/edge/Cargo.toml -- attack-rule-catalog > frontend/lib/openflare/attack-rule-catalog.generated.json`。Edge 测试比较生成结果与前端资产，规则 ID 校验表同样从目录派生（`node scripts/generate-attack-rule-ids.mjs`）。改规则必须同时更新这两份生成物，CI 会拦住漂移。
 
-### 逐条规则设置
+### 逐条规则设置与拦截阈值
 
 `of_attack_groups.rule_overrides` 按规则 ID 存 `off` / `enabled` / `observe`。目录状态由类别等级与逐条设置共同计算，缺少规则 ID 时沿用类别。更新接口省略 `rule_overrides` 时保留已有设置，空对象清空；快照只在存在逐条设置时携带该字段。旧版 Edge 会拒绝含该字段的配置并继续用上一份健康配置——**启用逐条设置前必须先升级 Edge**。
 
-Edge 编译检测器时把逐条设置纳入复用键。仅观察规则进入原有记录分支，开启规则由攻击防护节点的 `false` 分支处理。单独启用任一 CSRF 规则也会初始化来源检测上下文。
+`of_attack_groups.block_threshold` 为每个规则组配置独立的原始证据拦截阈值（整数 `1–1000`，默认 `70`），创建时省略默认写入 `70`，更新时省略保留原值。Edge 节点清单里的 `attack_protection` 仅在阈值不等于 `70` 时序列化 `block_threshold`（旧版 Edge 因 `deny_unknown_fields` 仅在组自定义非默认阈值时拒绝升级前加载，保证默认 `70` 组向后兼容）；新版 Edge 编译检测器时将 `(levels, rule_overrides, block_threshold)` 一并纳入缓存复用键。
+
+Edge 编译检测器时把逐条设置与拦截阈值纳入复用键。仅观察规则进入原有记录分支，开启规则由攻击防护节点的 `false` 分支处理。单独启用任一 CSRF 规则也会初始化来源检测上下文。
 
 ### 防护档位
 

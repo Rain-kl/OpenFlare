@@ -20,16 +20,16 @@ WAF 检测逻辑与边缘编排耦合在 `components/edge/src/policy/` 里：单
 
 ### 四层证据聚合
 
-全部 256 条 CRS 4.30 规则与补充 XXE/CSRF 规则显式映射到语义组（`semantic_group`）、不交证据家族（`family`）、置信度（`Confidence`）与权重。`DEFAULT_RAW_BLOCK_BOUNDARY = 70`：高置信核心规则 70–80，需关联的警告规则 35–40，背景弱信号 10。
+全部 256 条 CRS 4.30 规则与补充 XXE/CSRF 规则显式映射到语义组（`semantic_group`）、不交证据家族（`family`）、置信度（`Confidence`）与权重。`DEFAULT_RAW_BLOCK_BOUNDARY = 70`（规则组默认阈值；各规则组可在控制面配置独立原始拦截阈值）：高置信核心规则 70–80，需关联的警告规则 35–40，背景弱信号 10。
 
 - **L1**：每个 `(semantic_group, scope)` 取 `Max`，阻止单条低危规则因多参数命中自累加越线。
 - **L2**：家族之间按 `Max` / `CappedSum` / `Sum` 组合，家族内部不叠加。
 - **L3**：`weak_signal_budget = 20`，`bg.*` 类低置信信号即便全量命中也不会达到阻断边界。
-- **L4**：`score_candidate(u, b) = (u >= b)` 做整型阈值判定，展示分与判定解耦（Anchor `70.0 / 100`）。
+- **L4**：`score_candidate(u, b) = (u >= b)` 做整型阈值判定，展示分与判定解耦（Anchor `70.0 / 100`，自定义阈值使用对应 `raw_block_boundary` 并标记 `anchor-70-b{n}-crs430-v1`）。
 
 `body_truncated_by_proxy`、`decompressed_truncated`、`skipped_binary`、`findings_truncated`（或 `combinations_enabled` 时的组内 `truncated_instances`）发生时标记 `InspectionStatus::Partial` / `Unsupported` 与 `score_complete = false`，并置空 `display_score`——**残缺请求不给可靠分值**。精确 64 KiB 且未截断的 `text/plain` 结合 `proxy_truncated` 判断，不误标截断。
 
-保护合约编译器（`ProtectionCompiler`）在快照编译期检查每条 `ProtectedPattern` 可达性、`B_protect >= min_np_boundary` 与 `raw_block_boundary` 的可行区间一致性。
+保护合约编译器（`ProtectionCompiler`）在快照编译期检查每条 `ProtectedPattern` 可达性、`B_protect >= min_np_boundary` 与 `raw_block_boundary` 的可行区间一致性；`AttackEnginePool::compile_with_threshold` 在 `block_threshold <= DEFAULT_RAW_BLOCK_BOUNDARY`（`70`）时继续附带 `crs_default_protected_patterns()`，当规则组显式配置 `block_threshold > 70`（要求多信号关联才拦截）时跳过预设单信号 `b_protect = 70` 硬约束以避免拒绝编译。
 
 ### 组合增益与跨请求行为
 

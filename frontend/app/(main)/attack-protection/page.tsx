@@ -28,6 +28,7 @@ import {
 import {
   attackCategories,
   attackLevels,
+  defaultAttackBlockThreshold,
 } from '@/lib/services/openflare/attack-types';
 import {
   attackGroupsQueryKey,
@@ -85,6 +86,7 @@ export default function AttackProtectionPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className='pl-5'>{t('name')}</TableHead>
+                    <TableHead>{t('blockThreshold')}</TableHead>
                     <TableHead>{t('configuredModules')}</TableHead>
                     <TableHead>{t('updatedAt')}</TableHead>
                     <TableHead className='pr-5 text-center'>
@@ -102,6 +104,12 @@ export default function AttackProtectionPage() {
                       <TableRow key={group.id}>
                         <TableCell className='pl-5 font-medium'>
                           {group.name}
+                        </TableCell>
+                        <TableCell className='tabular-nums'>
+                          {format.number(
+                            group.block_threshold ??
+                              defaultAttackBlockThreshold,
+                          )}
                         </TableCell>
                         <TableCell>
                           <div className='flex flex-wrap items-center gap-2'>

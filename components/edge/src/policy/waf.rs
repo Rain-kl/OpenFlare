@@ -439,13 +439,16 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
                     let config: AttackGroupConfig =
                         serde_json::from_value(node.config.clone()).map_err(decode)?;
                     anyhow::ensure!(
-                        config.id != 0 && !config.name.trim().is_empty(),
+                        config.id != 0
+                            && !config.name.trim().is_empty()
+                            && config.block_threshold > 0,
                         "invalid attack protection group"
                     );
-                    let detector = engines.compile(
+                    let detector = engines.compile_with_threshold(
                         Some((config.id, config.name)),
                         config.levels,
                         config.rule_overrides,
+                        config.block_threshold,
                     )?;
                     (CompiledNode::Attack(detector), &["true", "false"])
                 }

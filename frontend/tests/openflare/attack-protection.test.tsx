@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import AttackProtectionPage from '@/app/(main)/attack-protection/page';
 import AttackProtectionEditorPage from '@/app/(main)/attack-protection/editor/page';
+import { AttackGroupSelect } from '@/app/(main)/waf/rules/editor/components/attack-group-select';
 import type { RequestWhitelistEntry } from '@/lib/services/openflare/attack-types';
 import { WafService } from '@/lib/services/openflare/waf.service';
 import messages from '@/messages/fragments/attack.zh-CN.json';
@@ -43,6 +44,7 @@ it('lets editors override individual rules and save them with the category level
   const stored = {
     id: 42,
     name: '平衡',
+    block_threshold: 70,
     levels: {
       generic_injection: 'balanced' as const,
       // Retired fields from earlier releases must be stripped cleanly when re-saved.
@@ -115,17 +117,36 @@ it('lets editors override individual rules and save them with the category level
   await user.click(screen.getByRole('option', { name: '开启' }));
   await user.keyboard('{Escape}');
   expect(screen.getByRole('button', { name: '6 条运行中' })).toBeVisible();
+  const saveButton = screen.getByRole('button', { name: '保存' });
+  const thresholdInput = screen.getByLabelText('拦截阈值');
+  expect(thresholdInput).toHaveValue(70);
+
+  await user.clear(thresholdInput);
+  await user.type(thresholdInput, '0');
+  expect(saveButton).toBeDisabled();
+  expect(screen.getByText('请输入 1 至 1000 之间的整数。')).toBeVisible();
+
+  await user.clear(thresholdInput);
+  await user.type(thresholdInput, '120');
+  expect(saveButton).toBeEnabled();
+
+  await user.click(screen.getByRole('button', { name: '检测规则目录' }));
+  dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(/拦截边界：120/)).toBeVisible();
+  await user.keyboard('{Escape}');
+
   const category = screen.getByRole('combobox', { name: '通用代码与注入' });
   category.focus();
   await user.keyboard('{Enter}');
   await user.click(screen.getByRole('option', { name: '必要防护' }));
   expect(screen.getByRole('button', { name: '5 条运行中' })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '保存' }));
+  await user.click(saveButton);
   expect(save).toHaveBeenCalledWith(
     {
       name: '平衡',
       levels: { generic_injection: 'essential' },
       rule_overrides: { 934101: 'enabled' },
+      block_threshold: 120,
     },
     42,
   );
@@ -168,4 +189,33 @@ it('adds a global domain and path exemption from the attack protection page', as
     undefined,
   );
   expect(await screen.findByRole('cell', { name: saved.domain })).toBeVisible();
+});
+
+it('displays selected group custom block threshold in WAF node branch description', async () => {
+  vi.spyOn(WafService, 'listAttackGroups').mockResolvedValue([
+    {
+      id: 7,
+      name: '宽松防误报',
+      block_threshold: 140,
+      levels: { sql_injection: 'balanced' },
+      updated_at: '2026-12-14T00:00:00Z',
+    },
+  ]);
+
+  render(
+    fixture(
+      new QueryClient(),
+      <AttackGroupSelect
+        node={{
+          id: 'inspect',
+          type: 'security_check',
+          position: { x: 0, y: 0 },
+          config: { attack_group_id: 7 },
+        }}
+        onChange={vi.fn()}
+      />,
+    ),
+  );
+
+  expect(await screen.findByText(/达到规则组拦截阈值（140）/)).toBeVisible();
 });

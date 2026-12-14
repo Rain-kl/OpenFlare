@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	attackLevelOff     = "off"
-	attackLevelObserve = "observe"
+	attackLevelOff          = "off"
+	attackLevelObserve      = "observe"
+	minAttackBlockThreshold = 1
+	maxAttackBlockThreshold = 1000
 )
 
 var attackCategories = map[string]struct{}{
@@ -35,7 +37,7 @@ var (
 	retiredAttackRuleIDs    = []string{"11131", "11132"}
 )
 
-// AttackGroupView defines a group's name, category levels, and per-rule overrides.
+// AttackGroupView defines a group's name, category levels, per-rule overrides, and block threshold.
 type AttackGroupView = cpsecurity.AttackGroup // @name model.OpenFlareAttackGroup
 
 // AttackGroupInput is the request shape for an attack protection group.
@@ -46,6 +48,8 @@ type AttackGroupInput struct {
 	Levels map[string]string `json:"levels" binding:"required"`
 	// Decimal CRS rule IDs mapped to off, enabled, or observe. Omit on update to retain overrides; {} clears them.
 	RuleOverrides map[string]string `json:"rule_overrides"`
+	// Cumulative raw evidence threshold triggering block (1-1000, default 70). Omit on update to retain existing threshold.
+	BlockThreshold *int `json:"block_threshold" minimum:"1" maximum:"1000"`
 }
 
 // ListAttackGroups returns all selectable attack protection groups.
@@ -76,7 +80,22 @@ func SaveAttackGroup(ctx context.Context, id uint, input AttackGroupInput) (*Att
 			return nil, &RuleValidationError{Err: fmt.Errorf(errAttackRuleOverride, key)}
 		}
 	}
-	group := &cpsecurity.AttackGroup{ID: id, Name: name, Levels: input.Levels, RuleOverrides: input.RuleOverrides}
+	var blockThreshold uint
+	if input.BlockThreshold != nil {
+		if *input.BlockThreshold < minAttackBlockThreshold || *input.BlockThreshold > maxAttackBlockThreshold {
+			return nil, &RuleValidationError{Err: errors.New(errAttackGroupThreshold)}
+		}
+		blockThreshold = uint(*input.BlockThreshold)
+	} else if id == 0 {
+		blockThreshold = cpsecurity.DefaultAttackGroupBlockThreshold
+	}
+	group := &cpsecurity.AttackGroup{
+		ID:             id,
+		Name:           name,
+		Levels:         input.Levels,
+		RuleOverrides:  input.RuleOverrides,
+		BlockThreshold: blockThreshold,
+	}
 	if err := cpsecurity.SaveAttackGroup(ctx, group); err != nil {
 		return nil, err
 	}
@@ -168,9 +187,13 @@ func ResolveAttackGroups(ctx context.Context, graphs ...RuntimeRuleGraph) error 
 				for _, ruleID := range retiredAttackRuleIDs {
 					delete(ruleOverrides, ruleID)
 				}
+				var threshold uint
+				if group.BlockThreshold != 0 && group.BlockThreshold != cpsecurity.DefaultAttackGroupBlockThreshold {
+					threshold = group.BlockThreshold
+				}
 				node.Type = "attack_protection"
 				node.Config = runtimeAttackGroup{
-					ID: group.ID, Name: group.Name, Levels: levels, RuleOverrides: ruleOverrides,
+					ID: group.ID, Name: group.Name, Levels: levels, RuleOverrides: ruleOverrides, BlockThreshold: threshold,
 				}
 				graph.Nodes[id] = node
 			}
@@ -180,8 +203,9 @@ func ResolveAttackGroups(ctx context.Context, graphs ...RuntimeRuleGraph) error 
 }
 
 type runtimeAttackGroup struct {
-	ID            uint              `json:"id"`
-	Name          string            `json:"name"`
-	Levels        map[string]string `json:"levels"`
-	RuleOverrides map[string]string `json:"rule_overrides,omitempty"`
+	ID             uint              `json:"id"`
+	Name           string            `json:"name"`
+	Levels         map[string]string `json:"levels"`
+	RuleOverrides  map[string]string `json:"rule_overrides,omitempty"`
+	BlockThreshold uint              `json:"block_threshold,omitempty"`
 }

@@ -38,7 +38,9 @@ import {
 } from '@/lib/services/openflare/attack-types';
 
 type Rule = (typeof catalog.rules)[number];
-type Preferences = Pick<AttackGroupInput, 'levels' | 'rule_overrides'>;
+type Preferences = Pick<AttackGroupInput, 'levels' | 'rule_overrides'> & {
+  block_threshold?: number;
+};
 type CatalogEditor = Preferences & {
   onRuleChange: (id: number, action: AttackRuleAction | undefined) => void;
 };
@@ -143,7 +145,7 @@ function AttackRuleCatalogContent({
         <DialogDescription>
           {t('catalog.version', {
             version: catalog.crs_version,
-            boundary: catalog.default_block_boundary,
+            boundary: editor?.block_threshold ?? catalog.default_block_boundary,
           })}
           {category && ` · ${t(`categories.${category}`)}`}
         </DialogDescription>
