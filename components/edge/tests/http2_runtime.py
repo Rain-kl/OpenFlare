@@ -63,9 +63,26 @@ class StreamOrigin(Controller):
 def main(edge_binary: Path) -> None:
     with SmokeEdge(edge_binary) as edge:
         edge.origin_server.RequestHandlerClass = StreamOrigin
-
+        # The Go client validates both the certificate chain and SNI. Give this
+        # isolated fixture an explicit DNS SAN and trust only its ephemeral PEM.
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-subj", f"/CN={HOST}", "-days", "1",
+                "-addext", f"subjectAltName=DNS:{HOST}",
+                "-out", str(edge.certificate), "-keyout", str(edge.key),
+            ],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["openssl", "verify", "-CAfile", str(edge.certificate),
+             "-verify_hostname", HOST, str(edge.certificate)],
+            check=True, capture_output=True,
+        )
         cert_pem = edge.certificate.read_text()
         key_pem = edge.key.read_text()
+        cert_sha256 = hashlib.sha256((cert_pem.strip() + "\n").encode()).hexdigest()
+        edge.server.cert_keys = {"1": (cert_sha256, key_pem)}
         active = release(
             2,
             edge.origin,
@@ -93,7 +110,7 @@ def main(edge_binary: Path) -> None:
             seconds=40,
         )
         ready = subprocess.run(
-            ["curl", "--silent", "--show-error", "--insecure", "--http2",
+            ["curl", "--silent", "--show-error", "--cacert", str(edge.certificate), "--http2",
              "--resolve", f"{HOST}:{edge.tls_port}:127.0.0.1",
              "--write-out", "\\n%{http_version}",
              f"https://{HOST}:{edge.tls_port}/test"],
@@ -101,7 +118,7 @@ def main(edge_binary: Path) -> None:
         )
         assert ready.stdout.splitlines() == ["http2-fixture /test", "2"], ready.stdout
         helper = edge.path / "http2-stalled-stream"
-        source = Path(__file__).with_name("http2_stalled_stream.go")
+        source = Path(__file__).parent / "testdata" / "http2_stalled_stream.go"
         subprocess.run(
             ["go", "build", "-o", str(helper), str(source)],
             check=True,
@@ -113,6 +130,7 @@ def main(edge_binary: Path) -> None:
                 str(helper),
                 "--host", HOST,
                 "--addr", f"127.0.0.1:{edge.tls_port}",
+                "--ca-cert", str(edge.certificate),
                 "--wait", "65s",
                 "--request-wait", "30s",
             ],

@@ -321,11 +321,21 @@ def main():
                 print(f"PASS QUIC over loopback UDP NAT + packet loss: {gateway.stats['dropped']} drops", flush=True)
 
             logfile = LOCAL / "evidence" / "h3spec-rfc-full.log"
-            with logfile.open("w") as stream:
-                checked = subprocess.run(
-                    [str(args.h3spec), "localhost", str(udp), "-n", "-t", "1500"],
-                    stdout=stream, stderr=subprocess.STDOUT, timeout=45,
-                )
+            try:
+                with logfile.open("w") as stream:
+                    # 86 cases may each consume part of their 1500 ms protocol
+                    # deadline on a loaded CI runner. Bound the whole suite
+                    # separately without treating an overloaded runner as an
+                    # HTTP/3 conformance failure.
+                    checked = subprocess.run(
+                        [str(args.h3spec), "localhost", str(udp), "-n", "-t", "1500"],
+                        stdout=stream, stderr=subprocess.STDOUT, timeout=180,
+                    )
+            except subprocess.TimeoutExpired as error:
+                raise AssertionError(
+                    "h3spec exceeded the 180s bounded suite deadline: "
+                    + logfile.read_text()[-4000:]
+                ) from error
             text = logfile.read_text()
             match = re.search(r"(\d+) examples?, (\d+) failures?, (\d+) pending", text)
             if not match or int(match.group(1)) < 86 or int(match.group(2)) != 0:

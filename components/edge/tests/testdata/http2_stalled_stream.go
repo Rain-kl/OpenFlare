@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -69,8 +70,14 @@ func (c *pausableConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-func newTransport(host, addr string, gate <-chan struct{}, ready chan<- struct{}) *http.Transport {
+func newTransport(host, addr string, roots *x509.CertPool, gate <-chan struct{}, ready chan<- struct{}) *http.Transport {
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	tlsConfig := &tls.Config{
+		ServerName: host,
+		RootCAs:    roots,
+		NextProtos: []string{"h2"},
+		MinVersion: tls.VersionTLS12,
+	}
 	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -82,12 +89,7 @@ func newTransport(host, addr string, gate <-chan struct{}, ready chan<- struct{}
 				return nil, err
 			}
 			pausable := &pausableConn{Conn: raw}
-			cfg := &tls.Config{
-				InsecureSkipVerify: true,
-				ServerName:         host,
-				NextProtos:         []string{"h2"},
-				MinVersion:         tls.VersionTLS12,
-			}
+			cfg := tlsConfig.Clone()
 			conn := tls.Client(pausable, cfg)
 			if err := conn.HandshakeContext(ctx); err != nil {
 				raw.Close()
@@ -108,7 +110,7 @@ func newTransport(host, addr string, gate <-chan struct{}, ready chan<- struct{}
 			}
 			return conn, nil
 		},
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ServerName: host, NextProtos: []string{"h2"}},
+		TLSClientConfig:     tlsConfig,
 		ForceAttemptHTTP2:   true,
 		MaxConnsPerHost:     1,
 		MaxIdleConns:        1,
@@ -120,12 +122,27 @@ func newTransport(host, addr string, gate <-chan struct{}, ready chan<- struct{}
 func main() {
 	host := flag.String("host", "h2-stream.edge.test", "TLS SNI and HTTP authority")
 	addr := flag.String("addr", "127.0.0.1:443", "Edge TLS listener address")
+	caCert := flag.String("ca-cert", "", "PEM certificate for the isolated local Edge TLS endpoint")
 	wait := flag.Duration("wait", 65*time.Second, "wait for handshake/response stream deadlines")
 	requestWait := flag.Duration("request-wait", 30*time.Second, "wait for the request-body read deadline")
 	flag.Parse()
+	if *caCert == "" {
+		fmt.Fprintln(os.Stderr, "--ca-cert is required")
+		os.Exit(2)
+	}
+	certificatePEM, err := os.ReadFile(*caCert)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read local TLS certificate: %v\n", err)
+		os.Exit(2)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(certificatePEM) {
+		fmt.Fprintln(os.Stderr, "local TLS certificate is not valid PEM")
+		os.Exit(2)
+	}
 
 	out := result{ReadinessWaitSeconds: int(wait.Seconds()), RequestBodyWaitSeconds: int(requestWait.Seconds())}
-	readinessStalled, readinessTimeout, err := checkReadiness(*host, *addr, *wait)
+	readinessStalled, readinessTimeout, err := checkReadiness(*host, *addr, roots, *wait)
 	if err != nil {
 		out.Details = "readiness probe: " + err.Error()
 		write(out)
@@ -135,7 +152,7 @@ func main() {
 	out.ReadinessTimeoutDetected = readinessTimeout
 	out.HTTP2Negotiated = true
 
-	requestTransport := newTransport(*host, *addr, nil, nil)
+	requestTransport := newTransport(*host, *addr, roots, nil, nil)
 	requestClient := &http.Client{Transport: requestTransport}
 	defer requestTransport.CloseIdleConnections()
 
@@ -230,10 +247,10 @@ type streamResult struct {
 	afterResetError    string
 }
 
-func checkReadiness(host, addr string, wait time.Duration) (bool, bool, error) {
+func checkReadiness(host, addr string, roots *x509.CertPool, wait time.Duration) (bool, bool, error) {
 	gate := make(chan struct{})
 	ready := make(chan struct{}, 1)
-	transport := newTransport(host, addr, gate, ready)
+	transport := newTransport(host, addr, roots, gate, ready)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 	done := make(chan error, 1)

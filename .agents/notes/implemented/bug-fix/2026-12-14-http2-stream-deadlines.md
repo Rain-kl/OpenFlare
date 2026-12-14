@@ -32,7 +32,7 @@ OpenFlare Edge 使用的 Pingora Core 0.9.1 在下游 HTTP/2 路径上缺少三�
 
 ## Verification
 
-`components/edge/tests/http2_runtime.py` 在本地 Controller 与 origin 上启动真实 Edge；`http2_stalled_stream.go` 使用 Go HTTP/2 客户端，观察握手、请求 DATA、响应流控等待、相邻请求与流复位后同一个 TCP 连接的复用。该入口不得依赖任何特定外部应用协议。
+`components/edge/tests/http2_runtime.py` 在本地 Controller 与 origin 上启动真实 Edge，签发仅用于本次测试的 SAN 证书，并交给 Go 客户端作为本地信任根进行 TLS 证书链与 SNI 校验；`components/edge/tests/testdata/http2_stalled_stream.go` 使用独立 Go HTTP/2 客户端，观察握手、请求 DATA、响应流控等待、相邻请求与流复位后同一个 TCP 连接的复用。`testdata/` 是测试夹具而非产品 Go 包，不应与 C 级磁盘故障夹具混编。该入口不得依赖任何特定外部应用协议。
 
 ```sh
 python3 components/edge/tests/http2_runtime.py /path/to/openflare-edge
