@@ -41,7 +41,7 @@ type predictorSnapshot struct {
 type QualityProvider struct {
 	mu       sync.Mutex
 	snapshot atomic.Pointer[predictorSnapshot]
-	loader   func(ctx context.Context) (*Predictor, error)
+	live     bool
 }
 
 var (
@@ -71,9 +71,7 @@ func clearLiveQualityProviders() {
 
 // NewQualityProvider constructs a QualityProvider backed by live database state.
 func NewQualityProvider() *QualityProvider {
-	p := &QualityProvider{
-		loader: LoadLivePredictor,
-	}
+	p := &QualityProvider{live: true}
 	registerLiveQualityProvider(p)
 	return p
 }
@@ -110,7 +108,7 @@ func (p *QualityProvider) EvaluateNode(ctx context.Context, nodeID string, clien
 	if trimmedID == "" {
 		return qualityapi.DefaultFallbackQuality("")
 	}
-	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
+	if p.live && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return qualityapi.DefaultFallbackQuality(trimmedID)
 	}
@@ -127,7 +125,7 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 	if len(nodeIDs) == 0 {
 		return out
 	}
-	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
+	if p.live && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		for _, id := range nodeIDs {
 			out[id] = qualityapi.DefaultFallbackQuality(strings.TrimSpace(id))
@@ -156,7 +154,7 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 
 // ExportSnapshot exports measured matrix rows and per-node priors in CompactQualitySnapshot v1 format.
 func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) (*qualityapi.CompactQualitySnapshot, error) {
-	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
+	if p.live && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 	}
@@ -186,18 +184,8 @@ func (p *QualityProvider) loadSnapshotInputs(
 	ctx context.Context,
 	nodeIDs []string,
 ) ([]cpnode.OpenFlareNode, []*networkquality.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
-	if p.loader != nil && db.Available(ctx) {
-		if loaded, err := p.loader(ctx); err == nil && loaded != nil {
-			p.snapshot.Store(&predictorSnapshot{
-				predictor:  loaded,
-				generation: CurrentRollupGeneration(),
-				loadedAt:   time.Now().UTC(),
-			})
-		}
-	}
-
 	snap := p.snapshot.Load()
-	if snap != nil && snap.predictor != nil && p.loader == nil {
+	if snap != nil && snap.predictor != nil && !p.live {
 		nodes := make([]cpnode.OpenFlareNode, 0, len(snap.predictor.nodes))
 		for _, n := range snap.predictor.nodes {
 			nodes = append(nodes, n)
@@ -213,13 +201,17 @@ func (p *QualityProvider) loadSnapshotInputs(
 		fb, err := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 		return nil, nil, fb, err
 	}
-	nodes, err := cpnode.ListNodes(ctx)
+	nodes, measuredRows, err := loadQualityInputs(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	measuredRows, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
-	if err != nil {
-		return nil, nil, nil, err
+	if p.live {
+		// Preserve query order in the exported snapshot and build the predictor
+		// from exactly those rows, even during a concurrent matrix rollup.
+		loaded := newLivePredictor(ctx, nodes, measuredRows)
+		p.snapshot.Store(&predictorSnapshot{
+			predictor: loaded, generation: loaded.generation, loadedAt: time.Now().UTC(),
+		})
 	}
 	return nodes, measuredRows, nil, nil
 }
@@ -318,7 +310,7 @@ func buildCompactNodePriors(
 }
 
 func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
-	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
+	if p.live && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return nil
 	}
@@ -329,7 +321,7 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 			return snap.predictor
 		}
 	}
-	if p.loader == nil || !db.Available(ctx) {
+	if !p.live || !db.Available(ctx) {
 		if snap := p.snapshot.Load(); snap != nil {
 			return snap.predictor
 		}
@@ -346,7 +338,7 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 			return snap.predictor
 		}
 	}
-	loaded, err := p.loader(ctx)
+	loaded, err := LoadLivePredictor(ctx)
 	if err != nil || loaded == nil {
 		if snap := p.snapshot.Load(); snap != nil {
 			return snap.predictor

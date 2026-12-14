@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -16,6 +17,7 @@ import (
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
@@ -161,7 +163,17 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 	})
 	assert.Equal(t, qualityapi.SourceTierGeoPrior, qGeoPrior.SourceTier)
 
+	queries := db.DB(ctx).Callback().Query()
+	matrixReads := 0
+	const callback = "test:count_snapshot_matrix_reads"
+	require.NoError(t, queries.Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "of_network_quality_matrix" {
+			matrixReads++
+		}
+	}))
 	snap, err := provider.ExportSnapshot(ctx, []string{"hk-1"})
+	require.NoError(t, queries.Remove(callback))
+	require.Equal(t, 1, matrixReads)
 	require.NoError(t, err)
 	assert.Equal(t, qualityapi.CompactSnapshotSchemaVersion, snap.SchemaVersion)
 	assert.Equal(t, QualityProviderName, snap.ProviderName)

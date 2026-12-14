@@ -381,14 +381,23 @@ func NewPredictor(
 
 // LoadLivePredictor builds a Predictor backed by current DB state and enables prediction_cache.
 func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
+	nodes, measured, err := loadQualityInputs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return newLivePredictor(ctx, nodes, measured), nil
+}
+
+func loadQualityInputs(ctx context.Context) ([]cpnode.OpenFlareNode, []*networkquality.OpenFlareNetworkQualityMatrix, error) {
 	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	measured, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
-	if err != nil {
-		return nil, err
-	}
+	return nodes, measured, err
+}
+
+func newLivePredictor(ctx context.Context, nodes []cpnode.OpenFlareNode, measured []*networkquality.OpenFlareNetworkQualityMatrix) *Predictor {
 	edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
 	if err != nil {
 		logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
@@ -396,7 +405,7 @@ func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
 	adj := buildObservedAdjacency(edges)
 	p := NewPredictor(time.Now().UTC(), nodes, measured, adj, currentErrorCalibration())
 	p.useCache = true
-	return p, nil
+	return p
 }
 
 func buildObservedAdjacency(edges []*networkquality.OpenFlareASTopologyEdge) map[uint32][]uint32 {
