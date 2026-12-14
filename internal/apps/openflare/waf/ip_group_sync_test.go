@@ -388,3 +388,160 @@ func TestStatusRatioClassTokenInExpr(t *testing.T) {
 	require.Len(t, result.MatchedIPs, 1)
 	assert.Equal(t, "203.0.113.40", result.MatchedIPs[0])
 }
+
+func TestParseIPGroupAutoConfigTTL(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantTTL int
+		wantErr string
+	}{
+		{name: "omitted defaults to permanent", raw: `{"lookback":"1h","rules":[]}`, wantTTL: -1},
+		{name: "null defaults to permanent", raw: `{"lookback":"1h","ttl":null,"rules":[]}`, wantTTL: -1},
+		{name: "zero normalizes to permanent", raw: `{"lookback":"1h","ttl":0,"rules":[]}`, wantTTL: -1},
+		{name: "minus one stays permanent", raw: `{"lookback":"1h","ttl":-1,"rules":[]}`, wantTTL: -1},
+		{name: "positive seconds", raw: `{"lookback":"1h","ttl":3600,"rules":[]}`, wantTTL: 3600},
+		{name: "below minus one rejected", raw: `{"lookback":"1h","ttl":-2,"rules":[]}`, wantErr: "ttl must be -1"},
+		{name: "string rejected", raw: `{"lookback":"1h","ttl":"1h","rules":[]}`, wantErr: "ttl must be -1"},
+		{name: "decimal rejected", raw: `{"lookback":"1h","ttl":1.5,"rules":[]}`, wantErr: "ttl must be -1"},
+		{name: "exceeds max rejected", raw: `{"lookback":"1h","ttl":315360001,"rules":[]}`, wantErr: "ttl must not exceed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseIPGroupAutoConfig(json.RawMessage(tc.raw))
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantTTL, cfg.TTL)
+		})
+	}
+}
+
+func TestSyncIPGroupAutomaticTTLRefreshAndExpiry(t *testing.T) {
+	cleanup := setupIPGroupSyncTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	t0 := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	seedWAFAccessLogs(t, ctx, t0.Add(-5*time.Second), "203.0.113.10", "app.example.com", 5, 5)
+	seedWAFAccessLogs(t, ctx, t0.Add(-5*time.Second), "203.0.113.11", "app.example.com", 5, 5)
+
+	created, err := CreateIPGroup(ctx, IPGroupInput{
+		Name:    "auto ttl group",
+		Type:    wafIPGroupTypeAutomatic,
+		Enabled: true,
+		AutoConfig: json.RawMessage(`{
+			"lookback": "10m",
+			"ttl": 3600,
+			"rules": [{"name":"any","expr":"request_count >= 5"}]
+		}`),
+	})
+	require.NoError(t, err)
+
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, created.ID)
+	require.NoError(t, err)
+	res0, err := syncIPGroupAutomatic(ctx, group, t0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"203.0.113.10", "203.0.113.11"}, res0.Group.IPList)
+	require.Len(t, res0.Group.ExtIPs, 2)
+
+	// Re-hit only 203.0.113.10 at t0+30m: its captured_at resets to t1 while 203.0.113.11 keeps t0.
+	t1 := t0.Add(30 * time.Minute)
+	seedWAFAccessLogs(t, ctx, t1.Add(-5*time.Second), "203.0.113.10", "app.example.com", 5, 5)
+	group, err = cpsecurity.GetWAFIPGroupByID(ctx, created.ID)
+	require.NoError(t, err)
+	res1, err := syncIPGroupAutomatic(ctx, group, t1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"203.0.113.10", "203.0.113.11"}, res1.Group.IPList)
+	capturedByIP := make(map[string]string, len(res1.Group.ExtIPs))
+	for _, ext := range res1.Group.ExtIPs {
+		capturedByIP[ext.IP] = ext.CapturedAt
+	}
+	assert.Equal(t, t1.Format(time.RFC3339), capturedByIP["203.0.113.10"])
+	assert.Equal(t, t0.Format(time.RFC3339), capturedByIP["203.0.113.11"])
+
+	// At t0+60m (exact expiration boundary for 203.0.113.11), 203.0.113.11 is removed while renewed 203.0.113.10 stays.
+	t2 := t0.Add(60 * time.Minute)
+	group, err = cpsecurity.GetWAFIPGroupByID(ctx, created.ID)
+	require.NoError(t, err)
+	res2, err := syncIPGroupAutomatic(ctx, group, t2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"203.0.113.10"}, res2.Group.IPList)
+	require.Len(t, res2.Group.ExtIPs, 1)
+	assert.Equal(t, "203.0.113.10", res2.Group.ExtIPs[0].IP)
+
+	// At t1+60m, renewed 203.0.113.10 also expires and is removed.
+	t3 := t1.Add(60 * time.Minute)
+	group, err = cpsecurity.GetWAFIPGroupByID(ctx, created.ID)
+	require.NoError(t, err)
+	res3, err := syncIPGroupAutomatic(ctx, group, t3)
+	require.NoError(t, err)
+	assert.Empty(t, res3.Group.IPList)
+	assert.Empty(t, res3.Group.ExtIPs)
+}
+
+func TestSyncDueWAFIPGroupsPrunesExpiredBeforeNextSync(t *testing.T) {
+	cleanup := setupIPGroupSyncTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	future := now.Add(12 * time.Hour)
+
+	ttlExtJSON, err := json.Marshal([]ipGroupExtIP{
+		{IP: "203.0.113.50", CapturedAt: now.Add(-2 * time.Hour)},
+		{IP: "203.0.113.51", CapturedAt: now.Add(-10 * time.Minute)},
+	})
+	require.NoError(t, err)
+	ttlGroup := &cpsecurity.WAFIPGroup{
+		Name:                "auto-ttl-not-due",
+		Type:                wafIPGroupTypeAutomatic,
+		Enabled:             true,
+		IPList:              `["203.0.113.50","203.0.113.51"]`,
+		AutoConfig:          `{"lookback":"1h","ttl":3600,"rules":[{"expr":"request_count > 100"}]}`,
+		ExtIPs:              string(ttlExtJSON),
+		SyncIntervalMinutes: 1440,
+		NextSyncAt:          &future,
+	}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ttlGroup))
+
+	permExtJSON, err := json.Marshal([]ipGroupExtIP{
+		{IP: "203.0.113.60", CapturedAt: now.Add(-48 * time.Hour)},
+	})
+	require.NoError(t, err)
+	permGroup := &cpsecurity.WAFIPGroup{
+		Name:                "auto-permanent-not-due",
+		Type:                wafIPGroupTypeAutomatic,
+		Enabled:             true,
+		IPList:              `["203.0.113.60"]`,
+		AutoConfig:          `{"lookback":"1h","ttl":-1,"rules":[{"expr":"request_count > 100"}]}`,
+		ExtIPs:              string(permExtJSON),
+		SyncIntervalMinutes: 1440,
+		NextSyncAt:          &future,
+	}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, permGroup))
+
+	require.NoError(t, SyncDueWAFIPGroups(ctx))
+
+	ttlAfter, err := cpsecurity.GetWAFIPGroupByID(ctx, ttlGroup.ID)
+	require.NoError(t, err)
+	ipsAfter, err := cpsecurity.DecodeWAFIPList(ttlAfter.IPList)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"203.0.113.51"}, ipsAfter)
+	extAfter, err := decodeIPGroupExtIPs(ttlAfter.ExtIPs)
+	require.NoError(t, err)
+	require.Len(t, extAfter, 1)
+	assert.Equal(t, "203.0.113.51", extAfter[0].IP)
+	assert.Nil(t, ttlAfter.LastSyncedAt)
+	require.NotNil(t, ttlAfter.NextSyncAt)
+	assert.True(t, ttlAfter.NextSyncAt.Equal(future))
+
+	permAfter, err := cpsecurity.GetWAFIPGroupByID(ctx, permGroup.ID)
+	require.NoError(t, err)
+	permIPs, err := cpsecurity.DecodeWAFIPList(permAfter.IPList)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"203.0.113.60"}, permIPs)
+}

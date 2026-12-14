@@ -7,11 +7,12 @@ Aggregate edge request logs per client IP over a lookback window and evaluate Ex
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `lookback` | string | Go Duration window (`30m`, `1h`); default `1h`, max `30d` (legacy integer `lookback_minutes` supported) |
-| `rules` | array | Rule list; any rule returning `true` adds the client IP |
+| `ttl` | int | Member lifetime in seconds. `-1`, `0`, or omitted means permanent; a positive integer (for example `3600` or `86400`) resets the remaining lifetime whenever a rule matches again, and expired members are removed by the 5-minute background sweep even before the next scheduled sync interval |
+| `rules` | array | Rule list; any rule returning `true` adds the client IP or resets its remaining lifetime |
 | `rules[].name` | string | Rule label displayed in the console and error messages |
 | `rules[].expr` | string | Expr expression returning a boolean |
 
-Both scheduled runs and **Test Rule** group by normalized `remote_addr` while automatically skipping private IPv4, IPv6 ULA, loopback, link-local, unspecified, multicast, and broadcast addresses (including IPv4-mapped IPv6).
+Both scheduled runs and **Test Rule** group by normalized `remote_addr` while automatically skipping private IPv4, IPv6 ULA, loopback, link-local, unspecified, multicast, and broadcast addresses (including IPv4-mapped IPv6). While abnormal requests stay inside the `lookback` window, consecutive rule syncs continue matching the IP and extend its expiration time.
 
 ## 2. Variables & Functions
 
@@ -51,6 +52,7 @@ Combined example:
 ```json
 {
   "lookback": "2h",
+  "ttl": 86400,
   "rules": [
     {
       "name": "Single-IP high-frequency 404 scanning",
@@ -67,4 +69,4 @@ Combined example:
 ## 4. Best Practices
 
 - Validate new thresholds with **Test Rule** over a short `lookback` before saving.
-- Store permanent allow or block entries in a separate manual IP group, since scheduled evaluations overwrite auto IP group membership on each run.
+- Automatic IP groups keep unexpired members and reset their remaining lifetime on repeat matches, removing only expired or non-public addresses; store permanent allow or manually managed block entries in a separate manual IP group and combine them in WAF rule flows.

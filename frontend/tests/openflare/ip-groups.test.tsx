@@ -17,6 +17,7 @@ import IPGroupsPage from '@/app/(main)/ip-groups/page';
 import IPGroupDetail from '@/app/(main)/ip-groups/detail/page';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { WafService, type WAFIPGroup } from '@/lib/services/openflare';
+import { formatIPGroupBanRemaining } from '@/lib/utils/ip-group';
 import messages from '@/messages/zh-CN.json';
 
 const route = vi.hoisted(() => ({
@@ -657,4 +658,59 @@ it('does not publish the previous draft preview or rewrite unrelated Expr fields
       }),
     ),
   );
+});
+
+it('switches the editor sidebar card to the Expr syntax guide only in automatic mode', async () => {
+  route.search = '';
+  const user = userEvent.setup();
+  mount(<IPGroupEditor />);
+  expect(screen.getByText(t('intel.referenceTitle'))).toBeInTheDocument();
+  expect(screen.queryByText(t('syntax.title'))).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole('radio', { name: t('types.automatic') }));
+  expect(screen.getByText(t('syntax.title'))).toBeInTheDocument();
+  expect(screen.queryByText(t('intel.referenceTitle'))).not.toBeInTheDocument();
+  for (const token of [
+    'lookback',
+    'ttl',
+    'rules[].expr',
+    'request_count',
+    'last_seen_unix',
+    'StatusCount(code)',
+    'StatusRatio(code)',
+  ]) {
+    expect(screen.getByText(token)).toBeInTheDocument();
+  }
+
+  await user.click(screen.getByRole('radio', { name: t('types.manual') }));
+  expect(screen.getByText(t('intel.referenceTitle'))).toBeInTheDocument();
+  expect(screen.queryByText(t('syntax.title'))).not.toBeInTheDocument();
+});
+
+it('formats sub-minute unexpired TTL remaining time as at least 1 minute', () => {
+  const capturedAt = '2026-12-14T00:00:00.000Z';
+  const translate = (
+    key:
+      | 'ban.permanent'
+      | 'ban.expired'
+      | 'ban.minutesLater'
+      | 'ban.hoursLater',
+    values?: { count: number },
+  ) => t(key, values);
+  expect(
+    formatIPGroupBanRemaining(
+      capturedAt,
+      60,
+      new Date('2026-12-14T00:00:50.000Z'),
+      translate,
+    ),
+  ).toBe(t('ban.minutesLater', { count: 1 }));
+  expect(
+    formatIPGroupBanRemaining(
+      capturedAt,
+      60,
+      new Date('2026-12-14T00:01:00.000Z'),
+      translate,
+    ),
+  ).toBe(t('ban.expired'));
 });

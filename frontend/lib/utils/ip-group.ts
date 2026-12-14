@@ -71,8 +71,9 @@ export function formatIPGroupBanRemaining(
   if (expireDate.getTime() <= reference.getTime()) {
     return t ? t('ban.expired') : runtimeText('expired_2fe0e333');
   }
-  const diffMins = Math.round(
-    (expireDate.getTime() - reference.getTime()) / (60 * 1000),
+  const diffMins = Math.max(
+    1,
+    Math.round((expireDate.getTime() - reference.getTime()) / (60 * 1000)),
   );
   if (diffMins < 60) {
     return t

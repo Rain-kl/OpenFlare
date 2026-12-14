@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,7 @@ const (
 	defaultWAFIPGroupAutoLookback    = "1h"
 	defaultWAFIPGroupAutoLookbackDur = time.Hour
 	maxWAFIPGroupAutoLookback        = 30 * 24 * time.Hour
+	maxWAFIPGroupAutoTTL             = 3650 * 24 * 3600
 )
 
 // IPGroupAutoTestInput tests automatic IP group configuration.
@@ -88,22 +92,35 @@ func parseIPGroupAutoConfig(raw json.RawMessage) (ipGroupAutoConfig, error) {
 	if text == "" {
 		text = "{}"
 	}
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
 	var object map[string]any
-	if err := json.Unmarshal([]byte(text), &object); err != nil || object == nil {
+	if err := dec.Decode(&object); err != nil || object == nil {
 		return ipGroupAutoConfig{}, errors.New("automatic IP group configuration must be a JSON object")
 	}
-	var config ipGroupAutoConfig
-	if err := json.Unmarshal([]byte(text), &config); err != nil {
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return ipGroupAutoConfig{}, errors.New("automatic IP group configuration must be a JSON object")
 	}
 	lookbackDur, lookbackText, err := resolveIPGroupAutoLookback(object)
 	if err != nil {
 		return ipGroupAutoConfig{}, err
 	}
-	config.Lookback = lookbackText
-	config.lookbackDuration = lookbackDur
-	if config.TTL == 0 {
-		config.TTL = -1
+	ttl, err := resolveIPGroupAutoTTL(object)
+	if err != nil {
+		return ipGroupAutoConfig{}, err
+	}
+	var rawRules struct {
+		Rules []ipGroupAutoRule `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(text), &rawRules); err != nil {
+		return ipGroupAutoConfig{}, errors.New("automatic IP group rules must be an array")
+	}
+	config := ipGroupAutoConfig{
+		Lookback:         lookbackText,
+		TTL:              ttl,
+		Rules:            rawRules.Rules,
+		lookbackDuration: lookbackDur,
 	}
 	if config.Rules == nil {
 		config.Rules = []ipGroupAutoRule{}
@@ -120,6 +137,49 @@ func parseIPGroupAutoConfig(raw json.RawMessage) (ipGroupAutoConfig, error) {
 		config.Rules[i] = rule
 	}
 	return config, nil
+}
+
+func resolveIPGroupAutoTTL(object map[string]any) (int, error) {
+	raw, ok := object["ttl"]
+	if !ok || raw == nil {
+		return -1, nil
+	}
+	var ttl int64
+	switch v := raw.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseInt(string(v), 10, 64)
+		if err != nil {
+			return 0, errors.New("ttl must be -1 (permanent) or a positive integer in seconds")
+		}
+		ttl = parsed
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return 0, errors.New("ttl must be -1 (permanent) or a positive integer in seconds")
+		}
+		if v > float64(maxWAFIPGroupAutoTTL) {
+			return 0, fmt.Errorf("ttl must not exceed %d seconds", maxWAFIPGroupAutoTTL)
+		}
+		if v < -1 {
+			return 0, errors.New("ttl must be -1 (permanent) or a positive integer in seconds")
+		}
+		ttl = int64(v)
+	case int:
+		ttl = int64(v)
+	case int64:
+		ttl = v
+	default:
+		return 0, errors.New("ttl must be -1 (permanent) or a positive integer in seconds")
+	}
+	if ttl == 0 || ttl == -1 {
+		return -1, nil
+	}
+	if ttl < -1 {
+		return 0, errors.New("ttl must be -1 (permanent) or a positive integer in seconds")
+	}
+	if ttl > maxWAFIPGroupAutoTTL {
+		return 0, fmt.Errorf("ttl must not exceed %d seconds", maxWAFIPGroupAutoTTL)
+	}
+	return int(ttl), nil
 }
 
 // resolveIPGroupAutoLookback accepts lookback as duration string (60m/1h) or legacy lookback_minutes number.
@@ -189,7 +249,11 @@ func parseIPGroupLookbackValue(raw any) (time.Duration, string, error) {
 		}
 		return dur, formatLookbackDuration(dur), nil
 	case json.Number:
-		return parseIPGroupLookbackValue(string(v))
+		f, err := v.Float64()
+		if err != nil {
+			return 0, "", errors.New("invalid lookback format; use a duration such as 60m or 1h")
+		}
+		return parseIPGroupLookbackValue(f)
 	default:
 		return 0, "", errors.New("invalid lookback format; use a duration such as 60m or 1h")
 	}

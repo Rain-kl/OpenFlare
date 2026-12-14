@@ -30,6 +30,7 @@ import { parseAutomaticConfig } from '@/lib/utils/ip-group';
 import { useSaveGroup } from '../components/group-actions';
 import { MemberTable } from '../components/member-table';
 import { ExprEditor } from './expr-editor';
+import { ExprSyntaxCard } from './expr-syntax-card';
 import { memberCoverage, splitMembers } from './members';
 
 const kinds = ['manual', 'subscription', 'automatic'] as const;
@@ -307,7 +308,7 @@ export function GroupEditor({
           </>
         }
       />
-      <div className='grid items-start gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(15rem,2fr)]'>
+      <div className='grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]'>
         <div className='min-w-0 space-y-4'>
           <SectionCard
             title={t('intel.basic')}
@@ -413,7 +414,7 @@ export function GroupEditor({
             </p>
           )}
         </div>
-        <aside className='space-y-4'>
+        <aside className='min-w-0 space-y-4'>
           <SectionCard
             title={t('intel.summary')}
             action={
@@ -447,11 +448,15 @@ export function GroupEditor({
               ]}
             />
           </SectionCard>
-          <SectionCard title={t('intel.referenceTitle')}>
-            <p className='text-xs leading-relaxed text-muted-foreground'>
-              {t('intel.subtitle')}
-            </p>
-          </SectionCard>
+          {kind === 'automatic' ? (
+            <ExprSyntaxCard />
+          ) : (
+            <SectionCard title={t('intel.referenceTitle')}>
+              <p className='text-xs leading-relaxed text-muted-foreground'>
+                {t('intel.subtitle')}
+              </p>
+            </SectionCard>
+          )}
         </aside>
       </div>
     </form>

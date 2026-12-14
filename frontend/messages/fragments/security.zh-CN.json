@@ -324,6 +324,38 @@
       "unknownCountry": "未知",
       "countryUnavailable": "国家信息不可用",
       "selectLoaded": "选择已显示的全部成员"
+    },
+    "syntax": {
+      "title": "语法说明",
+      "description": "自动 IP 组配置字段与 Expr 表达式变量说明。",
+      "fieldsTitle": "配置字段",
+      "variablesTitle": "可用变量",
+      "functionsTitle": "可用函数",
+      "operatorsTitle": "运算符与说明",
+      "fields": {
+        "lookback": "日志回看窗口（Go Duration，如 30m、1h）；默认 1h，最长 30d，兼容旧整数参数 lookback_minutes。",
+        "ttl": "成员有效期（秒）。-1、0 或省略表示永久有效；填写正整数（如 3600）后，再次命中规则会重置剩余有效期，到期后自动移除。",
+        "rules": "规则列表；同一 IP 只要命中任意一条规则即会被收录或续期。",
+        "ruleName": "规则名称，用于详情展示和语法校验错误提示。",
+        "ruleExpr": "按客户端 IP 求值的布尔 Expr 表达式。"
+      },
+      "vars": {
+        "ip": "当前评估的规范化客户端 IP。",
+        "requestCount": "回看窗口内的总请求数。",
+        "status404Count": "返回 HTTP 404 状态码的请求数。",
+        "status404Ratio": "HTTP 404 请求占比，范围 0 至 1（如 0.8 表示 80%）。",
+        "ipHostCount": "Host 请求头为纯 IP 字面量（如 203.0.113.10）的请求数。",
+        "ipHostRatio": "纯 IP Host 请求占比，范围 0 至 1。",
+        "clientErrorCount": "返回 4xx 状态码的请求总数。",
+        "serverErrorCount": "返回 5xx 状态码的请求总数。",
+        "lastSeenUnix": "回看窗口内最近一次请求的 Unix 秒级时间戳。"
+      },
+      "funcs": {
+        "statusCount": "返回指定状态码（如 403）或状态分类（如 \"4xx\"）的请求计数。",
+        "statusRatio": "返回指定状态码（如 502）或状态分类（如 \"5xx\"）的请求占比（0 至 1）。"
+      },
+      "publicOnlyNote": "评估仅按公网客户端 IP 聚合，自动跳过私网、回环、链路本地、多播及保留地址。",
+      "ttlNote": "后台任务每 5 分钟巡检一次已到期成员并自动移除，即使未到下一次规则同步时间也会提前清理并同步至节点。"
     }
   },
   "securitySettings": {

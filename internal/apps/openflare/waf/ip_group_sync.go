@@ -138,21 +138,118 @@ type ipGroupAutoAccumulator struct {
 	statusCounts     map[int]int
 }
 
-// SyncDueWAFIPGroups syncs all enabled automatic/subscription IP groups that are due.
+// SyncDueWAFIPGroups syncs all enabled automatic/subscription IP groups that are due,
+// and prunes expired members from other enabled custom automatic IP groups.
 func SyncDueWAFIPGroups(ctx context.Context) error {
 	now := time.Now().UTC()
 	groups, err := cpsecurity.ListDueWAFIPGroups(ctx, now)
 	if err != nil {
 		return err
 	}
+	syncedIDs := make(map[uint]struct{}, len(groups))
 	var syncErrs []error
 	for _, group := range groups {
+		if group != nil {
+			syncedIDs[group.ID] = struct{}{}
+		}
 		if _, err := syncOpenFlareWAFIPGroup(ctx, group, now); err != nil && !errors.Is(err, ErrIPGroupSyncConflict) {
 			logger.WarnF(ctx, "[OpenFlareWAF] sync due IP group %d (%s) failed: %v", group.ID, group.Name, err)
 			syncErrs = append(syncErrs, fmt.Errorf("sync IP group %d (%s): %w", group.ID, group.Name, err))
 		}
 	}
+	if pruneErr := pruneExpiredAutomaticWAFIPGroups(ctx, now, syncedIDs); pruneErr != nil {
+		syncErrs = append(syncErrs, pruneErr)
+	}
 	return errors.Join(syncErrs...)
+}
+
+func isExtIPExpired(capturedAt time.Time, ttlSeconds int, now time.Time) bool {
+	return ttlSeconds > 0 && !capturedAt.Add(time.Duration(ttlSeconds)*time.Second).After(now)
+}
+
+func pruneExpiredAutomaticWAFIPGroups(ctx context.Context, now time.Time, syncedIDs map[uint]struct{}) error {
+	groups, err := cpsecurity.ListEnabledCustomAutomaticWAFIPGroups(ctx)
+	if err != nil {
+		return err
+	}
+	var pruneErrs []error
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		if _, alreadySynced := syncedIDs[group.ID]; alreadySynced {
+			continue
+		}
+		config, err := parseIPGroupAutoConfig(json.RawMessage(group.AutoConfig))
+		if err != nil {
+			logger.WarnF(ctx, "[OpenFlareWAF] parse auto_config for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+			continue
+		}
+		if config.TTL <= 0 {
+			continue
+		}
+		existingExtIPs, err := decodeIPGroupExtIPs(group.ExtIPs)
+		if err != nil {
+			logger.WarnF(ctx, "[OpenFlareWAF] decode ext_ips for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+			continue
+		}
+		activeExtIPs := make([]ipGroupExtIP, 0, len(existingExtIPs))
+		activeSet := make(map[string]struct{}, len(existingExtIPs))
+		expiredSet := make(map[string]struct{})
+		for _, extIP := range existingExtIPs {
+			if !iputil.IsPublicString(extIP.IP) || isExtIPExpired(extIP.CapturedAt, config.TTL, now) {
+				expiredSet[extIP.IP] = struct{}{}
+				continue
+			}
+			activeExtIPs = append(activeExtIPs, extIP)
+			activeSet[extIP.IP] = struct{}{}
+		}
+		if len(activeExtIPs) == len(existingExtIPs) {
+			continue
+		}
+		currentIPs, err := cpsecurity.DecodeWAFIPList(group.IPList)
+		if err != nil {
+			logger.WarnF(ctx, "[OpenFlareWAF] decode ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+			continue
+		}
+		remainingIPs := make([]string, 0, len(currentIPs))
+		for _, ip := range currentIPs {
+			if _, expired := expiredSet[ip]; expired {
+				if _, stillActive := activeSet[ip]; !stillActive {
+					continue
+				}
+			}
+			remainingIPs = append(remainingIPs, ip)
+		}
+		normalizedIPs, err := normalizeIPList(remainingIPs)
+		if err != nil {
+			logger.WarnF(ctx, "[OpenFlareWAF] normalize ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+			continue
+		}
+		extIPsJSON, err := json.Marshal(activeExtIPs)
+		if err != nil {
+			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
+			continue
+		}
+		ipListJSON, err := json.Marshal(normalizedIPs)
+		if err != nil {
+			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
+			continue
+		}
+		previousMembers := group.IPList
+		group.IPList = string(ipListJSON)
+		group.ExtIPs = string(extIPsJSON)
+		applied, err := cpsecurity.UpdateWAFIPGroupMembers(ctx, group)
+		if err != nil {
+			logger.WarnF(ctx, "[OpenFlareWAF] persist TTL-pruned members for IP group %d (%s) failed: %v", group.ID, group.Name, err)
+			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
+			continue
+		}
+		if applied && previousMembers != group.IPList {
+			websocket.NotifyAgentConfigChanged(ctx)
+		}
+	}
+	return errors.Join(pruneErrs...)
 }
 
 func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
@@ -215,14 +312,8 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 
 	activeExtIPs := make([]ipGroupExtIP, 0, len(existingExtIPs))
 	for _, extIP := range existingExtIPs {
-		if !iputil.IsPublicString(extIP.IP) {
+		if !iputil.IsPublicString(extIP.IP) || isExtIPExpired(extIP.CapturedAt, config.TTL, now) {
 			continue
-		}
-		if config.TTL > 0 {
-			expirationTime := extIP.CapturedAt.Add(time.Duration(config.TTL) * time.Second)
-			if expirationTime.Before(now) {
-				continue
-			}
 		}
 		activeExtIPs = append(activeExtIPs, extIP)
 	}
@@ -268,6 +359,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 		return nil, err
 	}
 
+	previousMembers := group.IPList
 	nextSyncAt := now.Add(time.Duration(normalizeIPGroupSyncInterval(group.SyncIntervalMinutes)) * time.Minute)
 	group.IPList = string(ipListJSON)
 	group.ExtIPs = string(extIPsJSON)
@@ -275,7 +367,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = ipGroupSyncSuccess
 	group.LastSyncMessage = fmt.Sprintf("Automatic rules completed; matched %d IPs, currently active %d IPs", len(ips), len(finalIPs))
-	return commitIPGroupSync(ctx, group, len(finalIPs), true)
+	return commitIPGroupSync(ctx, group, len(finalIPs), previousMembers != group.IPList)
 }
 
 func commitIPGroupSync(ctx context.Context, group *cpsecurity.WAFIPGroup, count int, notify bool) (*IPGroupSyncResult, error) {

@@ -296,6 +296,47 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	return groups, err
 }
 
+// ListEnabledCustomAutomaticWAFIPGroups returns enabled custom automatic IP groups that currently hold tracked member entries.
+func ListEnabledCustomAutomaticWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var groups []*WAFIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Where(
+		"enabled = ? AND type = ? AND builtin_key = '' AND ext_ips <> '[]'",
+		true, "automatic",
+	).Order("id asc").Find(&groups).Error
+	return groups, err
+}
+
+func withCustomGroupOptimisticLock(conn, query *gorm.DB, updatedAt time.Time) *gorm.DB {
+	if conn.Name() == "sqlite" && updatedAt.Nanosecond() == 0 {
+		// SQLite CURRENT_TIMESTAMP on imports uses plain UTC seconds, while
+		// application writes include the offset. Match only that exact second.
+		return query.Where("updated_at IN (?, ?)", updatedAt, updatedAt.UTC().Format(time.DateTime))
+	}
+	// The administrator can edit a custom source, members or type mid-fetch.
+	return query.Where("updated_at = ?", updatedAt)
+}
+
+// UpdateWAFIPGroupMembers updates only ip_list and ext_ips when the group's updated_at still matches.
+func UpdateWAFIPGroupMembers(ctx context.Context, group *WAFIPGroup) (bool, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return false, db.ErrDatabaseNotInitialized
+	}
+	if group == nil {
+		return false, errors.New("waf ip group is nil")
+	}
+	query := withCustomGroupOptimisticLock(conn, conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID), group.UpdatedAt)
+	result := query.Updates(map[string]any{
+		"ip_list": group.IPList,
+		"ext_ips": group.ExtIPs,
+	})
+	return result.RowsAffected != 0, result.Error
+}
+
 // UpdateWAFIPGroupSyncResult returns false when a newer group state superseded the sync.
 func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, error) {
 	conn := db.DB(ctx)
@@ -307,13 +348,8 @@ func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, e
 		// Do not let an older sync or a previous policy replace a newer snapshot.
 		query = query.Where("enabled = ? AND auto_config = ? AND sync_interval_minutes = ? AND (last_synced_at IS NULL OR last_synced_at < ?)",
 			true, group.AutoConfig, group.SyncIntervalMinutes, group.LastSyncedAt)
-	} else if conn.Name() == "sqlite" && group.UpdatedAt.Nanosecond() == 0 {
-		// SQLite CURRENT_TIMESTAMP on imports uses plain UTC seconds, while
-		// application writes include the offset. Match only that exact second.
-		query = query.Where("updated_at IN (?, ?)", group.UpdatedAt, group.UpdatedAt.UTC().Format(time.DateTime))
 	} else {
-		// The administrator can edit a custom source, members or type mid-fetch.
-		query = query.Where("updated_at = ?", group.UpdatedAt)
+		query = withCustomGroupOptimisticLock(conn, query, group.UpdatedAt)
 	}
 	if group.LastSyncStatus == "failed" {
 		query = query.Omit("ip_list", "ext_ips")

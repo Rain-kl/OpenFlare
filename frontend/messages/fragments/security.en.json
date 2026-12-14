@@ -324,6 +324,38 @@
       "unknownCountry": "Unknown",
       "countryUnavailable": "Country data unavailable",
       "selectLoaded": "Select all displayed members"
+    },
+    "syntax": {
+      "title": "Syntax reference",
+      "description": "Configuration fields and Expr variables for automatic IP groups.",
+      "fieldsTitle": "Configuration fields",
+      "variablesTitle": "Variables",
+      "functionsTitle": "Functions",
+      "operatorsTitle": "Operators and notes",
+      "fields": {
+        "lookback": "Log lookback window in Go Duration syntax (for example, 30m or 1h). Defaults to 1h with a 30d maximum; legacy integer lookback_minutes is also supported.",
+        "ttl": "Member lifetime in seconds. -1, 0, or omitted means permanent; a positive integer (for example, 3600) resets the remaining lifetime on each rule match and removes the member upon expiration.",
+        "rules": "Array of rules. Matching any rule adds the client IP or resets its remaining lifetime.",
+        "ruleName": "Optional rule label shown in group details and validation errors.",
+        "ruleExpr": "Boolean Expr expression evaluated per client IP."
+      },
+      "vars": {
+        "ip": "Normalized client IP address under evaluation.",
+        "requestCount": "Total requests within the lookback window.",
+        "status404Count": "Requests returning HTTP 404.",
+        "status404Ratio": "Share of HTTP 404 responses, from 0 to 1 (for example, 0.8 means 80%).",
+        "ipHostCount": "Requests whose Host header is a bare IP address (for example, 203.0.113.10).",
+        "ipHostRatio": "Share of requests using a bare IP Host header, from 0 to 1.",
+        "clientErrorCount": "Total responses with 4xx status codes.",
+        "serverErrorCount": "Total responses with 5xx status codes.",
+        "lastSeenUnix": "Unix timestamp in seconds of the latest request in the window."
+      },
+      "funcs": {
+        "statusCount": "Response count for an exact status code (for example, 403) or class (for example, \"4xx\").",
+        "statusRatio": "Response ratio from 0 to 1 for an exact status code (for example, 502) or class (for example, \"5xx\")."
+      },
+      "publicOnlyNote": "Evaluation aggregates only public client IP addresses and automatically skips private, loopback, link-local, multicast, and reserved ranges.",
+      "ttlNote": "A background job checks for expired members every 5 minutes and removes them automatically, updating edge nodes even before the next scheduled rule sync."
     }
   },
   "securitySettings": {

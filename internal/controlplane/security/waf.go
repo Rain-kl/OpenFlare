@@ -126,6 +126,16 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	return store.ListDueWAFIPGroups(ctx, now)
 }
 
+// ListEnabledCustomAutomaticWAFIPGroups returns enabled custom automatic IP groups with tracked members.
+func ListEnabledCustomAutomaticWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
+	return store.ListEnabledCustomAutomaticWAFIPGroups(ctx)
+}
+
+// UpdateWAFIPGroupMembers updates only ip_list and ext_ips when the group has not changed concurrently.
+func UpdateWAFIPGroupMembers(ctx context.Context, group *WAFIPGroup) (bool, error) {
+	return store.UpdateWAFIPGroupMembers(ctx, group)
+}
+
 // UpdateWAFIPGroupSyncResult returns false when a newer group state superseded the sync.
 func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, error) {
 	return store.UpdateWAFIPGroupSyncResult(ctx, group)
