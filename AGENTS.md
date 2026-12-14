@@ -139,7 +139,7 @@
 ### 日志、配置与测试
 - **日志**：DB/Redis/第三方/IO 等运行时错误在 Handler 或 logic 抑制边界用 `pkg/logger`（带 `ctx`）仅记录一次，吞错或转通用响应前必记日志；禁止 `_ = err` 静默丢弃重要错误（best-effort 忽略须加注释）。
 - **配置**：运行时只读 `config.Config`，禁止 `os.Getenv()`；获准新增配置时同步更新 `config.example.yaml`、`.env.example` 与 `internal/infra/config/model.go`。
-- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树；SQLite 与 PostgreSQL 双库迁移/一致性回归复用 `internal/testhelper/testdb`（`ForEachMigratedDB` / `fixtures`）。禁止编写提交表面的,无用单元测试,例如属性赋值,组件文字等.
+- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树；SQLite 与 PostgreSQL 双库迁移/一致性回归复用 `internal/testhelper/testdb`（`ForEachMigratedDB` / `fixtures`）。并发测试必须使用同步屏障（如 channel / `WaitGroup`）建立确定的 happens-before 顺序，禁止与后台消费协程竞态或依赖脆弱时间窗口。禁止编写提交表面的,无用单元测试,例如属性赋值,组件文字等.
 
 ---
 
@@ -175,4 +175,6 @@
 ### 国际化、文案与校验
 - **i18n**：基于 `next-intl`（无 URL 前缀），支持 `zh-CN`、`en`、`ru`（默认 `en`）。严禁组件硬编码文案；仅修改 `frontend/messages/fragments/` 下各模块文件，根 JSON 通过 `node scripts/merge-i18n-fragments.mjs` 生成，禁止手改。
 - **文案风格**：三语文案同步校对，统一采用正式、客观、克制的专业书面语（英文/俄文禁用 `you've` 等缩写及对话腔），并用 `Humanizer` skill 润色，保持占位符与富文本标签一致。
-- **前端验证**：动画组件测试包裹 `<MotionConfig reducedMotion="always">`，文案断言用 `getRuntimeTranslator()`。在 `frontend/` 下按改动范围执行：`pnpm vitest run <相关测试>`、`pnpm exec tsc --noEmit`、`pnpm check:i18n`、`pnpm lint`、`pnpm format:check`；涉及路由/构建/公共基建时跑 `pnpm build`（低 `pids.max` 容器用 `taskset -c 0-3 pnpm build`）。
+- **禁止在测试里通过显示名定位组件**：严禁在测试中通过显示名定位组件或交互控件（禁止使用 `getByRole(..., { name })`、`findByRole(..., { name })`、`queryByRole(..., { name })`、`getByLabelText`、`getByPlaceholderText`、`getByTitle`、`getByAltText`，以及通过 `getByText` / `textContent` 查找可点击/可输入目标）；组件定位统一使用稳定的 `data-testid`（必要时配合 `within()` 限定作用域）。仅可在结构化定位后断言渲染出的业务数据或状态文本，且禁止在定位器中硬编码本地化文案（受 `pnpm check:test-locators` 门禁检查）。
+- **测试基建规范**：jsdom 缺失的全局 DOM API（如 `scrollIntoView`、`hasPointerCapture`、`Range.prototype.getClientRects` 等）统一收口在 `frontend/tests/setup.ts`，严禁在单个 `it()` 用例内临时给全局原型打补丁；测试消息上下文优先基于完整 locale 词典扩展，避免手写残缺 `messages` 引发 `MISSING_MESSAGE`。
+- **前端验证**：动画组件测试包裹 `<MotionConfig reducedMotion="always">`，动态文案断言用 `getRuntimeTranslator()` 或 `createTranslator`。在 `frontend/` 下按改动范围执行：`pnpm vitest run <相关测试>`、`pnpm exec tsc --noEmit --jsx preserve`、`pnpm check:i18n`、`pnpm check:test-locators`、`pnpm lint`、`pnpm format:check`；**修改 `frontend/messages/`、公共 UI 组件或共享测试基建时，必须跑全量 `pnpm vitest run`**；涉及路由/构建/公共基建时跑 `pnpm build`（低 `pids.max` 容器用 `taskset -c 0-3 pnpm build`）。

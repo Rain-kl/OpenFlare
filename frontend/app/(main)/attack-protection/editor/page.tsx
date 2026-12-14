@@ -22,7 +22,10 @@ export default function AttackProtectionEditorPage() {
   return (
     <PageContainer className='gap-4'>
       <Button variant='ghost' size='sm' className='w-fit' asChild>
-        <Link href='/attack-protection'>
+        <Link
+          href='/attack-protection'
+          data-testid='attack-protection-back-link'
+        >
           <ArrowLeft data-icon='inline-start' />
           {t('back')}
         </Link>

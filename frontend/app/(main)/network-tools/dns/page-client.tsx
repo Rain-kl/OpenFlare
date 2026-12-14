@@ -150,12 +150,17 @@ export function NetworkToolsDnsPageClient() {
 
       <Card>
         <CardContent className='pt-6'>
-          <form onSubmit={handleSubmit} className='space-y-4'>
+          <form
+            onSubmit={handleSubmit}
+            className='space-y-4'
+            data-testid='nettools-dns-form'
+          >
             <div className='grid grid-cols-1 gap-4 md:grid-cols-12'>
               <div className='space-y-2 md:col-span-4'>
                 <Label htmlFor='dns-domain'>{t('dns.domain')}</Label>
                 <Input
                   id='dns-domain'
+                  data-testid='nettools-dns-domain'
                   value={domain}
                   onChange={(e) => setDomain(e.target.value)}
                   placeholder={t('dns.domainPlaceholder')}
@@ -228,14 +233,22 @@ export function NetworkToolsDnsPageClient() {
                   value={mode}
                   onValueChange={(v) => setMode(v as 'direct' | 'nodes')}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger data-testid='nettools-dns-mode-trigger'>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='direct'>
+                    <SelectItem
+                      value='direct'
+                      data-testid='nettools-dns-mode-direct'
+                    >
                       {t('dns.modeDirect')}
                     </SelectItem>
-                    <SelectItem value='nodes'>{t('dns.modeNodes')}</SelectItem>
+                    <SelectItem
+                      value='nodes'
+                      data-testid='nettools-dns-mode-nodes'
+                    >
+                      {t('dns.modeNodes')}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -256,6 +269,7 @@ export function NetworkToolsDnsPageClient() {
               ) : null}
               <Button
                 type='submit'
+                data-testid='nettools-dns-submit'
                 disabled={
                   queryMutation.isPending ||
                   !domain.trim() ||

@@ -119,7 +119,11 @@ export function AttackGroupEditor({
             {group ? t('editGroup') : t('create')}
           </h1>
         </div>
-        <Button type='submit' disabled={!canSave}>
+        <Button
+          type='submit'
+          disabled={!canSave}
+          data-testid='attack-group-save-button'
+        >
           <Save data-icon='inline-start' />
           {t('save')}
         </Button>
@@ -137,6 +141,7 @@ export function AttackGroupEditor({
                 <FieldLabel htmlFor='attack-group-name'>{t('name')}</FieldLabel>
                 <Input
                   id='attack-group-name'
+                  data-testid='attack-group-name-input'
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   disabled={save.isPending}
@@ -150,6 +155,7 @@ export function AttackGroupEditor({
                 </FieldLabel>
                 <Input
                   id='attack-group-threshold'
+                  data-testid='attack-group-threshold-input'
                   type='number'
                   inputMode='numeric'
                   min={minAttackBlockThreshold}
@@ -171,7 +177,11 @@ export function AttackGroupEditor({
                     })}
                   </FieldDescription>
                 ) : (
-                  <FieldDescription role='alert' className='text-destructive'>
+                  <FieldDescription
+                    role='alert'
+                    className='text-destructive'
+                    data-testid='attack-group-threshold-error'
+                  >
                     {t('blockThresholdInvalid', {
                       min: minAttackBlockThreshold,
                       max: maxAttackBlockThreshold,
@@ -191,6 +201,7 @@ export function AttackGroupEditor({
                     variant='outline'
                     size='sm'
                     disabled={save.isPending}
+                    data-testid='attack-group-catalog-trigger'
                   >
                     <List data-icon='inline-start' />
                     {t('catalog.title')}
@@ -243,6 +254,7 @@ export function AttackGroupEditor({
                           size='sm'
                           variant='ghost'
                           disabled={save.isPending}
+                          data-testid={`attack-category-rules-${category}`}
                         >
                           {t('catalog.enabledRules', { count: active })}
                         </Button>
@@ -260,6 +272,7 @@ export function AttackGroupEditor({
                     >
                       <SelectTrigger
                         id={`level-${category}`}
+                        data-testid={`attack-category-level-${category}`}
                         className='col-start-2 row-start-1 w-full sm:col-start-3'
                       >
                         <SelectValue />
@@ -284,7 +297,11 @@ function LevelOptions() {
   return (
     <SelectGroup>
       {attackLevels.map((level) => (
-        <SelectItem key={level} value={level}>
+        <SelectItem
+          key={level}
+          value={level}
+          data-testid={`attack-level-option-${level}`}
+        >
           {t(`levels.${level}`)}
         </SelectItem>
       ))}

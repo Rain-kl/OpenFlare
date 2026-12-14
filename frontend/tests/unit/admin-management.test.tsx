@@ -12,6 +12,7 @@ import {
   ManagePage,
 } from '@/app/(main)/admin/system/components/manage-panel';
 import type { SystemConfig } from '@/lib/services/admin';
+import enMessages from '@/messages/en.json';
 
 const mockListTemplates = vi.fn();
 const mockDeleteTemplate = vi.fn();
@@ -40,7 +41,9 @@ vi.mock('sonner', () => ({
 }));
 
 const messages = {
+  ...enMessages,
   runtime: {
+    ...enMessages.runtime,
     no_data_497c8569: 'No data',
     loading_d04fcbda: 'Loading',
     ui_loadingLabel: 'Loading',
@@ -72,7 +75,9 @@ const messages = {
     confirm: 'Confirm',
   },
   layout: {
+    ...enMessages.layout,
     nav: {
+      ...enMessages.layout.nav,
       dashboard: 'Dashboard',
       nodeList: 'Node List',
       nodePing: 'Node Ping',
@@ -102,7 +107,9 @@ const messages = {
     },
   },
   settings: {
+    ...enMessages.settings,
     other: {
+      ...enMessages.settings.other,
       menuDisplayManagement: 'Menu Display',
       menuDisplayManagementDesc: 'Toggle menu items',
       groupBusiness: 'Business',
@@ -141,6 +148,7 @@ const messages = {
       descUsageDocs: 'Docs',
     },
     templates: {
+      ...enMessages.settings.templates,
       templateManagement: 'Templates',
       templateManagementDesc: 'Manage message templates',
       addTemplate: 'Add Template',

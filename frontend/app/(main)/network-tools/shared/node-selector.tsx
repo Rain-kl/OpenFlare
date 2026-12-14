@@ -213,6 +213,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
         <Button
           type='button'
           variant='outline'
+          data-testid='node-selector-trigger'
           className={cn(
             'h-9 gap-2 text-xs',
             isCustomHighlight ? 'border-primary text-primary' : undefined,
@@ -222,6 +223,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
           <span>{t('common.nodeSelectorTitle')}</span>
           <Badge
             variant='secondary'
+            data-testid='node-selector-badge'
             className='px-1.5 py-0 text-[11px] font-normal tabular-nums'
           >
             {badgeLabel}
@@ -231,6 +233,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
       </PopoverTrigger>
       <PopoverContent
         align='start'
+        data-testid='node-selector-popover'
         className='w-96 max-w-[calc(100vw-2rem)] space-y-3 p-3'
       >
         <div className='flex items-center justify-between gap-2'>
@@ -241,6 +244,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
                 type='button'
                 variant='ghost'
                 size='sm'
+                data-testid='node-selector-select-all'
                 className='h-7 px-2 text-xs'
                 onClick={() => onChange(null)}
               >
@@ -252,6 +256,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
                 type='button'
                 variant='ghost'
                 size='sm'
+                data-testid='node-selector-clear'
                 className='h-7 px-2 text-xs'
                 onClick={() => onChange([])}
               >
@@ -266,6 +271,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('common.nodeSearchPlaceholder')}
+          data-testid='node-selector-search'
           className='h-8 text-xs'
         />
 
@@ -321,6 +327,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
                       [group.key]: next,
                     }))
                   }
+                  data-testid={`node-selector-group-${group.key}`}
                   className='rounded-md border border-dashed'
                 >
                   <div className='flex items-center gap-1 px-2 py-1.5'>
@@ -373,6 +380,7 @@ export function NodeSelector({ selectedIds, onChange }: NodeSelectorProps) {
                           >
                             <Checkbox
                               checked={checked}
+                              data-testid={`node-selector-checkbox-${node.node_id}`}
                               onCheckedChange={(nextChecked) =>
                                 toggleNode(node.node_id, nextChecked === true)
                               }

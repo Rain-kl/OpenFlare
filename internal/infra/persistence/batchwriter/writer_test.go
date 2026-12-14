@@ -145,28 +145,57 @@ func TestWriterFlushesOnInterval(t *testing.T) {
 	}
 }
 
-func TestWriterTryEnqueueDropsWhenFull(t *testing.T) {
-	t.Parallel()
+func startBlockedDropWriter(t *testing.T, cfg Config, opts ...Option[int]) (*Writer[int], func()) {
+	t.Helper()
 
-	cfg := DefaultConfig()
 	cfg.QueueSize = 1
-	cfg.MaxBatchSize = 10
+	cfg.MaxBatchSize = 1
 	cfg.FlushInterval = time.Hour
 
-	var dropped int
-	writer, err := New[int](cfg, func(context.Context, []int) error { return nil }, WithDropHandler[int](func(int) {
-		dropped++
-	}))
+	inFlush := make(chan struct{})
+	release := make(chan struct{})
+	var closeOnce sync.Once
+	releaseFlush := func() {
+		closeOnce.Do(func() {
+			close(release)
+		})
+	}
+
+	var parkedOnce sync.Once
+	writer, err := New[int](cfg, func(context.Context, []int) error {
+		parkedOnce.Do(func() {
+			close(inFlush)
+			<-release
+		})
+		return nil
+	}, opts...)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
 	writer.Start(context.Background())
 	t.Cleanup(func() {
+		releaseFlush()
 		stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		_ = writer.Stop(stopCtx)
 	})
+
+	if !writer.TryEnqueue(0) {
+		t.Fatal("TryEnqueue(0) = false, want true")
+	}
+	<-inFlush
+	return writer, releaseFlush
+}
+
+func TestWriterTryEnqueueDropsWhenFull(t *testing.T) {
+	t.Parallel()
+
+	var dropped int
+	writer, releaseFlush := startBlockedDropWriter(t, DefaultConfig(), WithDropHandler[int](func(int) {
+		dropped++
+	}))
+	defer releaseFlush()
 
 	if !writer.TryEnqueue(1) {
 		t.Fatal("TryEnqueue(1) = false, want true")
@@ -459,21 +488,8 @@ func TestWriterStatsTracksDrops(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.Name = "test-drops"
-	cfg.QueueSize = 1
-	cfg.MaxBatchSize = 10
-	cfg.FlushInterval = time.Hour
-
-	writer, err := New[int](cfg, func(context.Context, []int) error { return nil })
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	writer.Start(context.Background())
-	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = writer.Stop(stopCtx)
-	})
+	writer, releaseFlush := startBlockedDropWriter(t, cfg)
+	defer releaseFlush()
 
 	if !writer.TryEnqueue(1) {
 		t.Fatal("TryEnqueue(1) = false, want true")

@@ -114,4 +114,5 @@ jobs:
           node scripts/merge-i18n-fragments.mjs
           pnpm format:check
           pnpm exec tsc --noEmit --jsx preserve
+          pnpm check:test-locators
           pnpm vitest run

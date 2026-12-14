@@ -76,7 +76,11 @@ export function RequestWhitelist() {
         <CardDescription>{t('whitelist.description')}</CardDescription>
         <CardAction>
           <WhitelistEditor>
-            <Button variant='outline' size='sm'>
+            <Button
+              variant='outline'
+              size='sm'
+              data-testid='whitelist-add-button'
+            >
               <Plus data-icon='inline-start' />
               {t('whitelist.add')}
             </Button>
@@ -110,8 +114,14 @@ export function RequestWhitelist() {
             </TableHeader>
             <TableBody>
               {entries.data.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell className='min-w-32 whitespace-normal wrap-anywhere'>
+                <TableRow
+                  key={entry.id}
+                  data-testid={`whitelist-row-${entry.id}`}
+                >
+                  <TableCell
+                    className='min-w-32 whitespace-normal wrap-anywhere'
+                    data-testid={`whitelist-domain-${entry.id}`}
+                  >
                     {entry.domain}
                   </TableCell>
                   <TableCell>
@@ -162,7 +172,7 @@ function WhitelistEditor({
       ) : children ? (
         <DialogTrigger asChild>{children}</DialogTrigger>
       ) : null}
-      <DialogContent>
+      <DialogContent data-testid='whitelist-dialog'>
         <WhitelistForm entry={entry} onClose={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
@@ -217,6 +227,7 @@ function WhitelistForm({
             </FieldLabel>
             <Input
               id='whitelist-domain'
+              data-testid='whitelist-domain-input'
               placeholder='*.example.com'
               value={domain}
               onChange={(event) => setDomain(event.target.value)}
@@ -235,13 +246,20 @@ function WhitelistForm({
               onValueChange={(value: WhitelistPathMatch) => setPathMatch(value)}
               disabled={save.isPending}
             >
-              <SelectTrigger id='whitelist-path-match'>
+              <SelectTrigger
+                id='whitelist-path-match'
+                data-testid='whitelist-path-match-trigger'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
                   {whitelistPathMatches.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
+                    <SelectItem
+                      key={mode}
+                      value={mode}
+                      data-testid={`whitelist-path-match-option-${mode}`}
+                    >
                       {t(`whitelist.modes.${mode}`)}
                     </SelectItem>
                   ))}
@@ -255,6 +273,7 @@ function WhitelistForm({
             </FieldLabel>
             <Input
               id='whitelist-path'
+              data-testid='whitelist-path-input'
               value={path}
               onChange={(event) => setPath(event.target.value)}
               maxLength={1024}
@@ -287,6 +306,7 @@ function WhitelistForm({
           </Button>
           <Button
             type='submit'
+            data-testid='whitelist-save-button'
             disabled={!domain.trim() || !path.trim() || save.isPending}
           >
             {t('save')}

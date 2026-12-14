@@ -54,13 +54,19 @@ export default function AttackProtectionPage() {
         actions={
           <>
             <AttackRuleCatalog>
-              <Button variant='outline'>
+              <Button
+                variant='outline'
+                data-testid='attack-protection-catalog-trigger'
+              >
                 <List data-icon='inline-start' />
                 {t('catalog.title')}
               </Button>
             </AttackRuleCatalog>
             <Button asChild>
-              <Link href='/attack-protection/editor'>
+              <Link
+                href='/attack-protection/editor'
+                data-testid='attack-protection-create-link'
+              >
                 <Plus data-icon='inline-start' />
                 {t('create')}
               </Link>
@@ -154,6 +160,7 @@ export default function AttackProtectionPage() {
                               icon={Pencil}
                               label={t('edit')}
                               href={`/attack-protection/editor?id=${group.id}`}
+                              data-testid={`attack-group-edit-${group.id}`}
                             />
                           </ListActions>
                         </TableCell>

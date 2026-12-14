@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NetworkToolsDnsPageClient } from '@/app/(main)/network-tools/dns/page-client';
@@ -108,6 +108,23 @@ const mockNodes: NodeItem[] = [
   }),
 ];
 
+const t = createTranslator({
+  locale: 'zh-CN',
+  messages: zhCN,
+  namespace: 'networkTools',
+});
+
+async function expectAllOnlineSelected() {
+  const trigger = await screen.findByTestId('node-selector-trigger');
+  const badge = within(trigger).getByTestId('node-selector-badge');
+  await waitFor(() =>
+    expect(badge).toHaveTextContent(
+      t('common.allOnlineSelected', { online: 2 }),
+    ),
+  );
+  return { trigger, badge };
+}
+
 function renderWithProviders(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -145,8 +162,6 @@ function ControlledNodeSelector({
 describe('NetworkTools searchable edge node dropdown & merged form cards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
-    window.HTMLElement.prototype.scrollIntoView = vi.fn();
     vi.mocked(NodeService.listNodes).mockResolvedValue(mockNodes);
     vi.mocked(NetworkToolsService.dispatchPing).mockResolvedValue({
       task_id: 'ping-1',
@@ -204,61 +219,65 @@ describe('NetworkTools searchable edge node dropdown & merged form cards', () =>
     const onChangeSpy = vi.fn();
     renderWithProviders(<ControlledNodeSelector onChangeSpy={onChangeSpy} />);
 
-    const trigger = await screen.findByRole('button', {
-      name: /执行探测的边缘节点/,
-    });
-    await waitFor(() => expect(trigger).toHaveTextContent('全部在线 (2)'));
+    const { trigger, badge } = await expectAllOnlineSelected();
 
     await user.click(trigger);
 
-    expect(await screen.findByText('在线边缘节点')).toBeInTheDocument();
-    expect(screen.getByText('离线 / 待接入节点')).toBeInTheDocument();
-    expect(screen.getByText('US-LA-Edge-01')).toBeInTheDocument();
-    expect(screen.getByText('JP-NB-R')).toBeInTheDocument();
-    expect(screen.queryByText('Relay-Should-Skip')).not.toBeInTheDocument();
+    const popover = await screen.findByTestId('node-selector-popover');
+    expect(
+      within(popover).getByTestId('node-selector-group-online'),
+    ).toBeInTheDocument();
+    expect(
+      within(popover).getByTestId('node-selector-group-offline'),
+    ).toBeInTheDocument();
+    expect(popover).toHaveTextContent('US-LA-Edge-01');
+    expect(popover).toHaveTextContent('JP-NB-R');
+    expect(popover).not.toHaveTextContent('Relay-Should-Skip');
 
     // Search filters by ASN and reveals matching node
-    const searchInput = screen.getByPlaceholderText('搜索节点名称、地区或 ASN');
+    const searchInput = within(popover).getByTestId('node-selector-search');
     await user.type(searchInput, 'AS206069');
-    expect(screen.getByText('JP-NB-R')).toBeInTheDocument();
-    expect(screen.queryByText('US-LA-Edge-01')).not.toBeInTheDocument();
+    expect(popover).toHaveTextContent('JP-NB-R');
+    expect(popover).not.toHaveTextContent('US-LA-Edge-01');
 
     await user.clear(searchInput);
-    expect(screen.getByText('US-LA-Edge-01')).toBeInTheDocument();
+    expect(popover).toHaveTextContent('US-LA-Edge-01');
 
     // Unchecking one online node transitions to explicit subset
     await user.click(
-      screen.getByRole('checkbox', { name: '选择节点 US-LA-Edge-01' }),
+      within(popover).getByTestId('node-selector-checkbox-edge-la-1'),
     );
     expect(onChangeSpy).toHaveBeenLastCalledWith(['edge-jp-1']);
-    expect(trigger).toHaveTextContent('已选 1 / 在线 2');
+    expect(badge).toHaveTextContent(
+      t('common.selectedCount', { selected: 1, online: 2 }),
+    );
 
     // Clear resets to empty array
-    await user.click(screen.getByRole('button', { name: '清空选择' }));
+    await user.click(within(popover).getByTestId('node-selector-clear'));
     expect(onChangeSpy).toHaveBeenLastCalledWith([]);
-    expect(trigger).toHaveTextContent('已选 0 / 在线 2');
+    expect(badge).toHaveTextContent(
+      t('common.selectedCount', { selected: 0, online: 2 }),
+    );
 
     // Select all online restores default null state
-    await user.click(screen.getByRole('button', { name: '全选在线节点' }));
+    await user.click(within(popover).getByTestId('node-selector-select-all'));
     expect(onChangeSpy).toHaveBeenLastCalledWith(null);
-    expect(trigger).toHaveTextContent('全部在线 (2)');
+    expect(badge).toHaveTextContent(
+      t('common.allOnlineSelected', { online: 2 }),
+    );
   });
 
   it('merges ping form and node dropdown into a single card and defaults to all online nodes', async () => {
     const user = userEvent.setup();
     renderWithProviders(<NetworkToolsPingPageClient />);
 
-    const trigger = await screen.findByRole('button', {
-      name: /执行探测的边缘节点/,
-    });
-    await waitFor(() => expect(trigger).toHaveTextContent('全部在线 (2)'));
+    const { trigger } = await expectAllOnlineSelected();
 
-    const form = screen.getByLabelText('目标地址').closest('form');
-    expect(form).not.toBeNull();
+    const form = screen.getByTestId('nettools-ping-form');
     expect(form).toContainElement(trigger);
 
-    await user.type(screen.getByLabelText('目标地址'), '1.1.1.1');
-    const submitBtn = screen.getByRole('button', { name: '开始探测' });
+    await user.type(screen.getByTestId('nettools-ping-target'), '1.1.1.1');
+    const submitBtn = screen.getByTestId('nettools-ping-submit');
     await user.click(submitBtn);
 
     await waitFor(() =>
@@ -272,7 +291,7 @@ describe('NetworkTools searchable edge node dropdown & merged form cards', () =>
 
     // Clearing all selected nodes disables submission
     await user.click(trigger);
-    await user.click(screen.getByRole('button', { name: '清空选择' }));
+    await user.click(screen.getByTestId('node-selector-clear'));
     expect(submitBtn).toBeDisabled();
   });
 
@@ -280,17 +299,16 @@ describe('NetworkTools searchable edge node dropdown & merged form cards', () =>
     const user = userEvent.setup();
     renderWithProviders(<NetworkToolsTraceroutePageClient />);
 
-    const trigger = await screen.findByRole('button', {
-      name: /执行探测的边缘节点/,
-    });
-    await waitFor(() => expect(trigger).toHaveTextContent('全部在线 (2)'));
+    const { trigger } = await expectAllOnlineSelected();
 
-    const form = screen.getByLabelText('目标地址').closest('form');
-    expect(form).not.toBeNull();
+    const form = screen.getByTestId('nettools-traceroute-form');
     expect(form).toContainElement(trigger);
 
-    await user.type(screen.getByLabelText('目标地址'), '1.1.1.1');
-    const submitBtn = screen.getByRole('button', { name: '开始探测' });
+    await user.type(
+      screen.getByTestId('nettools-traceroute-target'),
+      '1.1.1.1',
+    );
+    const submitBtn = screen.getByTestId('nettools-traceroute-submit');
     await user.click(submitBtn);
 
     await waitFor(() =>
@@ -309,30 +327,20 @@ describe('NetworkTools searchable edge node dropdown & merged form cards', () =>
 
     // Default direct mode hides node selector
     expect(
-      screen.queryByRole('button', { name: /执行探测的边缘节点/ }),
+      screen.queryByTestId('node-selector-trigger'),
     ).not.toBeInTheDocument();
 
     // Switch execution mode to multi-node
-    const modeTrigger = screen
-      .getAllByRole('combobox')
-      .find((el) => el.textContent?.includes('主控直接查询'));
-    expect(modeTrigger).toBeDefined();
-    await user.click(modeTrigger!);
-    await user.click(
-      await screen.findByRole('option', { name: '多边缘节点并发查询' }),
-    );
+    await user.click(screen.getByTestId('nettools-dns-mode-trigger'));
+    await user.click(await screen.findByTestId('nettools-dns-mode-nodes'));
 
-    const trigger = await screen.findByRole('button', {
-      name: /执行探测的边缘节点/,
-    });
-    await waitFor(() => expect(trigger).toHaveTextContent('全部在线 (2)'));
+    const { trigger } = await expectAllOnlineSelected();
 
-    const form = screen.getByLabelText('查询域名').closest('form');
-    expect(form).not.toBeNull();
+    const form = screen.getByTestId('nettools-dns-form');
     expect(form).toContainElement(trigger);
 
-    await user.type(screen.getByLabelText('查询域名'), 'example.com');
-    await user.click(screen.getByRole('button', { name: '执行查询' }));
+    await user.type(screen.getByTestId('nettools-dns-domain'), 'example.com');
+    await user.click(screen.getByTestId('nettools-dns-submit'));
 
     await waitFor(() =>
       expect(NetworkToolsService.queryDNS).toHaveBeenCalledWith(

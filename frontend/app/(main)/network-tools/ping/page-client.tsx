@@ -177,12 +177,17 @@ export function NetworkToolsPingPageClient() {
 
       <Card>
         <CardContent className='pt-6'>
-          <form onSubmit={handleSubmit} className='space-y-4'>
+          <form
+            onSubmit={handleSubmit}
+            className='space-y-4'
+            data-testid='nettools-ping-form'
+          >
             <div className='grid grid-cols-1 gap-4 md:grid-cols-12'>
               <div className='space-y-2 md:col-span-5'>
                 <Label htmlFor='ping-target'>{t('common.target')}</Label>
                 <Input
                   id='ping-target'
+                  data-testid='nettools-ping-target'
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
                   placeholder={t('common.targetPlaceholder')}
@@ -262,6 +267,7 @@ export function NetworkToolsPingPageClient() {
               />
               <Button
                 type='submit'
+                data-testid='nettools-ping-submit'
                 disabled={
                   dispatchMutation.isPending ||
                   !target.trim() ||

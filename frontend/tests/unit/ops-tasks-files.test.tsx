@@ -10,6 +10,7 @@ import { UserFileManager } from '@/app/(main)/files/components/user-file-manager
 import { FileMimeIcon } from '@/components/common';
 import { formatFileSize, getFileUrl } from '@/lib/services/upload/utils';
 import { buildTaskPayload } from '@/lib/task-param-utils';
+import enMessages from '@/messages/en.json';
 
 const mockListMyUploads = vi.fn();
 const mockDeleteMyFile = vi.fn();
@@ -34,7 +35,9 @@ vi.mock('sonner', () => ({
 }));
 
 const messages = {
+  ...enMessages,
   common: {
+    ...enMessages.common,
     search: 'Search',
     close: 'Close',
     cancel: 'Cancel',

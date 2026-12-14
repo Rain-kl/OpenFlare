@@ -59,7 +59,7 @@ export function AttackGroupSelect({
       {query.isError && (
         <FieldDescription role='alert'>{t('loadFailed')}</FieldDescription>
       )}
-      <FieldDescription>
+      <FieldDescription data-testid='attack-group-branches-description'>
         {id === undefined ? t('legacy') : t('branches', { threshold })}
       </FieldDescription>
       <Button variant='link' className='h-auto self-start p-0' asChild>

@@ -36,6 +36,6 @@ jobs:
         working-directory: frontend
         run: npx eslint . --max-warnings 0
 
-      - name: Check translation catalogs and runtime language
+      - name: Check translation catalogs, runtime language, and test locators
         working-directory: frontend
-        run: node scripts/merge-i18n-fragments.mjs && pnpm check:i18n
+        run: node scripts/merge-i18n-fragments.mjs && pnpm check:i18n && pnpm check:test-locators

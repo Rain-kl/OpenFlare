@@ -186,12 +186,17 @@ export function NetworkToolsTraceroutePageClient() {
         <TabsContent value='live' className='mt-6 space-y-6 outline-none'>
           <Card>
             <CardContent className='pt-6'>
-              <form onSubmit={handleSubmit} className='space-y-4'>
+              <form
+                onSubmit={handleSubmit}
+                className='space-y-4'
+                data-testid='nettools-traceroute-form'
+              >
                 <div className='grid grid-cols-1 gap-4 md:grid-cols-12'>
                   <div className='space-y-2 md:col-span-5'>
                     <Label htmlFor='trace-target'>{t('common.target')}</Label>
                     <Input
                       id='trace-target'
+                      data-testid='nettools-traceroute-target'
                       value={target}
                       onChange={(e) => setTarget(e.target.value)}
                       placeholder={t('common.targetPlaceholder')}
@@ -275,6 +280,7 @@ export function NetworkToolsTraceroutePageClient() {
                   />
                   <Button
                     type='submit'
+                    data-testid='nettools-traceroute-submit'
                     disabled={
                       dispatchMutation.isPending ||
                       !target.trim() ||

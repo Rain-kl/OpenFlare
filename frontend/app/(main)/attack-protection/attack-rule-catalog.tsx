@@ -105,7 +105,10 @@ export function AttackRuleCatalog({
   return (
     <Dialog>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className='grid max-h-[min(46rem,calc(100dvh-1.5rem))] min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden p-4 sm:max-w-4xl sm:p-6 md:max-w-4xl'>
+      <DialogContent
+        data-testid='attack-catalog-dialog'
+        className='grid max-h-[min(46rem,calc(100dvh-1.5rem))] min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden p-4 sm:max-w-4xl sm:p-6 md:max-w-4xl'
+      >
         <AttackRuleCatalogContent category={category} editor={editor} />
       </DialogContent>
     </Dialog>
@@ -142,7 +145,7 @@ function AttackRuleCatalogContent({
     <>
       <DialogHeader className='pr-6'>
         <DialogTitle>{t('catalog.title')}</DialogTitle>
-        <DialogDescription>
+        <DialogDescription data-testid='attack-catalog-description'>
           {t('catalog.version', {
             version: catalog.crs_version,
             boundary: editor?.block_threshold ?? catalog.default_block_boundary,
@@ -158,6 +161,7 @@ function AttackRuleCatalogContent({
       <div className='flex flex-wrap items-center gap-2'>
         <Input
           className='min-w-40 flex-1'
+          data-testid='attack-catalog-search'
           aria-label={t('catalog.search')}
           placeholder={t('catalog.search')}
           value={query}
@@ -207,7 +211,10 @@ function AttackRuleCatalogContent({
           </TableHeader>
           <TableBody>
             {rules.map((rule) => (
-              <TableRow key={rule.id}>
+              <TableRow
+                key={rule.id}
+                data-testid={`attack-catalog-rule-${rule.id}`}
+              >
                 <TableCell className='align-top pl-3'>
                   <div className='flex flex-col items-start gap-1'>
                     <code className='tabular-nums'>{rule.id}</code>
@@ -282,6 +289,7 @@ function RuleActionSelect({
       >
         <SelectTrigger
           size='sm'
+          data-testid={`attack-rule-action-${rule.id}`}
           aria-label={t('catalog.ruleAction', { id: String(rule.id) })}
           className='w-full'
         >
@@ -289,11 +297,18 @@ function RuleActionSelect({
         </SelectTrigger>
         <SelectContent align='end'>
           <SelectGroup>
-            <SelectItem value='inherit'>
+            <SelectItem
+              value='inherit'
+              data-testid='attack-rule-action-inherit'
+            >
               {t('catalog.inherit', { action: t(`ruleActions.${inherited}`) })}
             </SelectItem>
             {attackRuleActions.map((action) => (
-              <SelectItem key={action} value={action}>
+              <SelectItem
+                key={action}
+                value={action}
+                data-testid={`attack-rule-action-option-${action}`}
+              >
                 {t(`ruleActions.${action}`)}
               </SelectItem>
             ))}
