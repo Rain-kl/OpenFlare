@@ -98,7 +98,7 @@ func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error
 	return store.ListWAFIPGroupsByIDs(ctx, ids)
 }
 
-// RiskGroupKey identifies the group driven by complete assessment snapshots.
+// RiskGroupKey identifies the built-in high-risk IP group synced from IP profile scores.
 const RiskGroupKey = store.RiskGroupKey
 
 // RiskIPGroup returns the built-in risk group, independent of its display name.

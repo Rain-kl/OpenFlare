@@ -86,12 +86,10 @@ func TestIntelligenceReplay(t *testing.T) {
 			require.Zero(t, reviews[ip].ScanScore)
 			require.Equal(t, 1, reviews[ip].LegacyHits)
 			require.Zero(t, reviews[ip].Eligible)
-			require.False(t, reviews[ip].Above(0, at))
 			require.Equal(t, 90, *reviews[ip.Next()].Score)
 			require.Equal(t, 90, reviews[ip.Next()].ScanScore)
 			require.Equal(t, 539, reviews[ip.Next()].Eligible)
 			require.Equal(t, 1, *reviews[ip.Next()].UnattributedHits)
-			require.False(t, reviews[ip.Next()].Above(70, at))
 			require.Zero(t, reviews[ip.Next()].LegacyHits)
 			return *reviews[ip].AssessedAt
 		}

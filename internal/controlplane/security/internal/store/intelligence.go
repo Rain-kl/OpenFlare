@@ -86,6 +86,29 @@ func LatestFindings(ctx context.Context, since int64) ([]AssessmentRow, error) {
 	return rows, err
 }
 
+// LatestAssessmentsAbove returns the newest retained assessment per address
+// whose score components exceed threshold within [since, until].
+func LatestAssessmentsAbove(ctx context.Context, threshold int, since, until int64) ([]AssessmentRow, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []AssessmentRow
+	err := conn.Raw(`SELECT a.* FROM of_ip_assessments a
+ WHERE (a.episodes > ? OR a.scan_score > ?)
+   AND (a.eligible > 0 OR a.legacy_hits > 0)
+   AND a.observed > 0
+   AND a.assessed_us >= ? AND a.assessed_us <= ?
+   AND NOT EXISTS (
+     SELECT 1 FROM of_ip_assessments b
+     WHERE b.remote_addr = a.remote_addr
+       AND b.assessed_us > a.assessed_us
+       AND b.assessed_us <= ?
+   )
+ ORDER BY a.remote_addr`, threshold, threshold, since, until, until).Scan(&rows).Error
+	return rows, err
+}
+
 // PublishAssessments commits only if the expected revision is still current.
 // A disabled engine or a migration invalidates the in-flight work.
 func PublishAssessments(ctx context.Context, p IntelligenceProgress, rows []AssessmentRow, pruneBefore int64) error {

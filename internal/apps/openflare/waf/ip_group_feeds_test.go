@@ -78,8 +78,14 @@ func TestOfficialSubscriptions(t *testing.T) {
 		require.Error(t, DeleteIPGroup(ctx, group.ID))
 		due, err := cpsecurity.ListDueWAFIPGroups(ctx, time.Now().UTC())
 		require.NoError(t, err)
-		require.Len(t, due, 1)
-		require.Equal(t, group.ID, due[0].ID)
+		var dueFeed *cpsecurity.WAFIPGroup
+		for _, item := range due {
+			if item.ID == group.ID {
+				dueFeed = item
+				break
+			}
+		}
+		require.NotNil(t, dueFeed)
 
 		body := `{"prefixes":[{"ipv4Prefix":"192.0.2.0/24"},{"ipv6Prefix":"2001:db8::/32"},{"ipv4Prefix":"192.0.2.0/24"}]}`
 		status := http.StatusOK
@@ -96,9 +102,9 @@ func TestOfficialSubscriptions(t *testing.T) {
 		require.Equal(t, tags[0], tags[1])
 		// Both a delayed settings save and a failed sync started before
 		// the successful refresh must preserve the new members.
-		require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, due[0]))
+		require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, dueFeed))
 		body = `{"prefixes":[]}`
-		_, err = syncIPGroupSubscription(ctx, due[0], time.Now().UTC().Add(time.Second))
+		_, err = syncIPGroupSubscription(ctx, dueFeed, time.Now().UTC().Add(time.Second))
 		require.Error(t, err)
 		got, err := GetIPGroup(ctx, group.ID)
 		require.NoError(t, err)
@@ -108,7 +114,7 @@ func TestOfficialSubscriptions(t *testing.T) {
 		// A valid JSON fragment is still not a complete provider snapshot.
 		status = http.StatusPartialContent
 		body = `{"prefixes":[{"ipv4Prefix":"198.51.100.0/24"}]}`
-		_, err = syncIPGroupSubscription(ctx, due[0], time.Now().UTC().Add(2*time.Second))
+		_, err = syncIPGroupSubscription(ctx, dueFeed, time.Now().UTC().Add(2*time.Second))
 		require.Error(t, err)
 		afterPartial, err := GetIPGroup(ctx, group.ID)
 		require.NoError(t, err)

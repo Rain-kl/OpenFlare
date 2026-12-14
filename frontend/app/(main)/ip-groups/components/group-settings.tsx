@@ -16,13 +16,7 @@ export function GroupStatus({ group }: { group: WAFIPGroup }) {
   if (group.last_sync_status === 'failed')
     return <StatusBadge tone='destructive'>{t('intel.failed')}</StatusBadge>;
   if (!group.last_synced_at || !group.last_sync_status)
-    return (
-      <StatusBadge tone='info'>
-        {group.builtin_key === 'high_risk'
-          ? t('intel.pending')
-          : t('intel.waiting')}
-      </StatusBadge>
-    );
+    return <StatusBadge tone='info'>{t('intel.waiting')}</StatusBadge>;
   return <StatusBadge tone='success'>{t('synced')}</StatusBadge>;
 }
 
@@ -35,40 +29,59 @@ function BuiltinSetting({ group, save }: GroupSettingsProps) {
   const t = useTranslations('ipGroups');
   const common = useTranslations('common');
   const risk = group.builtin_key === 'high_risk';
-  const label = risk ? t('intel.threshold') : t('dialog.syncInterval');
+  const intervalLabel = t('dialog.syncInterval');
+  const thresholdLabel = t('intel.threshold');
   return (
     <div className='space-y-2'>
       <form
-        className='flex flex-wrap items-end gap-2'
+        className='flex flex-wrap items-end gap-3'
         onSubmit={(event) => {
           event.preventDefault();
-          const value = Number(new FormData(event.currentTarget).get('value'));
+          const form = new FormData(event.currentTarget);
           const payload = buildIPGroupPayloadFromGroup(group);
-          if (risk) payload.auto_config = { score_threshold: value };
-          else payload.sync_interval_minutes = value;
+          payload.sync_interval_minutes = Number(form.get('interval'));
+          if (risk) {
+            payload.auto_config = {
+              score_threshold: Number(form.get('threshold')),
+            };
+          }
           save.mutate({ id: group.id, payload });
         }}
       >
+        {risk && (
+          <label className='text-xs font-medium'>
+            {thresholdLabel}
+            <span className='mt-1.5 flex items-center gap-2'>
+              <span className='font-mono'>&gt;</span>
+              <Input
+                aria-label={thresholdLabel}
+                type='number'
+                name='threshold'
+                className='w-24 tabular-nums'
+                required
+                min={0}
+                max={100}
+                step={1}
+                defaultValue={Number(group.auto_config.score_threshold)}
+              />
+              <span className='text-muted-foreground'>/ 100</span>
+            </span>
+          </label>
+        )}
         <label className='text-xs font-medium'>
-          {label}
+          {intervalLabel}
           <span className='mt-1.5 flex items-center gap-2'>
-            {risk && <span className='font-mono'>&gt;</span>}
             <Input
-              aria-label={label}
+              aria-label={intervalLabel}
               type='number'
-              name='value'
+              name='interval'
               className='w-24 tabular-nums'
               required
-              min={risk ? 0 : 1}
-              max={risk ? 100 : 43200}
+              min={1}
+              max={43200}
               step={1}
-              defaultValue={
-                risk
-                  ? Number(group.auto_config.score_threshold)
-                  : group.sync_interval_minutes
-              }
+              defaultValue={group.sync_interval_minutes}
             />
-            {risk && <span className='text-muted-foreground'>/ 100</span>}
           </span>
         </label>
         <Button type='submit' size='sm' disabled={save.isPending}>

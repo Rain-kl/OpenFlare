@@ -191,6 +191,28 @@ func ReadReviews(ctx context.Context, ips []netip.Addr, asOf time.Time) (map[net
 	return out, nil
 }
 
+// ListScoredReviewsAbove returns the latest retained IP profile reviews whose
+// score is strictly above threshold as of asOf.
+func ListScoredReviewsAbove(ctx context.Context, threshold int, asOf time.Time) ([]Review, error) {
+	const maxScore = 100
+	if threshold >= maxScore {
+		return []Review{}, nil
+	}
+	cutoff := asOf.UTC()
+	rows, err := store.LatestAssessmentsAbove(ctx, threshold, cutoff.Add(-reviewWindow).UnixMicro(), cutoff.UnixMicro())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Review, 0, len(rows))
+	for _, r := range rows {
+		v := review(r)
+		if v.Score > threshold {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
 // AnalysisProgress reports the current or most recently completed sweep.
 type AnalysisProgress struct {
 	Replaying  bool       `json:"replaying"`

@@ -160,7 +160,7 @@ func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, 
 		return nil, gorm.ErrRecordNotFound
 	}
 	if group.BuiltinKey == cpsecurity.RiskGroupKey {
-		return nil, &RuleValidationError{Err: errors.New("risk group updates only after assessment")}
+		return syncIPGroupRisk(ctx, group, now)
 	}
 	switch group.Type {
 	case wafIPGroupTypeSubscription:

@@ -196,7 +196,7 @@ func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error
 	return groups, nil
 }
 
-// RiskGroupKey identifies the single group owned by the assessment pipeline.
+// RiskGroupKey identifies the built-in high-risk IP group synced from IP profile scores.
 const RiskGroupKey = "high_risk"
 
 // RiskIPGroup reads the assessment policy without loading unrelated subscriptions.
@@ -240,11 +240,23 @@ func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	}
 	query := conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID)
 	if group.BuiltinKey == RiskGroupKey {
-		// Compare the live policy in the same write. Never restore fields from
-		// a snapshot read before a concurrent assessment.
-		return query.Where("(enabled <> ? OR auto_config <> ?)", group.Enabled, group.AutoConfig).
-			Select("Enabled", "AutoConfig", "IPList", "ExtIPs", "LastSyncStatus", "LastSyncMessage").
-			Updates(wafIPGroupRow{Enabled: group.Enabled, AutoConfig: group.AutoConfig, IPList: "[]", ExtIPs: "[]"}).Error
+		// Policy change (enabled or threshold) clears stale members and makes the group due on the next tick.
+		res := conn.Model(&wafIPGroupRow{}).Where("id = ? AND (enabled <> ? OR auto_config <> ?)", group.ID, group.Enabled, group.AutoConfig).
+			Select("Enabled", "AutoConfig", "SyncIntervalMinutes", "IPList", "ExtIPs", "LastSyncedAt", "NextSyncAt", "LastSyncStatus", "LastSyncMessage").
+			Updates(wafIPGroupRow{
+				Enabled:             group.Enabled,
+				AutoConfig:          group.AutoConfig,
+				SyncIntervalMinutes: group.SyncIntervalMinutes,
+				IPList:              "[]",
+				ExtIPs:              "[]",
+			})
+		if res.Error != nil || res.RowsAffected > 0 {
+			return res.Error
+		}
+		// Schedule-only change preserves current members and makes the group due on the next tick.
+		return conn.Model(&wafIPGroupRow{}).Where("id = ? AND sync_interval_minutes <> ?", group.ID, group.SyncIntervalMinutes).
+			Select("SyncIntervalMinutes", "NextSyncAt").
+			Updates(wafIPGroupRow{SyncIntervalMinutes: group.SyncIntervalMinutes}).Error
 	}
 	if group.BuiltinKey != "" {
 		// Official subscriptions only expose scheduling controls. A changed
@@ -278,8 +290,8 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, erro
 	}
 	var groups []*WAFIPGroup
 	err := conn.Model(&wafIPGroupRow{}).Where(
-		"enabled = ? AND builtin_key <> ? AND (type = ? OR (type = ? AND subscription_url <> '')) AND (next_sync_at IS NULL OR next_sync_at <= ?)",
-		true, RiskGroupKey, "automatic", "subscription", now,
+		"enabled = ? AND (type = ? OR (type = ? AND subscription_url <> '')) AND (next_sync_at IS NULL OR next_sync_at <= ?)",
+		true, "automatic", "subscription", now,
 	).Order("id asc").Find(&groups).Error
 	return groups, err
 }

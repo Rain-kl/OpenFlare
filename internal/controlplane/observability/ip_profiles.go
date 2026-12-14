@@ -110,18 +110,6 @@ func attachAssessments(ctx context.Context, rows []m.NodeAccessLogIPSummary, asO
 	return out
 }
 
-// Above uses the same validity checks as profile reads. A missing assessment
-// never matches, even when the administrator sets the threshold to zero.
-func (a IPAssessment) Above(threshold int, asOf time.Time) bool {
-	value := validateAssessment(a, asOf)
-	// Older profiles lack route coverage, and an unconfirmed match can be
-	// an obsolete publication as well as an unmatched host. Review only.
-	if value.ScanHits > 0 && (value.UnattributedHits == nil || *value.UnattributedHits != 0) {
-		return false
-	}
-	return value.LegacyHits == 0 && !value.WindowTruncated && value.Score != nil && *value.Score > threshold
-}
-
 func validateAssessment(a IPAssessment, asOf time.Time) IPAssessment {
 	if a.Status == riskPending {
 		return IPAssessment{Status: riskPending}

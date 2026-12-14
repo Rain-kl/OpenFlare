@@ -147,13 +147,13 @@ function Detail({
               </Button>
             </>
           )}
-          {group.type !== 'manual' && !risk && (
+          {group.type !== 'manual' && (
             <Button
               size='sm'
               disabled={busy || !group.enabled}
               onClick={() => sync.mutate()}
             >
-              {group.type === 'automatic'
+              {group.type === 'automatic' && !risk
                 ? t('actions.runNow')
                 : t('actions.syncNow')}
             </Button>

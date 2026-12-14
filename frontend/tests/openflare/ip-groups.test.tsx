@@ -69,6 +69,7 @@ const risk: WAFIPGroup = {
   type: 'automatic',
   builtin_key: 'high_risk',
   ip_list: [],
+  sync_interval_minutes: 5,
   auto_config: { score_threshold: 70 },
 };
 const feed: WAFIPGroup = {
@@ -112,7 +113,11 @@ it('previews the risk group first and filters the selection by address without c
   const input = await screen.findByRole('spinbutton', {
     name: t('intel.threshold'),
   });
+  const interval = screen.getByRole('spinbutton', {
+    name: t('dialog.syncInterval'),
+  });
   expect(input).toHaveValue(70);
+  expect(interval).toHaveValue(5);
   expect(screen.getByText(t('intel.pendingMembers'))).toBeInTheDocument();
   await user.clear(input);
   await user.type(input, '0');
@@ -123,6 +128,7 @@ it('previews the risk group first and filters the selection by address without c
       expect.objectContaining({
         ip_list: [],
         auto_config: { score_threshold: 0 },
+        sync_interval_minutes: 5,
       }),
     ),
   );
@@ -310,7 +316,8 @@ it('keeps provider members read-only and exposes the last failure and previous r
   ).toBeEnabled();
 });
 it('shows actual score, confidence and assessment without exposing Expr actions for the risk group', async () => {
-  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({
+  const user = userEvent.setup();
+  const syncedRisk: WAFIPGroup = {
     ...risk,
     id: 3,
     ip_list: ['192.0.2.4'],
@@ -322,10 +329,23 @@ it('shows actual score, confidence and assessment without exposing Expr actions 
         captured_at: group.created_at,
       },
     ],
+  };
+  vi.spyOn(WafService, 'getIPGroup').mockResolvedValue(syncedRisk);
+  const sync = vi.spyOn(WafService, 'syncIPGroup').mockResolvedValue({
+    group: syncedRisk,
+    ip_count: 1,
+    synced_at: group.created_at,
+    next_sync_at: group.created_at,
+    status: 'success',
+    message: 'ok',
   });
   mount(<IPGroupDetail />);
   expect(await screen.findByText('79')).toBeInTheDocument();
   expect(screen.getByText('85%')).toBeInTheDocument();
+  const syncBtn = screen.getByRole('button', { name: t('actions.syncNow') });
+  expect(syncBtn).toBeEnabled();
+  await user.click(syncBtn);
+  await waitFor(() => expect(sync).toHaveBeenCalledWith(3));
   expect(
     screen.queryByRole('button', { name: t('actions.runNow') }),
   ).not.toBeInTheDocument();
