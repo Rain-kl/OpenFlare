@@ -92,7 +92,7 @@
     },
     "trafficTrend": {
       "title": "{range}请求趋势",
-      "description": "按小时统计请求总量及 2xx/4xx/5xx 状态码请求量，用于监测各状态响应是否出现异常升高。",
+      "description": "按小时统计请求总量及 2xx/4xx/5xx 状态码请求量。",
       "summaryHint": "近 {range}",
       "requests": "请求量",
       "status2xx": "2xx 请求",
@@ -836,7 +836,7 @@
   },
   "nodePing": {
     "title": "延迟检测",
-    "description": "配置面向边缘节点的 ICMP、TCP 与 HTTP 定时探测任务，支持拖拽排序、按节点批量绑定与新节点自动启用。",
+    "description": "配置面向边缘节点的 ICMP、TCP 与 HTTP 定时探测任务。",
     "refresh": "刷新",
     "createTask": "新增任务",
     "loading": "正在加载延迟检测任务...",

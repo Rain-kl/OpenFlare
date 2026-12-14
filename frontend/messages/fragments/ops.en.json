@@ -92,7 +92,7 @@
     },
     "trafficTrend": {
       "title": "Request trend ({range})",
-      "description": "Hourly request totals and 2xx/4xx/5xx counts to spot abnormal status spikes.",
+      "description": "Hourly request totals and 2xx/4xx/5xx counts.",
       "summaryHint": "Last {range}",
       "requests": "Requests",
       "status2xx": "2xx requests",
@@ -836,7 +836,7 @@
   },
   "nodePing": {
     "title": "Latency Monitoring",
-    "description": "Configure scheduled ICMP, TCP, and HTTP latency probes across edge nodes with drag reordering, per-node assignment, and automatic binding for new nodes.",
+    "description": "Configure scheduled ICMP, TCP, and HTTP latency probes for edge nodes.",
     "refresh": "Refresh",
     "createTask": "New Task",
     "loading": "Loading latency probe tasks...",
