@@ -118,8 +118,8 @@ func TestCapacityFactsLiveCH(t *testing.T) {
 	require.NoError(t, ch.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database=currentDatabase() AND name='of_node_metric_capacity_hourly_mv'").Scan(&n))
 	require.Zero(t, n)
 
-	t.Run("frozen_bidirectional", func(t *testing.T) { exerciseCapacityCutover(t, store, base) })
 	exerciseNaturalCapacityIdentity(t, store.Observability)
+	t.Run("frozen_bidirectional", func(t *testing.T) { exerciseCapacityCutover(t, store, base) })
 	exerciseHotCapacityHour(t, store.Observability)
 	t.Run("partial_fold_cannot_acknowledge", func(t *testing.T) { exerciseLimitedCapacityFold(t, store.Observability) })
 	exerciseCapacityFacts(t, store.Observability)

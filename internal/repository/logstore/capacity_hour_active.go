@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"time"
 
@@ -110,34 +111,52 @@ func PruneActiveCapacity(ctx context.Context, st *Store, now time.Time) error {
 	return st.Observability.PruneFrozenCapacityAt(ctx, now)
 }
 
-// SweepCapacityHours publishes one bounded page per dirty bucket. Returning the cursor on
-// a bad bucket prevents one conflicting source identity starving other nodes.
-// The boolean reports a full signature page successfully published in this slice.
-// A caller can revisit it promptly after all other keys have had their turn.
-func SweepCapacityHours(ctx context.Context, after *m.CapacityHourKey) (*m.CapacityHourKey, bool, error) {
-	st, e := Active(ctx)
-	if e != nil {
-		return nil, false, e
+// CapacitySweep keeps only scheduling state. Unacknowledged samples remain
+// durable, including after a restart or an interrupted database switch.
+type CapacitySweep struct {
+	cursor     *m.CapacityHourKey
+	revisit    bool
+	retryAfter map[m.CapacityHourKey]time.Time
+}
+
+// Step processes one bounded page. Finish the keyset walk before revisiting
+// saturated hours. A failed hour must not block other nodes or hot-loop.
+func (s *CapacitySweep) Step(ctx context.Context) (busy bool, err error) {
+	after := s.cursor
+	s.cursor = nil
+	st, err := Active(ctx)
+	if err != nil {
+		return false, err
 	}
 	const sweepPage = 64
-	keys, e := st.Observability.ListPendingCapacityHours(ctx, 0, after, sweepPage)
-	if e != nil || len(keys) == 0 {
-		return nil, false, e
+	keys, err := st.Observability.ListPendingCapacityHours(ctx, 0, after, sweepPage)
+	if err != nil || len(keys) == 0 {
+		busy, s.revisit = s.revisit && err == nil, false
+		now := time.Now()
+		maps.DeleteFunc(s.retryAfter, func(_ m.CapacityHourKey, until time.Time) bool { return !now.Before(until) })
+		return busy, err
 	}
 	var errs []error
-	var saturated bool
 	for _, k := range keys {
+		if until, failed := s.retryAfter[k]; failed && time.Now().Before(until) {
+			continue
+		}
 		n, err := PublishPendingCapacityHour(ctx, k)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, ErrMigrating) {
-				return nil, false, err
+				return false, err
 			}
-			errs = append(errs, fmt.Errorf("publish capacity hour %d: %w", k.Hour, err))
+			if s.retryAfter == nil {
+				s.retryAfter = make(map[m.CapacityHourKey]time.Time)
+			}
+			s.retryAfter[k] = time.Now().Add(time.Minute)
+			errs = append(errs, fmt.Errorf("publish capacity hour %d for node %s: %w", k.Hour, k.NodeID, err))
 		} else if n == capacityPendingPageSize {
-			saturated = true
+			s.revisit = true
 		}
 	}
-	return &keys[len(keys)-1], saturated, errors.Join(errs...)
+	s.cursor = &keys[len(keys)-1]
+	return true, errors.Join(errs...)
 }
 
 // InsertActiveCapacitySnapshots is the live writer; migration replays use the explicit destination.

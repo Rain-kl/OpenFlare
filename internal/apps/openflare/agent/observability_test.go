@@ -13,6 +13,7 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -105,8 +106,19 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		}
 		// An idle Edge must send []; an omitted array must not withdraw a capability.
 		payload.AccessLogBatches = []protocol.AccessLogBatch{}
+		payload.HealthEvents = []protocol.NodeHealthEvent{{EventType: "sync_error", Severity: "warning"}}
 		_, err := HeartbeatNode(ctx, node, payload)
 		require.NoError(t, err)
+		events, err := observability.ListActiveHealthEvents(ctx)
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		// An early wake can resolve an alert without another host sample.
+		payload.HealthEvents = []protocol.NodeHealthEvent{}
+		_, err = HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		events, err = observability.ListActiveHealthEvents(ctx)
+		require.NoError(t, err)
+		require.Empty(t, events)
 		payload.AccessLogBatches = nil
 		_, err = HeartbeatNode(ctx, node, payload)
 		require.ErrorContains(t, err, errAccessBatchInvalid)

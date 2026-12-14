@@ -134,7 +134,8 @@ func TestGetOverviewStructure(t *testing.T) {
 	})
 	require.NoError(t, testhelper.SeedAccessLogs(ctx, logs))
 
-	_, _, err = logstore.SweepCapacityHours(ctx, nil)
+	var sweep logstore.CapacitySweep
+	_, err = sweep.Step(ctx)
 	require.NoError(t, err)
 	overview, err := GetOverview(ctx)
 	require.NoError(t, err)

@@ -48,7 +48,8 @@ const capacityAnchorsSQL = `WITH retained AS (
  SELECT node_id,(max(hour)+3600)*1000 AS min_known_ms FROM of_node_capacity_hours
  WHERE baseline AND hour<? AND node_id IN (SELECT node_id FROM retained) GROUP BY node_id
 ), candidates AS (
- SELECT node_id,min(net_total_down) AS rx,min(net_total_up) AS tx,min(disk_read_bytes) AS rd,min(disk_write_bytes) AS wr,count(*) AS variants
+ SELECT node_id,max(net_total_down) AS rx,max(net_total_up) AS tx,max(disk_read_bytes) AS rd,max(disk_write_bytes) AS wr,
+ CASE WHEN max(sample_id)=0 THEN 1 ELSE count(*) END AS variants
  FROM ranked LEFT JOIN barriers USING(node_id) WHERE rnk=1 AND sample_ms>=coalesce(min_known_ms,0) GROUP BY node_id
  UNION ALL
  SELECT DISTINCT node_id,net_total_down,net_total_up,disk_read_bytes,disk_write_bytes,1

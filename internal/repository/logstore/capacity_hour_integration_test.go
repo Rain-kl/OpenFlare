@@ -216,7 +216,8 @@ func exerciseCapacityRetention(t *testing.T, s logstore.ObservabilityStore) {
 	names := []string{"boundary-a", "boundary-b"}
 	for i, n := range names {
 		id := uint64(120000 + i*20)
-		add(n, id+1, cut.Add(-time.Second), []int64{8, 50}[i])
+		add(n, 0, cut.Add(-time.Second), []int64{8, 50}[i])
+		add(n, 0, cut.Add(-time.Second), 3)
 		add(n, id+2, cut.Add(time.Minute), 5)
 		add(n, id+3, cut.Add(2*time.Minute), 10)
 		require.NoError(t, s.PublishFrozenCapacityHours(ctx, []m.CapacityHourKey{{NodeID: n, Hour: cut.Add(-time.Hour).Unix()}}, 1))
@@ -347,7 +348,7 @@ func exercisePendingCapacity(t *testing.T, s logstore.ObservabilityStore, compac
 }
 
 // 验证无 ID 的旧协议重复上报（独立原始行）与同刻两个明确来源身份不是同一种事。
-// 迁移/回填必须保留这个区别；同一无 ID 时刻上报两种内容则没有证据判定先后。
+// 迁移/回填必须保留这个区别；同刻不同观测没有先后顺序，计数器分别取最大值。
 func exerciseNaturalCapacityIdentity(t *testing.T, s logstore.ObservabilityStore) {
 	t.Helper()
 	ctx := context.Background()
@@ -393,11 +394,34 @@ func exerciseNaturalCapacityIdentity(t *testing.T, s logstore.ObservabilityStore
 	check()
 	require.NoError(t, s.BatchInsertNodeMetricSnapshots(ctx, rows))
 	check()
-	conflict := natural
-	conflict.NetworkRxBytes = 999
-	require.NoError(t, s.BatchInsertNodeMetricSnapshots(ctx, []m.NodeMetricSnapshot{conflict}))
-	_, e = s.ReadCapacityHourInputs(ctx, node, h)
-	require.ErrorContains(t, e, "conflicting")
+	// 同秒不同观测和重投混合。两个计数器的最大值来自不同的观测。
+	x := natural
+	x.CapturedAt = h.Add(time.Minute)
+	x.NetworkRxBytes, x.DiskReadBytes, x.CPUUsagePercent = 50, 80, 10
+	y := x
+	y.NetworkRxBytes, y.DiskReadBytes, y.CPUUsagePercent = 40, 90, 20
+	next := x
+	next.CapturedAt = h.Add(2 * time.Hour)
+	next.NetworkRxBytes, next.DiskReadBytes = 60, 100
+	require.NoError(t, s.BatchInsertNodeMetricSnapshots(ctx, []m.NodeMetricSnapshot{y, next, x, y}))
+	key := m.CapacityHourKey{NodeID: node, Hour: h.Unix()}
+	n, err := s.DrainFrozenCapacityPage(ctx, key, 20)
+	require.NoError(t, err)
+	require.Equal(t, 5, n)
+	n, err = s.DrainFrozenCapacityPage(ctx, key, 21)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	prior := key
+	prior.Hour--
+	facts, err := s.ListCapacityFacts(ctx, h.Unix(), &prior, 2)
+	require.NoError(t, err)
+	require.Len(t, facts, 2)
+	require.EqualValues(t, 5, facts[0].CPUUsageCount)
+	require.EqualValues(t, 30, facts[0].CPUUsageSum)
+	require.EqualValues(t, 30, facts[0].NetworkRxBytes)
+	require.EqualValues(t, 90, facts[0].DiskReadBytes)
+	require.EqualValues(t, 10, facts[1].NetworkRxBytes)
+	require.EqualValues(t, 10, facts[1].DiskReadBytes)
 }
 
 // Normal publication must honor the real log database freeze, including when

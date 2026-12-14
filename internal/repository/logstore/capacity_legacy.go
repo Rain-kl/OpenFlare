@@ -38,7 +38,7 @@ func readLegacyCapacity(ctx context.Context, s capacityCutoverStore, node string
 	// Revision 1 marks existing raw evidence already counted by the immutable
 	// historical report; live publication tickets begin at 2. Inspect all
 	// versions of the logical source key to detect a conflicting re-delivery.
-	q := "SELECT " + pendingCapacitySignature + ",max(published_revision) FROM " + table + " WHERE node_id=? AND sample_ms>=? AND sample_ms<? GROUP BY " + pendingCapacitySignature + " ORDER BY sample_ms,sample_id"
+	q := "SELECT " + pendingCapacitySignature + ",max(published_revision) FROM " + table + " WHERE node_id=? AND sample_ms>=? AND sample_ms<? GROUP BY " + pendingCapacitySignature + " ORDER BY " + pendingCapacityValues
 	rs, e := s.capacityQuery(ctx, q, node, h.UnixMilli(), h.Add(time.Hour).UnixMilli())
 	if e != nil {
 		return nil, true, e
@@ -58,7 +58,7 @@ func readLegacyCapacity(ctx context.Context, s capacityCutoverStore, node string
 		if e := rs.Scan(&r.node, &r.ms, &r.id, &r.cpu, &r.ram, &r.total, &r.rx, &r.tx, &r.read, &r.written, &rev); e != nil {
 			return nil, true, e
 		}
-		if prev != nil && prev.ms == r.ms && prev.id == r.id {
+		if r.id != 0 && prev != nil && prev.ms == r.ms && prev.id == r.id {
 			return nil, true, errors.New("conflicting capacity sample in historical hour")
 		}
 		prev = &r

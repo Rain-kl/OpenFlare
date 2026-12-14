@@ -101,7 +101,7 @@ func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNo
 		return
 	}
 	nodeID := node.NodeID
-	if payload.Profile == nil && payload.HostMetrics == nil && len(payload.HealthEvents) == 0 {
+	if payload.Profile == nil && payload.HostMetrics == nil && payload.HealthEvents == nil {
 		return
 	}
 	if err := orchestrator.PersistHeartbeatFacts(ctx, nodeID, payload.Profile, payload.HealthEvents, reportedAt); err != nil {

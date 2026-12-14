@@ -16,10 +16,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// Drive the real production sweep without sleeping in CI. Compare durations
+// Drive the real production sweep without sleeping in CI. Compare wakeups
 // requested by the worker, not latency of other processes on a shared runner.
 func TestCapacityWorkerHotAndLateInputs(t *testing.T) {
-	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, _ *gorm.DB) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
 		st, err := logstore.BuildForMigration(ctx, dialect)
@@ -37,12 +37,12 @@ func TestCapacityWorkerHotAndLateInputs(t *testing.T) {
 			}
 			require.NoError(t, st.Observability.BatchInsertNodeMetricSnapshots(ctx, rows))
 		}
-		var sweep capacitySweep
-		step := func(wait time.Duration) {
+		var sweep logstore.CapacitySweep
+		step := func(busy bool) {
 			t.Helper()
-			got, e := sweep.step(ctx)
+			got, e := sweep.Step(ctx)
 			require.NoError(t, e)
-			require.Equal(t, wait, got)
+			require.Equal(t, busy, got)
 		}
 		fact := func(n string, want int) {
 			t.Helper()
@@ -54,23 +54,35 @@ func TestCapacityWorkerHotAndLateInputs(t *testing.T) {
 			require.Equal(t, key(n), rows[0].Key())
 			require.EqualValues(t, want, rows[0].CPUUsageCount)
 		}
-		step(capacityBusyPoll)
-		require.Equal(t, hot, sweep.cursor.NodeID)
+		step(true)
 		fact(hot, count)
 		// A later insert with an earlier timestamp must not be falsely covered;
 		// the cold node arriving mid-sweep must publish before the hot key repeats.
 		newRows := []m.NodeMetricSnapshot{{NodeID: hot, ID: 2000000, CapturedAt: h}, {NodeID: cold, ID: 2100000, CapturedAt: h}}
 		require.NoError(t, st.Observability.BatchInsertNodeMetricSnapshots(ctx, newRows))
-		step(capacityBusyPoll)
-		require.Equal(t, cold, sweep.cursor.NodeID)
+		step(true)
 		fact(cold, 1)
 		fact(hot, count)
-		step(capacityBusyPoll)
-		require.Nil(t, sweep.cursor)
-		step(capacityBusyPoll)
-		require.Equal(t, hot, sweep.cursor.NodeID)
+		step(true)
+		step(true)
 		fact(hot, count+1)
-		step(capacityIdlePoll)
-		step(capacityIdlePoll)
+		step(false)
+		step(false)
+
+		// A genuine source-ID conflict stays pending while a different
+		// node can still publish on the very next sweep.
+		require.NoError(t, conn.Exec(`INSERT INTO of_node_capacity_samples
+			(node_id,sample_ms,sample_id,cpu,ram,ram_total,net_total_down,net_total_up,disk_read_bytes,disk_write_bytes)
+			VALUES (?, ?, 2000000, 1,0,0,0,0,0,0)`, hot, h.UnixMilli()).Error)
+		busy, err := sweep.Step(ctx)
+		require.True(t, busy)
+		require.ErrorContains(t, err, "conflicting values")
+		step(false)
+		require.NoError(t, st.Observability.BatchInsertNodeMetricSnapshots(ctx, []m.NodeMetricSnapshot{{NodeID: cold, ID: 2100001, CapturedAt: h.Add(time.Second)}}))
+		step(true)
+		fact(cold, 2)
+		pending, err := st.Observability.ListPendingCapacityHours(ctx, h.Unix(), nil, 1)
+		require.NoError(t, err)
+		require.Equal(t, []m.CapacityHourKey{key(hot)}, pending)
 	})
 }

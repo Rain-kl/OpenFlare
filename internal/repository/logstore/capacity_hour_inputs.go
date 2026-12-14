@@ -39,7 +39,7 @@ const capacityWindowSQL = `WITH previous_input AS (
  SELECT 1 FROM of_node_capacity_hours WHERE node_id=? AND baseline AND hour*1000<?
  AND hour>=(SELECT max(boundary_hour) FROM of_node_capacity_boundaries WHERE node_id=? AND boundary_hour<=?)
  )
-) AS capacity_window ORDER BY sample_ms,sample_id`
+) AS capacity_window ORDER BY ` + pendingCapacityValues
 
 type capacityWindowRows interface {
 	Next() bool
@@ -59,38 +59,36 @@ func readCapacityHourInputs(node string, hour time.Time, open func(...any) (capa
 	}
 	defer func() { _ = rows.Close() }()
 
-	var prev, carry *m.NodeMetricSnapshot
+	var prev *m.NodeMetricSnapshot
 	for rows.Next() {
 		r, e := scanCapacityInput(rows)
 		if e != nil {
 			return nil, e
 		}
 		if r.ID == ^uint64(0) {
-			if carry != nil {
+			if prev != nil {
 				return nil, errors.New("conflicting retention endpoints for capacity window")
 			}
-			carry = &r
-			continue
-		}
-		if r.CapturedAt.Before(hour) {
-			if prev != nil {
-				return nil, errors.New("conflicting predecessor snapshots for capacity window")
-			}
+			// A retention anchor precedes the first real sample, even at
+			// the exact hour boundary. It contributes no gauge reading.
+			r.CapturedAt = hour.Add(-time.Nanosecond)
 			prev = &r
 			continue
 		}
-		fact, e := m.ReduceCapacityHour(node, hour, prev, func(yield func(m.NodeMetricSnapshot, error) bool) {
+		if r.CapturedAt.Before(hour) {
+			switch {
+			case prev == nil:
+				prev = &r
+			case prev.ID == 0 && r.ID == 0:
+				prev.MergeCapacityCounters(r)
+			default:
+				return nil, errors.New("conflicting predecessor snapshots for capacity window")
+			}
+			continue
+		}
+		return m.ReduceCapacityHour(node, hour, prev, func(yield func(m.NodeMetricSnapshot, error) bool) {
 			yieldCapacityInputs(rows, r, yield)
 		})
-		if e != nil || fact == nil {
-			return fact, e
-		}
-		if carry != nil && prev == nil {
-			if e = fact.IncludeCounterEdge(*carry, r); e != nil {
-				return nil, e
-			}
-		}
-		return fact, nil
 	}
 	return nil, rows.Err()
 }

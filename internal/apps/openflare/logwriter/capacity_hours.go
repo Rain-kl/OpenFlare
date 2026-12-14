@@ -8,7 +8,6 @@ import (
 	"errors"
 	"time"
 
-	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -18,28 +17,6 @@ const (
 	capacityBusyPoll = 100 * time.Millisecond
 )
 
-type capacitySweep struct {
-	cursor  *m.CapacityHourKey
-	revisit bool
-}
-
-// Finish the current keyset sweep before returning to a saturated hour. A bad
-// or empty sweep alone must not create a hot retry loop.
-func (s *capacitySweep) step(ctx context.Context) (time.Duration, error) {
-	next, saturated, err := logstore.SweepCapacityHours(ctx, s.cursor)
-	s.cursor = next
-	if next != nil {
-		s.revisit = s.revisit || saturated
-		return capacityBusyPoll, err
-	}
-	revisit := s.revisit
-	s.revisit = false
-	if revisit && err == nil {
-		return capacityBusyPoll, nil
-	}
-	return capacityIdlePoll, err
-}
-
 // StartCapacityHours runs beside the metric writer. The database records dirty
 // identities before a raw insert succeeds; stopping or restarting the process
 // loses only this keyset cursor. A short wake drains backlog without hot polling.
@@ -48,7 +25,7 @@ func StartCapacityHours(ctx context.Context) func(context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		var sweep capacitySweep
+		var sweep logstore.CapacitySweep
 		timer := time.NewTimer(0)
 		defer timer.Stop()
 		for {
@@ -56,11 +33,15 @@ func StartCapacityHours(ctx context.Context) func(context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				wait, e := sweep.step(ctx)
+				busy, e := sweep.Step(ctx)
 				if e != nil && ctx.Err() == nil && !errors.Is(e, logstore.ErrMigrating) {
 					logger.ErrorF(ctx, "capacity hour publication: %v", e)
 				}
-				timer.Reset(wait)
+				if busy {
+					timer.Reset(capacityBusyPoll)
+				} else {
+					timer.Reset(capacityIdlePoll)
+				}
 			}
 		}
 	}()

@@ -37,6 +37,12 @@ func (r capacityCopyRow) key() (string, error) {
 	if r.Node == "" || !utf8.ValidString(r.Node) || strings.ContainsRune(r.Node, 0) || r.Clock < 0 || r.Revision < 0 {
 		return "", errors.New("invalid capacity transfer identity")
 	}
+	// Natural samples share the same clock and zero ID across distinct
+	// observations. Use the same identity as the durable sample table.
+	if r.Kind == "s" && r.ID == 0 {
+		b, e := json.Marshal([]any{r.Clock, r.ID, r.CPU, r.Values})
+		return r.Node + "\x00" + string(b), e
+	}
 	b, e := json.Marshal([2]int64{r.Clock, r.ID})
 	return r.Node + "\x00" + string(b), e
 }

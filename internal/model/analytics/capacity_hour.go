@@ -67,7 +67,8 @@ func (CapacityHour) TableName() string { return "of_node_capacity_hours" }
 
 // ReduceCapacityHour folds one node's complete UTC bucket, including the
 // incoming edge from its most recent previous sample (even across idle hours).
-// The storage cursor supplies (captured_at,id) order, including across pages.
+// The cursor orders by time, ID, then the full capacity signature so identical
+// retries are adjacent. ID zero identifies an observation by its full signature.
 // A late sample requires rebuilding this bucket and the hour of its direct
 // successor, not every intervening empty hour. On partial reads discard the
 // entire result. An empty input yields nil, never a manufactured zero bucket.
@@ -80,32 +81,53 @@ func ReduceCapacityHour(node string, hour time.Time, predecessor *NodeMetricSnap
 		return nil, errors.New("capacity predecessor outside node or before-hour contract")
 	}
 	fact := CapacityHour{NodeID: node, Hour: hour.Unix(), SourceAlgorithm: CapacityAdjacent}
-	var prev NodeMetricSnapshot
-	hasPrev := predecessor != nil
-	if hasPrev {
-		prev = *predecessor
+	// Distinct observations without an ID can share a clock tick. Keep each
+	// gauge reading, but only one counter endpoint per tick: there is no
+	// evidence of the order of resets within it.
+	var last, endpoint, prior NodeMetricSnapshot
+	if predecessor != nil {
+		endpoint = *predecessor
+	}
+	finish := func() error {
+		if prior.NodeID == "" {
+			return nil
+		}
+		return fact.includeCounterEdge(prior, endpoint)
 	}
 	for s, err := range samples {
 		if err != nil {
 			return nil, err
 		}
-		duplicate, e := fact.acceptSample(s, prev, hasPrev, hour)
-		if e != nil {
-			return nil, e
+		if err := fact.validateSample(s, last, hour); err != nil {
+			return nil, err
 		}
-		if duplicate {
-			continue
+		if s.CapturedAt.Equal(last.CapturedAt) && s.ID == last.ID {
+			if sameCapacitySample(last, s) {
+				continue
+			}
+			if s.ID != 0 {
+				return nil, fmt.Errorf("capacity sample %d has conflicting values", s.ID)
+			}
+			endpoint.MergeCapacityCounters(s)
+		} else {
+			if err := finish(); err != nil {
+				return nil, err
+			}
+			prior, endpoint = endpoint, s
 		}
+		last = s
 		fact.CPUUsageSum += s.CPUUsagePercent
 		fact.CPUUsageCount++
 		if s.MemoryTotalBytes > 0 {
 			fact.MemoryUsageSum += 100 * float64(s.MemoryUsedBytes) / float64(s.MemoryTotalBytes)
 			fact.MemoryUsageCount++
 		}
-		prev, hasPrev = s, true
 	}
 	if fact.CPUUsageCount == 0 {
 		return nil, nil
+	}
+	if err := finish(); err != nil {
+		return nil, err
 	}
 	if !isFinite(fact.CPUUsageSum) || !isFinite(fact.MemoryUsageSum) {
 		return nil, errors.New("capacity percentage sum overflow")
@@ -113,9 +135,16 @@ func ReduceCapacityHour(node string, hour time.Time, predecessor *NodeMetricSnap
 	return &fact, nil
 }
 
-// IncludeCounterEdge adds only four ordered endpoint differences. A retention
-// boundary lacks the expired sample ID, time, CPU and memory; it is not a sample.
-func (f *CapacityHour) IncludeCounterEdge(prev, s NodeMetricSnapshot) error {
+// MergeCapacityCounters combines unordered, same-tick observations into
+// the same endpoint for both the current hour and its successor.
+func (s *NodeMetricSnapshot) MergeCapacityCounters(other NodeMetricSnapshot) {
+	s.NetworkRxBytes = max(s.NetworkRxBytes, other.NetworkRxBytes)
+	s.NetworkTxBytes = max(s.NetworkTxBytes, other.NetworkTxBytes)
+	s.DiskReadBytes = max(s.DiskReadBytes, other.DiskReadBytes)
+	s.DiskWriteBytes = max(s.DiskWriteBytes, other.DiskWriteBytes)
+}
+
+func (f *CapacityHour) includeCounterEdge(prev, s NodeMetricSnapshot) error {
 	for _, field := range []struct {
 		old, now int64
 		sum      *int64
@@ -170,28 +199,17 @@ func (f CapacityHour) Validate() error {
 	return nil
 }
 
-func (f *CapacityHour) acceptSample(s, prev NodeMetricSnapshot, hasPrev bool, hour time.Time) (bool, error) {
+func (f *CapacityHour) validateSample(s, prev NodeMetricSnapshot, hour time.Time) error {
 	if s.NodeID != f.NodeID || (s.ID == 0 && !s.CapacityNaturalIdentity) || s.ID > math.MaxInt64 || s.CapturedAt.Before(hour) || !s.CapturedAt.Before(hour.Add(time.Hour)) {
-		return false, errors.New("invalid capacity sample key or hour")
+		return errors.New("invalid capacity sample key or hour")
 	}
 	if !isFinite(s.CPUUsagePercent) {
-		return false, errors.New("non-finite CPU value")
+		return errors.New("non-finite CPU value")
 	}
-	if hasPrev {
-		switch {
-		case s.CapturedAt.Before(prev.CapturedAt), s.CapturedAt.Equal(prev.CapturedAt) && s.ID < prev.ID:
-			return false, errors.New("capacity cursor out of order")
-		case s.CapturedAt.Equal(prev.CapturedAt) && s.ID == prev.ID:
-			if !sameCapacitySample(prev, s) {
-				return false, fmt.Errorf("capacity sample %d has conflicting values", s.ID)
-			}
-			return true, nil
-		}
-		if e := f.IncludeCounterEdge(prev, s); e != nil {
-			return false, e
-		}
+	if s.CapturedAt.Before(prev.CapturedAt) || s.CapturedAt.Equal(prev.CapturedAt) && s.ID < prev.ID {
+		return errors.New("capacity cursor out of order")
 	}
-	return false, nil
+	return nil
 }
 
 func (f CapacityHour) validateTotals() error {
