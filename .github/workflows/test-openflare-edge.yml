@@ -123,18 +123,46 @@ jobs:
         run: cargo test --manifest-path components/edge/vendor/h3/Cargo.toml -- --test-threads=1
 
       - name: Independent HTTP/3 RFC and QUIC wire regression (amd64)
+        id: h3_rfc
         if: matrix.arch == 'amd64'
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
+          mkdir -p .local/http3/evidence
           python3 -m venv .local/http3/venv
           .local/http3/venv/bin/python -m pip install --disable-pip-version-check \
             -r components/edge/tests/requirements-http3-conformance.txt
           .local/http3/venv/bin/python components/edge/tests/http3_rfc_conformance.py \
             --edge "components/edge/target/${TARGET}/debug/openflare-edge" \
             --probe "components/edge/target/${TARGET}/debug/examples/http3_probe" \
-            --install-h3spec --wire-vectors
+            --install-h3spec --wire-vectors 2>&1 | tee .local/http3/evidence/ci-rfc-stdout.log
+
+      - name: Report HTTP/3 RFC failure diagnostics (amd64)
+        if: ${{ failure() && matrix.arch == 'amd64' && steps.h3_rfc.outcome == 'failure' }}
+        run: |
+          set -euo pipefail
+          report=.local/http3/evidence
+          {
+            echo '### HTTP/3 RFC / QUIC failure evidence (isolated fixtures)'
+            for file in "$report/ci-rfc-stdout.log" "$report/h3spec-rfc-full.log" \
+              "$report/http3-rfc-wire-vectors.jsonl" "$report/http3-quic-transport.jsonl" \
+              "$report/http3-quic-transport.stderr.log"; do
+              if [[ -s "$file" ]]; then
+                printf '\n#### %s\n\n' "${file##*/}"
+                echo '```text'
+                tail -n 45 "$file" | cut -c 1-500
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$report/ci-rfc-stdout.log" ]]; then
+            diagnostic=$(grep -E '(AssertionError|RuntimeError|TimeoutExpired|FileNotFoundError):' \
+              "$report/ci-rfc-stdout.log" | tail -n 1 || true)
+            if [[ -n "$diagnostic" ]]; then
+              printf '::error title=HTTP/3 RFC regression::%s\n' "${diagnostic:0:450}"
+            fi
+          fi
 
       - name: Verify HTTP/2 stream deadlines and multiplexing (amd64)
         if: matrix.arch == 'amd64'
