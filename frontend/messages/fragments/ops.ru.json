@@ -7,6 +7,18 @@
     "loadingDesc": "Собираем данные о состоянии узлов, трафике и ресурсах…",
     "loadFailed": "Не удалось загрузить обзор: {error}",
     "requestFailed": "Запрос не выполнен. Пожалуйста, повторите попытку позже.",
+    "range": {
+      "label": "Период",
+      "triggerAria": "Период: {range}",
+      "h24": "24 часа",
+      "h72": "3 дня",
+      "h168": "7 дней",
+      "short": {
+        "h24": "24 ч",
+        "h72": "3 дн.",
+        "h168": "7 дн."
+      }
+    },
     "stats": {
       "requests24h": "Запросы за 24 часа",
       "requestsMeta": "Уникальные посетители за 24 часа {visitors} · ошибки {errors} · оценка QPS {qps}",
@@ -19,12 +31,12 @@
     },
     "world": {
       "uniqueIps": "Уникальные IP",
-      "uniqueIpsHint": "За 24 часа · без повторов между узлами",
+      "uniqueIpsHint": "За последние {range} · без повторов между узлами",
       "trafficServed": "Переданный трафик",
-      "trafficServedHint": "За 24 часа · получено {received}",
+      "trafficServedHint": "За последние {range} · получено {received}",
       "requestSuccessRate": "Успешность запросов",
       "successRateHint": "Ошибки 5xx: {count} · {rate}",
-      "noRequestsHint": "Нет запросов за последние 24 часа",
+      "noRequestsHint": "Нет запросов за последние {range}",
       "averageQps": "Средний QPS {qps}",
       "title": "Глобальный обзор",
       "description": "Расположение узлов, география запросов и текущее состояние системы.",
@@ -39,7 +51,7 @@
       "onlineHint": "{online}/{total} онлайн",
       "runHealth": "Состояние выполнения",
       "unhealthyCount": "С ошибками: {count}",
-      "requests24h": "Запросы за 24 часа",
+      "requestsRange": "Запросы ({range})",
       "qpsReported": "QPS {qps} · узлов с данными: {count}",
       "nodeCoords": "Координаты узла",
       "sourceCountries": "Стран-источников: {count}",
@@ -67,7 +79,7 @@
       "noSources": "Нет данных о странах источников",
       "noNodes": "Нет данных об узлах",
       "globeLabel": "Точечный глобус. Вращайте перетаскиванием или клавишами со стрелками.",
-      "sourceRequests": "Запросов за последние 24 часа: {count}",
+      "sourceRequests": "Запросов за последние {range}: {count}",
       "presetPin": "Стандартная отметка",
       "requestsErrors": "Запросы {requests} · ошибки {errors}",
       "eventsStatus": "Активные события {events} · статус узла {status}",
@@ -79,9 +91,9 @@
       "measuring": "Измерение размера контейнера карты..."
     },
     "trafficTrend": {
-      "title": "Запросы за 24 часа",
+      "title": "Запросы ({range})",
       "description": "Количество запросов по часам и распределение ответов 2xx/4xx/5xx для выявления всплесков ошибок.",
-      "summaryHint": "Последние 24 часа",
+      "summaryHint": "Последние {range}",
       "requests": "Запросы",
       "status2xx": "2xx запросов",
       "status4xx": "4xx запросов",
@@ -97,7 +109,7 @@
       "legendSlow": "300–800 ms",
       "mapTitle": "Карта задержек по странам",
       "mapHint": "Наведите на страну для просмотра среднего TCP RTT и числа запросов",
-      "noTcpRttOverlay": "За последние 24 часа нет данных TCP RTT по странам",
+      "noTcpRttOverlay": "За последние {range} нет данных TCP RTT по странам",
       "countryRanking": "Задержка по странам",
       "sortMostRequests": "Сначала больше запросов",
       "sortLeastRequests": "Сначала меньше запросов",
@@ -110,7 +122,7 @@
         "fastestRegion": "Минимальная задержка",
         "slowestRegion": "Максимальная задержка",
         "coveredRegions": "Страны и регионы",
-        "windowHint": "Окно за последние 24 часа",
+        "windowHint": "Окно: {range}",
         "noRegionHint": "Нет данных выборки"
       }
     },
@@ -121,29 +133,29 @@
       "avgMemory": "Среднее использование памяти"
     },
     "trafficCapacity": {
-      "title": "Динамика 24-часового трафика и пропускной способности",
-      "networkHint": "За последние 24 часа · из журналов доступа",
+      "title": "Трафик и ресурсы ({range})",
+      "networkHint": "Последние {range} · из журналов доступа",
       "received": "Полученные данные",
       "provided": "Данные переданы",
-      "capacityHint": "Последние 24 часа · емкость хоста · среднее значение"
+      "capacityHint": "Последние {range} · емкость хоста · среднее значение"
     },
     "distributions": {
       "totalLabel": "Всего",
       "statusTitle": "Коды ответа HTTP",
-      "statusDesc": "Доля запросов по кодам состояния HTTP за последние 24 часа.",
+      "statusDesc": "Доля запросов по кодам состояния HTTP за последние {range}.",
       "statusEmpty": "Нет данных о кодах ответа",
       "httpLabel": "HTTP {code}",
       "osTitle": "Распределение по ОС",
-      "osDesc": "Доля запросов по операционным системам за последние 24 часа.",
+      "osDesc": "Доля запросов по операционным системам за последние {range}.",
       "osEmpty": "Нет данных об операционных системах",
       "domainTitle": "Популярные домены",
       "domainDesc": "Посмотрите, какие домены концентрируют большую часть трафика.",
       "topPathsTitle": "Популярные пути",
-      "topPathsDesc": "Наиболее запрашиваемые пути за последние 24 часа.",
+      "topPathsDesc": "Наиболее запрашиваемые пути за последние {range}.",
       "topBrowsersTitle": "Популярные браузеры",
-      "topBrowsersDesc": "Запросы по браузерам за последние 24 часа.",
+      "topBrowsersDesc": "Запросы по браузерам за последние {range}.",
       "topUaTitle": "Популярные User-Agent",
-      "topUaDesc": "Рейтинг запросов по исходному User-Agent за последние 24 часа."
+      "topUaDesc": "Рейтинг запросов по исходному User-Agent за последние {range}."
     },
     "nodeHealth": {
       "title": "Состояние узла",

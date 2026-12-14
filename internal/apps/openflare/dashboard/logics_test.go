@@ -35,15 +35,9 @@ func setupDashboardTestDB(t *testing.T) func() {
 	testhelper.SetupMigratedLogStoreHooks(t)
 	require.NoError(t, settings.SaveOrUpdateSystemConfig(t.Context(), model.ConfigKeyLogDatabase, "sqlite"))
 	require.NoError(t, settings.SaveOrUpdateSystemConfig(t.Context(), model.ConfigKeyLogDBMigration, ""))
-	overviewCache.mu.Lock()
-	overviewCache.payload = nil
-	overviewCache.expiresAt = time.Time{}
-	overviewCache.mu.Unlock()
+	clearOverviewCache()
 	return func() {
-		overviewCache.mu.Lock()
-		overviewCache.payload = nil
-		overviewCache.expiresAt = time.Time{}
-		overviewCache.mu.Unlock()
+		clearOverviewCache()
 		db.SetDB(nil)
 	}
 }
@@ -417,4 +411,110 @@ func TestDashboardOverviewStream(t *testing.T) {
 	oldBytes := len(oldOverviewBytes) + len(oldPressureBytes)
 	assert.Less(t, wireBytes, oldBytes/2)
 	t.Logf("24h fixture, uncompressed response bodies: %d JSON bytes -> %d SSE bytes", oldBytes, wireBytes)
+}
+
+func readStreamFrames(t *testing.T, url string) (streamOverview, streamPressure) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	require.NoError(t, err)
+	res, err := (&http.Client{}).Do(req)
+	require.NoError(t, err)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	scanner := bufio.NewScanner(res.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	frames := map[string]string{}
+	var event string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" && len(frames) == 2 {
+			break
+		}
+		if value, ok := strings.CutPrefix(line, "event:"); ok {
+			event = strings.TrimSpace(value)
+		}
+		if data, ok := strings.CutPrefix(line, "data:"); ok && event != "heartbeat" {
+			require.Contains(t, []string{"overview", "pressure"}, event)
+			frames[event] = strings.TrimSpace(data)
+		}
+	}
+	require.NoError(t, scanner.Err())
+	require.Len(t, frames, 2)
+
+	var overview streamOverview
+	require.NoError(t, json.Unmarshal([]byte(frames["overview"]), &overview))
+	var pressure streamPressure
+	require.NoError(t, json.Unmarshal([]byte(frames["pressure"]), &pressure))
+	return overview, pressure
+}
+
+func TestDashboardWindowRangesAndAdaptiveBuckets(t *testing.T) {
+	t.Cleanup(setupDashboardTestDB(t))
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	require.NoError(t, testhelper.SeedAccessLogs(ctx, []*model.OpenFlareAccessLog{
+		{NodeID: "edge-a", LoggedAt: now.Add(-1 * time.Hour), Host: "app.example", RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 100},
+		{NodeID: "edge-a", LoggedAt: now.Add(-48 * time.Hour), Host: "app.example", RemoteAddr: "192.0.2.2", StatusCode: 200, BytesSent: 200},
+		{NodeID: "edge-a", LoggedAt: now.Add(-120 * time.Hour), Host: "other.example", RemoteAddr: "192.0.2.3", StatusCode: 502, BytesSent: 300},
+	}))
+
+	overview24, err := GetOverviewForHours(ctx, 24)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), overview24.Traffic.RequestCount)
+	assert.InDelta(t, 1.0/(24*3600.0), overview24.Traffic.EstimatedQPS, 1e-8)
+	assert.Len(t, overview24.Trends.Traffic24h, 24)
+	assert.Len(t, overview24.Trends.Capacity24h, 24)
+
+	overview72, err := GetOverviewForHours(ctx, 72)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), overview72.Traffic.RequestCount)
+	assert.InDelta(t, 2.0/(72*3600.0), overview72.Traffic.EstimatedQPS, 1e-8)
+	assert.Len(t, overview72.Trends.Traffic24h, 72)
+	assert.Len(t, overview72.Trends.Capacity24h, 72)
+
+	overview168, err := GetOverviewForHours(ctx, 168)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), overview168.Traffic.RequestCount)
+	assert.Equal(t, int64(1), overview168.Traffic.ErrorCount)
+	assert.InDelta(t, 3.0/(168*3600.0), overview168.Traffic.EstimatedQPS, 1e-8)
+	assert.Len(t, overview168.Trends.Traffic24h, 168)
+	assert.Len(t, overview168.Trends.Capacity24h, 168)
+
+	// Re-reading 24h must remain isolated from 72h and 168h cache entries.
+	cached24, err := GetOverviewForHours(ctx, 24)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), cached24.Traffic.RequestCount)
+
+	router := gin.New()
+	router.Use(response.ErrorHandlerMiddleware())
+	router.GET("/overview", GetOverviewHandler)
+	router.GET("/overview/events", StreamOverviewHandler)
+
+	badOverview := httptest.NewRecorder()
+	router.ServeHTTP(badOverview, httptest.NewRequest(http.MethodGet, "/overview?hours=48", nil))
+	require.Equal(t, http.StatusBadRequest, badOverview.Code)
+
+	goodOverview := httptest.NewRecorder()
+	router.ServeHTTP(goodOverview, httptest.NewRequest(http.MethodGet, "/overview?hours=168", nil))
+	require.Equal(t, http.StatusOK, goodOverview.Code)
+
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	stream72Overview, stream72Pressure := readStreamFrames(t, server.URL+"/overview/events?hours=72")
+	assert.Equal(t, int64(2), stream72Overview.Traffic.RequestCount)
+	assert.Len(t, stream72Overview.Traffic24h, 72)
+	assert.Equal(t, 600, stream72Pressure.BucketSeconds)
+	assert.Len(t, stream72Pressure.Buckets, 72*60/10)
+
+	stream168Overview, stream168Pressure := readStreamFrames(t, server.URL+"/overview/events?hours=168&hosts=app.example")
+	assert.Equal(t, int64(3), stream168Overview.Traffic.RequestCount)
+	assert.Len(t, stream168Overview.Traffic24h, 168)
+	assert.Equal(t, 900, stream168Pressure.BucketSeconds)
+	assert.Len(t, stream168Pressure.Buckets, 168*60/15)
+	assert.Equal(t, [][]any{{"app.example", float64(2)}}, stream168Pressure.TopHosts)
 }

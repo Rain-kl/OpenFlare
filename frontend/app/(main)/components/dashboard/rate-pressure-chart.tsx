@@ -19,10 +19,8 @@ import { getFormattingLocale } from '@/i18n/format';
 import type { DashboardPressure } from '@/lib/services/openflare';
 import { calculateNiceAxisMax, formatCompactNumber } from '@/lib/utils/metrics';
 
-import {
-  formatOverviewTrendLabel,
-  type RateLimitRangeHours,
-} from '../../access-logs/components/access-log-utils';
+import { formatOverviewTrendLabel } from '../../access-logs/components/access-log-utils';
+import type { DashboardRangeHours } from './dashboard-utils';
 
 const DEFAULT_BUCKET_SECONDS = 180;
 const RPS_COLOR = '#38bdf8';
@@ -160,7 +158,7 @@ function readZoomPercent(
 
 type RatePressureChartProps = {
   data?: DashboardPressure;
-  hours: RateLimitRangeHours;
+  hours: DashboardRangeHours;
   loading?: boolean;
   error?: Error | null;
   onRetry?: () => void;

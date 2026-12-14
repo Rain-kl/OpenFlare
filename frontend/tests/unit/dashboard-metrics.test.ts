@@ -32,6 +32,8 @@ describe('F12 dashboard metrics and chart utilities', () => {
 
     expect(formatTrendHour('invalid-date')).toBe('—');
     expect(formatTrendHour('2026-06-01T08:30:00')).toBe('08:00');
+    expect(formatTrendHour('2026-06-01T08:30:00', 72)).toBe('06/01 08:00');
+    expect(formatTrendHour('2026-06-01T08:30:00', 168)).toBe('06/01 08:00');
 
     expect(escapeChartHtml('<script>"alert"</script>')).toBe(
       '&lt;script&gt;&quot;alert&quot;&lt;/script&gt;',

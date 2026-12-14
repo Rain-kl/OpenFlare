@@ -11,11 +11,8 @@ import {
   DashboardService,
 } from '@/lib/services/openflare';
 
-import {
-  RATE_LIMIT_RANGE_OPTIONS,
-  type RateLimitRangeHours,
-} from './access-logs/components/access-log-utils';
-import { OverviewToolbar } from './access-logs/components/overview-toolbar';
+import { OverviewHostFilter } from './access-logs/components/overview-toolbar';
+import type { DashboardRangeHours } from './components/dashboard/dashboard-utils';
 import {
   OperatingSystemDistributionChart,
   StatusCodeDistributionChart,
@@ -33,10 +30,10 @@ import { WorldStage } from './components/dashboard/world-stage';
 
 export default function OpenFlareDashboardPage() {
   const t = useTranslations('dashboard');
-  const tRate = useTranslations('rateLimits');
-  const [hours, setHours] = useState<RateLimitRangeHours>(24);
+  const [hours, setHours] = useState<DashboardRangeHours>(24);
   const [hosts, setHosts] = useState<string[]>([]);
   const [overview, setOverview] = useState<DashboardOverview>();
+  const [overviewHours, setOverviewHours] = useState<DashboardRangeHours>(24);
   const [overviewFailed, setOverviewFailed] = useState(false);
   const [pressureState, setPressureState] = useState<{
     filters: string;
@@ -56,6 +53,7 @@ export default function OpenFlareDashboardPage() {
         unsubscribe ??= DashboardService.subscribeOverview(hours, hosts, {
           onOverview: (data) => {
             setOverview((previous) => replaceEqualDeep(previous, data));
+            setOverviewHours(hours);
             setOverviewFailed(false);
           },
           onPressure: (data) => setPressureState({ filters, data }),
@@ -92,10 +90,8 @@ export default function OpenFlareDashboardPage() {
     pressureState?.filters === filters ? pressureState : undefined;
   const pressureLoading = !pressure?.data && !pressure?.failed;
   const pressureError = pressure?.failed ? new Error(t('requestFailed')) : null;
-  const rangeOptions = RATE_LIMIT_RANGE_OPTIONS.map((option) => ({
-    value: option.value,
-    label: tRate(option.labelKey),
-  }));
+  const rangeLoading =
+    Boolean(overview) && overviewHours !== hours && !overviewFailed;
 
   return (
     <div className='flex w-full flex-col gap-6 py-6 px-1'>
@@ -113,14 +109,28 @@ export default function OpenFlareDashboardPage() {
         )
       ) : (
         <>
+          {overviewFailed ? (
+            <ErrorInline
+              message={t('loadFailed', { error: t('requestFailed') })}
+              onRetry={retry}
+            />
+          ) : null}
           <WorldStage
             traffic={overview.traffic}
             nodes={overview.nodes}
             sourceCountries={overview.distributions.source_countries}
             countryLatencies={overview.country_latencies}
+            hours={overviewHours}
+            selectedHours={hours}
+            rangeLoading={rangeLoading}
+            onHoursChange={setHours}
           />
 
-          <TrafficTrendChart points={overview.trends.traffic_24h} metricStyle />
+          <TrafficTrendChart
+            points={overview.trends.traffic_24h}
+            hours={overviewHours}
+            metricStyle
+          />
 
           <section className='flex flex-col gap-4'>
             <RatePressureChart
@@ -130,15 +140,7 @@ export default function OpenFlareDashboardPage() {
               error={pressureError}
               onRetry={retry}
               toolbar={
-                <OverviewToolbar
-                  hours={hours}
-                  hosts={hosts}
-                  onHoursChange={(next) =>
-                    setHours(next as RateLimitRangeHours)
-                  }
-                  onHostsChange={setHosts}
-                  rangeOptions={rangeOptions}
-                />
+                <OverviewHostFilter hosts={hosts} onHostsChange={setHosts} />
               }
             />
 
@@ -153,9 +155,11 @@ export default function OpenFlareDashboardPage() {
           <div className='grid gap-6 lg:grid-cols-2'>
             <StatusCodeDistributionChart
               items={overview.distributions.status_codes}
+              hours={overviewHours}
             />
             <OperatingSystemDistributionChart
               items={overview.distributions.top_operating_systems}
+              hours={overviewHours}
             />
           </div>
 
@@ -163,18 +167,22 @@ export default function OpenFlareDashboardPage() {
             <TopDomainChart items={overview.distributions.top_domains} />
             <TopPathDistributionChart
               items={overview.distributions.top_paths}
+              hours={overviewHours}
             />
             <TopBrowserDistributionChart
               items={overview.distributions.top_browsers}
+              hours={overviewHours}
             />
             <TopUserAgentDistributionChart
               items={overview.distributions.top_user_agents}
+              hours={overviewHours}
             />
           </div>
 
           <TrafficCapacityTrendChart
             networkPoints={overview.trends.network_24h}
             capacityPoints={overview.trends.capacity_24h}
+            hours={overviewHours}
           />
 
           <NodeHealthTable nodes={overview.nodes} />

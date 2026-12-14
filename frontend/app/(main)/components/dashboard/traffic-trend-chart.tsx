@@ -12,27 +12,36 @@ import {
 } from '@/components/ui/card';
 import type { TrafficTrendPoint } from '@/lib/services/openflare';
 
-import { formatTrendHour } from './dashboard-utils';
+import {
+  type DashboardRangeHours,
+  dashboardRangeKey,
+  formatTrendHour,
+} from './dashboard-utils';
 
 export function TrafficTrendChart({
   points,
+  hours = 24,
   title,
   description,
   compactSummary,
   metricStyle,
 }: {
   points: TrafficTrendPoint[];
+  hours?: DashboardRangeHours;
   title?: string;
   description?: string;
   compactSummary?: boolean;
   metricStyle?: boolean;
 }) {
   const t = useTranslations('dashboard.trafficTrend');
+  const tRange = useTranslations('dashboard.range');
+  const rangeKey = dashboardRangeKey(hours);
+  const rangeLabel = tRange(rangeKey);
   return (
     <Card className='min-w-0'>
       <CardHeader>
         <CardTitle className='text-sm font-semibold'>
-          {title ?? t('title')}
+          {title ?? t('title', { range: rangeLabel })}
         </CardTitle>
         <CardDescription className='text-xs'>
           {description ?? t('description')}
@@ -41,10 +50,10 @@ export function TrafficTrendChart({
       <CardContent className='flex flex-1 flex-col'>
         <TrendChart
           labels={points.map((point) =>
-            formatTrendHour(point.bucket_started_at),
+            formatTrendHour(point.bucket_started_at, hours),
           )}
           summaryScope='total'
-          summaryHint={t('summaryHint')}
+          summaryHint={t('summaryHint', { range: rangeLabel })}
           compactSummary={compactSummary}
           metricStyle={metricStyle}
           series={[

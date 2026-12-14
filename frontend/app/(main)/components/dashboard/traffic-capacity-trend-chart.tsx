@@ -9,31 +9,44 @@ import type {
   NetworkTrendPoint,
 } from '@/lib/services/openflare';
 
-import { formatBytes, formatPercent, formatTrendHour } from './dashboard-utils';
+import {
+  type DashboardRangeHours,
+  dashboardRangeKey,
+  formatBytes,
+  formatPercent,
+  formatTrendHour,
+} from './dashboard-utils';
 
 /** 业务流量（来自访问日志）与容量趋势（节点 Agent 宿主机指标）合并展示。 */
 export function TrafficCapacityTrendChart({
   networkPoints,
   capacityPoints,
+  hours = 24,
 }: {
   networkPoints: NetworkTrendPoint[];
   capacityPoints: CapacityTrendPoint[];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.trafficCapacity');
   const tc = useTranslations('dashboard.capacityTrend');
+  const tRange = useTranslations('dashboard.range');
+  const rangeKey = dashboardRangeKey(hours);
+  const rangeLabel = tRange(rangeKey);
   return (
     <Card className='min-w-0'>
       <CardHeader>
-        <CardTitle className='text-sm font-semibold'>{t('title')}</CardTitle>
+        <CardTitle className='text-sm font-semibold'>
+          {t('title', { range: rangeLabel })}
+        </CardTitle>
       </CardHeader>
       <CardContent className='flex flex-col gap-6'>
         <TrendChart
           labels={networkPoints.map((point) =>
-            formatTrendHour(point.bucket_started_at),
+            formatTrendHour(point.bucket_started_at, hours),
           )}
           metricStyle
           summaryScope='total'
-          summaryHint={t('networkHint')}
+          summaryHint={t('networkHint', { range: rangeLabel })}
           yAxisValueFormatter={formatBytes}
           series={[
             {
@@ -51,11 +64,11 @@ export function TrafficCapacityTrendChart({
 
         <TrendChart
           labels={capacityPoints.map((point) =>
-            formatTrendHour(point.bucket_started_at),
+            formatTrendHour(point.bucket_started_at, hours),
           )}
           metricStyle
           summaryScope='average'
-          summaryHint={t('capacityHint')}
+          summaryHint={t('capacityHint', { range: rangeLabel })}
           yAxisValueFormatter={formatPercent}
           series={[
             {

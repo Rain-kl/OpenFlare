@@ -12,9 +12,6 @@ export type SearchDraft = {
 
 export type OverviewRangeHours = 24 | 168 | 360 | 720;
 
-/** 限流分析等短窗口场景：仅 24 小时 / 3 天 */
-export type RateLimitRangeHours = 24 | 72;
-
 export const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
 export const OVERVIEW_RANGE_OPTIONS: {
@@ -25,14 +22,6 @@ export const OVERVIEW_RANGE_OPTIONS: {
   { value: 168, labelKey: 'range.h168' },
   { value: 360, labelKey: 'range.h360' },
   { value: 720, labelKey: 'range.h720' },
-];
-
-export const RATE_LIMIT_RANGE_OPTIONS: {
-  value: RateLimitRangeHours;
-  labelKey: 'range.h24' | 'range.h72';
-}[] = [
-  { value: 24, labelKey: 'range.h24' },
-  { value: 72, labelKey: 'range.h72' },
 ];
 
 export const DETAIL_SORT_OPTIONS = [

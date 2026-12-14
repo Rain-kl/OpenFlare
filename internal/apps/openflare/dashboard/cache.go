@@ -8,26 +8,52 @@ import (
 	"time"
 )
 
-const overviewCacheTTL = 30 * time.Second
+const (
+	overviewCacheTTL         = 30 * time.Second
+	overviewExtendedCacheTTL = 60 * time.Second
+)
 
-var overviewCache struct {
-	mu        sync.Mutex
+type overviewCacheEntry struct {
 	payload   *OverviewPayload
 	expiresAt time.Time
 }
 
-func getCachedOverview() (*OverviewPayload, bool) {
-	overviewCache.mu.Lock()
-	defer overviewCache.mu.Unlock()
-	if overviewCache.payload == nil || time.Now().After(overviewCache.expiresAt) {
-		return nil, false
-	}
-	return overviewCache.payload, true
+var overviewCache struct {
+	mu      sync.Mutex
+	entries map[int]overviewCacheEntry
 }
 
-func setCachedOverview(payload *OverviewPayload) {
+func overviewCacheTTLForHours(hours int) time.Duration {
+	if hours > defaultDashboardHours {
+		return overviewExtendedCacheTTL
+	}
+	return overviewCacheTTL
+}
+
+func getCachedOverview(hours int) (*OverviewPayload, bool) {
 	overviewCache.mu.Lock()
 	defer overviewCache.mu.Unlock()
-	overviewCache.payload = payload
-	overviewCache.expiresAt = time.Now().Add(overviewCacheTTL)
+	entry, ok := overviewCache.entries[hours]
+	if !ok || entry.payload == nil || time.Now().After(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.payload, true
+}
+
+func setCachedOverview(hours int, payload *OverviewPayload) {
+	overviewCache.mu.Lock()
+	defer overviewCache.mu.Unlock()
+	if overviewCache.entries == nil {
+		overviewCache.entries = make(map[int]overviewCacheEntry)
+	}
+	overviewCache.entries[hours] = overviewCacheEntry{
+		payload:   payload,
+		expiresAt: time.Now().Add(overviewCacheTTLForHours(hours)),
+	}
+}
+
+func clearOverviewCache() {
+	overviewCache.mu.Lock()
+	defer overviewCache.mu.Unlock()
+	overviewCache.entries = nil
 }

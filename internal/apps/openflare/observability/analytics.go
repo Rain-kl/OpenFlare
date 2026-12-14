@@ -295,21 +295,37 @@ func buildHealthSummary(
 // Business traffic (requests/errors and provided/received bytes) comes from access logs.
 // Host capacity and disk trends use the durable hourly report; latest node health still reads raw snapshots.
 func BuildNodeTrends(ctx context.Context, now time.Time, nodeID string) (NodeTrends, error) {
-	since := trendWindowStart(now)
+	return BuildNodeTrendsForHours(ctx, now, nodeID, observabilityTrendBuckets)
+}
+
+// BuildNodeTrendsForHours builds hourly trend series across the requested window.
+func BuildNodeTrendsForHours(ctx context.Context, now time.Time, nodeID string, hours int) (NodeTrends, error) {
+	bucketCount := normalizeTrendBuckets(hours)
+	since := trendWindowStartForHours(now, bucketCount)
 	hourly, err := cpobs.ListMetricHourlySince(ctx, nodeID, since)
 	if err != nil {
 		return NodeTrends{}, err
 	}
-	traffic, network := buildAccessLogTrends(ctx, now, nodeID, since)
-	return NodeTrends{Traffic24h: traffic, Network24h: network, Capacity24h: BuildCapacityTrendPointsFromHourly(now, hourly), DiskIO24h: BuildDiskIOTrendPointsFromHourly(now, hourly)}, nil
+	traffic, network := buildAccessLogTrendsForHours(ctx, now, nodeID, since, bucketCount)
+	return NodeTrends{
+		Traffic24h:  traffic,
+		Network24h:  network,
+		Capacity24h: buildCapacityTrendPointsFromHourlyForHours(now, hourly, bucketCount),
+		DiskIO24h:   buildDiskIOTrendPointsFromHourlyForHours(now, hourly, bucketCount),
+	}, nil
 }
 
-// buildAccessLogTrends shares one raw bucket query across request counts and
-// fallback network totals. Prefer the hourly rollup for network bytes.
 func buildAccessLogTrends(ctx context.Context, now time.Time, nodeID string, since time.Time) ([]TrafficTrendPoint, []NetworkTrendPoint) {
-	start := trendWindowStart(now)
-	traffic := make([]TrafficTrendPoint, observabilityTrendBuckets)
-	network := make([]NetworkTrendPoint, observabilityTrendBuckets)
+	return buildAccessLogTrendsForHours(ctx, now, nodeID, since, observabilityTrendBuckets)
+}
+
+// buildAccessLogTrendsForHours shares one raw bucket query across request counts and
+// fallback network totals. Prefer the hourly rollup for network bytes.
+func buildAccessLogTrendsForHours(ctx context.Context, now time.Time, nodeID string, since time.Time, hours int) ([]TrafficTrendPoint, []NetworkTrendPoint) {
+	bucketCount := normalizeTrendBuckets(hours)
+	start := trendWindowStartForHours(now, bucketCount)
+	traffic := make([]TrafficTrendPoint, bucketCount)
+	network := make([]NetworkTrendPoint, bucketCount)
 	buckets, err := cpobs.ListAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		NodeID:      nodeID,
 		Since:       since,
@@ -409,8 +425,13 @@ func BuildTrafficTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlareT
 
 // BuildCapacityTrendPointsFromHourly builds 24h capacity trend buckets from hourly aggregates.
 func BuildCapacityTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlareMetricHourly) []CapacityTrendPoint {
-	start := trendWindowStart(now)
-	points := make([]CapacityTrendPoint, observabilityTrendBuckets)
+	return buildCapacityTrendPointsFromHourlyForHours(now, hourly, observabilityTrendBuckets)
+}
+
+func buildCapacityTrendPointsFromHourlyForHours(now time.Time, hourly []*model.OpenFlareMetricHourly, hours int) []CapacityTrendPoint {
+	bucketCount := normalizeTrendBuckets(hours)
+	start := trendWindowStartForHours(now, bucketCount)
+	points := make([]CapacityTrendPoint, bucketCount)
 	for index := range points {
 		points[index].BucketStartedAt = start.Add(time.Duration(index) * time.Hour)
 	}
@@ -418,7 +439,7 @@ func BuildCapacityTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlare
 		if row == nil {
 			continue
 		}
-		index, ok := trendBucketIndex(row.Hour, start)
+		index, ok := trendBucketIndexForHours(row.Hour, start, bucketCount)
 		if !ok {
 			continue
 		}
@@ -431,8 +452,13 @@ func BuildCapacityTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlare
 
 // BuildDiskIOTrendPointsFromHourly builds 24h disk IO trend buckets from hourly aggregates.
 func BuildDiskIOTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlareMetricHourly) []DiskIOTrendPoint {
-	start := trendWindowStart(now)
-	points := make([]DiskIOTrendPoint, observabilityTrendBuckets)
+	return buildDiskIOTrendPointsFromHourlyForHours(now, hourly, observabilityTrendBuckets)
+}
+
+func buildDiskIOTrendPointsFromHourlyForHours(now time.Time, hourly []*model.OpenFlareMetricHourly, hours int) []DiskIOTrendPoint {
+	bucketCount := normalizeTrendBuckets(hours)
+	start := trendWindowStartForHours(now, bucketCount)
+	points := make([]DiskIOTrendPoint, bucketCount)
 	for index := range points {
 		points[index].BucketStartedAt = start.Add(time.Duration(index) * time.Hour)
 	}
@@ -440,7 +466,7 @@ func BuildDiskIOTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlareMe
 		if row == nil {
 			continue
 		}
-		index, ok := trendBucketIndex(row.Hour, start)
+		index, ok := trendBucketIndexForHours(row.Hour, start, bucketCount)
 		if !ok {
 			continue
 		}
@@ -528,17 +554,33 @@ func toDistributionItems(values distributionAccumulator, limit int) []Distributi
 	return items
 }
 
+func normalizeTrendBuckets(hours int) int {
+	if hours <= 0 {
+		return observabilityTrendBuckets
+	}
+	return hours
+}
+
 func trendWindowStart(now time.Time) time.Time {
-	return now.Truncate(time.Hour).Add(-(observabilityTrendBuckets - 1) * time.Hour)
+	return trendWindowStartForHours(now, observabilityTrendBuckets)
+}
+
+func trendWindowStartForHours(now time.Time, hours int) time.Time {
+	bucketCount := normalizeTrendBuckets(hours)
+	return now.Truncate(time.Hour).Add(-time.Duration(bucketCount-1) * time.Hour)
 }
 
 func trendBucketIndex(timestamp time.Time, start time.Time) (int, bool) {
+	return trendBucketIndexForHours(timestamp, start, observabilityTrendBuckets)
+}
+
+func trendBucketIndexForHours(timestamp time.Time, start time.Time, hours int) (int, bool) {
 	if timestamp.Before(start) {
 		return 0, false
 	}
 	delta := timestamp.Sub(start)
 	index := int(delta / time.Hour)
-	if index < 0 || index >= observabilityTrendBuckets {
+	if index < 0 || index >= normalizeTrendBuckets(hours) {
 		return 0, false
 	}
 	return index, true

@@ -119,12 +119,35 @@ type trendsPayload struct {
 	DiskIO24h   [][]any `json:"disk_io_24h"`
 }
 
-// GetOverview aggregates dashboard overview data from nodes and observability tables.
+const (
+	defaultDashboardHours = 24
+	dashboardHours3Days   = 72
+	dashboardHours7Days   = 168
+)
+
+func isSupportedDashboardHours(hours int) bool {
+	return hours == defaultDashboardHours || hours == dashboardHours3Days || hours == dashboardHours7Days
+}
+
+func normalizeDashboardHours(hours int) int {
+	if isSupportedDashboardHours(hours) {
+		return hours
+	}
+	return defaultDashboardHours
+}
+
+// GetOverview aggregates 24h dashboard overview data from nodes and observability tables.
 func GetOverview(ctx context.Context) (*OverviewPayload, error) {
-	if payload, ok := getCachedOverview(); ok {
+	return GetOverviewForHours(ctx, defaultDashboardHours)
+}
+
+// GetOverviewForHours aggregates dashboard overview data across 24h, 72h, or 168h windows.
+func GetOverviewForHours(ctx context.Context, hours int) (*OverviewPayload, error) {
+	normalizedHours := normalizeDashboardHours(hours)
+	if payload, ok := getCachedOverview(normalizedHours); ok {
 		return payload, nil
 	}
-	view, err := buildOverviewView(ctx)
+	view, err := buildOverviewViewForHours(ctx, normalizedHours)
 	if err != nil {
 		return nil, err
 	}
@@ -132,13 +155,18 @@ func GetOverview(ctx context.Context) (*OverviewPayload, error) {
 		return nil, err
 	}
 	payload := compressOverview(view)
-	setCachedOverview(payload)
+	setCachedOverview(normalizedHours, payload)
 	return payload, nil
 }
 
 func buildOverviewView(ctx context.Context) (*OverviewView, error) {
+	return buildOverviewViewForHours(ctx, defaultDashboardHours)
+}
+
+func buildOverviewViewForHours(ctx context.Context, hours int) (*OverviewView, error) {
+	normalizedHours := normalizeDashboardHours(hours)
 	now := time.Now().UTC()
-	since := now.Add(-24 * time.Hour)
+	since := now.Add(-time.Duration(normalizedHours) * time.Hour)
 
 	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
@@ -149,7 +177,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 	if err != nil {
 		return nil, err
 	}
-	trends, err := observability.BuildNodeTrends(ctx, now, "")
+	trends, err := observability.BuildNodeTrendsForHours(ctx, now, "", normalizedHours)
 	if err != nil {
 		return nil, err
 	}
@@ -187,8 +215,8 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		view.Traffic.UniqueVisitors = summary.UniqueIPCount
 		view.Traffic.ReportedNodes = int(summary.NodeCount)
 		if summary.RequestCount > 0 {
-			// Average QPS over the 24h window.
-			view.Traffic.EstimatedQPS = float64(summary.RequestCount) / (24 * 3600)
+			// Average QPS over the active dashboard window.
+			view.Traffic.EstimatedQPS = float64(summary.RequestCount) / float64(normalizedHours*3600)
 		}
 	} else {
 		// Fallback: sum hourly request/error/byte buckets only (UV left from summary path).

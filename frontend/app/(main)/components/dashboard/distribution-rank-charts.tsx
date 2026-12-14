@@ -29,7 +29,11 @@ import type {
   TrafficDistributions,
 } from '@/lib/services/openflare';
 
-import { formatCompactNumber } from './dashboard-utils';
+import {
+  type DashboardRangeHours,
+  dashboardRangeKey,
+  formatCompactNumber,
+} from './dashboard-utils';
 
 function toRankItems(items: DistributionItem[]) {
   return items.map((item) => ({
@@ -228,14 +232,18 @@ function DonutDistributionCard({
 
 export function StatusCodeDistributionChart({
   items,
+  hours = 24,
 }: {
   items: TrafficDistributions['status_codes'];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.distributions');
+  const tRange = useTranslations('dashboard.range');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   return (
     <DonutDistributionCard
       title={t('statusTitle')}
-      description={t('statusDesc')}
+      description={t('statusDesc', { range: rangeLabel })}
       items={items}
       emptyMessage={t('statusEmpty')}
       totalLabel={t('totalLabel')}
@@ -251,14 +259,18 @@ export function StatusCodeDistributionChart({
 
 export function OperatingSystemDistributionChart({
   items,
+  hours = 24,
 }: {
   items: DashboardDistributions['top_operating_systems'];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.distributions');
+  const tRange = useTranslations('dashboard.range');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   return (
     <DonutDistributionCard
       title={t('osTitle')}
-      description={t('osDesc')}
+      description={t('osDesc', { range: rangeLabel })}
       items={items}
       emptyMessage={t('osEmpty')}
       totalLabel={t('totalLabel')}
@@ -283,14 +295,18 @@ export function TopDomainChart({
 
 export function TopPathDistributionChart({
   items,
+  hours = 24,
 }: {
   items: DashboardDistributions['top_paths'];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.distributions');
+  const tRange = useTranslations('dashboard.range');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   return (
     <RankCard
       title={t('topPathsTitle')}
-      description={t('topPathsDesc')}
+      description={t('topPathsDesc', { range: rangeLabel })}
       items={toRankItems(items)}
     />
   );
@@ -298,14 +314,18 @@ export function TopPathDistributionChart({
 
 export function TopBrowserDistributionChart({
   items,
+  hours = 24,
 }: {
   items: DashboardDistributions['top_browsers'];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.distributions');
+  const tRange = useTranslations('dashboard.range');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   return (
     <RankCard
       title={t('topBrowsersTitle')}
-      description={t('topBrowsersDesc')}
+      description={t('topBrowsersDesc', { range: rangeLabel })}
       items={toRankItems(items)}
     />
   );
@@ -313,14 +333,18 @@ export function TopBrowserDistributionChart({
 
 export function TopUserAgentDistributionChart({
   items,
+  hours = 24,
 }: {
   items: DashboardDistributions['top_user_agents'];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.distributions');
+  const tRange = useTranslations('dashboard.range');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   return (
     <RankCard
       title={t('topUaTitle')}
-      description={t('topUaDesc')}
+      description={t('topUaDesc', { range: rangeLabel })}
       items={toRankItems(items)}
     />
   );

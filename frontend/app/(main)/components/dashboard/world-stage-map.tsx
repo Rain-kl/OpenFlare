@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { DottedGlobe } from './dotted-globe';
 import { buildCountryHeat, type CountryHeat } from './country-heat';
+import { type DashboardRangeHours, dashboardRangeKey } from './dashboard-utils';
 import { useMapPalette } from './use-map-palette';
 import { escapeChartHtml } from '@/components/data/chart-theme';
 import { Button } from '@/components/ui/button';
@@ -194,12 +195,16 @@ function getNodeCoordinates(node: DashboardNodeHealth, index: number) {
 function FlatWorldMap({
   nodes,
   countryHeat,
+  hours = 24,
 }: {
   nodes: DashboardNodeHealth[];
   countryHeat: Map<string, CountryHeat>;
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.map');
+  const tRange = useTranslations('dashboard.range');
   const tn = useTranslations('nodes');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
   const themePalette = useMapPalette();
@@ -347,6 +352,7 @@ function FlatWorldMap({
     const sourceColor = themePalette?.source ?? '#3b82f6';
     const sourceTooltip = (name: string, value: number) =>
       `<strong>${escapeChartHtml(name)}</strong><br />${t('sourceRequests', {
+        range: rangeLabel,
         count: value.toLocaleString(getFormattingLocale()),
       })}`;
     const countryRegions = [...countryHeat.values()]
@@ -501,6 +507,7 @@ function FlatWorldMap({
     isDark,
     mapNodes,
     mapPalette,
+    rangeLabel,
     t,
     themePalette,
     tn,
@@ -556,6 +563,7 @@ function FlatWorldMap({
 export function WorldStageMap(props: {
   nodes: DashboardNodeHealth[];
   sourceCountries: DistributionItem[];
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.map');
   const tn = useTranslations('nodes');
@@ -621,7 +629,11 @@ export function WorldStageMap(props: {
             countryHeat={countryHeat}
           />
         ) : (
-          <FlatWorldMap nodes={props.nodes} countryHeat={countryHeat} />
+          <FlatWorldMap
+            nodes={props.nodes}
+            countryHeat={countryHeat}
+            hours={props.hours}
+          />
         )}
       </div>
     </div>

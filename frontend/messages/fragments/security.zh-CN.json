@@ -349,10 +349,6 @@
     "topHost": "平均 RPS 最高域名",
     "topIp": "平均 RPS 最高 IP",
     "avgRate": "{range}平均请求速率",
-    "range": {
-      "h24": "24 小时",
-      "h72": "3 天"
-    },
     "chart": {
       "title": "请求压力",
       "empty": "暂无请求压力数据",

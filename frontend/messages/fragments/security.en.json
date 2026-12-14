@@ -349,10 +349,6 @@
     "topHost": "Highest average RPS host",
     "topIp": "Highest average RPS IP",
     "avgRate": "Average request rate for {range}",
-    "range": {
-      "h24": "24 hours",
-      "h72": "3 days"
-    },
     "chart": {
       "title": "Request pressure",
       "empty": "No request-pressure data",

@@ -10,10 +10,8 @@ import type {
   DistributionItem,
 } from '@/lib/services/openflare';
 
-import {
-  formatOverviewRangeHint,
-  type RateLimitRangeHours,
-} from '../../access-logs/components/access-log-utils';
+import { formatOverviewRangeHint } from '../../access-logs/components/access-log-utils';
+import type { DashboardRangeHours } from './dashboard-utils';
 
 function toAvgRpsItems(items: DistributionItem[] | undefined, hours: number) {
   const windowSeconds = Math.max(hours, 1) * 3600;
@@ -45,7 +43,7 @@ export function RateRankCards({
   data?: DashboardPressure;
   loading?: boolean;
   error?: Error | null;
-  hours: RateLimitRangeHours;
+  hours: DashboardRangeHours;
 }) {
   const t = useTranslations('rateLimits');
   const tLogs = useTranslations('accessLogs');

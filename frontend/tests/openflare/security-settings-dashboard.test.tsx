@@ -395,6 +395,21 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     expect(screen.getAllByText('1,000 次请求').length).toBeGreaterThan(0);
     expect(screen.getByText('CPU 12% · 内存 34%')).toBeInTheDocument();
 
+    const latencyToggle = screen.getByRole('button', {
+      name: '切换为全球延迟视图',
+    });
+    const rangeTrigger = screen.getByRole('button', {
+      name: '数据范围：24 小时',
+    });
+    expect(rangeTrigger).toHaveTextContent('24 小时');
+    expect(
+      rangeTrigger.compareDocumentPosition(latencyToggle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('radio', { name: '3 天' }),
+    ).not.toBeInTheDocument();
+
     await user.click(
       screen.getByRole('button', { name: '切换为全球延迟视图' }),
     );
@@ -420,13 +435,19 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       await screen.findByRole('heading', { name: '总览' }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole('radio', { name: '3 天' }));
+    await user.click(screen.getByRole('button', { name: '数据范围：24 小时' }));
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: '7 天' }),
+    );
     expect(stream.close).toHaveBeenCalledOnce();
     const filteredStream = DashboardEventSource.connections.at(-1)!;
     expect(filteredStream.url).toBe(
-      '/api/v1/d/dashboard/overview/events?hours=72',
+      '/api/v1/d/dashboard/overview/events?hours=168',
     );
     expect(screen.getByRole('heading', { name: '总览' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '数据范围：7 天' }),
+    ).toHaveTextContent('7 天');
     expect(screen.queryByText('cdn.example.com')).not.toBeInTheDocument();
     filteredStream.emit('section-error', 'pressure');
     expect(screen.getByRole('heading', { name: '总览' })).toBeInTheDocument();
@@ -434,10 +455,12 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       'pressure',
       JSON.stringify({
         ...pressureFixture,
+        bucket_seconds: 900,
         top_hosts: [['filtered.example.com', 500]],
       }),
     );
     expect(await screen.findByText('filtered.example.com')).toBeInTheDocument();
+    expect(screen.getAllByText('近 7 天平均请求速率')).toHaveLength(2);
     filteredStream.emit(
       'overview',
       JSON.stringify({
@@ -451,11 +474,32 @@ describe('Security menu split, dashboard layout, and global settings', () => {
         },
       }),
     );
-    expect(await screen.findByText('最近 24 小时暂无请求')).toBeInTheDocument();
+    expect(await screen.findByText('7天请求')).toBeInTheDocument();
+    expect(await screen.findByText('7 天请求趋势')).toBeInTheDocument();
+    expect(
+      await screen.findByText('7 天业务流量与容量趋势'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('最近 7 天暂无请求')).toBeInTheDocument();
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+
+    vi.mocked(ZoneService.list).mockResolvedValue([
+      { id: 1, domain: 'example.com' } as never,
+    ]);
+    vi.mocked(ZoneService.getOverview).mockResolvedValue({
+      zone: { id: 1, domain: 'example.com' },
+      domains: [{ domain: 'cdn.example.com' }],
+    } as never);
+    await user.click(screen.getByRole('button', { name: '按域名筛选' }));
+    await user.click(
+      await screen.findByRole('checkbox', { name: '选择域名 cdn.example.com' }),
+    );
+    const hostFilteredStream = DashboardEventSource.connections.at(-1)!;
+    expect(hostFilteredStream.url).toBe(
+      '/api/v1/d/dashboard/overview/events?hours=168&hosts=cdn.example.com',
+    );
     view.unmount();
-    expect(filteredStream.close).toHaveBeenCalledOnce();
+    expect(hostFilteredStream.close).toHaveBeenCalledOnce();
   });
 
   it('renders and saves global default rate limits in /security-settings with no axe violations', async () => {

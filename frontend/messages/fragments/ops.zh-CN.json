@@ -7,6 +7,18 @@
     "loadingDesc": "正在聚合节点健康、流量与容量指标...",
     "loadFailed": "总览看板加载失败：{error}",
     "requestFailed": "请求失败，请稍后重试。",
+    "range": {
+      "label": "数据范围",
+      "triggerAria": "数据范围：{range}",
+      "h24": "24 小时",
+      "h72": "3 天",
+      "h168": "7 天",
+      "short": {
+        "h24": "24小时",
+        "h72": "3天",
+        "h168": "7天"
+      }
+    },
     "stats": {
       "requests24h": "24h 请求量",
       "requestsMeta": "24h 独立访客 {visitors} · 错误 {errors} · 估算 QPS {qps}",
@@ -19,12 +31,12 @@
     },
     "world": {
       "uniqueIps": "独立 IP",
-      "uniqueIpsHint": "最近 24 小时 · 全节点 IP 去重",
+      "uniqueIpsHint": "最近 {range} · 全节点 IP 去重",
       "trafficServed": "提供的流量",
-      "trafficServedHint": "最近 24 小时 · 接收 {received}",
+      "trafficServedHint": "最近 {range} · 接收 {received}",
       "requestSuccessRate": "最近请求成功率",
       "successRateHint": "5xx 错误 {count} · 占比 {rate}",
-      "noRequestsHint": "最近 24 小时暂无请求",
+      "noRequestsHint": "最近 {range}暂无请求",
       "averageQps": "平均 QPS {qps}",
       "title": "全球态势板",
       "description": "汇总节点分布、来源国家热度与最近窗口运行状态。",
@@ -39,7 +51,7 @@
       "onlineHint": "{online}/{total} 在线",
       "runHealth": "运行健康",
       "unhealthyCount": "{count} 个异常",
-      "requests24h": "24小时请求",
+      "requestsRange": "{range}请求",
       "qpsReported": "QPS {qps} · {count} 个节点上报",
       "nodeCoords": "节点坐标",
       "sourceCountries": "{count} 个来源国家",
@@ -67,7 +79,7 @@
       "noSources": "暂无来源国家数据",
       "noNodes": "暂无节点数据",
       "globeLabel": "点阵地球，可拖动旋转，方向键调整视角",
-      "sourceRequests": "最近 24 小时来源请求 {count}",
+      "sourceRequests": "最近 {range}来源请求 {count}",
       "presetPin": "预设落点",
       "requestsErrors": "请求量 {requests} · 错误数 {errors}",
       "eventsStatus": "活动事件 {events} · 节点状态 {status}",
@@ -79,9 +91,9 @@
       "measuring": "正在测量地图容器尺寸..."
     },
     "trafficTrend": {
-      "title": "24 小时请求趋势",
+      "title": "{range}请求趋势",
       "description": "按小时统计请求总量及 2xx/4xx/5xx 状态码请求量，用于监测各状态响应是否出现异常升高。",
-      "summaryHint": "近 24 小时",
+      "summaryHint": "近 {range}",
       "requests": "请求量",
       "status2xx": "2xx 请求",
       "status4xx": "4xx 请求",
@@ -97,7 +109,7 @@
       "legendSlow": "300–800 ms",
       "mapTitle": "国家平均延迟分布",
       "mapHint": "悬停国家查看平均 TCP RTT 与请求数",
-      "noTcpRttOverlay": "最近 24 小时暂无国家 TCP RTT 延迟数据",
+      "noTcpRttOverlay": "最近 {range}暂无国家 TCP RTT 延迟数据",
       "countryRanking": "国家平均延迟排行",
       "sortMostRequests": "请求数从高到低",
       "sortLeastRequests": "请求数从低到高",
@@ -110,7 +122,7 @@
         "fastestRegion": "最低延迟国家",
         "slowestRegion": "最高延迟国家",
         "coveredRegions": "覆盖国家 / 地区",
-        "windowHint": "最近 24 小时样本",
+        "windowHint": "最近 {range}样本",
         "noRegionHint": "暂无样本数据"
       }
     },
@@ -121,29 +133,29 @@
       "avgMemory": "平均内存"
     },
     "trafficCapacity": {
-      "title": "24 小时业务流量与容量趋势",
-      "networkHint": "近 24 小时 · 来自访问日志",
+      "title": "{range}业务流量与容量趋势",
+      "networkHint": "近 {range} · 来自访问日志",
       "received": "接收数据",
       "provided": "已提供数据",
-      "capacityHint": "近 24 小时 · 宿主机容量 · 平均值"
+      "capacityHint": "近 {range} · 宿主机容量 · 平均值"
     },
     "distributions": {
       "totalLabel": "总计",
       "statusTitle": "状态码分布",
-      "statusDesc": "最近 24 小时按 HTTP 状态码统计请求占比。",
+      "statusDesc": "最近 {range}按 HTTP 状态码统计请求占比。",
       "statusEmpty": "暂无状态码分布",
       "httpLabel": "HTTP {code}",
       "osTitle": "操作系统分布",
-      "osDesc": "最近 24 小时按操作系统统计请求占比。",
+      "osDesc": "最近 {range}按操作系统统计请求占比。",
       "osEmpty": "暂无操作系统数据",
       "domainTitle": "Top Domain",
       "domainDesc": "查看主要流量集中的目标域名分布。",
       "topPathsTitle": "热门路径",
-      "topPathsDesc": "最近 24 小时访问量最高的请求路径。",
+      "topPathsDesc": "最近 {range}访问量最高的请求路径。",
       "topBrowsersTitle": "热门浏览器",
-      "topBrowsersDesc": "最近 24 小时按浏览器聚合的请求排行。",
+      "topBrowsersDesc": "最近 {range}按浏览器聚合的请求排行。",
       "topUaTitle": "热门 User-Agent",
-      "topUaDesc": "最近 24 小时原始 User-Agent 请求排行。"
+      "topUaDesc": "最近 {range}原始 User-Agent 请求排行。"
     },
     "nodeHealth": {
       "title": "节点健康列表",

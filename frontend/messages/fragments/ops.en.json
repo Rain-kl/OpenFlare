@@ -7,6 +7,18 @@
     "loadingDesc": "Aggregating node health, traffic, and capacity metrics...",
     "loadFailed": "Failed to load overview: {error}",
     "requestFailed": "Request failed. Please try again later.",
+    "range": {
+      "label": "Time range",
+      "triggerAria": "Time range: {range}",
+      "h24": "24 hours",
+      "h72": "3 days",
+      "h168": "7 days",
+      "short": {
+        "h24": "24h",
+        "h72": "3d",
+        "h168": "7d"
+      }
+    },
     "stats": {
       "requests24h": "24h requests",
       "requestsMeta": "24h unique visitors {visitors} · errors {errors} · estimated QPS {qps}",
@@ -19,12 +31,12 @@
     },
     "world": {
       "uniqueIps": "Unique IPs",
-      "uniqueIpsHint": "Last 24 hours · deduplicated across nodes",
+      "uniqueIpsHint": "Last {range} · deduplicated across nodes",
       "trafficServed": "Traffic served",
-      "trafficServedHint": "Last 24 hours · received {received}",
+      "trafficServedHint": "Last {range} · received {received}",
       "requestSuccessRate": "Recent success rate",
       "successRateHint": "5xx errors {count} · {rate}",
-      "noRequestsHint": "No requests in the last 24 hours",
+      "noRequestsHint": "No requests in the last {range}",
       "averageQps": "Average QPS {qps}",
       "title": "Global stage",
       "description": "Summarizes node distribution, source-country heat, and recent runtime status.",
@@ -39,7 +51,7 @@
       "onlineHint": "{online}/{total} online",
       "runHealth": "Runtime health",
       "unhealthyCount": "{count} unhealthy",
-      "requests24h": "24h requests",
+      "requestsRange": "{range} requests",
       "qpsReported": "QPS {qps} · {count} nodes reporting",
       "nodeCoords": "Node coordinates",
       "sourceCountries": "{count} source countries",
@@ -67,7 +79,7 @@
       "noSources": "No source country data",
       "noNodes": "No node data",
       "globeLabel": "Dotted globe. Drag to rotate or use arrow keys.",
-      "sourceRequests": "Source requests in the last 24 hours {count}",
+      "sourceRequests": "Source requests in the last {range}: {count}",
       "presetPin": "Preset pin",
       "requestsErrors": "Requests {requests} · errors {errors}",
       "eventsStatus": "Active events {events} · node status {status}",
@@ -79,9 +91,9 @@
       "measuring": "Measuring map container size..."
     },
     "trafficTrend": {
-      "title": "24-hour request trend",
+      "title": "Request trend ({range})",
       "description": "Hourly request totals and 2xx/4xx/5xx counts to spot abnormal status spikes.",
-      "summaryHint": "Last 24 hours",
+      "summaryHint": "Last {range}",
       "requests": "Requests",
       "status2xx": "2xx requests",
       "status4xx": "4xx requests",
@@ -97,7 +109,7 @@
       "legendSlow": "300–800 ms",
       "mapTitle": "Country latency map",
       "mapHint": "Hover a country to inspect average TCP RTT and request count",
-      "noTcpRttOverlay": "No country TCP RTT samples recorded in the last 24 hours",
+      "noTcpRttOverlay": "No country TCP RTT samples recorded in the last {range}",
       "countryRanking": "Country average latency",
       "sortMostRequests": "Most requests first",
       "sortLeastRequests": "Fewest requests first",
@@ -110,7 +122,7 @@
         "fastestRegion": "Lowest latency country",
         "slowestRegion": "Highest latency country",
         "coveredRegions": "Covered countries / regions",
-        "windowHint": "Last 24-hour window",
+        "windowHint": "Last {range} window",
         "noRegionHint": "No samples recorded"
       }
     },
@@ -121,29 +133,29 @@
       "avgMemory": "Avg memory"
     },
     "trafficCapacity": {
-      "title": "24-hour traffic and capacity trend",
-      "networkHint": "Last 24 hours · from access logs",
+      "title": "Traffic and capacity trend ({range})",
+      "networkHint": "Last {range} · from access logs",
       "received": "Data received",
       "provided": "Data served",
-      "capacityHint": "Last 24 hours · host capacity · average"
+      "capacityHint": "Last {range} · host capacity · average"
     },
     "distributions": {
       "totalLabel": "Total",
       "statusTitle": "Status code distribution",
-      "statusDesc": "Request share by HTTP status code over the last 24 hours.",
+      "statusDesc": "Request share by HTTP status code over the last {range}.",
       "statusEmpty": "No status code distribution",
       "httpLabel": "HTTP {code}",
       "osTitle": "Operating system distribution",
-      "osDesc": "Request share by operating system over the last 24 hours.",
+      "osDesc": "Request share by operating system over the last {range}.",
       "osEmpty": "No operating system data",
       "domainTitle": "Top Domain",
       "domainDesc": "See which domains concentrate most of the traffic.",
       "topPathsTitle": "Top paths",
-      "topPathsDesc": "Most requested paths over the last 24 hours.",
+      "topPathsDesc": "Most requested paths over the last {range}.",
       "topBrowsersTitle": "Top browsers",
-      "topBrowsersDesc": "Requests aggregated by browser over the last 24 hours.",
+      "topBrowsersDesc": "Requests aggregated by browser over the last {range}.",
       "topUaTitle": "Top User-Agents",
-      "topUaDesc": "Requests ranked by raw User-Agent over the last 24 hours."
+      "topUaDesc": "Requests ranked by raw User-Agent over the last {range}."
     },
     "nodeHealth": {
       "title": "Node health",

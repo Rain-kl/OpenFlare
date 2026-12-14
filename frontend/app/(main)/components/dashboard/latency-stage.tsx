@@ -20,7 +20,11 @@ import type { DashboardCountryLatency } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
 import { buildCountryLatency } from './country-heat';
-import { formatCompactNumber } from './dashboard-utils';
+import {
+  type DashboardRangeHours,
+  dashboardRangeKey,
+  formatCompactNumber,
+} from './dashboard-utils';
 import {
   formatLatencyMs,
   getLatencyTier,
@@ -50,12 +54,16 @@ const TIER_DOT_CLASS: Record<LatencyTier, string> = {
 export function LatencyStageContent({
   countryLatencies,
   shouldRenderMap,
+  hours = 24,
 }: {
   countryLatencies: DashboardCountryLatency[];
   shouldRenderMap: boolean;
+  hours?: DashboardRangeHours;
 }) {
   const t = useTranslations('dashboard.latency');
+  const tRange = useTranslations('dashboard.range');
   const tw = useTranslations('dashboard.world');
+  const rangeLabel = tRange(dashboardRangeKey(hours));
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
   const countryMap = useMemo(
@@ -153,7 +161,7 @@ export function LatencyStageContent({
     {
       label: t('summary.coveredRegions'),
       value: entries.length.toLocaleString(getFormattingLocale()),
-      hint: t('summary.windowHint'),
+      hint: t('summary.windowHint', { range: rangeLabel }),
       icon: Globe2,
     },
   ] as const;
@@ -184,7 +192,7 @@ export function LatencyStageContent({
             {shouldRenderMap && entries.length === 0 ? (
               <div className='pointer-events-none absolute inset-x-3 bottom-2 z-10'>
                 <p className='text-center text-xs text-muted-foreground'>
-                  {t('noTcpRttOverlay')}
+                  {t('noTcpRttOverlay', { range: rangeLabel })}
                 </p>
               </div>
             ) : null}
