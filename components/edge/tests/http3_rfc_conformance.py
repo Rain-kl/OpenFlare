@@ -6,6 +6,8 @@ No production service, network host, or long-running soak workload is used.
 """
 
 import argparse
+from contextlib import nullcontext
+import errno
 import hashlib
 import http.server
 import json
@@ -320,22 +322,43 @@ def main():
                 assert gateway.stats["dropped"] > 0, gateway.stats
                 print(f"PASS QUIC over loopback UDP NAT + packet loss: {gateway.stats['dropped']} drops", flush=True)
 
-            logfile = LOCAL / "evidence" / "h3spec-rfc-full.log"
+            # h3spec uses one hostname for both DNS resolution and TLS SNI.
+            # Edge intentionally binds only IPv4 loopback; a runner resolving
+            # localhost to ::1 needs an IPv6-only loopback UDP relay that
+            # preserves the original "localhost" SNI and reaches IPv4 Edge.
             try:
-                with logfile.open("w") as stream:
-                    # 86 cases may each consume part of their 1500 ms protocol
-                    # deadline on a loaded CI runner. Bound the whole suite
-                    # separately without treating an overloaded runner as an
-                    # HTTP/3 conformance failure.
-                    checked = subprocess.run(
-                        [str(args.h3spec), "localhost", str(udp), "-n", "-t", "1500"],
-                        stdout=stream, stderr=subprocess.STDOUT, timeout=180,
-                    )
-            except subprocess.TimeoutExpired as error:
-                raise AssertionError(
-                    "h3spec exceeded the 180s bounded suite deadline: "
-                    + logfile.read_text()[-4000:]
-                ) from error
+                ipv6_gateway = UdpPortForwarder(
+                    ("127.0.0.1", udp), listen=("::1", udp),
+                )
+            except OSError as error:
+                if error.errno not in (
+                    errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL,
+                    errno.EPROTONOSUPPORT,
+                ):
+                    raise
+                ipv6_gateway = nullcontext(None)
+                print("INFO IPv6 loopback unavailable for h3spec", flush=True)
+
+            logfile = LOCAL / "evidence" / "h3spec-rfc-full.log"
+            with ipv6_gateway as gateway:
+                if gateway is not None:
+                    probe(listen=("[::1]", udp))
+                    assert gateway.stats["upstream"] > 0
+                    assert gateway.stats["downstream"] > 0
+                    print("PASS IPv6 loopback relay preserves HTTP/3 SNI", flush=True)
+                try:
+                    with logfile.open("w") as stream:
+                        # Each of the 86 cases has its own 1500 ms protocol
+                        # deadline; the entire suite has a separate bound.
+                        checked = subprocess.run(
+                            [str(args.h3spec), "localhost", str(udp), "-n", "-t", "1500"],
+                            stdout=stream, stderr=subprocess.STDOUT, timeout=180,
+                        )
+                except subprocess.TimeoutExpired as error:
+                    raise AssertionError(
+                        "h3spec exceeded the 180s bounded suite deadline: "
+                        + logfile.read_text()[-4000:]
+                    ) from error
             text = logfile.read_text()
             match = re.search(r"(\d+) examples?, (\d+) failures?, (\d+) pending", text)
             if not match or int(match.group(1)) < 86 or int(match.group(2)) != 0:
