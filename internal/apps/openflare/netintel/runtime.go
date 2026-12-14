@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -28,11 +29,13 @@ const (
 	reloadPubSubChannel = "netintel:reloaded"
 	pubsubActionReload  = "reload"
 	pubsubActionUnload  = "unload"
+	genSaltShiftBits    = 32
 )
 
 var (
 	managerMu      sync.RWMutex
 	defaultManager = pkgnetintel.NewManager()
+	managerSalt    atomic.Uint64
 	initOnce       sync.Once
 	reloadSubOnce  sync.Once
 	instancePubID  = uuid.NewString()
@@ -58,12 +61,19 @@ func SetManagerForTest(mgr *pkgnetintel.Manager) func() {
 	} else {
 		defaultManager = mgr
 	}
+	managerSalt.Add(1)
 	managerMu.Unlock()
 	return func() {
 		managerMu.Lock()
 		defaultManager = previous
+		managerSalt.Add(1)
 		managerMu.Unlock()
 	}
+}
+
+// Generation returns a monotonic version reflecting both manager swaps and snapshot reloads.
+func Generation() uint64 {
+	return (managerSalt.Load() << genSaltShiftBits) | uint64(uint32(currentManager().Generation())) //nolint:gosec // low 32 bits suffice for monotonic epoch
 }
 
 func resolveDataDir(ctx context.Context) string {
@@ -92,7 +102,7 @@ func Init(ctx context.Context) error {
 			return
 		}
 		dir := resolveDataDir(ctx)
-		if err := currentManager().LoadFromDir(dir, readFallbackCountryMMDB()); err != nil {
+		if _, err := currentManager().LoadFromDirLazyChanged(dir, readFallbackCountryMMDB); err != nil {
 			lastInitErr = err
 			logger.WarnF(ctx, "[NetIntel] initial load from %q failed: %v", dir, err)
 		} else {
@@ -102,17 +112,20 @@ func Init(ctx context.Context) error {
 	return lastInitErr
 }
 
-// Reload reloads the active NetIntel databases from disk and broadcasts the update over Redis.
+// Reload incrementally reloads changed NetIntel databases from disk and broadcasts updates over Redis.
 // When network quality analysis is disabled, it unloads any in-memory datasets instead.
 func Reload(ctx context.Context) error {
 	if !settings.IsNetworkQualityEnabled(ctx) {
 		Unload(ctx)
 		return nil
 	}
-	if err := reloadLocal(ctx, resolveDataDir(ctx)); err != nil {
+	changed, err := reloadLocal(ctx, resolveDataDir(ctx))
+	if err != nil {
 		return err
 	}
-	publishReloadNotification(ctx, pubsubActionReload)
+	if changed {
+		publishReloadNotification(ctx, pubsubActionReload)
+	}
 	return nil
 }
 
@@ -141,20 +154,24 @@ func publishReloadNotification(ctx context.Context, action string) {
 
 // ReloadFromDir reloads datasets from an explicit directory without broadcasting over Redis.
 func ReloadFromDir(ctx context.Context, dir string) error {
-	return reloadLocal(ctx, dir)
+	_, err := reloadLocal(ctx, dir)
+	return err
 }
 
-func reloadLocal(ctx context.Context, dir string) error {
+func reloadLocal(ctx context.Context, dir string) (bool, error) {
 	cleanDir := strings.TrimSpace(dir)
 	if cleanDir == "" {
 		cleanDir = defaultDataDir
 	}
-	if err := currentManager().LoadFromDir(cleanDir, readFallbackCountryMMDB()); err != nil {
+	changed, err := currentManager().LoadFromDirLazyChanged(cleanDir, readFallbackCountryMMDB)
+	if err != nil {
 		logger.WarnF(ctx, "[NetIntel] reload from %q failed: %v", cleanDir, err)
-		return err
+		return false, err
 	}
-	logger.InfoF(ctx, "[NetIntel] reloaded datasets from %q", cleanDir)
-	return nil
+	if changed {
+		logger.InfoF(ctx, "[NetIntel] reloaded datasets from %q", cleanDir)
+	}
+	return changed, nil
 }
 
 func startReloadSubscriber(ctx context.Context) {
@@ -189,7 +206,7 @@ func startReloadSubscriber(ctx context.Context) {
 					unloadLocal(subCtx)
 					continue
 				}
-				_ = reloadLocal(subCtx, resolveDataDir(subCtx))
+				_, _ = reloadLocal(subCtx, resolveDataDir(subCtx))
 			}
 		}()
 	})

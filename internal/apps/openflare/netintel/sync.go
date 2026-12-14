@@ -227,7 +227,8 @@ func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 		Errors:       map[string]string{},
 	}
 
-	manifest := loadExistingManifest(opts.dataDir)
+	manifest, manifestExisted := loadExistingManifestWithStatus(opts.dataDir)
+	prevGeoIPSource := manifest.GeoIPSource
 	manifest.GeoIPSource = opts.geoIPSource
 	if manifest.Datasets == nil {
 		manifest.Datasets = make(map[string]pkgnetintel.ManifestEntry)
@@ -241,10 +242,17 @@ func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 		syncCAIDADataset(ctx, client, opts, ep, force, manifest, state)
 	}
 
-	manifest.GeneratedAtUnix = time.Now().UTC().Unix()
-	if err := writeManifestAtomic(opts.dataDir, manifest); err != nil {
-		summary.Errors["manifest"] = err.Error()
-		logger.WarnF(ctx, "[NetIntel] write manifest.json failed: %v", err)
+	if len(summary.UpdatedFiles) > 0 || !manifestExisted || prevGeoIPSource != opts.geoIPSource {
+		manifest.GeneratedAtUnix = time.Now().UTC().Unix()
+		if err := writeManifestAtomic(opts.dataDir, manifest); err != nil {
+			summary.Errors["manifest"] = err.Error()
+			logger.WarnF(ctx, "[NetIntel] write manifest.json failed: %v", err)
+		}
+	}
+
+	if err := pkgnetintel.EnsureBGPToolsIndex(opts.dataDir, manifest); err != nil {
+		summary.Errors["bgptools_index"] = err.Error()
+		logger.WarnF(ctx, "[NetIntel] build bgp.tools binary index failed: %v", err)
 	}
 
 	if err := Reload(ctx); err != nil {
@@ -620,19 +628,19 @@ func isFreshFile(path string, maxAge time.Duration) bool {
 	return time.Since(info.ModTime()) < maxAge
 }
 
-func loadExistingManifest(dir string) *pkgnetintel.Manifest {
+func loadExistingManifestWithStatus(dir string) (*pkgnetintel.Manifest, bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json")) //nolint:gosec // fixed filename under dataDir
 	if err != nil {
-		return &pkgnetintel.Manifest{Datasets: map[string]pkgnetintel.ManifestEntry{}}
+		return &pkgnetintel.Manifest{Datasets: map[string]pkgnetintel.ManifestEntry{}}, false
 	}
 	var parsed pkgnetintel.Manifest
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return &pkgnetintel.Manifest{Datasets: map[string]pkgnetintel.ManifestEntry{}}
+		return &pkgnetintel.Manifest{Datasets: map[string]pkgnetintel.ManifestEntry{}}, false
 	}
 	if parsed.Datasets == nil {
 		parsed.Datasets = map[string]pkgnetintel.ManifestEntry{}
 	}
-	return &parsed
+	return &parsed, true
 }
 
 func writeManifestAtomic(dir string, manifest *pkgnetintel.Manifest) error {

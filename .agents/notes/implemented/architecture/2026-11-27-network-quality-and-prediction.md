@@ -12,7 +12,9 @@ SmartDNS 要按访客源 IP、ASN 与实时链路质量选最优边缘节点。�
 
 ### 情报数据的存储形态
 
-BGP 前缀按地址族存放，IPv4 与 IPv6 的分桶哈希表与按 ASN 排序的列表都保存行号；ASN 查询直接读预计算的地址族计数，分页按需生成当前页的 CIDR 文本。加载阶段为单个 ASN 暂存排序用的 CIDR 字符串，保留 `Hits` 降序与 CIDR 文本升序；同一前缀的重复记录完整进入 ASN 列表，最长前缀匹配读最后一条。
+MMDB 通过 `maxminddb.Open()` 使用只读内存映射按需分页加载（仅内嵌回退字节走 `FromBytes`），BGP 路由与 ASN 元数据在同步阶段编译为只读紧凑二进制索引 `bgptools-index.bin` 并通过 `mmap` 零 Go 堆映射（目录不可写时回退至同格式内存只读切片）；索引包含 `v4Bounds`、`v4Slash24Dir`、按 `(bits, addr, sourceOrder)` 排序的扁平 IPv4/IPv6 前缀表、按 `asn` 升序排列的定长 ASN 表、`asnOrder`（保留全部重复前缀并按 `Hits` 降序、CIDR 文本升序）以及字符串字典与字符串池。所有对外字符串返回均复制为 Go `string`，严禁直接引用 `mmap` 切片以防 `Munmap` 后悬空指针；并发读持有 `Manager.mu.RLock()`（`ExtractASUpstreamProfile` 内部调用无锁 `lookupASUpstreamPaths` 避免不可重入读锁自锁），重载仅在锁外释放未再引用的引用计数 `mmdbHandle` / `mmapHandle`。
+
+`LoadFromDirLazyChanged` 按 `geoip_country` / `geoip_city` / `geoip_asn` / `bgp` / `caida` 各自文件指纹（路径、大小、纳秒级 mtime、inode、manifest SHA-256）独立增量复用未变化句柄或 CAIDA 邻接图；全部未变化时跳过快照切换与 Redis `netintel:reloaded` 广播，避免日同步周期不必要的 CPU、堆与 `ReadFile` 分配峰值。
 
 CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端 ASN + 1 字节关系编码，查询时才填充公开响应中的 ASN 元数据。加载时解压一次、用临时边记录统计各 ASN 度数、再按原始顺序填充邻接表——**按文件顺序遍历能保留同跳数路径的选择**，实测 traceroute 边仍优先。热更新先构建新快照再原子交换，构建峰值包含旧快照与临时边记录。
 

@@ -197,6 +197,12 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	}
 
 	// Second run with force=false skips fresh files (including bgptools-asn-tags.txt, not UpdatedFiles)
+	// and avoids reloading NetIntel when nothing on disk changed.
+	genBeforeSkip := Generation()
+	manifestBefore, err := os.Stat(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatalf("stat manifest before skip: %v", err)
+	}
 	second, err := SyncDatasets(ctx, false)
 	if err != nil {
 		t.Fatalf("second SyncDatasets failed: %v", err)
@@ -206,6 +212,13 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	}
 	if slices.Contains(second.UpdatedFiles, "bgptools-asn-tags.txt") {
 		t.Fatalf("did not expect skipped bgptools-asn-tags.txt in UpdatedFiles: %v", second.UpdatedFiles)
+	}
+	if Generation() != genBeforeSkip {
+		t.Fatalf("expected NetIntel generation %d unchanged on all-skipped sync, got %d", genBeforeSkip, Generation())
+	}
+	manifestAfter, err := os.Stat(filepath.Join(dir, "manifest.json"))
+	if err != nil || !manifestAfter.ModTime().Equal(manifestBefore.ModTime()) {
+		t.Fatalf("expected manifest.json not to be rewritten on all-skipped sync")
 	}
 }
 

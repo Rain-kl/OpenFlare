@@ -11,22 +11,42 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
 // Snapshot holds an immutable set of loaded NetIntel databases.
 type Snapshot struct {
-	dataDir  string
-	manifest *Manifest
-	mmdb     *mmdbBundle
-	bgp      *bgpToolsIndex
-	caida    *caidaGraph
-	statuses []DatasetFileStatus
+	dataDir       string
+	manifest      *Manifest
+	mmdb          *mmdbBundle
+	mmdbCountryFP datasetFileFingerprint
+	mmdbCityFP    datasetFileFingerprint
+	mmdbASNFP     datasetFileFingerprint
+	bgp           *bgpToolsIndex
+	bgpFP         [bgpIdxFingerprintLen]byte
+	bgpLoadedOK   bool
+	caida         *caidaGraph
+	caidaFP       datasetFileFingerprint
+	caidaEdgeCnt  int
+	caidaLoadedOK bool
+	statuses      []DatasetFileStatus
+}
+
+func (s *Snapshot) release() {
+	if s == nil {
+		return
+	}
+	s.mmdb.release()
+	s.bgp.release()
 }
 
 // Manager serves concurrent lock-free network intelligence queries and supports atomic reloads.
 type Manager struct {
-	snap atomic.Pointer[Snapshot]
+	reloadMu sync.Mutex
+	mu       sync.RWMutex
+	snap     atomic.Pointer[Snapshot]
+	gen      atomic.Uint64
 }
 
 // NewManager creates an empty NetIntel Manager.
@@ -39,9 +59,35 @@ func NewManager() *Manager {
 	return m
 }
 
+// Generation returns a monotonically increasing counter bumped whenever the active snapshot changes.
+func (m *Manager) Generation() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.gen.Load()
+}
+
 // LoadFromDir loads all available datasets from dir (with fallbackCountryBytes if no GeoIP Country/City MMDB exists on disk)
 // and atomically swaps the active snapshot.
 func (m *Manager) LoadFromDir(dir string, fallbackCountryBytes []byte) error {
+	_, err := m.LoadFromDirChanged(dir, fallbackCountryBytes)
+	return err
+}
+
+// LoadFromDirChanged reloads datasets incrementally from dir and reports whether the active snapshot changed.
+func (m *Manager) LoadFromDirChanged(dir string, fallbackCountryBytes []byte) (bool, error) {
+	return m.LoadFromDirLazyChanged(dir, func() []byte { return fallbackCountryBytes })
+}
+
+// LoadFromDirLazyChanged reloads datasets incrementally from dir, invoking fallbackCountryFn only when no
+// on-disk Country MMDB is available, and reports whether the active snapshot changed.
+func (m *Manager) LoadFromDirLazyChanged(dir string, fallbackCountryFn func() []byte) (bool, error) {
+	if m == nil {
+		return false, nil
+	}
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+
 	cleanDir := strings.TrimSpace(dir)
 	var manifest *Manifest
 	if cleanDir != "" {
@@ -54,28 +100,91 @@ func (m *Manager) LoadFromDir(dir string, fallbackCountryBytes []byte) error {
 		}
 	}
 
-	mmdb, mmdbStatuses := loadMMDBBundle(cleanDir, manifest, fallbackCountryBytes)
-	bgp, bgpStatuses := loadBGPToolsIndex(cleanDir, manifest)
-	caida, caidaStatus := loadCAIDAGraph(cleanDir, manifest)
+	prev := m.snap.Load()
+	mmdbRes := loadMMDBBundleIncremental(cleanDir, manifest, fallbackCountryFn, prev)
+	bgpRes := loadBGPToolsIndexIncremental(cleanDir, manifest, prev)
+	caidaRes := loadCAIDAGraphIncremental(cleanDir, manifest, prev)
 
-	statuses := make([]DatasetFileStatus, 0, len(mmdbStatuses)+len(bgpStatuses)+1)
-	statuses = append(statuses, mmdbStatuses...)
-	statuses = append(statuses, bgpStatuses...)
-	statuses = append(statuses, caidaStatus)
+	statuses := make([]DatasetFileStatus, 0, len(mmdbRes.statuses)+len(bgpRes.statuses)+1)
+	statuses = append(statuses, mmdbRes.statuses...)
+	statuses = append(statuses, bgpRes.statuses...)
+	statuses = append(statuses, caidaRes.status)
 
-	m.snap.Store(&Snapshot{
-		dataDir:  cleanDir,
-		manifest: manifest,
-		mmdb:     mmdb,
-		bgp:      bgp,
-		caida:    caida,
-		statuses: statuses,
-	})
-	return nil
+	if prev != nil && prev.dataDir == cleanDir &&
+		mmdbRes.allReused() && bgpRes.reused && caidaRes.reused &&
+		datasetStatusesEqual(prev.statuses, statuses) {
+		return false, nil
+	}
+
+	mmdbRes.retainReused()
+	if bgpRes.reused && bgpRes.index != nil {
+		bgpRes.index.retain()
+	}
+
+	next := &Snapshot{
+		dataDir:       cleanDir,
+		manifest:      manifest,
+		mmdb:          mmdbRes.bundle,
+		mmdbCountryFP: mmdbRes.countryFP,
+		mmdbCityFP:    mmdbRes.cityFP,
+		mmdbASNFP:     mmdbRes.asnFP,
+		bgp:           bgpRes.index,
+		bgpFP:         bgpRes.fp,
+		bgpLoadedOK:   bgpRes.loadedOK,
+		caida:         caidaRes.graph,
+		caidaFP:       caidaRes.fp,
+		caidaEdgeCnt:  caidaRes.edgeCount,
+		caidaLoadedOK: caidaRes.loadedOK,
+		statuses:      statuses,
+	}
+
+	m.mu.Lock()
+	old := m.snap.Swap(next)
+	m.gen.Add(1)
+	m.mu.Unlock()
+
+	old.release()
+	return true, nil
+}
+
+func datasetStatusesEqual(a, b []DatasetFileStatus) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !datasetStatusEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func datasetStatusEqual(a, b DatasetFileStatus) bool {
+	if a.Key != b.Key ||
+		a.Filename != b.Filename ||
+		a.Loaded != b.Loaded ||
+		a.Path != b.Path ||
+		a.SizeBytes != b.SizeBytes ||
+		a.RecordCount != b.RecordCount ||
+		a.SourceURL != b.SourceURL ||
+		a.License != b.License ||
+		a.Error != b.Error {
+		return false
+	}
+	if a.UpdatedAt == nil || b.UpdatedAt == nil {
+		return a.UpdatedAt == b.UpdatedAt
+	}
+	return a.UpdatedAt.Equal(*b.UpdatedAt)
 }
 
 // DataDir returns the currently loaded NetIntel directory path.
 func (m *Manager) DataDir() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	s := m.snap.Load()
 	if s == nil {
 		return ""
@@ -85,6 +194,12 @@ func (m *Manager) DataDir() string {
 
 // Statuses returns a copy of all dataset file load statuses.
 func (m *Manager) Statuses() []DatasetFileStatus {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	s := m.snap.Load()
 	if s == nil || len(s.statuses) == 0 {
 		return nil
@@ -94,27 +209,47 @@ func (m *Manager) Statuses() []DatasetFileStatus {
 	return out
 }
 
+// Close releases all loaded memory-mapped datasets and readers.
+func (m *Manager) Close() error {
+	m.Unload()
+	return nil
+}
+
 // Unload drops any loaded NetIntel datasets and replaces the active snapshot with an empty one.
 // Returns true when previously loaded datasets or statuses were released.
 func (m *Manager) Unload() bool {
+	if m == nil {
+		return false
+	}
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+
 	s := m.snap.Load()
 	wasLoaded := s != nil && (s.dataDir != "" ||
 		s.manifest != nil ||
-		(s.mmdb != nil && (s.mmdb.country != nil || s.mmdb.city != nil || s.mmdb.asn != nil)) ||
-		(s.bgp != nil && (len(s.bgp.asns) > 0 || len(s.bgp.asnOrder) > 0 || len(s.bgp.tags) > 0)) ||
+		s.mmdb.hasLoaded() ||
+		s.bgp.hasData() ||
 		(s.caida != nil && (len(s.caida.peers) > 0 || len(s.caida.relations) > 0)) ||
 		len(s.statuses) > 0)
-	m.snap.Store(&Snapshot{
+
+	empty := &Snapshot{
 		bgp:   &bgpToolsIndex{},
 		caida: &caidaGraph{},
-	})
+	}
+	m.mu.Lock()
+	old := m.snap.Swap(empty)
+	if wasLoaded {
+		m.gen.Add(1)
+	}
+	m.mu.Unlock()
+
+	old.release()
 	return wasLoaded
 }
 
 // LookupIP resolves geolocation, ASN, tags, and BGP routing prefix metadata for rawIP.
 func (m *Manager) LookupIP(rawIP string) *IPLookupResult {
-	s := m.snap.Load()
-	if s == nil {
+	if m == nil {
 		return nil
 	}
 	trimmed := strings.TrimSpace(rawIP)
@@ -125,6 +260,14 @@ func (m *Manager) LookupIP(rawIP string) *IPLookupResult {
 	addr = addr.Unmap()
 	stdIP := net.ParseIP(addr.String())
 	if stdIP == nil {
+		return nil
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	s := m.snap.Load()
+	if s == nil {
 		return nil
 	}
 
@@ -176,7 +319,7 @@ func populateASNMetadata(s *Snapshot, res *IPLookupResult, mmdbOrg string) {
 	if res.ASN == 0 {
 		return
 	}
-	if meta, ok := s.bgp.asns[res.ASN]; ok {
+	if meta, ok := s.bgp.lookupASNMeta(res.ASN); ok {
 		res.ASNName = meta.Name
 		res.ASNClass = meta.Class
 		res.ASNCountry = meta.Country
@@ -184,8 +327,8 @@ func populateASNMetadata(s *Snapshot, res *IPLookupResult, mmdbOrg string) {
 	if res.ASNName == "" {
 		res.ASNName = mmdbOrg
 	}
-	if tags := s.bgp.tags[res.ASN]; len(tags) > 0 {
-		res.ASNTags = append([]string(nil), tags...)
+	if tags := s.bgp.lookupASNTags(res.ASN); len(tags) > 0 {
+		res.ASNTags = tags
 	}
 	if res.CountryISO == "" && res.ASNCountry != "" {
 		res.CountryISO = res.ASNCountry
@@ -198,26 +341,32 @@ func populateASNMetadata(s *Snapshot, res *IPLookupResult, mmdbOrg string) {
 
 // LookupASN returns metadata and summary statistics for asn.
 func (m *Manager) LookupASN(asn uint32) *ASNInfo {
-	s := m.snap.Load()
-	if s == nil || asn == 0 {
+	if m == nil || asn == 0 {
 		return nil
 	}
-	meta, hasMeta := s.bgp.asns[asn]
-	prefixes := s.bgp.asnPrefixes[asn]
-	tags := s.bgp.tags[asn]
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	s := m.snap.Load()
+	if s == nil {
+		return nil
+	}
+	meta, hasMeta := s.bgp.lookupASNMeta(asn)
+	prefixes := s.bgp.lookupASNPrefixRange(asn)
+	tags := s.bgp.lookupASNTags(asn)
 	neighborCount := s.caida.degree(asn)
 	if !hasMeta && prefixes.start == prefixes.end && len(tags) == 0 && neighborCount == 0 {
 		return nil
 	}
-
-	copiedTags := make([]string, len(tags))
-	copy(copiedTags, tags)
+	if tags == nil {
+		tags = []string{}
+	}
 	return &ASNInfo{
 		ASN:          asn,
 		Name:         meta.Name,
 		Class:        meta.Class,
 		Country:      meta.Country,
-		Tags:         copiedTags,
+		Tags:         tags,
 		IPv4Prefixes: prefixes.ipv4Count,
 		IPv6Prefixes: prefixes.end - prefixes.start - prefixes.ipv4Count,
 		NeighborCnt:  neighborCount,
@@ -228,8 +377,7 @@ const maxASNPrefixPageSize = 200
 
 // ListASNPrefixes returns paginated prefixes announced by asn, optionally filtered by family ("ipv4" or "ipv6").
 func (m *Manager) ListASNPrefixes(asn uint32, family string, page, pageSize int) ([]PrefixRecord, int) {
-	s := m.snap.Load()
-	if s == nil || asn == 0 {
+	if m == nil || asn == 0 {
 		return nil, 0
 	}
 	if page <= 0 {
@@ -241,10 +389,17 @@ func (m *Manager) ListASNPrefixes(asn uint32, family string, page, pageSize int)
 	if pageSize > maxASNPrefixPageSize {
 		pageSize = maxASNPrefixPageSize
 	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	s := m.snap.Load()
+	if s == nil {
+		return nil, 0
+	}
 	fam := strings.ToLower(strings.TrimSpace(family))
-	prefixes := s.bgp.asnPrefixes[asn]
-	all := s.bgp.asnOrder[prefixes.start:prefixes.end]
-	total := len(all)
+	prefixes := s.bgp.lookupASNPrefixRange(asn)
+	total := prefixes.end - prefixes.start
 	switch fam {
 	case "", "all":
 	case IPFamilyIPv4:
@@ -264,14 +419,15 @@ func (m *Manager) ListASNPrefixes(asn uint32, family string, page, pageSize int)
 	limit := min(pageSize, total-start)
 	out := make([]PrefixRecord, 0, limit)
 	if fam == "" || fam == "all" {
-		for _, id := range all[start : start+limit] {
-			out = append(out, s.bgp.prefixRecord(id))
+		for i := prefixes.start + start; i < prefixes.start+start+limit; i++ {
+			out = append(out, s.bgp.prefixRecord(s.bgp.asnPrefixID(i)))
 		}
 		return out, total
 	}
 
 	wantIPv6 := fam == IPFamilyIPv6
-	for _, id := range all {
+	for i := prefixes.start; i < prefixes.end; i++ {
+		id := s.bgp.asnPrefixID(i)
 		if id.isIPv6() != wantIPv6 {
 			continue
 		}
@@ -289,8 +445,14 @@ func (m *Manager) ListASNPrefixes(asn uint32, family string, page, pageSize int)
 
 // LookupASNeighbors returns CAIDA-derived neighbor relationships enriched with bgp.tools ASN metadata.
 func (m *Manager) LookupASNeighbors(asn uint32, limit int) []ASRelation {
+	if m == nil || asn == 0 {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	s := m.snap.Load()
-	if s == nil || asn == 0 {
+	if s == nil {
 		return nil
 	}
 	start, end := s.caida.neighborBounds(asn)
@@ -303,7 +465,7 @@ func (m *Manager) LookupASNeighbors(asn uint32, limit int) []ASRelation {
 	}
 	out := make([]ASRelation, 0, limit)
 	for i, peer := range raw[:limit] {
-		meta := s.bgp.asns[peer]
+		meta, _ := s.bgp.lookupASNMeta(peer)
 		rel := ASRelation{
 			PeerASN:     peer,
 			PeerName:    meta.Name,
@@ -311,8 +473,8 @@ func (m *Manager) LookupASNeighbors(asn uint32, limit int) []ASRelation {
 			PeerClass:   meta.Class,
 			Relation:    caidaRelationNames[s.caida.relations[start+i]],
 		}
-		if tags := s.bgp.tags[peer]; len(tags) > 0 {
-			rel.Tags = append([]string(nil), tags...)
+		if tags := s.bgp.lookupASNTags(peer); len(tags) > 0 {
+			rel.Tags = tags
 		}
 		out = append(out, rel)
 	}
@@ -321,6 +483,12 @@ func (m *Manager) LookupASNeighbors(asn uint32, limit int) []ASRelation {
 
 // EstimateASPath computes a shortest AS hop path merging observed traceroute edges and CAIDA relationships.
 func (m *Manager) EstimateASPath(srcASN, dstASN uint32, observedAdj map[uint32][]uint32) (int, []uint32, bool) {
+	if m == nil {
+		return 0, nil, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	s := m.snap.Load()
 	if s == nil {
 		return 0, nil, false

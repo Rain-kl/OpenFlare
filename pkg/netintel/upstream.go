@@ -117,11 +117,21 @@ func ShortASNLabel(asn uint32, fullName string) string {
 
 // LookupASUpstreamPaths extracts bounded CAIDA upstream paths from originASN toward Tier 1 ISPs.
 func (m *Manager) LookupASUpstreamPaths(originASN uint32, maxDepth, maxDirect int) [][]uint32 {
-	s := m.snap.Load()
-	if s == nil || s.caida == nil || originASN == 0 {
+	if m == nil || originASN == 0 {
 		return nil
 	}
-	if s.caida.degree(originASN) == 0 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	s := m.snap.Load()
+	if s == nil {
+		return nil
+	}
+	return lookupASUpstreamPaths(s.caida, originASN, maxDepth, maxDirect)
+}
+
+func lookupASUpstreamPaths(graph *caidaGraph, originASN uint32, maxDepth, maxDirect int) [][]uint32 {
+	if graph == nil || originASN == 0 || graph.degree(originASN) == 0 {
 		return nil
 	}
 	if maxDepth <= 0 {
@@ -132,10 +142,10 @@ func (m *Manager) LookupASUpstreamPaths(originASN uint32, maxDepth, maxDirect in
 	}
 
 	if IsTier1ASN(originASN) {
-		return extractTier1OriginPaths(s.caida, originASN, maxDirect)
+		return extractTier1OriginPaths(graph, originASN, maxDirect)
 	}
 
-	directProviders := collectSortedCAIDARelatedASNs(s.caida, originASN, maxDirect, false, caidaProvider)
+	directProviders := collectSortedCAIDARelatedASNs(graph, originASN, maxDirect, false, caidaProvider)
 	if len(directProviders) == 0 {
 		return nil
 	}
@@ -144,12 +154,12 @@ func (m *Manager) LookupASUpstreamPaths(originASN uint32, maxDepth, maxDirect in
 	for _, provider := range directProviders {
 		if IsTier1ASN(provider) {
 			paths = append(paths, []uint32{originASN, provider})
-			for _, t2 := range collectTier1Interconnects(s.caida, originASN, provider) {
+			for _, t2 := range collectTier1Interconnects(graph, originASN, provider) {
 				paths = append(paths, []uint32{originASN, provider, t2})
 			}
 			continue
 		}
-		paths = append(paths, walkCAIDAUpstreamToTier1(s.caida, originASN, provider, maxDepth)...)
+		paths = append(paths, walkCAIDAUpstreamToTier1(graph, originASN, provider, maxDepth)...)
 	}
 	return paths
 }
@@ -302,17 +312,20 @@ func (m *Manager) ExtractASUpstreamProfile(asn uint32) ASUpstreamProfile {
 	if m == nil || asn == 0 {
 		return prof
 	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	s := m.snap.Load()
 	if s == nil {
 		return prof
 	}
 	if s.bgp != nil {
-		if meta, ok := s.bgp.asns[asn]; ok {
+		if meta, ok := s.bgp.lookupASNMeta(asn); ok {
 			prof.Class = strings.TrimSpace(meta.Class)
 			prof.Country = strings.ToUpper(strings.TrimSpace(meta.Country))
 		}
-		if tags := s.bgp.tags[asn]; len(tags) > 0 {
-			prof.Tags = append([]string(nil), tags...)
+		if tags := s.bgp.lookupASNTags(asn); len(tags) > 0 {
+			prof.Tags = tags
 		}
 	}
 	if start, end := s.caida.neighborBounds(asn); start != end {
@@ -336,7 +349,8 @@ func (m *Manager) ExtractASUpstreamProfile(asn uint32) ASUpstreamProfile {
 	if IsTier1ASN(asn) {
 		tier1Seen[asn] = struct{}{}
 	}
-	for _, p := range m.LookupASUpstreamPaths(asn, defaultUpstreamMaxDepth, defaultUpstreamMaxDirect) {
+	// Query internal helper while holding m.mu.RLock() since sync.RWMutex is not re-entrant.
+	for _, p := range lookupASUpstreamPaths(s.caida, asn, defaultUpstreamMaxDepth, defaultUpstreamMaxDirect) {
 		for _, hop := range p {
 			if IsTier1ASN(hop) && hop != asn {
 				tier1Seen[hop] = struct{}{}
