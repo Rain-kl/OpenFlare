@@ -13,7 +13,7 @@ Scope:
 
 Not covered: build toolchains, the Go standard library, software shipped by the operating system or the container base image, and dependencies used only for development or testing.
 
-1,264 third-party components in total: 258 Go modules, 700 Rust crates, 306 npm packages.
+1,258 third-party components in total: 258 Go modules, 700 Rust crates, 300 npm packages.
 
 ## License distribution
 
@@ -21,8 +21,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 
 | License | Components |
 | :--- | ---: |
-| MIT | 889 |
-| Apache-2.0 | 646 |
+| MIT | 884 |
+| Apache-2.0 | 645 |
 | BSD-3-Clause | 58 |
 | ISC | 46 |
 | Unicode-3.0 | 20 |
@@ -1167,9 +1167,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `@types/d3-timer` | 3.0.2 | MIT |
 | `@types/d3-transition` | 3.0.9 | MIT |
 | `@types/d3-zoom` | 3.0.8 | MIT |
-| `@types/node` | 26.1.2 | MIT |
-| `@types/react` | 19.2.18 | MIT |
-| `@types/react-dom` | 19.2.4 | MIT |
 | `@types/use-sync-external-store` | 0.0.6 | MIT |
 | `@uiw/codemirror-extensions-basic-setup` | 4.25.11 | MIT |
 | `@uiw/react-codemirror` | 4.25.11 | MIT |
@@ -1194,7 +1191,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `convert-source-map` | 2.0.0 | MIT |
 | `country-region-data` | 4.1.0 | MIT |
 | `crelt` | 1.0.6 | MIT |
-| `csstype` | 3.2.3 | MIT |
 | `d3-array` | 3.2.4 | ISC |
 | `d3-color` | 3.1.0 | ISC |
 | `d3-dispatch` | 3.0.1 | ISC |
@@ -1306,8 +1302,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `tiny-invariant` | 1.3.3 | MIT |
 | `tslib` | 2.8.1 | 0BSD |
 | `tslib` | 2.3.0 | 0BSD |
-| `typescript` | 6.0.3 | Apache-2.0 |
-| `undici-types` | 8.3.0 | MIT |
 | `update-browserslist-db` | 1.2.3 | MIT |
 | `use-callback-ref` | 1.3.3 | MIT |
 | `use-intl` | 4.13.6 | MIT |
@@ -1353,7 +1347,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### Apache-2.0
 
-Applies to 646 components.
+Applies to 645 components.
 
 ```text
 Apache License
@@ -3055,7 +3049,7 @@ The full text of this license is not shipped with the component sources. See the
 
 ### MIT
 
-Applies to 889 components.
+Applies to 884 components.
 
 Copyright notices:
 
@@ -3254,7 +3248,6 @@ Copyright notices:
 - Copyright (c) 2017 The Tokio Authors
 - Copyright (c) 2017 Thomas Bahn and contributors
 - Copyright (c) 2017 tokio-jsonrpc developers
-- Copyright (c) 2017-2018 Fredrik Nicol
 - Copyright (c) 2017-2018 Sergio Benitez
 - Copyright (c) 2017-2020 Google Inc.
 - Copyright (c) 2017-2020 The Rust Project Developers
@@ -3448,7 +3441,6 @@ Copyright notices:
 - Copyright (c) Jacob Pratt et al.
 - Copyright (c) Jordan Harband and contributors
 - Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
-- Copyright (c) Matteo Collina and Undici contributors
 - Copyright (c) Meta Platforms, Inc. and affiliates.
 - Copyright (c) Microsoft Corporation.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
@@ -3459,7 +3451,9 @@ Copyright notices:
 - Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 - Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com>
 - Copyright © 2005-2013 Rich Felker
-- Remaining 33 notices omitted; see the original license file of each component.
+- Copyright © 2018, Simonas Kazlauskas
+- Copyright © 2024 Sasha Koss
+- Remaining 31 notices omitted; see the original license file of each component.
 
 ```text
 Permission is hereby granted, free of charge, to any

@@ -338,7 +338,13 @@ function collectRust() {
     }
     for (const id of seen) {
       const pkg = byId.get(id);
-      if (!pkg?.source) continue; // 无 source 即本仓库 path 包
+      if (!pkg) continue;
+      // [patch.crates-io] makes an upstream crate look like a local path
+      // package (source=null). Libraries under a component's vendor tree
+      // are still third-party code and must retain attribution in releases.
+      const manifest = path.relative(ROOT, pkg.manifest_path).split(path.sep).join('/');
+      const vendored = /^components\/[^/]+\/vendor\/.+\/Cargo\.toml$/.test(manifest);
+      if (!pkg.source && !vendored) continue;
       shipped.set(`${pkg.name}@${pkg.version}`, pkg);
     }
   }
