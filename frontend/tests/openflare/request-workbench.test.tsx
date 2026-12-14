@@ -179,6 +179,11 @@ it('keeps rows collapsed until selected and loads protected details only on dema
     name: 'GET /demo',
     expanded: false,
   });
+  const firstTime = first.closest('tr')?.querySelector('time');
+  expect(firstTime).toHaveTextContent('12/10');
+  expect(firstTime).toHaveTextContent('15:00:00');
+  expect(firstTime).not.toHaveTextContent('2026');
+  expect(firstTime).toHaveAttribute('dateTime', sample.logged_at);
   expect(screen.queryByText(id)).toBeNull();
   expect(search).toHaveBeenCalledTimes(1);
   expect(search.mock.calls[0][0]).not.toHaveProperty('trend');
