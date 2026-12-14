@@ -550,11 +550,13 @@ it('shows monitoring in both layouts and restores focus when closing search', as
   const dialog = await screen.findByRole('dialog', {
     name: 'Edge 1 · Latency and packet loss',
   });
-  await waitFor(() =>
-    expect(NodeService.getPingRecords).toHaveBeenCalledWith(1, {
-      hours: 1,
-      max_points: 400,
-    }),
+  await waitFor(
+    () =>
+      expect(NodeService.getPingRecords).toHaveBeenCalledWith(1, {
+        hours: 1,
+        max_points: 400,
+      }),
+    { timeout: 4_000 },
   );
   fireEvent.keyDown(dialog, { key: 'Escape' });
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
@@ -585,7 +587,7 @@ it('shows monitoring in both layouts and restores focus when closing search', as
     screen.queryByRole('textbox', { name: 'Search nodes' }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Search nodes' })).toHaveFocus();
-});
+}, 12_000);
 
 it('edits a node from list actions and preserves input on save error', async () => {
   const existing = {

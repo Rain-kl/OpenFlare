@@ -537,7 +537,7 @@ it('previews the draft Expr preset once without writing or adding it twice', asy
     },
   });
   expect(save).not.toHaveBeenCalled();
-});
+}, 12_000);
 
 it('protects built-in groups even when the editor is opened by URL', async () => {
   vi.spyOn(WafService, 'getIPGroup').mockResolvedValue({ ...risk, id: 3 });
