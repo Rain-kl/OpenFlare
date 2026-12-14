@@ -93,9 +93,12 @@ func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 	return store.ListWAFIPGroups(ctx)
 }
 
-// ListWAFIPGroupsByIDs returns IP groups matching ids.
-func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
-	return store.ListWAFIPGroupsByIDs(ctx, ids)
+// RuntimeIPGroup is the IP group projection shared by site publication and heartbeats.
+type RuntimeIPGroup = store.RuntimeIPGroup
+
+// ListRuntimeIPGroups returns referenced groups in ID order.
+func ListRuntimeIPGroups(ctx context.Context, ids []uint) ([]RuntimeIPGroup, error) {
+	return store.ListRuntimeIPGroups(ctx, ids)
 }
 
 // RiskGroupKey identifies the built-in high-risk IP group synced from IP profile scores.

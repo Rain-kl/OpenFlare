@@ -161,12 +161,8 @@ func ActiveSiteScope(ctx context.Context) (*SiteScope, error) {
 	return scope, nil
 }
 
-// ActiveWAFIPGroupIDs resolves references against the current primary release.
-func ActiveWAFIPGroupIDs(ctx context.Context) ([]uint, error) {
-	meta, err := ActiveSiteMetadata(ctx)
-	if err != nil {
-		return nil, err
-	}
+// PublishedWAFIPGroupIDs resolves references for the same release as the site manifest.
+func PublishedWAFIPGroupIDs(ctx context.Context, meta *protocol.ActiveConfigMeta) ([]uint, error) {
 	scope, err := publishedSiteScope(ctx, meta)
 	if err != nil {
 		return nil, err

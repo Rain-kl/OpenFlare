@@ -151,20 +151,16 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	groups, err := cpsecurity.ListWAFIPGroupsByIDs(ctx, ids)
+	groups, err := cpsecurity.ListRuntimeIPGroups(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	groupByID := make(map[uint]*cpsecurity.WAFIPGroup, len(groups))
-	for _, group := range groups {
-		groupByID[group.ID] = group
-	}
 	snapshots := make([]edgeconfig.WAFIPGroup, 0, len(ids))
-	for _, id := range ids {
-		group := groupByID[id]
-		if group == nil {
+	for i, id := range ids {
+		if i >= len(groups) || groups[i].ID != id {
 			return nil, fmt.Errorf("IP group %d was not found", id)
 		}
+		group := groups[i]
 		ipList, decodeErr := cpsecurity.DecodeWAFIPList(group.IPList)
 		if decodeErr != nil {
 			return nil, errors.New("ip_list payload is invalid")

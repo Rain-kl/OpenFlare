@@ -180,20 +180,28 @@ func EnabledIPGroupMembers(ctx context.Context) ([]WAFIPGroup, error) {
 	return groups, err
 }
 
-// ListWAFIPGroupsByIDs returns IP groups matching the supplied IDs.
-func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
+// RuntimeIPGroup contains exactly the inputs to the published IP group.
+type RuntimeIPGroup struct {
+	ID      uint
+	Name    string
+	Type    string
+	Enabled bool
+	IPList  string
+}
+
+// ListRuntimeIPGroups returns referenced groups in ID order.
+func ListRuntimeIPGroups(ctx context.Context, ids []uint) ([]RuntimeIPGroup, error) {
 	if len(ids) == 0 {
-		return []*WAFIPGroup{}, nil
+		return nil, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*WAFIPGroup
-	if err := conn.Model(&wafIPGroupRow{}).Where("id IN ?", ids).Find(&groups).Error; err != nil {
-		return nil, err
-	}
-	return groups, nil
+	var groups []RuntimeIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Select("id", "name", "type", "enabled", "ip_list").
+		Where("id IN ?", ids).Order("id").Find(&groups).Error
+	return groups, err
 }
 
 // RiskGroupKey identifies the built-in high-risk IP group synced from IP profile scores.
