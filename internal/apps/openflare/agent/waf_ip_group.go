@@ -42,14 +42,6 @@ func activeIPGroupInputs(ctx context.Context) ([]cpsecurity.RuntimeIPGroup, erro
 	return cpsecurity.ListRuntimeIPGroups(ctx, ids)
 }
 
-func activeWAFIPGroups(ctx context.Context) (map[string]protocol.WAFIPGroup, error) {
-	groups, err := activeIPGroupInputs(ctx)
-	if err != nil || len(groups) == 0 {
-		return nil, err
-	}
-	return buildRuntimeIPGroups(groups)
-}
-
 func describeIPGroups(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	groups, err := activeIPGroupInputs(ctx)
 	if err != nil {
@@ -71,17 +63,25 @@ func describeIPGroups(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]
 		}
 		resources[ipGroupPrefix+id] = resource
 	}
-	// Disabled groups can contain more source data than the runtime document.
-	inputBytes := 0
-	for _, group := range groups {
-		inputBytes += len(group.IPList) + len(group.Name) + len(group.Type)
-		if inputBytes > protocol.MaxWAFIPGroupSnapshotBytes {
-			return resources, nil
-		}
+	if !retainIPGroupEncoding(groups) {
+		return resources, nil
 	}
-
 	lastIPGroupEncoding.Store(&ipGroupEncoding{inputs: groups, resources: resources})
 	return resources, nil
+}
+
+// retainIPGroupEncoding bounds the source payload pinned by the cache. The
+// runtime document is already size-checked, but a disabled group keeps an
+// arbitrarily large member list that only the input slice would retain.
+func retainIPGroupEncoding(groups []cpsecurity.RuntimeIPGroup) bool {
+	retained := 0
+	for _, group := range groups {
+		retained += len(group.IPList) + len(group.Name) + len(group.Type)
+		if retained > protocol.MaxWAFIPGroupSnapshotBytes {
+			return false
+		}
+	}
+	return true
 }
 
 func buildRuntimeIPGroups(groups []cpsecurity.RuntimeIPGroup) (map[string]protocol.WAFIPGroup, error) {

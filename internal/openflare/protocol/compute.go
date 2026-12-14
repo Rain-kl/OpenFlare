@@ -180,13 +180,16 @@ func DirectComputePublicKey(token string) string {
 	return EncodeComputePublicKey(DirectComputeSigningKey(token))
 }
 
-// EncodeComputePublicKey reuses the signing key when both keys are needed.
+// EncodeComputePublicKey returns the base64url-encoded Ed25519 verifying key of
+// an already derived signing key. The key must be a valid Ed25519 private key.
 func EncodeComputePublicKey(key ed25519.PrivateKey) string {
 	pub, _ := key.Public().(ed25519.PublicKey)
 	return base64.RawURLEncoding.EncodeToString(pub)
 }
 
-// SignComputePath signs the call and readiness probe grants for the target Compute node.
+// SignComputePath signs the call grant and, for the same-host Unix socket path,
+// the readiness probe grant. path.Kind must already be set: ingress sessions and
+// mesh peers track readiness through their attachment and session state.
 func SignComputePath(path *ComputePath, key ed25519.PrivateKey, nodeID, deploymentID, edgeID uint) {
 	const (
 		callPurpose  = "of-compute-direct-v1"

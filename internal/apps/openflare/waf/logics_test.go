@@ -171,3 +171,24 @@ func TestSnapshotBatchReadsReferencedIPGroups(t *testing.T) {
 	assert.Empty(t, snapshot.RuleGroups, "never publish a partially resolved graph")
 	assert.Equal(t, 1, reads)
 }
+
+func TestSnapshotIPGroupsFollowReferenceOrderAndRejectMissingGroups(t *testing.T) {
+	t.Cleanup(setupWAFTestDB(t))
+	ctx := t.Context()
+	first := &cpsecurity.WAFIPGroup{Name: "first", Type: "manual", Enabled: true, IPList: `["192.0.2.1"]`}
+	second := &cpsecurity.WAFIPGroup{Name: "second", Type: "manual", Enabled: true, IPList: `["192.0.2.2"]`}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, first))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, second))
+
+	// References arrive unordered; the snapshot follows group ID order so the
+	// published document stays byte-stable across map iteration.
+	groups, err := buildSnapshotWAFIPGroups(ctx, map[uint]struct{}{second.ID: {}, first.ID: {}})
+	require.NoError(t, err)
+	require.Len(t, groups, 2)
+	require.Equal(t, first.ID, groups[0].ID)
+	require.Equal(t, second.ID, groups[1].ID)
+
+	missing := second.ID + 100
+	_, err = buildSnapshotWAFIPGroups(ctx, map[uint]struct{}{first.ID: {}, missing: {}})
+	require.EqualError(t, err, fmt.Sprintf("IP group %d was not found", missing))
+}

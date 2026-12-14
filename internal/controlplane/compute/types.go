@@ -167,7 +167,10 @@ type EdgeSession struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 	EdgeNodePublicID string     `json:"-"`
-	ComputeCallKey   string     `json:"-"`
+	// ComputeCallKey is the derived call key for this Compute node. Only
+	// ListEdgeAttachments scoped to one Edge populates it; cross-Edge listings
+	// leave it empty because they never verify an attachment proof.
+	ComputeCallKey string `json:"-"`
 }
 
 // TargetRelease projects an active non-stopped regional target release.

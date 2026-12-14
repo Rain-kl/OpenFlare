@@ -4,8 +4,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,9 +35,19 @@ func setupWAFIPGroupTestDB(t *testing.T) func() {
 	))
 
 	db.SetDB(sqliteDB)
+	lastIPGroupEncoding.Store(nil)
 	return func() {
 		db.SetDB(nil)
+		lastIPGroupEncoding.Store(nil)
 	}
+}
+
+func decodeIPGroupResource(t *testing.T, resource configResource) protocol.WAFIPGroup {
+	t.Helper()
+	require.NotEmpty(t, resource.InlineJSON)
+	var group protocol.WAFIPGroup
+	require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &group))
+	return group
 }
 
 func seedActiveConfigWithWAFIPGroup(t *testing.T, ctx context.Context, ipGroupID uint) {
@@ -114,7 +126,7 @@ func seedActiveConfigWithWAFGraphIPGroup(t *testing.T, ctx context.Context, ipGr
 	}).Error)
 }
 
-func TestActiveWAFIPGroupsDiscoverGraphReferences(t *testing.T) {
+func TestIPGroupResourcesDiscoverGraphReferences(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -128,10 +140,10 @@ func TestActiveWAFIPGroupsDiscoverGraphReferences(t *testing.T) {
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFGraphIPGroup(t, ctx, ipGroup.ID)
 
-	groups, err := activeWAFIPGroups(ctx)
+	resources, err := describeIPGroups(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, groups, 1)
-	group := groups[strconv.FormatUint(uint64(ipGroup.ID), 10)]
+	require.Len(t, resources, 1)
+	group := decodeIPGroupResource(t, resources[ipGroupPrefix+strconv.FormatUint(uint64(ipGroup.ID), 10)])
 	assert.Equal(t, ipGroup.ID, group.ID)
 	assert.Equal(t, []string{"192.0.2.88"}, group.IPList)
 }
@@ -232,7 +244,7 @@ func TestIPGroupResourcesTrackOnlyActiveRevisions(t *testing.T) {
 	require.Empty(t, resources)
 }
 
-func TestActiveWAFIPGroupsClearDisabledMembers(t *testing.T) {
+func TestIPGroupResourcesClearDisabledMembers(t *testing.T) {
 	cleanup := setupWAFIPGroupTestDB(t)
 	defer cleanup()
 
@@ -248,11 +260,64 @@ func TestActiveWAFIPGroupsClearDisabledMembers(t *testing.T) {
 	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
 
-	groups, err := activeWAFIPGroups(ctx)
+	resources, err := describeIPGroups(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, groups, 1)
-	group := groups[strconv.FormatUint(uint64(ipGroup.ID), 10)]
+	require.Len(t, resources, 1)
+	group := decodeIPGroupResource(t, resources[ipGroupPrefix+strconv.FormatUint(uint64(ipGroup.ID), 10)])
 	assert.False(t, group.Enabled)
 	assert.Equal(t, []string{}, group.IPList)
 	assert.NotEmpty(t, group.Checksum)
+}
+
+func TestIPGroupResourcesDoNotShareMutableEncodedBodies(t *testing.T) {
+	t.Cleanup(setupWAFIPGroupTestDB(t))
+	ctx := t.Context()
+
+	ips := make([]string, 0, 4096)
+	for i := range 4096 {
+		ips = append(ips, fmt.Sprintf("198.51.%d.%d", i/256, i%256))
+	}
+	encoded, err := json.Marshal(ips)
+	require.NoError(t, err)
+	require.Greater(t, len(encoded), maxInlineConfigBytes)
+
+	ipGroup := &cpsecurity.WAFIPGroup{Name: "shared body", Type: "manual", Enabled: true, IPList: string(encoded)}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
+	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
+
+	key := ipGroupPrefix + strconv.FormatUint(uint64(ipGroup.ID), 10)
+	resources, err := describeIPGroups(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, resources[key].InlineJSON, "a large group must be pulled from the encoded body")
+	expected := bytes.Clone(resources[key].body)
+	require.NotEmpty(t, expected)
+
+	// The cached encoding is shared with concurrent pulls, so a caller that
+	// rewrites its copy must not corrupt later reads of the same resource.
+	first, err := pullConfigResource(ctx, nil, key, resources[key].SHA256)
+	require.NoError(t, err)
+	require.Equal(t, expected, first)
+	for i := range first {
+		first[i] = 'x'
+	}
+	second, err := pullConfigResource(ctx, nil, key, resources[key].SHA256)
+	require.NoError(t, err)
+	require.Equal(t, expected, second)
+}
+
+func TestRetainIPGroupEncodingBoundsRetainedInputs(t *testing.T) {
+	require.True(t, retainIPGroupEncoding(nil))
+	require.True(t, retainIPGroupEncoding([]cpsecurity.RuntimeIPGroup{
+		{ID: 1, Name: "small", Type: "manual", IPList: `["192.0.2.1"]`},
+	}))
+
+	// Only the retained source payload is bounded; a disabled group keeps a
+	// member list that never reaches the runtime document.
+	atLimit := strings.Repeat("x", protocol.MaxWAFIPGroupSnapshotBytes-len("manual")-len("edge"))
+	require.True(t, retainIPGroupEncoding([]cpsecurity.RuntimeIPGroup{
+		{ID: 1, Name: "edge", Type: "manual", IPList: atLimit},
+	}))
+	require.False(t, retainIPGroupEncoding([]cpsecurity.RuntimeIPGroup{
+		{ID: 1, Name: "edge", Type: "manual", IPList: atLimit + "x"},
+	}))
 }

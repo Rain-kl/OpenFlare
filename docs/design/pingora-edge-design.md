@@ -63,10 +63,18 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 | :--- | :--- | :--- |
 | `performance.v1` | 当前节点的性能策略参数或默认配置 | 清单内联 JSON |
 | `sites.v1` | 站点路由、证书公钥、WAF 编译图、响应页面与 Pages 引用 | 修订号 + SHA-256，按需拉取 |
+| `pages-delivery.v1` | 生效快照引用的 Pages 项目目录 | 清单只带摘要，变更后异步拉取 |
 | `tunnel-routing.v1` | L7 内网穿透隧道与同用户 Edge Mesh 接入节点 | 按摘要按需拉取 |
+| `tunnel-ingress.v1` | 本节点的内网穿透接入配置 | 清单内联 JSON |
+| `ofc-neighbors.v1` | 本节点的 Edge Mesh 邻居目录 | 清单内联 JSON |
+| `ofc-graph.v1` | 量化后的 Edge Mesh 链路图 | 清单内联 JSON |
+| `compute.v1` | 分配给本节点的 Compute 部署与调用路径 | 清单内联 JSON |
 | `waf.ip-group.v1/<id>` | 生效快照引用的 WAF IP 组规则集 | 小对象内联，大对象按需拉取 |
 
-资源提供者在 `internal/apps/openflare/agent/config_sync.go` 统一注册，内联限制为单资源 `8 KiB`、单份清单 `32 KiB`。节点统一调用 `GET /api/v1/agent/config/pull?key=<资源键>&sha256=<摘要>` 拉取远端资源（若控制端资源已变更则返回 HTTP `409` 触发重读），忽略未知资源键。
+资源提供者在 `internal/apps/openflare/agent/config_sync.go` 统一注册，内联限制为单资源 `32 KiB`、单份清单 `64 KiB`。节点统一调用 `GET /api/v1/agent/config/pull?key=<资源键>&sha256=<摘要>` 拉取远端资源（若控制端资源已变更则返回 HTTP `409` 触发重读），忽略未知资源键。
+
+* **同一份清单共用一次发布标识**：`sites.v1`、`pages-delivery.v1` 与 `waf.ip-group.v1/<id>` 在同一次清单生成中共用一次「当前 Pingora 发布」的读取，保证三者描述同一份发布；单资源拉取不继承该结果，始终按拉取时刻生效的发布校验摘要。
+* **IP 组编码按源数据复用**：WAF IP 组只有在源数据（含成员顺序）完全一致时才复用上一次的编码结果，省去重复序列化与校验和计算；需要驻留的源数据总量超过 `20 MiB` 时（被禁用组仍保留原始成员列表）不再缓存，仅返回本次结果。
 
 * **状态对账与局部回退**：心跳同时上报 `latest_config_version` 与 `current_version`。候选快照在摘要、结构和证书校验后原子切换。Pages 归档由独立后台循环准备，继续使用该项目最后一次已就绪的版本。若快照校验或不可重试的应用错误发生，节点保持最后一份健康快照，并在后续心跳跳过同一失败修订的重拉，直至新修订发布、节点重启或控制端触发强制同步。磁盘空间或配额不足属于暂时故障，不会阻止该修订在后续心跳自动重试。 普通启动时若已恢复快照但无法写入就绪文件，代理继续运行并重试保存；保存成功前不发送 systemd 就绪通知。服务管理器的启动超时及试运行升级的确认规则保持不变。
 
