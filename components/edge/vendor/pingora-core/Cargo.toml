@@ -80,23 +80,6 @@ sentry = ["dep:sentry"]
 name = "pingora_core"
 path = "src/lib.rs"
 
-[[example]]
-name = "bootstrap_as_a_service"
-path = "examples/bootstrap_as_a_service.rs"
-
-[[example]]
-name = "client_cert"
-path = "examples/client_cert.rs"
-
-[[example]]
-name = "service_dependencies"
-path = "examples/service_dependencies.rs"
-
-[[bench]]
-name = "h1_pipelining"
-path = "benches/h1_pipelining.rs"
-harness = false
-
 [dependencies.ahash]
 version = ">=0.8.9"
 
