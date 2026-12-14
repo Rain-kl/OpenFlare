@@ -17,6 +17,7 @@ import {
   EmptyStateWithBorder,
   ErrorInline,
   LoadingStateWithBorder,
+  Sensitive,
 } from '@/components/common';
 import { TlsCertificateService } from '@/lib/services/openflare';
 import { copyTextToClipboard, formatDateTime } from '@/lib/utils';
@@ -178,7 +179,7 @@ export function CertificateDetailDialog({
                   </Button>
                 </div>
                 <pre className='max-h-48 overflow-auto rounded-lg border bg-muted/40 p-3 text-xs break-all whitespace-pre-wrap'>
-                  {content.key_pem}
+                  <Sensitive>{content.key_pem}</Sensitive>
                 </pre>
               </div>
             </div>

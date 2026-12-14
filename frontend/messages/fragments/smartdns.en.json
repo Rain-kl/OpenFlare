@@ -116,8 +116,6 @@
       "rotateDiscoveryDescription": "Commands using the old token will no longer register new instances. Copy the updated command after rotating the token.",
       "rotateAccessDescription": "Instance {name} will disconnect from the control plane. Restart it with the new access token.",
       "releaseChannel": "Release channel",
-      "showToken": "Show token",
-      "hideToken": "Hide token",
       "deploymentMethod": "Deployment method",
       "preRegister": "Pre-register",
       "remoteUpdate": "Update",

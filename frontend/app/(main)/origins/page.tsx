@@ -14,6 +14,7 @@ import {
   LoadingStateWithBorder,
   PageContainer,
   PageHeader,
+  Sensitive,
   StatusBadge,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -119,7 +120,11 @@ export default function OriginsPage() {
                         {t('routeCount', { count: origin.route_count })}
                       </StatusBadge>
                     </div>
-                    <p className='text-sm'>{origin.address}</p>
+                    <p className='text-sm'>
+                      <Sensitive className='font-mono tabular-nums'>
+                        {origin.address}
+                      </Sensitive>
+                    </p>
                     <p className='text-sm text-muted-foreground'>
                       {origin.remark || t('noRemark')}
                     </p>

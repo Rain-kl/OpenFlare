@@ -7,6 +7,7 @@ import {
   EmptyStateWithBorder,
   ListActionButton,
   ListActions,
+  Sensitive,
 } from '@/components/common';
 import {
   Card,
@@ -126,7 +127,7 @@ export function TunnelsTab({
                       <div>{item.ha_relay_count}</div>
                       {item.client_proxy_url ? (
                         <div className='font-mono mt-0.5'>
-                          {item.client_proxy_url}
+                          <Sensitive>{item.client_proxy_url}</Sensitive>
                         </div>
                       ) : null}
                     </TableCell>

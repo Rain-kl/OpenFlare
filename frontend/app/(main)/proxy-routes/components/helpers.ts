@@ -143,6 +143,16 @@ export function getUpstreamLabels(
   return route.origin_url ? [route.origin_url] : [];
 }
 
+export function isSensitiveUpstreamRoute(route: ProxyRouteItem): boolean {
+  if (route.upstream_type === 'compute' || route.upstream_type === 'pages') {
+    return false;
+  }
+  if (route.upstream_type === 'tunnel') {
+    return Boolean(route.tunnel_target_addr);
+  }
+  return (route.upstream_list ?? []).some(Boolean) || Boolean(route.origin_url);
+}
+
 export function getUpstreamSummary(
   route: ProxyRouteItem,
   t: TranslateFn,

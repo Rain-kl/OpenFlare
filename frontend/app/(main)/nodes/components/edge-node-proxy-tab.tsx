@@ -18,6 +18,7 @@ import {
   ConfirmDialog,
   ErrorInline,
   LoadingStateWithBorder,
+  Sensitive,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
@@ -492,7 +493,9 @@ export function EdgeNodeProxyTab({ node }: { node: NodeItem }) {
                 : t('na')}
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.ip')}>
-              {node.ip || '—'}
+              <Sensitive className='font-mono tabular-nums' fallback='—'>
+                {node.ip}
+              </Sensitive>
               {node.ip_manual_override ? t('lockedSuffix') : ''}
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.geo')}>

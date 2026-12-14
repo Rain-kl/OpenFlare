@@ -19,6 +19,7 @@ import {
   PageContainer,
   PageHeader,
   SearchInput,
+  Sensitive,
 } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,6 +43,7 @@ import {
   getRouteDomainsLabel,
   getRoutePrimaryDomain,
   getUpstreamSummary,
+  isSensitiveUpstreamRoute,
 } from './components/helpers';
 import { ProxyRouteCreateSheet } from './components/proxy-route-create-sheet';
 
@@ -204,11 +206,14 @@ export function ProxyRoutesPageClient() {
                         {route.enabled ? t('enabled') : t('disabled')}
                       </Badge>
                     </TableCell>
-                    <TableCell
-                      className='max-w-[280px] truncate'
-                      title={getUpstreamSummary(route, t)}
-                    >
-                      {getUpstreamSummary(route, t)}
+                    <TableCell className='max-w-[280px] truncate'>
+                      {isSensitiveUpstreamRoute(route) ? (
+                        <Sensitive title={getUpstreamSummary(route, t)}>
+                          {getUpstreamSummary(route, t)}
+                        </Sensitive>
+                      ) : (
+                        getUpstreamSummary(route, t)
+                      )}
                     </TableCell>
                     <TableCell className='text-center'>
                       <ListActions>

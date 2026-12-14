@@ -4,6 +4,7 @@ import { Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { copyTextToClipboard } from '@/lib/utils';
 import {
@@ -89,7 +90,7 @@ export function DeployCommandDialog({
               </Button>
             </div>
             <pre className='overflow-x-auto text-xs font-mono break-all whitespace-pre-wrap'>
-              {effectiveToken}
+              <Sensitive>{effectiveToken}</Sensitive>
             </pre>
           </div>
 
@@ -110,7 +111,7 @@ export function DeployCommandDialog({
               </Button>
             </div>
             <pre className='overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs font-mono whitespace-pre-wrap break-all'>
-              {deployCommand}
+              <Sensitive>{deployCommand}</Sensitive>
             </pre>
           </div>
 
@@ -131,7 +132,7 @@ export function DeployCommandDialog({
               </Button>
             </div>
             <pre className='overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs font-mono whitespace-pre-wrap break-all'>
-              {scriptCmd}
+              <Sensitive>{scriptCmd}</Sensitive>
             </pre>
           </div>
 
@@ -152,7 +153,7 @@ export function DeployCommandDialog({
               </Button>
             </div>
             <pre className='overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs font-mono whitespace-pre-wrap break-all'>
-              {dockerCmd}
+              <Sensitive>{dockerCmd}</Sensitive>
             </pre>
           </div>
         </div>

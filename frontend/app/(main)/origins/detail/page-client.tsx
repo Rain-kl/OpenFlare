@@ -14,6 +14,7 @@ import {
   LoadingStateWithBorder,
   PageContainer,
   PageHeader,
+  Sensitive,
 } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -123,7 +124,11 @@ export function OriginDetailPageClient() {
         <PageHeader
           icon={MapPin}
           title={origin.name}
-          description={origin.address}
+          description={
+            <Sensitive className='font-mono tabular-nums'>
+              {origin.address}
+            </Sensitive>
+          }
           actions={
             <>
               <Button
@@ -214,7 +219,9 @@ export function OriginDetailPageClient() {
                     {route.domain}
                   </TableCell>
                   <TableCell className='text-xs text-muted-foreground'>
-                    {route.origin_url}
+                    <Sensitive className='font-mono'>
+                      {route.origin_url}
+                    </Sensitive>
                   </TableCell>
                   <TableCell>
                     <Badge variant='outline' className='text-[10px]'>

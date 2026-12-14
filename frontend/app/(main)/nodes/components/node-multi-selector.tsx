@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 
-import { SearchInput } from '@/components/common';
+import { SearchInput, Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import type { NodeItem } from '@/lib/services/openflare';
@@ -137,7 +137,14 @@ export function NodeMultiSelector({
                     </p>
                     <p className='truncate font-mono text-[11px] text-muted-foreground'>
                       {node.node_id}
-                      {node.ip ? ` · ${node.ip}` : ''}
+                      {node.ip ? (
+                        <>
+                          {' · '}
+                          <Sensitive className='tabular-nums'>
+                            {node.ip}
+                          </Sensitive>
+                        </>
+                      ) : null}
                     </p>
                   </div>
                 </div>

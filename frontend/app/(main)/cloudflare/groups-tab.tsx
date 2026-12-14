@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { GroupDialog } from '@/app/(main)/cloudflare/components/group-dialog';
+import { GroupTargetSummary } from '@/app/(main)/cloudflare/components/group-target-summary';
 import {
   ConfirmDialog,
   EmptyStateWithBorder,
@@ -226,27 +227,10 @@ export function CloudflareGroupsTab({
                     </p>
                   </TableCell>
                   <TableCell className='min-w-48 py-3 whitespace-normal align-top'>
-                    <p className='text-sm wrap-anywhere'>
-                      {group.target_mode === 'smartdns'
-                        ? t('smartdnsTargetSummary', {
-                            policy:
-                              group.smartdns_policy_name ||
-                              `#${group.smartdns_policy_id ?? '-'}`,
-                            host:
-                              group.smartdns_target_host ||
-                              group.record_content ||
-                              t('smartdnsAutoHost'),
-                          })
-                        : group.target_mode === 'custom'
-                          ? t('customTargetSummary', {
-                              type: group.record_type,
-                              content: group.record_content,
-                            })
-                          : t('activeNode', {
-                              name: group.active_node.name,
-                              ip: group.active_node.ip,
-                            })}
-                    </p>
+                    <GroupTargetSummary
+                      group={group}
+                      className='text-sm wrap-anywhere'
+                    />
                     <p className='text-xs text-muted-foreground'>
                       {group.target_mode === 'smartdns'
                         ? t('dnsOnly')

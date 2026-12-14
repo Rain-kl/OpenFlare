@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -113,9 +114,14 @@ export function MemberMoveDialog({
                     {availableGroups.map((group) => (
                       <SelectItem key={group.id} value={String(group.id)}>
                         {group.name}
-                        {group.primary_node?.ip
-                          ? ` · ${group.primary_node.ip}`
-                          : ''}
+                        {group.primary_node?.ip ? (
+                          <>
+                            {' · '}
+                            <Sensitive className='font-mono tabular-nums'>
+                              {group.primary_node.ip}
+                            </Sensitive>
+                          </>
+                        ) : null}
                       </SelectItem>
                     ))}
                   </SelectGroup>

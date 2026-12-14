@@ -6,6 +6,7 @@ import { ThemeProvider } from '@/components/layout/theme-provider';
 import { CustomThemeProvider } from '@/lib/theme';
 import { BellRingProvider } from '@/contexts/bell-ring-context';
 import { NotificationSettingsProvider } from '@/contexts/notification-settings-context';
+import { SensitiveVisibilityProvider } from '@/contexts/sensitive-visibility-context';
 import { UserProvider } from '@/contexts/user-context';
 import { AppQueryProvider } from '@/components/providers/query-provider';
 import { AppIntlProvider } from '@/components/providers/intl-provider';
@@ -83,8 +84,10 @@ export default async function RootLayout({
                 <UserProvider>
                   <NotificationSettingsProvider>
                     <BellRingProvider>
-                      {children}
-                      <Toaster position='top-center' />
+                      <SensitiveVisibilityProvider>
+                        {children}
+                        <Toaster position='top-center' />
+                      </SensitiveVisibilityProvider>
                     </BellRingProvider>
                   </NotificationSettingsProvider>
                 </UserProvider>

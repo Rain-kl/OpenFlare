@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -224,7 +225,9 @@ export function SmartDNSSimulatorDrawer({
                         variant='default'
                         className='font-mono'
                       >
-                        {ans.name} → {ans.ip} ({ans.score.toFixed(3)})
+                        {ans.name} →{' '}
+                        <Sensitive className='tabular-nums'>{ans.ip}</Sensitive>{' '}
+                        ({ans.score.toFixed(3)})
                       </Badge>
                     ))}
                   </div>
@@ -251,7 +254,9 @@ export function SmartDNSSimulatorDrawer({
                           <TableCell>
                             <div className='font-medium text-xs'>{c.name}</div>
                             <div className='font-mono text-[11px] text-muted-foreground'>
-                              {c.ip || '-'}
+                              <Sensitive className='tabular-nums' fallback='-'>
+                                {c.ip}
+                              </Sensitive>
                             </div>
                           </TableCell>
                           <TableCell className='text-xs'>

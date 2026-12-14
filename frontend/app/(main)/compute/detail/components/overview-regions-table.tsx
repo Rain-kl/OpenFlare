@@ -9,6 +9,7 @@ import {
   DataTableFrame,
   EmptyStateWithBorder,
   LoadingStateWithBorder,
+  Sensitive,
   StatusBadge,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -323,9 +324,8 @@ export function OverviewRegionsTable({
                           100
                         : undefined;
 
-                    const nodeMeta = [capacity?.architecture, node?.ip]
-                      .filter(Boolean)
-                      .join(' · ');
+                    const architecture = capacity?.architecture;
+                    const nodeIp = node?.ip;
 
                     return (
                       <TableRow key={row.nodeId}>
@@ -344,9 +344,15 @@ export function OverviewRegionsTable({
                                 {node?.name ?? `#${row.nodeId}`}
                               </span>
                             )}
-                            {nodeMeta ? (
+                            {architecture || nodeIp ? (
                               <span className='font-mono text-[11px] text-muted-foreground'>
-                                {nodeMeta}
+                                {architecture}
+                                {architecture && nodeIp ? ' · ' : ''}
+                                {nodeIp ? (
+                                  <Sensitive className='tabular-nums'>
+                                    {nodeIp}
+                                  </Sensitive>
+                                ) : null}
                               </span>
                             ) : null}
                           </div>

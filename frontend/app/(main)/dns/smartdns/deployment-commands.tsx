@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -31,7 +32,6 @@ export function SmartDNSDeploymentCommands({
 }: DeploymentOptions) {
   const t = useTranslations('smartdns.instances');
   const [channel, setChannel] = useState<SmartDNSReleaseChannel>('stable');
-  const [showToken, setShowToken] = useState(false);
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const options = { ...credentials, controllerUrl: origin, channel };
   const methods = [
@@ -59,13 +59,17 @@ export function SmartDNSDeploymentCommands({
     <div className='flex min-w-0 flex-col gap-5'>
       <Field>
         <FieldLabel htmlFor='sdns-deploy-token'>{tokenLabel}</FieldLabel>
-        <Input
-          id='sdns-deploy-token'
-          readOnly
-          type={showToken ? 'text' : 'password'}
-          value={credentials.token}
-          className='font-mono'
-        />
+        <div className='overflow-hidden rounded-md border border-input bg-transparent px-3 dark:bg-input/30'>
+          <Sensitive asChild>
+            <Input
+              id='sdns-deploy-token'
+              readOnly
+              type='text'
+              value={credentials.token}
+              className='h-8 border-0 bg-transparent px-0 font-mono shadow-none focus-visible:ring-0 dark:bg-transparent'
+            />
+          </Sensitive>
+        </div>
         <div className='flex flex-wrap items-center gap-2'>
           <Button
             variant='outline'
@@ -74,13 +78,6 @@ export function SmartDNSDeploymentCommands({
           >
             <Copy data-icon='inline-start' />
             {t('copyToken')}
-          </Button>
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={() => setShowToken(!showToken)}
-          >
-            {t(showToken ? 'hideToken' : 'showToken')}
           </Button>
         </div>
       </Field>
@@ -117,9 +114,7 @@ export function SmartDNSDeploymentCommands({
             className='flex min-w-0 flex-col items-start gap-3'
           >
             <pre className='w-full rounded-lg border border-dashed p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere'>
-              {showToken
-                ? method.command
-                : method.command.replace(credentials.token, '<TOKEN>')}
+              <Sensitive>{method.command}</Sensitive>
             </pre>
             <Button size='sm' onClick={() => void copy(method.command)}>
               <Copy data-icon='inline-start' />

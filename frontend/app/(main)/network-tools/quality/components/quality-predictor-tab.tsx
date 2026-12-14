@@ -6,6 +6,7 @@ import { Calculator, Loader2, ShieldAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -202,7 +203,11 @@ export function QualityPredictorTab() {
                         <span>{node.node_name || node.node_id}</span>
                       </div>
                       <div className='text-muted-foreground'>
-                        {node.node_geo || node.node_ip}
+                        {node.node_geo ? (
+                          node.node_geo
+                        ) : (
+                          <Sensitive fallback='—'>{node.node_ip}</Sensitive>
+                        )}
                         {node.geo_source ? ` · ${node.geo_source}` : ''}
                       </div>
                     </TableCell>

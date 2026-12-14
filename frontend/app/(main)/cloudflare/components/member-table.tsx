@@ -5,6 +5,7 @@ import {
   ListActionButton,
   ListActions,
 } from '@/components/common/list-actions';
+import { Sensitive } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
@@ -101,9 +102,12 @@ export function MemberTable({
               ) : null}
             </TableCell>
             <TableCell>
-              <span className='font-mono text-xs'>
-                {member.desired_ip || '—'}
-              </span>
+              <Sensitive
+                className='font-mono text-xs tabular-nums'
+                fallback='—'
+              >
+                {member.desired_ip}
+              </Sensitive>
             </TableCell>
             <TableCell>
               <Badge

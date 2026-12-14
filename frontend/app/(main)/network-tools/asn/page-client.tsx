@@ -6,6 +6,7 @@ import { GitFork, Loader2, Network, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -380,7 +381,11 @@ export function NetworkToolsAsnPageClient() {
                             <span>{row.node_name}</span>
                           </div>
                           <div className='text-xs text-muted-foreground'>
-                            {row.node_geo || row.node_ip}
+                            {row.node_geo ? (
+                              row.node_geo
+                            ) : (
+                              <Sensitive fallback='—'>{row.node_ip}</Sensitive>
+                            )}
                             {row.geo_source ? ` · ${row.geo_source}` : ''}
                           </div>
                         </TableCell>

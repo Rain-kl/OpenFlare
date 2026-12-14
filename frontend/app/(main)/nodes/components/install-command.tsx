@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, Eye, EyeOff } from 'lucide-react';
+import { Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -39,7 +40,6 @@ export function InstallCommand({ node }: { node: NodeItem }) {
   const [deploymentVersion, setDeploymentVersion] = useState<
     'stable' | 'development'
   >('stable');
-  const [showSecrets, setShowSecrets] = useState(false);
   const isCompute = node.node_type === 'compute_node';
 
   useEffect(() => {
@@ -140,31 +140,17 @@ export function InstallCommand({ node }: { node: NodeItem }) {
       <CardContent className='flex flex-col gap-4'>
         <dl className='grid gap-4 border-b border-dashed pb-4 sm:grid-cols-2'>
           <div className='min-w-0'>
-            <dt className='flex h-8 items-center text-xs text-muted-foreground'>
-              {t('nodeId')}
-            </dt>
+            <dt className='text-xs text-muted-foreground'>{t('nodeId')}</dt>
             <dd className='mt-1 text-sm font-medium wrap-anywhere'>
               {node.node_id}
             </dd>
           </div>
           <div className='min-w-0'>
-            <dt className='flex items-center gap-2 text-xs text-muted-foreground'>
+            <dt className='text-xs text-muted-foreground'>
               {t(isCompute ? 'computeToken' : 'agentToken')}
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon-sm'
-                aria-label={showSecrets ? t('hideToken') : t('showToken')}
-                title={showSecrets ? t('hideToken') : t('showToken')}
-                onClick={() => setShowSecrets((visible) => !visible)}
-              >
-                {showSecrets ? <EyeOff /> : <Eye />}
-              </Button>
             </dt>
-            <dd
-              className={`mt-1 text-sm font-medium wrap-anywhere transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
-            >
-              {node.access_token || tn('na')}
+            <dd className='mt-1 text-sm font-medium wrap-anywhere'>
+              <Sensitive fallback={tn('na')}>{node.access_token}</Sensitive>
             </dd>
           </div>
         </dl>
@@ -219,10 +205,8 @@ export function InstallCommand({ node }: { node: NodeItem }) {
                 <p className='text-xs text-muted-foreground'>
                   {t(isCompute ? 'computeScriptHint' : 'edgeScriptHint')}
                 </p>
-                <pre
-                  className={`overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
-                >
-                  {scriptCommand}
+                <pre className='overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap'>
+                  <Sensitive>{scriptCommand}</Sensitive>
                 </pre>
               </div>
             ) : null}
@@ -232,10 +216,8 @@ export function InstallCommand({ node }: { node: NodeItem }) {
                 <p className='text-xs text-muted-foreground'>
                   {t('edgeDockerHint')}
                 </p>
-                <pre
-                  className={`overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
-                >
-                  {dockerCommand}
+                <pre className='overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap'>
+                  <Sensitive>{dockerCommand}</Sensitive>
                 </pre>
               </div>
             ) : null}

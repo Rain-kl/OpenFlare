@@ -3,7 +3,7 @@ import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
-import { KeyValueGrid, StatusBadge } from '@/components/common';
+import { KeyValueGrid, Sensitive, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -195,7 +195,7 @@ export function TopologyInspector({
                 items={[
                   {
                     label: t('publicAddress'),
-                    value: node.address || '—',
+                    value: <Sensitive fallback='—'>{node.address}</Sensitive>,
                     mono: true,
                   },
                   {

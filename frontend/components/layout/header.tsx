@@ -26,6 +26,7 @@ import { useRouter } from 'next/navigation';
 import { SearchDialog } from '@/components/layout/search-dialog';
 import { Kbd } from '@/components/ui/kbd';
 import { LanguageSwitcher } from '@/components/common/language-switcher';
+import { SensitiveVisibilityToggle } from '@/components/common/sensitive';
 import { BrandMark } from '@/components/common/brand/brand-mark';
 
 /**
@@ -165,6 +166,7 @@ export function SiteHeader({
               <span className='sr-only'>{t('search')}</span>
             </Button>
             <BellButton />
+            <SensitiveVisibilityToggle />
             <LanguageSwitcher />
             <Button
               variant='ghost'
@@ -200,6 +202,7 @@ export function SiteHeader({
 
           <div className='ml-auto flex items-center gap-1'>
             <BellButton />
+            <SensitiveVisibilityToggle />
             <LanguageSwitcher />
             <Button
               variant='ghost'

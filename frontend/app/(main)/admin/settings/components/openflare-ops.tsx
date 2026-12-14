@@ -33,7 +33,11 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
+import {
+  ErrorInline,
+  LoadingStateWithBorder,
+  Sensitive,
+} from '@/components/common';
 import {
   NodeService,
   OptionService,
@@ -488,19 +492,36 @@ export function OpenFlareOpsSettings() {
               {t('discovery.tokenReadonly')}
             </p>
             <p className='mt-2 break-all text-sm font-mono'>
-              {bootstrapQuery.isLoading
-                ? t('discovery.loading')
-                : discoveryToken || t('discovery.notGenerated')}
+              {bootstrapQuery.isLoading ? (
+                t('discovery.loading')
+              ) : (
+                <Sensitive fallback={t('discovery.notGenerated')}>
+                  {discoveryToken}
+                </Sensitive>
+              )}
             </p>
           </div>
           <div className='space-y-1.5'>
             <Label htmlFor='discovery-command'>{t('discovery.command')}</Label>
-            <Textarea
-              id='discovery-command'
-              readOnly
-              value={discoveryCommand || t('discovery.commandHint')}
-              className='min-h-24 font-mono text-xs'
-            />
+            <div className='overflow-hidden rounded-md border border-input bg-transparent transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30'>
+              {discoveryCommand ? (
+                <Sensitive asChild>
+                  <Textarea
+                    id='discovery-command'
+                    readOnly
+                    value={discoveryCommand}
+                    className='min-h-24 border-0 bg-transparent font-mono text-xs shadow-none focus-visible:ring-0 dark:bg-transparent'
+                  />
+                </Sensitive>
+              ) : (
+                <Textarea
+                  id='discovery-command'
+                  readOnly
+                  value={t('discovery.commandHint')}
+                  className='min-h-24 border-0 bg-transparent font-mono text-xs shadow-none focus-visible:ring-0 dark:bg-transparent'
+                />
+              )}
+            </div>
             {discoveryCommand ? (
               <Button
                 type='button'

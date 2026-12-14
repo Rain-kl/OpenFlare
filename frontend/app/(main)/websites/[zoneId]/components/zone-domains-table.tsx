@@ -11,6 +11,7 @@ import {
   EmptyStateWithBorder,
   ListActionButton,
   ListActions,
+  Sensitive,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,7 +32,10 @@ import {
 
 import { useTranslations } from 'next-intl';
 
-import { getUpstreamLabels } from '../../../proxy-routes/components/helpers';
+import {
+  getUpstreamLabels,
+  isSensitiveUpstreamRoute,
+} from '../../../proxy-routes/components/helpers';
 import { ZoneDomainDialog } from './zone-domain-dialog';
 
 export function ZoneDomainsTable({
@@ -199,15 +203,25 @@ export function ZoneDomainsTable({
                         </span>
                       ) : (
                         <div className='flex flex-col gap-0'>
-                          {upstreams.map((upstream) => (
-                            <span
-                              key={upstream}
-                              className='truncate font-mono text-[10px] leading-tight text-muted-foreground'
-                              title={upstream}
-                            >
-                              {upstream}
-                            </span>
-                          ))}
+                          {upstreams.map((upstream) =>
+                            route && isSensitiveUpstreamRoute(route) ? (
+                              <Sensitive
+                                key={upstream}
+                                className='truncate font-mono text-[10px] leading-tight text-muted-foreground'
+                                title={upstream}
+                              >
+                                {upstream}
+                              </Sensitive>
+                            ) : (
+                              <span
+                                key={upstream}
+                                className='truncate font-mono text-[10px] leading-tight text-muted-foreground'
+                                title={upstream}
+                              >
+                                {upstream}
+                              </span>
+                            ),
+                          )}
                         </div>
                       )}
                     </TableCell>

@@ -447,6 +447,8 @@ it('closes an open node confirmation when a background refresh clamps a depleted
 it('shows monitoring in both layouts and restores focus when closing search', async () => {
   const monitoredNode = {
     ...node(1),
+    ip: '203.0.113.10',
+    geo_name: 'Zurich, Switzerland',
     status: 'online',
     edge_status: 'unhealthy',
     version: 'v1.0.0',
@@ -532,6 +534,13 @@ it('shows monitoring in both layouts and restores focus when closing search', as
     'bg-warning/75',
   );
   expect(screen.queryByText('Tokyo')).not.toBeInTheDocument();
+  expect(screen.queryByText('Debian 12')).not.toBeInTheDocument();
+  const tableIp = within(onlineRow).getByText('203.0.113.10');
+  expect(tableIp).toHaveAttribute('data-sensitive-hidden', 'true');
+  expect(tableIp).not.toHaveAttribute('title');
+  expect(
+    within(onlineRow).getByText('Zurich, Switzerland'),
+  ).toBeInTheDocument();
   expect(within(onlineRow).getByRole('button', { name: 'Edit' })).toBeEnabled();
   expect(NodeService.getPingRecords).not.toHaveBeenCalled();
 
@@ -552,7 +561,11 @@ it('shows monitoring in both layouts and restores focus when closing search', as
 
   fireEvent.click(screen.getByRole('radio', { name: 'Card view' }));
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
-  expect(screen.getByText('Debian 12')).toBeInTheDocument();
+  expect(screen.queryByText('Debian 12')).not.toBeInTheDocument();
+  expect(screen.getByText('203.0.113.10')).toHaveAttribute(
+    'data-sensitive-hidden',
+    'true',
+  );
   expect(screen.getByText('Edge 2').closest('[data-slot="card"]')).toHaveClass(
     'grayscale',
   );

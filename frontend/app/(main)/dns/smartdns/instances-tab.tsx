@@ -22,6 +22,7 @@ import {
   ListActionButton,
   ListActions,
   LoadingStateWithBorder,
+  Sensitive,
 } from '@/components/common';
 import { SmartDNSInstanceForm } from './instance-form';
 import { SmartDNSUpdateDialog, canUpdateInstance } from './update-dialog';
@@ -283,7 +284,11 @@ export function SmartDNSInstancesTab() {
                       ) : null}
                     </TableCell>
                     <TableCell className='font-mono text-xs'>
-                      <div>{inst.public_addr || '-'}</div>
+                      <div>
+                        <Sensitive className='tabular-nums' fallback='-'>
+                          {inst.public_addr}
+                        </Sensitive>
+                      </div>
                       <div className='text-muted-foreground'>
                         {inst.listen_addr}
                       </div>

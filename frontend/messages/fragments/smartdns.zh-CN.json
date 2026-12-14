@@ -116,8 +116,6 @@
       "rotateDiscoveryDescription": "轮换后，使用旧发现令牌的启动命令将无法注册新实例。请重新复制启动命令。",
       "rotateAccessDescription": "轮换后，实例「{name}」将断开控制面连接。请使用新密钥重新启动该实例。",
       "releaseChannel": "发布通道",
-      "showToken": "显示令牌",
-      "hideToken": "隐藏令牌",
       "deploymentMethod": "部署方式",
       "preRegister": "预注册实例",
       "remoteUpdate": "更新",

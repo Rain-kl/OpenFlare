@@ -50,6 +50,12 @@ export {
 export { SearchInput, type SearchInputProps } from './search-input';
 export { SectionCard, type SectionCardProps } from './section-card';
 export {
+  Sensitive,
+  SensitiveVisibilityToggle,
+  type SensitiveProps,
+  type SensitiveVisibilityToggleProps,
+} from './sensitive';
+export {
   StatusBadge,
   type StatusBadgeProps,
   type StatusTone,

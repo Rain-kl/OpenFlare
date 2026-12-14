@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -187,7 +188,11 @@ export function ServiceEditorDialog({
                 ) : null}
                 {edges.map((edge) => (
                   <SelectItem key={edge.id} value={String(edge.id)}>
-                    {edge.name} ({edge.address})
+                    {edge.name} (
+                    <Sensitive className='font-mono tabular-nums'>
+                      {edge.address}
+                    </Sensitive>
+                    )
                   </SelectItem>
                 ))}
               </SelectContent>

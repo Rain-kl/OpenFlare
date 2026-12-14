@@ -19,6 +19,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { GroupTargetSummary } from '@/app/(main)/cloudflare/components/group-target-summary';
 import {
   ConfirmDialog,
   ErrorInline,
@@ -356,27 +357,10 @@ export function CloudflareGroupDetailPageClient() {
       >
         <div className='min-w-0'>
           <p className='text-xs text-muted-foreground'>{t('currentPoint')}</p>
-          <p className='break-all text-sm font-medium'>
-            {group.target_mode === 'smartdns'
-              ? t('smartdnsTargetSummary', {
-                  policy:
-                    group.smartdns_policy_name ||
-                    `#${group.smartdns_policy_id ?? '-'}`,
-                  host:
-                    group.smartdns_target_host ||
-                    group.record_content ||
-                    t('smartdnsAutoHost'),
-                })
-              : group.target_mode === 'custom'
-                ? t('customTargetSummary', {
-                    type: group.record_type,
-                    content: group.record_content,
-                  })
-                : t('activeNode', {
-                    name: group.active_node.name,
-                    ip: group.active_node.ip,
-                  })}
-          </p>
+          <GroupTargetSummary
+            group={group}
+            className='break-all text-sm font-medium'
+          />
         </div>
         <div className='flex flex-wrap gap-2'>
           <Badge variant={group.enabled ? 'default' : 'secondary'}>

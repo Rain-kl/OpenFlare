@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -228,7 +229,13 @@ export function GroupDialog({
                           value={String(node.id)}
                           disabled={!node.ip}
                         >
-                          {node.name} · {node.ip || t('noIp')}
+                          {node.name} ·{' '}
+                          <Sensitive
+                            className='font-mono tabular-nums'
+                            fallback={t('noIp')}
+                          >
+                            {node.ip}
+                          </Sensitive>
                         </SelectItem>
                       ))}
                     </SelectGroup>
@@ -248,7 +255,13 @@ export function GroupDialog({
                         .filter((node) => String(node.id) !== primaryNodeID)
                         .map((node) => (
                           <SelectItem key={node.id} value={String(node.id)}>
-                            {node.name} · {node.ip || t('noIp')}
+                            {node.name} ·{' '}
+                            <Sensitive
+                              className='font-mono tabular-nums'
+                              fallback={t('noIp')}
+                            >
+                              {node.ip}
+                            </Sensitive>
                           </SelectItem>
                         ))}
                     </SelectGroup>

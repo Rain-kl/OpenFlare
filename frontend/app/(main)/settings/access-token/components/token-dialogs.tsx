@@ -5,6 +5,7 @@ import { Check, Copy, Info, Loader2, Shield } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { Sensitive } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -179,9 +180,9 @@ export function ViewTokenDialog({ token, onClose }: ViewTokenDialogProps) {
         {token ? (
           <div className='space-y-4 py-2'>
             <div className='flex items-center gap-2 rounded-xl border border-dashed border-primary/30 bg-primary/5 p-3'>
-              <span className='flex-1 break-all select-all font-mono text-xs font-semibold leading-relaxed text-primary'>
+              <Sensitive className='flex-1 break-all font-mono text-xs font-semibold leading-relaxed text-primary'>
                 {token.token}
-              </span>
+              </Sensitive>
               <Button
                 type='button'
                 size='icon'

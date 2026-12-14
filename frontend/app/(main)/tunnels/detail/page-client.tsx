@@ -27,6 +27,7 @@ import {
   ListActionButton,
   ListActions,
   LoadingStateWithBorder,
+  Sensitive,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
@@ -421,10 +422,9 @@ export function TunnelDetailPageClient() {
                       {edge.name}
                     </Link>
                     <span className='ml-2 font-mono text-xs text-muted-foreground'>
-                      {edge.address.includes(':')
-                        ? `[${edge.address}]`
-                        : edge.address}
-                      :{edge.port}
+                      <Sensitive className='tabular-nums'>
+                        {`${edge.address.includes(':') ? `[${edge.address}]` : edge.address}:${edge.port}`}
+                      </Sensitive>
                     </span>
                   </li>
                 ))}
@@ -440,7 +440,9 @@ export function TunnelDetailPageClient() {
               {t('tunnels.allowedTargetCidrs')}
             </p>
             <p className='font-mono text-xs'>
-              {(tunnel.allowed_target_cidrs ?? []).join(', ') || '*'}
+              <Sensitive fallback='*'>
+                {(tunnel.allowed_target_cidrs ?? []).join(', ')}
+              </Sensitive>
             </p>
           </div>
           <div>
@@ -448,7 +450,9 @@ export function TunnelDetailPageClient() {
               {t('tunnels.blockedTargetCidrs')}
             </p>
             <p className='font-mono text-xs'>
-              {(tunnel.blocked_target_cidrs ?? []).join(', ') || '—'}
+              <Sensitive fallback='—'>
+                {(tunnel.blocked_target_cidrs ?? []).join(', ')}
+              </Sensitive>
             </p>
           </div>
         </CardContent>
@@ -496,7 +500,14 @@ export function TunnelDetailPageClient() {
                       />
                     </TableCell>
                     <TableCell className='py-2.5 text-xs text-muted-foreground'>
-                      {c.public_ip || '—'} · {c.os_arch || '—'}
+                      <Sensitive
+                        className='font-mono tabular-nums'
+                        fallback='—'
+                      >
+                        {c.public_ip}
+                      </Sensitive>
+                      {' · '}
+                      {c.os_arch || '—'}
                     </TableCell>
                     <TableCell className='py-2.5 text-xs text-muted-foreground'>
                       {c.last_seen_at
@@ -650,7 +661,9 @@ export function TunnelDetailPageClient() {
                       {svc.listen_port}
                     </TableCell>
                     <TableCell className='py-2.5 font-mono text-xs'>
-                      {svc.target_addr}
+                      <Sensitive className='tabular-nums' fallback='—'>
+                        {svc.target_addr}
+                      </Sensitive>
                     </TableCell>
                     <TableCell className='py-2 text-center'>
                       <ListActions>
@@ -715,8 +728,9 @@ export function TunnelDetailPageClient() {
                       {(route.domains ?? []).join(', ') || '—'}
                     </TableCell>
                     <TableCell className='py-2.5 font-mono text-xs'>
-                      {route.tunnel_target_protocol || 'http'}://
-                      {route.tunnel_target_addr}
+                      <Sensitive className='tabular-nums'>
+                        {`${route.tunnel_target_protocol || 'http'}://${route.tunnel_target_addr}`}
+                      </Sensitive>
                     </TableCell>
                   </TableRow>
                 ))}

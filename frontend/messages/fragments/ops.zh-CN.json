@@ -272,7 +272,7 @@
     "lockedSuffix": "（已锁定）",
     "noGeo": "未配置地图点位",
     "notConfigured": "未配置",
-    "ipLine": "IP：{ip}",
+    "ipLine": "IP：<sensitive>{ip}</sensitive>",
     "locationLine": "位置：{location}",
     "backToList": "返回节点列表",
     "missingId": "缺少节点 ID，请从节点列表进入详情页。",
@@ -446,8 +446,6 @@
       "deploymentVersion": "部署版本",
       "stableVersion": "正式版",
       "developmentVersion": "开发版",
-      "showToken": "显示令牌",
-      "hideToken": "隐藏令牌",
       "noToken": "节点尚未生成接入 Token，请稍后刷新。",
       "needServerUrl": "请填写有效的 Server URL 以生成部署命令。"
     },

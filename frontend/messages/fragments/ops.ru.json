@@ -272,7 +272,7 @@
     "lockedSuffix": " (заблокировано)",
     "noGeo": "Точка карты не настроена",
     "notConfigured": "Не настроено",
-    "ipLine": "IP: {ip}",
+    "ipLine": "IP: <sensitive>{ip}</sensitive>",
     "locationLine": "Местоположение: {location}",
     "backToList": "Вернуться к узлам",
     "missingId": "Отсутствует узел ID. Откройте детали из списка узлов.",
@@ -446,8 +446,6 @@
       "deploymentVersion": "Версия развертывания",
       "stableVersion": "Стабильный выпуск",
       "developmentVersion": "Разработка",
-      "showToken": "Показать токен",
-      "hideToken": "Скрыть токен",
       "noToken": "У этого узла еще нет токена доступа. Обновите позже.",
       "needServerUrl": "Введите действительный сервер URL, чтобы сгенерировать команду развертывания."
     },

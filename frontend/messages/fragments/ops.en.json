@@ -272,7 +272,7 @@
     "lockedSuffix": " (locked)",
     "noGeo": "Map point not configured",
     "notConfigured": "Not configured",
-    "ipLine": "IP: {ip}",
+    "ipLine": "IP: <sensitive>{ip}</sensitive>",
     "locationLine": "Location: {location}",
     "backToList": "Back to nodes",
     "missingId": "Missing node ID. Open details from the node list.",
@@ -446,8 +446,6 @@
       "deploymentVersion": "Deployment version",
       "stableVersion": "Stable release",
       "developmentVersion": "Development release",
-      "showToken": "Show token",
-      "hideToken": "Hide token",
       "noToken": "This node has no access token yet. Refresh later.",
       "needServerUrl": "Enter a valid Server URL to generate the deploy command."
     },
