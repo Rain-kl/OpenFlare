@@ -3,6 +3,8 @@
 .vscode
 .github
 .agents
+.local/
+.serena/
 ref
 .ci-build/
 .ci-cache/

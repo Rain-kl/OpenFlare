@@ -32,11 +32,11 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 
 ### 请求正文暂存
 
-声明长度不超过 64 KiB 或未声明长度的请求，会在进入 Pingora 前校验完整正文和 FIN。每份非空暂存正文用 `Bytes::from_owner` 持有对应的信号量许可。会话读完正文后，转发队列仍可能持有切片；最后一份切片释放时才归还额度。空正文校验完成后直接归还。请求并发许可仍覆盖响应写入和排空。
+声明长度不超过 64 KiB 的请求会在进入 Pingora 前校验完整正文和 FIN。未声明 `Content-Length` 的请求不再等待 FIN，而是进入限额 256 MiB 的流式读取路径，源站可以在请求上传结束前返回响应；已声明的大正文也流式读取。每份非空暂存正文用 `Bytes::from_owner` 持有对应的信号量许可；最后一份切片释放时归还额度，空正文立即归还。请求并发许可仍覆盖响应写入和排空。
 
 ### 早期响应的暂存
 
-直接 session 最初有 origin body 数据竞争：`finish()` 自己排空了待处理的 H3 上传，把 DATA 从 Pingora 的正常双工泵里偷走，导致"32 MiB 早期响应成功但 8 MiB 上传不完整"。修正为**只让 Pingora 的 body pump 读 DATA**；自定义 session 在请求 FIN/trailers 验证前，把早期成功的 origin 响应暂存到匿名临时文件（每流上限 64 MiB，最多 4 个并发 spool），超过上限返回 503，迟到的 trailers 不能产生成功的 H3 响应。
+直接 session 最初有 origin body 数据竞争：`finish()` 自己排空了待处理的 H3 上传，把 DATA 从 Pingora 的正常双工泵里偷走，导致"32 MiB 早期响应成功但 8 MiB 上传不完整"。修正为**只让 Pingora 的 body pump 读 DATA**；自定义 session 对**有声明长度**、尚未完成 FIN/trailers 校验的请求，将早期成功的 origin 响应暂存到匿名临时文件（每流上限 64 MiB，最多 4 个并发 spool），超过上限返回 503，迟到的非法 trailers 不能产生成功的 H3 响应。无声明长度的流式请求允许早期响应；流式请求的总正文上限与后续错误仍由 H3Session 独立检查。
 
 延迟响应的写路径还修过一处取消安全问题：`flush_deferred()` 在 await 文件 IO 前就移除了 `self.deferred`，被 Pingora `custom_bidirection_down_to_up()` 的双工 `tokio::select!` 取消后，下一个 body 任务找不到暂存的头。现在只把**延迟响应发送端**放进一个 owned Tokio 任务，文件与 QUIC sender 由该任务持有，`JoinHandle` 是取消安全的，响应任务在共享发送流上继续前 await 它；一个 completion watch 让父 `forward()` 与请求准入许可在写完成期间保持存活（60 秒有界观察），SIGTERM 仍沿用全局 8 秒 QUIC 排空期限。
 
@@ -54,7 +54,7 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 
 **为 H3 另建一条请求策略栈**。会让 WAF / PoW / 缓存 / 审计都要实现两遍，且两边必然漂移。
 
-**早期响应直接透传不等 FIN**。延迟最低，但会在上传未验证时就把成功响应发给客户端，非法上传也能拿到 200。
+**对已声明 Content-Length 的早期响应直接透传、不等 FIN**。延迟最低，但会在上传长度未验证时就把成功响应发给客户端，非法上传也能拿到 200；无声明长度流不能以 FIN 作为响应发出的先决条件。
 
 ## Consequences
 

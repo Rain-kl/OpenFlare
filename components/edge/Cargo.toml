@@ -71,3 +71,11 @@ libc = "0.2"
 [dev-dependencies]
 h2 = "0.4"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+# Pin protocol-library fixes at the dependency boundary; keep the application
+# on the existing Pingora and HTTP/3 APIs.
+[patch.crates-io]
+pingora-core = { path = "vendor/pingora-core" }
+h3 = { path = "vendor/h3" }
+h3-quinn = { path = "vendor/h3/h3-quinn" }
+rustls = { path = "vendor/rustls" }

@@ -83,6 +83,10 @@ profile.cov
 
 /.superpowers/
 /.worktrees/
+/.local/
+/.serena/
+# Vendored library tests generate standalone lockfiles outside Edge's lock.
+/components/edge/vendor/**/Cargo.lock
 /.pi-subagents/
 
 # i18n 生成物（由 frontend/scripts/merge-i18n-fragments.mjs 从 fragments 生成）

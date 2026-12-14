@@ -400,6 +400,22 @@ impl LivePolicy {
             .map_or(default_h1_idle_timeout(), |s| s.startup.h1_idle_timeout)
     }
 
+    /// Bound an incomplete H2 upload before the upstream response reader reaches
+    /// its own inactivity timeout and reports a misleading 502. Keep a 20% margin
+    /// under the configured upstream read timeout; when disabled, use 60 seconds.
+    pub fn h2_request_body_timeout(&self) -> Duration {
+        let upstream_read_timeout = self
+            .current()
+            .policy
+            .settings
+            .as_ref()
+            .map_or(30, |settings| settings.upstream.read_timeout);
+        if upstream_read_timeout == 0 {
+            return Duration::from_secs(60);
+        }
+        Duration::from_millis(upstream_read_timeout.saturating_mul(800).clamp(250, 60_000))
+    }
+
     pub fn reconcile(
         &self,
         state_dir: &Path,

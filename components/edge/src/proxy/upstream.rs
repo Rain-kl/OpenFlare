@@ -1,11 +1,11 @@
-use super::{ProxyService, RequestLogContext, compute_paths};
+use super::{compute_paths, ProxyService, RequestLogContext};
 use crate::control::compute_routing::{
     PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX,
 };
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
-use pingora::{Error, Result, protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer};
+use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, Error, Result};
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -28,6 +28,47 @@ fn is_websocket_upgrade_header(req: &pingora_http::RequestHeader) -> bool {
             .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"))
 }
 
+// A request without a declared body length can remain open after an origin
+// has produced its response. A reusable HTTP/1.1 origin connection may drain
+// that body before returning the response, so isolate this request on H1.
+fn requires_single_use_h1_upstream(req: &pingora_http::RequestHeader, alpn: &ALPN) -> bool {
+    req.method != http::Method::GET
+        && req.method != http::Method::HEAD
+        && !req.headers.contains_key(http::header::CONTENT_LENGTH)
+        && matches!(alpn, ALPN::H1 | ALPN::H2H1)
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn unbounded_uploads_use_single_use_h1_for_body_methods() {
+        for method in [
+            http::Method::POST,
+            http::Method::PUT,
+            http::Method::PATCH,
+            http::Method::DELETE,
+            http::Method::OPTIONS,
+        ] {
+            let mut request =
+                pingora_http::RequestHeader::build_no_case(method.clone(), b"/", None).unwrap();
+            for alpn in [&ALPN::H1, &ALPN::H2H1] {
+                assert!(requires_single_use_h1_upstream(&request, alpn), "{method}");
+            }
+            assert!(!requires_single_use_h1_upstream(&request, &ALPN::H2));
+            request
+                .append_header(http::header::CONTENT_LENGTH, "1")
+                .unwrap();
+            assert!(!requires_single_use_h1_upstream(&request, &ALPN::H1));
+        }
+        for method in [http::Method::GET, http::Method::HEAD] {
+            let request = pingora_http::RequestHeader::build_no_case(method, b"/", None).unwrap();
+            assert!(!requires_single_use_h1_upstream(&request, &ALPN::H1));
+        }
+    }
+}
+
 fn apply_peer_policy(peer: &mut HttpPeer, performance: &AppliedPolicy, websocket_upgrade: bool) {
     if let Some(settings) = &performance.policy.settings {
         peer.group_key = performance.upstream_generation;
@@ -46,6 +87,9 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
+        // Retry may select another origin or ALPN; never leak the prior peer's
+        // single-use decision into a later attempt.
+        ctx.close_h1_streaming_upstream = false;
         let matched = ctx
             .matched
             .as_ref()
@@ -98,12 +142,14 @@ impl ProxyService {
                         } else {
                             host
                         };
-                        return Ok(self.configure_peer(
-                            address,
-                            tls,
-                            sni.to_owned(),
-                            websocket_upgrade,
-                        ));
+                        let mut peer =
+                            self.configure_peer(address, tls, sni.to_owned(), websocket_upgrade);
+                        if requires_single_use_h1_upstream(session.req_header(), &peer.options.alpn)
+                        {
+                            peer.options.alpn = ALPN::H1;
+                            ctx.close_h1_streaming_upstream = true;
+                        }
+                        return Ok(peer);
                     }
                 }
                 Err(error) => last_error = Some(error),
@@ -503,6 +549,9 @@ impl ProxyService {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        if ctx.close_h1_streaming_upstream {
+            upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
         if route.site_auth_ttl_hours != 0
             && !route

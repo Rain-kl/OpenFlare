@@ -162,26 +162,6 @@ impl H3Session {
         Error::explain(ErrorType::WriteError, message).into_down()
     }
 
-    async fn read_with_timeout<T>(
-        timeout: Option<Duration>,
-        operation: impl Future<Output = std::result::Result<T, StreamError>>,
-        framing_error: pingora_error::BError,
-        timeout_message: &'static str,
-    ) -> std::result::Result<T, (StatusCode, pingora_error::BError)> {
-        let result = match timeout {
-            Some(duration) => tokio::time::timeout(duration, operation)
-                .await
-                .map_err(|_| {
-                    (
-                        StatusCode::REQUEST_TIMEOUT,
-                        Self::read_error(timeout_message),
-                    )
-                })?,
-            None => operation.await,
-        };
-        result.map_err(|_| (StatusCode::BAD_REQUEST, framing_error))
-    }
-
     async fn send_with_timeout<T>(
         timeout: Option<Duration>,
         operation: impl Future<Output = std::result::Result<T, StreamError>>,
@@ -301,6 +281,16 @@ impl H3Session {
             self.reject_pending(status).await?;
         }
         Err(error)
+    }
+
+    async fn fail_malformed_body(&mut self, message: &'static str) -> Result<Option<Bytes>> {
+        // RFC 9114 §4.1.2 requires H3_MESSAGE_ERROR for malformed HTTP message
+        // framing. Never commit a deferred successful response in that case.
+        self.deferred = None;
+        self.recv.get_mut().stop_sending(Code::H3_MESSAGE_ERROR);
+        self.send.lock().await.stop_stream(Code::H3_MESSAGE_ERROR);
+        self.response_done = true;
+        Err(Self::client_error(400, message))
     }
 
     fn schedule_deferred_flush(&mut self) {
@@ -448,16 +438,55 @@ impl CustomSession for H3Session {
         if self.request_done {
             return Ok(None);
         }
-        let data = Self::read_with_timeout(
-            self.read_timeout,
-            self.recv.get_mut().recv_data(),
-            Self::read_error("HTTP/3 request DATA framing failed"),
-            "HTTP/3 request body timed out",
-        )
-        .await;
-        let data = match data {
-            Ok(data) => data,
-            Err((status, error)) => return self.fail_body(status, error).await,
+        let data = match self.read_timeout {
+            Some(duration) => {
+                match tokio::time::timeout(duration, self.recv.get_mut().recv_data()).await {
+                    Ok(Ok(data)) => data,
+                    Ok(Err(StreamError::StreamError {
+                        code: Code::H3_MESSAGE_ERROR,
+                        ..
+                    })) => {
+                        return self
+                            .fail_malformed_body("HTTP/3 request DATA framing failed")
+                            .await
+                    }
+                    Ok(Err(_)) => {
+                        return self
+                            .fail_body(
+                                StatusCode::BAD_REQUEST,
+                                Self::read_error("HTTP/3 request DATA framing failed"),
+                            )
+                            .await;
+                    }
+                    Err(_) => {
+                        return self
+                            .fail_body(
+                                StatusCode::REQUEST_TIMEOUT,
+                                Self::read_error("HTTP/3 request body timed out"),
+                            )
+                            .await;
+                    }
+                }
+            }
+            None => match self.recv.get_mut().recv_data().await {
+                Ok(data) => data,
+                Err(StreamError::StreamError {
+                    code: Code::H3_MESSAGE_ERROR,
+                    ..
+                }) => {
+                    return self
+                        .fail_malformed_body("HTTP/3 request DATA framing failed")
+                        .await
+                }
+                Err(_) => {
+                    return self
+                        .fail_body(
+                            StatusCode::BAD_REQUEST,
+                            Self::read_error("HTTP/3 request DATA framing failed"),
+                        )
+                        .await;
+                }
+            },
         };
         match data {
             Some(mut data) => {
@@ -476,44 +505,58 @@ impl CustomSession for H3Session {
                 };
                 if self.content_length.is_some_and(|expected| total > expected) {
                     return self
-                        .fail_body(
-                            StatusCode::BAD_REQUEST,
-                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
-                        )
+                        .fail_malformed_body("HTTP/3 Content-Length mismatch")
                         .await;
                 }
                 self.body_read = total;
                 Ok(Some(data.copy_to_bytes(size)))
             }
             None => {
-                let trailers = Self::read_with_timeout(
-                    self.read_timeout,
-                    self.recv.get_mut().recv_trailers(),
-                    Self::client_error(400, "HTTP/3 trailers malformed"),
-                    "HTTP/3 request trailers timed out",
-                )
-                .await;
+                let trailers = match self.read_timeout {
+                    Some(duration) => {
+                        match tokio::time::timeout(duration, self.recv.get_mut().recv_trailers())
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                return self
+                                    .fail_body(
+                                        StatusCode::REQUEST_TIMEOUT,
+                                        Self::read_error("HTTP/3 request trailers timed out"),
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    None => self.recv.get_mut().recv_trailers().await,
+                };
                 let trailers = match trailers {
                     Ok(trailers) => trailers,
-                    Err((status, error)) => return self.fail_body(status, error).await,
+                    Err(StreamError::StreamError {
+                        code: Code::H3_MESSAGE_ERROR,
+                        ..
+                    }) => return self.fail_malformed_body("HTTP/3 trailers malformed").await,
+                    Err(_) => {
+                        return self
+                            .fail_body(
+                                StatusCode::BAD_REQUEST,
+                                Self::client_error(400, "HTTP/3 trailers malformed"),
+                            )
+                            .await;
+                    }
                 };
-                if trailers.is_some() {
-                    return self
-                        .fail_body(
-                            StatusCode::BAD_REQUEST,
-                            Self::client_error(400, "unsupported HTTP/3 request trailers"),
-                        )
-                        .await;
+                if let Some(trailers) = trailers {
+                    // Pingora's CustomSession has no request-trailer sink.
+                    // Valid trailers are discarded at the intermediary boundary;
+                    // h3 has already enforced their protocol framing.
+                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
                 }
                 if self
                     .content_length
                     .is_some_and(|expected| self.body_read != expected)
                 {
                     return self
-                        .fail_body(
-                            StatusCode::BAD_REQUEST,
-                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
-                        )
+                        .fail_malformed_body("HTTP/3 Content-Length mismatch")
                         .await;
                 }
                 self.request_done = true;
@@ -541,7 +584,10 @@ impl CustomSession for H3Session {
         if self.response_done || self.deferred.is_some() {
             return Err(Self::write_error("HTTP/3 response already started"));
         }
-        if !self.request_done && (header.status.is_success() || header.status.is_redirection()) {
+        if !self.request_done
+            && self.content_length.is_some()
+            && (header.status.is_success() || header.status.is_redirection())
+        {
             // Validated request DATA/trailers are a prerequisite for committing
             // success HEADERS. Concurrent DATA consumption must not be blocked
             // by the origin's own H2 response receive window.

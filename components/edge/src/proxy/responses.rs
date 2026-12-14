@@ -2,7 +2,7 @@ use super::{ProxyService, RequestLogContext};
 use crate::policy::{self, PolicyDecision, RequestContext};
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{
-    ConnectionClosed, HTTPStatus, InternalError, ReadError, WriteError,
+    ConnectionClosed, HTTPStatus, InternalError, ReadError, ReadTimedout, WriteError, WriteTimedout,
 };
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
@@ -23,9 +23,13 @@ impl ProxyService {
         let route = matched.route();
         let snapshot = matched.snapshot();
         if let Some(port) = self.http3_port.filter(|_| {
-            ctx.https && route.enable_https && route.enable_http2
-                && self.http3_ready.as_ref().is_some_and(|ready|
-                    ready.load(std::sync::atomic::Ordering::Acquire))
+            ctx.https
+                && route.enable_https
+                && route.enable_http2
+                && self
+                    .http3_ready
+                    .as_ref()
+                    .is_some_and(|ready| ready.load(std::sync::atomic::Ordering::Acquire))
         }) {
             response.insert_header("alt-svc", format!("h3=\":{port}\"; ma=300"))?;
         }
@@ -115,7 +119,8 @@ impl ProxyService {
             _ => match error.esource() {
                 pingora::ErrorSource::Upstream => 502,
                 pingora::ErrorSource::Downstream => match error.etype() {
-                    WriteError | ReadError | ConnectionClosed => 0,
+                    ReadTimedout => 408,
+                    WriteTimedout | WriteError | ReadError | ConnectionClosed => 0,
                     _ => 400,
                 },
                 _ if error.etype() == &ConnectionClosed => 0,
@@ -154,9 +159,14 @@ impl ProxyService {
                 tracing::debug!(%error, status, "could not write proxy failure response");
             }
         }
+        // A timed-out H2 body operation is scoped to one stream. The stream
+        // is reset when its session is dropped or the response writer times out;
+        // keep the multiplexed connection available to sibling requests.
+        let can_reuse_downstream = session.req_header().version == http::Version::HTTP_2
+            && matches!(error.etype(), ReadTimedout | WriteTimedout);
         pingora::proxy::FailToProxy {
             error_code: status,
-            can_reuse_downstream: false,
+            can_reuse_downstream,
         }
     }
 }
