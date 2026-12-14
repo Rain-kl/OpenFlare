@@ -58,7 +58,7 @@ func isQualifiedRiskReview(r cpsecurity.Review, threshold int, now time.Time) bo
 	if r.ModelVersion == "" || r.AssessedAt.IsZero() || r.AssessedAt.After(now) {
 		return false
 	}
-	if r.Observed <= 0 || r.Eligible < 0 || r.Eligible > r.Observed || (r.Eligible == 0 && r.LegacyHits == 0) {
+	if r.Observed <= 0 || r.Eligible <= 0 || r.Eligible > r.Observed {
 		return false
 	}
 	return r.Score > threshold && r.Score <= maxRiskScore

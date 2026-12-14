@@ -30,8 +30,6 @@ type Evidence struct {
 	EndedAt     time.Time
 	Count       int32
 	RequestIDs  []string
-	Unverified  bool
-	pairCount   int // Completed rounds for review; not a new wire or storage field.
 }
 
 func reportMatches(event pipeline.Event, scope bucketScope) bool {
@@ -41,10 +39,10 @@ func reportMatches(event pipeline.Event, scope bucketScope) bool {
 		a.Simulated == nil || *a.Simulated || a.Source == nil || a.Source.IP != scope.ip.String() {
 		return false
 	}
-	// The pinned Hub scenario carries advisory flags. Keep its observation
-	// only: never replay its overflow and never translate it into an action.
+	// The pinned Hub scenario carries advisory flags (reprocess, remediation).
+	// Keep its observation only: never enforce it directly or replay overflows.
 	if scope.scenario == HTTPProbe {
-		if scope.route == 0 || scope.version != probeVersion {
+		if scope.version != probeVersion {
 			return false
 		}
 	} else if r.Reprocess || a.Remediation {
@@ -86,8 +84,11 @@ func (e *Evidence) identify() {
 
 func (e *Evidence) attachIDs(event pipeline.Event) bool {
 	items := event.Overflow.Alert.Events
-	if len(items) < 2 || len(items) > maxLinks || len(items) > int(e.Count) {
+	if len(items) < 2 || len(items) > int(e.Count) {
 		return false
+	}
+	if len(items) > maxLinks {
+		items = items[len(items)-maxLinks:]
 	}
 	last := e.StartedAt
 	for _, item := range items {

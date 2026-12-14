@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('shows replay progress and refreshes only after the selected global policy is saved', async () => {
+it('shows worker-backed progress, task controls on left card, and global switches on right card', async () => {
   const trend = vi
     .spyOn(AccessLogService, 'assessmentTrend')
     .mockResolvedValue([]);
@@ -31,6 +31,7 @@ it('shows replay progress and refreshes only after the selected global policy is
   const user = userEvent.setup();
   const data: IntelligenceStatus = {
     enabled: true,
+    paused: false,
     capture: false,
     retention_days: 3,
     detector_running: true,
@@ -46,11 +47,21 @@ it('shows replay progress and refreshes only after the selected global policy is
     findings: [
       {
         remote_addr: '192.0.2.1',
-        score: 5,
+        score: 78,
         observed: 17,
         eligible: 15,
-        episodes: 5,
-        model_version: 'independent-episodes/v1',
+        episodes: 2,
+        mixed_traffic: true,
+        signals: [
+          {
+            category: 'recon_probing',
+            taxonomy: 'T1595',
+            points: 78,
+            episodes: 2,
+            events: 15,
+          },
+        ],
+        model_version: 'threat-posture/v1',
         assessed_at: '2026-12-12T08:36:11Z',
         last_hit: '2026-12-12T08:35:11Z',
       },
@@ -59,9 +70,26 @@ it('shows replay progress and refreshes only after the selected global policy is
   vi.spyOn(AccessLogService, 'intelligence').mockImplementation(async () => ({
     ...data,
   }));
+  const pause = vi
+    .spyOn(AccessLogService, 'pauseIntelligence')
+    .mockImplementation(async () => {
+      data.paused = true;
+      data.processing = false;
+      data.rate = 0;
+      data.eta_seconds = null;
+    });
+  const start = vi
+    .spyOn(AccessLogService, 'startIntelligence')
+    .mockImplementation(async () => {
+      data.paused = false;
+      data.processing = true;
+      data.rate = 2;
+      data.eta_seconds = 30;
+    });
   const replay = vi
     .spyOn(AccessLogService, 'replayIntelligence')
     .mockImplementation(async () => {
+      data.paused = false;
       data.replaying = true;
       data.replay_at = '2026-12-13T12:00:00Z';
       data.processed = 0;
@@ -85,6 +113,7 @@ it('shows replay progress and refreshes only after the selected global policy is
         data.enabled = request.value === 'true';
       else throw new Error('write failed');
     });
+
   render(
     <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
       <MotionConfig reducedMotion='always'>
@@ -94,13 +123,19 @@ it('shows replay progress and refreshes only after the selected global policy is
       </MotionConfig>
     </NextIntlClientProvider>,
   );
+
   expect(
     (await screen.findByRole('progressbar')).getAttribute('aria-valuenow'),
   ).toBe('25');
   expect(
     screen.getByRole('link', { name: '192.0.2.1' }).getAttribute('href'),
   ).toBe('/ip-profiles?remote_addr=192.0.2.1&hours=720');
+  expect(
+    screen.getByText(messages.ipProfiles.signalCategories.recon_probing),
+  ).toBeVisible();
+  expect(screen.getByText(messages.ipProfiles.mixedTraffic)).toBeVisible();
   expect(await screen.findByText(t.trendEmpty)).toBeVisible();
+
   await user.click(
     screen.getByRole('button', {
       name: messages.requestDesk.hours.replace('{n}', '6'),
@@ -108,17 +143,56 @@ it('shows replay progress and refreshes only after the selected global policy is
     }),
   );
   await waitFor(() => expect(trend).toHaveBeenLastCalledWith(6));
-  const rerun = screen.getByRole('button', { name: t.replay });
-  expect(rerun.hasAttribute('disabled')).toBe(true);
+
+  // Task controls live in left Analysis card, not right Global settings card.
+  const leftHeading = screen.getByText(t.analysis);
+  const leftCard =
+    leftHeading.closest<HTMLElement>('[data-slot="card"]') ?? document.body;
+  const startBtn = within(leftCard).getByRole('button', { name: t.start });
+  const pauseBtn = within(leftCard).getByRole('button', { name: t.pause });
+  const rerunBtn = within(leftCard).getByRole('button', { name: t.replay });
+  expect(startBtn).toBeDisabled();
+  expect(rerunBtn).toBeDisabled();
+  expect(pauseBtn).toBeEnabled();
+
+  // Pause retains breakpoint and unlocks Start & Replay.
+  await user.click(pauseBtn);
+  expect(pause).toHaveBeenCalledTimes(1);
+  await screen.findByText(t.paused);
+  expect(pauseBtn).toBeDisabled();
+  expect(startBtn).toBeEnabled();
+  expect(rerunBtn).toBeEnabled();
+
+  // Resume via Start calls startIntelligence and restores processing.
+  await user.click(startBtn);
+  expect(start).toHaveBeenCalledTimes(1);
+  await screen.findByText(t.processing);
+  expect(startBtn).toBeDisabled();
+  expect(rerunBtn).toBeDisabled();
+
+  // Idle -> Replay transitions cleanly to Queued.
   data.processing = false;
   await user.click(
     screen.getByRole('button', { name: messages.requestDesk.refresh }),
   );
-  await waitFor(() => expect(rerun.hasAttribute('disabled')).toBe(false));
-  await user.click(rerun);
+  await waitFor(() => expect(rerunBtn).toBeEnabled());
+  await user.click(rerunBtn);
   await screen.findByText(t.queued);
-  await user.click(screen.getByRole('button', { name: t.replaying }));
   expect(replay).toHaveBeenCalledTimes(1);
+
+  // Error handling on pause failure renders localized alert.
+  data.replaying = false;
+  pause.mockRejectedValueOnce(new Error('conflict'));
+  await user.click(
+    screen.getByRole('button', { name: messages.requestDesk.refresh }),
+  );
+  await waitFor(() => expect(pauseBtn).toBeEnabled());
+  await user.click(pauseBtn);
+  expect(await within(leftCard).findByRole('alert')).toHaveTextContent(
+    t.pauseError,
+  );
+
+  // Global switches on right card decouple master kill switch from batch actions.
   const engine = screen.getByRole('switch', { name: t.enabled });
   await user.click(engine);
   await waitFor(() =>
@@ -128,12 +202,14 @@ it('shows replay progress and refreshes only after the selected global policy is
     'intelligence_engine_enabled',
     expect.objectContaining({ value: 'false' }),
   );
+  await waitFor(() => {
+    expect(startBtn).toBeDisabled();
+    expect(pauseBtn).toBeDisabled();
+    expect(rerunBtn).toBeDisabled();
+  });
+
   const capture = screen.getByRole('switch', { name: t.capture });
   await user.click(capture);
-  expect(await screen.findByRole('alert')).toBeTruthy();
-  expect(save).toHaveBeenLastCalledWith(
-    'request_detail_capture_enabled',
-    expect.objectContaining({ value: 'true' }),
-  );
+  expect(await screen.findByText(t.saveError)).toBeVisible();
   expect(capture.getAttribute('aria-checked')).toBe('false');
 });

@@ -5,11 +5,15 @@ package behavior
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,16 +22,23 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/cwhub"
 	"github.com/crowdsecurity/crowdsec/pkg/leakybucket"
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
+	"github.com/expr-lang/expr"
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 )
 
 const (
-	attackSeries    = "openflare/repeated-attack-rule"
-	rateSeries      = "openflare/repeated-429"
+	AttackRuleBurst = "openflare/repeated-attack-rule"
+	RateLimitBurst  = "openflare/repeated-429"
 	scenarioVersion = "1.0"
 )
 
 //go:embed scenarios.yaml
 var scenarios string
+
+type scenarioSpec struct {
+	body    string
+	version string
+}
 
 type bucketScope struct {
 	route    uint64
@@ -41,11 +52,14 @@ type bucketScope struct {
 
 type engine struct {
 	evicted   func()
-	probe     *probeWindow
 	factories map[string]*leakybucket.BucketFactory
+	order     []string
+	cooldowns map[string]time.Duration
+	muted     *simplelru.LRU[string, time.Time]
 	store     *leakybucket.BucketStore
 	results   <-chan pipeline.Event
 	active    map[string]bucketScope
+	pending   int
 	emit      func(Evidence)
 }
 
@@ -54,85 +68,207 @@ type engine struct {
 var bucketInit sync.Mutex
 
 func loadEngine(emit func(Evidence)) (*engine, error) {
-	return loadScenarios(scenarios, scenarioVersion, emit)
+	return loadScenarios([]scenarioSpec{{body: scenarios, version: scenarioVersion}}, emit)
 }
 
-// Only embedded definitions go through the file loader. Web rules get
-// independent bucket budgets, so a burst cannot displace WAF evidence.
-func loadScenarios(body, version string, emit func(Evidence)) (_ *engine, err error) {
+func loadProbingEngine(emit func(Evidence)) (*engine, error) {
+	return loadScenarios([]scenarioSpec{
+		{body: httpScenario, version: probeVersion},
+		{body: probingScenarios, version: scenarioVersion},
+	}, emit)
+}
+
+func writeTempScenario(body string) (string, error) {
 	f, err := os.CreateTemp("", "openflare-scenarios-*.yaml")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
-	_, err = f.WriteString(body)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return nil, err
+	name := f.Name()
+	if _, werr := f.WriteString(body); werr != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", werr
 	}
-	item := &cwhub.Item{State: cwhub.ItemState{LocalPath: f.Name(), LocalVersion: version}}
+	if cerr := f.Close(); cerr != nil {
+		_ = os.Remove(name)
+		return "", cerr
+	}
+	return name, nil
+}
+
+// loadScenarios compiles declarative CrowdSec YAML specs, disables upstream's
+// race-prone BlackholeProcessor in favor of event-time cooldowns on the single
+// result owner, and pre-initializes distinct expression caches under lock.
+func loadScenarios(specs []scenarioSpec, emit func(Evidence)) (_ *engine, err error) {
+	items := make([]*cwhub.Item, 0, len(specs))
+	var temps []string
+	defer func() {
+		for _, name := range temps {
+			err = errors.Join(err, os.Remove(name))
+		}
+	}()
+	for _, spec := range specs {
+		name, terr := writeTempScenario(spec.body)
+		if terr != nil {
+			return nil, terr
+		}
+		temps = append(temps, name)
+		items = append(items, &cwhub.Item{State: cwhub.ItemState{LocalPath: name, LocalVersion: spec.version}})
+	}
 	bucketInit.Lock()
 	defer bucketInit.Unlock()
-	holders, results, err := leakybucket.LoadBuckets(&csconfig.CrowdsecServiceCfg{}, &cwhub.Hub{}, []*cwhub.Item{item}, false)
+	holders, results, err := leakybucket.LoadBuckets(&csconfig.CrowdsecServiceCfg{}, &cwhub.Hub{}, items, false)
 	if err != nil {
 		return nil, err
 	}
-	e := &engine{store: leakybucket.NewBucketStore(), results: results, active: make(map[string]bucketScope), factories: make(map[string]*leakybucket.BucketFactory), emit: emit}
+	muted, err := simplelru.NewLRU[string, time.Time](maxBuckets, nil)
+	if err != nil {
+		return nil, err
+	}
+	e := &engine{
+		factories: make(map[string]*leakybucket.BucketFactory, len(holders)),
+		order:     make([]string, 0, len(holders)),
+		cooldowns: make(map[string]time.Duration, len(holders)),
+		muted:     muted,
+		store:     leakybucket.NewBucketStore(),
+		results:   results,
+		active:    make(map[string]bucketScope),
+		emit:      emit,
+	}
 	for i := range holders {
-		e.factories[holders[i].Spec.Name] = &holders[i]
-	}
-	if version == probeVersion {
-		e.probe, err = newProbeWindow(e.factories[HTTPProbe])
-		if err != nil {
-			return nil, err
+		f := &holders[i]
+		if f.RunTimeFilter == nil || f.RunTimeGroupBy == nil {
+			return nil, errors.New("incomplete declarative scenario definition: " + f.Spec.Name)
 		}
-	} else if e.factories[attackSeries] == nil || e.factories[rateSeries] == nil {
-		return nil, errors.New("incomplete temporal scenario set")
+		if f.Spec.Blackhole != "" {
+			interval, perr := time.ParseDuration(f.Spec.Blackhole)
+			if perr != nil {
+				return nil, perr
+			}
+			e.cooldowns[f.Spec.Name] = interval
+			f.Spec.Blackhole = ""
+			if lerr := f.LoadBucket(); lerr != nil {
+				return nil, lerr
+			}
+		}
+		if f.Spec.Distinct != "" {
+			if f.Spec.Distinct != "evt.Meta.http_path" {
+				return nil, errors.New("unsupported distinct key: " + f.Spec.Distinct)
+			}
+			if uerr := new(leakybucket.UniqProcessor).OnBucketInit(f); uerr != nil {
+				return nil, uerr
+			}
+		}
+		e.factories[f.Spec.Name] = f
+		e.order = append(e.order, f.Spec.Name)
 	}
+	slices.Sort(e.order)
 	return e, nil
 }
 
-// Use upstream's event-time buckets, with our typed selector and site-aware
-// partition instead of running expressions supplied by administrators. One
-// owner multiplexes the unbuffered inputs and the shared result stream.
-func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
-	scenario := rateSeries
+func signalKind(s logstore.RequestSignal) string {
 	if s.AttackRule {
-		scenario = attackSeries
+		return "attack_rule"
 	}
+	return "http"
+}
+
+func newEvent(s logstore.RequestSignal, at time.Time, f *leakybucket.BucketFactory) (*pipeline.Event, bool) {
+	if f.Spec.Distinct != "" && s.Path == "" {
+		return nil, false
+	}
+	meta := map[string]string{
+		"service":     "http",
+		"source_ip":   s.IP.String(),
+		"target_fqdn": s.Host,
+		"request_id":  s.RequestID,
+		"node_id":     s.NodeID,
+		"http_status": strconv.Itoa(int(s.StatusCode)),
+		"site_routed": strconv.FormatBool(s.SiteRouteID != 0),
+		"signal_kind": signalKind(s),
+	}
+	if f.Spec.Distinct != "" {
+		targetPath := s.Path
+		if f.Spec.Name == UnroutedProbing {
+			targetPath = strings.ToLower(targetPath)
+		}
+		digest := sha256.Sum256([]byte(targetPath))
+		meta["http_path"] = hex.EncodeToString(digest[:])
+	}
+	return &pipeline.Event{
+		Type:          pipeline.LOG,
+		ExpectMode:    pipeline.TIMEMACHINE,
+		Process:       true,
+		Time:          at,
+		MarshaledTime: at.Format(time.RFC3339Nano),
+		Meta:          meta,
+		Parsed:        map[string]string{"static_ressource": strconv.FormatBool(StaticResource(s.Path))},
+	}, true
+}
+
+// add evaluates all loaded scenarios against s in deterministic order using
+// isolated Event objects so concurrent bucket goroutines never share mutable maps.
+func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 	at := time.UnixMicro(s.StartedAtUnixUs).UTC()
-	evt := &pipeline.Event{Type: pipeline.LOG, ExpectMode: pipeline.TIMEMACHINE, Process: true, Time: at, MarshaledTime: at.Format(time.RFC3339Nano), Meta: map[string]string{"source_ip": s.IP.String(), "request_id": s.RequestID, "node_id": s.NodeID}}
-	group := s.Host + "/" + s.IP.String()
-	if e.probe != nil {
-		scenario = HTTPProbe
-		var err error
-		group, err = probeGroup(e.factories[scenario], s, evt)
-		if err != nil || group == "" {
-			return err == nil
+	for _, name := range e.order {
+		f := e.factories[name]
+		evt, ok := newEvent(s, at, f)
+		if !ok {
+			continue
+		}
+		env := map[string]any{"evt": evt}
+		allowed, err := expr.Run(f.RunTimeFilter, env)
+		if err != nil {
+			return false
+		}
+		if allowed == false {
+			continue
+		}
+		if allowed != true {
+			return false
+		}
+		groupRaw, err := expr.Run(f.RunTimeGroupBy, env)
+		if err != nil {
+			return false
+		}
+		group, ok := groupRaw.(string)
+		if !ok || group == "" {
+			return false
+		}
+		key := f.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + group)
+		if !e.pour(ctx, key, at, s, f, evt) {
+			return false
 		}
 	}
-	factory := e.factories[scenario]
-	key := factory.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + group)
+	return true
+}
+
+func (e *engine) pour(ctx context.Context, key string, at time.Time, s logstore.RequestSignal, f *leakybucket.BucketFactory, evt *pipeline.Event) bool {
 	for ctx.Err() == nil {
 		if prior, ok := e.active[key]; ok && !at.Before(prior.expires) {
 			e.release(key)
 		}
-		// The upstream distinct cache lives as long as its bucket. Bound
-		// even a continuous, slowly changing stream with no overflow.
 		_, active := e.active[key]
-		if e.probe != nil && e.probe.pending >= maxPending || !active && len(e.active) >= maxBuckets {
+		if len(e.active) > 0 && (e.pending >= maxPending || !active && len(e.active) >= maxBuckets) {
 			oldest := e.earliest()
 			if e.evicted != nil && at.Before(e.active[oldest].expires) {
 				e.evicted()
 			}
 			e.release(oldest)
 		}
-		bucket, err := e.bucket(ctx, key, factory)
+		bucket, err := e.bucket(ctx, key, f)
 		if err != nil {
 			return false
 		}
 		scope, ok := e.active[key]
 		if !ok {
-			scope = bucketScope{route: s.SiteRouteID, host: s.Host, ip: s.IP, scenario: scenario, version: factory.Spec.ScenarioVersion}
+			scope = bucketScope{
+				route:    s.SiteRouteID,
+				host:     s.Host,
+				ip:       s.IP,
+				scenario: f.Spec.Name,
+				version:  f.Spec.ScenarioVersion,
+			}
 			e.active[key] = scope
 		}
 		select {
@@ -140,9 +276,7 @@ func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
 			scope.inputs++
 			scope.expires = at.Add(bucket.Duration)
 			e.active[key] = scope
-			if e.probe != nil {
-				e.probe.pending++
-			}
+			e.pending++
 			return true
 		case result := <-e.results:
 			e.finish(result)
@@ -173,6 +307,18 @@ func (e *engine) earliest() string {
 	return key
 }
 
+func (e *engine) allowEmit(key, scenario string, end time.Time) bool {
+	interval := e.cooldowns[scenario]
+	if interval <= 0 {
+		return true
+	}
+	if until, ok := e.muted.Get(key); ok && end.Before(until) {
+		return false
+	}
+	e.muted.Add(key, end.Add(interval))
+	return true
+}
+
 func (e *engine) finish(result pipeline.Event) {
 	key := result.Overflow.Mapkey
 	scope, ok := e.active[key]
@@ -181,31 +327,41 @@ func (e *engine) finish(result pipeline.Event) {
 	}
 	delete(e.active, key)
 	e.store.Delete(key)
-	if e.probe != nil {
-		e.probe.pending -= scope.inputs
-	}
-	if evidence, ok := normalize(result, scope); ok && (e.probe == nil || e.probe.accept(key, evidence.EndedAt)) {
+	e.pending -= scope.inputs
+	if evidence, ok := normalize(result, scope); ok && e.allowEmit(key, scope.scenario, evidence.EndedAt) {
 		e.emit(evidence)
 	}
 }
 
 // A bucket emits exactly one terminal result (including cancellation and
-// underflow). Drain it before reusing its key, even during shutdown.
+// underflow). Drain pending results while cancelling so already-overflowed
+// buckets never block on an unbuffered Suicide send.
 func (e *engine) release(key string) {
-	if b, ok := e.store.Load(key); ok {
-		b.Suicide <- true
-		for {
-			result := <-e.results
-			e.finish(result)
-			if result.Overflow.Mapkey == key {
-				return
+	for {
+		b, ok := e.store.Load(key)
+		if !ok {
+			return
+		}
+		select {
+		case b.Suicide <- true:
+			for {
+				result := <-e.results
+				e.finish(result)
+				if result.Overflow.Mapkey == key {
+					return
+				}
 			}
+		case result := <-e.results:
+			e.finish(result)
 		}
 	}
 }
 
 func (e *engine) close() {
-	for key := range e.active {
-		e.release(key)
+	for len(e.active) > 0 {
+		for key := range e.active {
+			e.release(key)
+			break
+		}
 	}
 }

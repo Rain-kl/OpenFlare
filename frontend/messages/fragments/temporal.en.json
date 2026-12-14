@@ -4,6 +4,9 @@
     "observed": "Detected",
     "rate": "Repeated 429 responses",
     "rule": "Repeated attack protection rule matches",
+    "httpProbing": "HTTP path probing",
+    "unroutedProbing": "Unrouted target probing",
+    "clientErrorBurst": "Client error burst",
     "events": "{n} observations",
     "site": "Site {id}",
     "links": "Linked requests ({n})",
@@ -16,8 +19,6 @@
     "siteScope": "Observations for this source and site host in the selected period. These do not count as blocks.",
     "ipScope": "All observations for this IP in the selected period, regardless of action. Detections do not indicate a risk score.",
     "inspect": "View observations for {ip} on {host}",
-    "scan": "Suspected path scan",
-    "unknownSite": "Unassigned site",
-    "webReview": "CrowdSec HTTP probing · For review"
+    "unknownSite": "Unassigned site"
   }
 }

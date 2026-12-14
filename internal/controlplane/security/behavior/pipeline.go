@@ -25,7 +25,7 @@ type Detector interface {
 func strategies(ready func(), evicted func()) []Detector {
 	var report func()
 	if ready != nil {
-		const crowdEngines = 2 // Local rules and the official Hub scenario.
+		const crowdEngines = 2 // Security/rate rules and HTTP probing/abuse scenarios.
 		var loaded atomic.Uint32
 		report = func() {
 			if loaded.Add(1) == crowdEngines {
@@ -33,9 +33,10 @@ func strategies(ready func(), evicted func()) []Detector {
 			}
 		}
 	}
-	scan := defaultScan()
-	scan.evicted = evicted
-	return []Detector{crowdSec{ready: report, evicted: evicted}, crowdSec{web: true, ready: report, evicted: evicted}, scan}
+	return []Detector{
+		crowdSec{ready: report, evicted: evicted},
+		crowdSec{probing: true, ready: report, evicted: evicted},
+	}
 }
 
 type source func(context.Context, func(logstore.RequestSignal)) error
@@ -89,14 +90,14 @@ func detect(ctx context.Context, read source, emit func(Evidence), detectors ...
 type crowdSec struct {
 	ready   func()
 	evicted func()
-	web     bool
+	probing bool
 }
 
 func (d crowdSec) Accept(s logstore.RequestSignal) bool {
-	if d.web {
-		return CanInspectProbe(s)
+	if d.probing {
+		return s.Path != "" && (s.StatusCode == 400 || s.StatusCode == 401 || s.StatusCode == 403 || s.StatusCode == 404 || s.StatusCode == 421)
 	}
-	return s.LegacyID == 0 && s.SiteRouteID != 0 && (s.AttackRule || s.StatusCode == http.StatusTooManyRequests)
+	return s.SiteRouteID != 0 && (s.AttackRule || s.StatusCode == http.StatusTooManyRequests)
 }
 
 func (d crowdSec) Run(ctx context.Context, in <-chan logstore.RequestSignal, emit func(Evidence)) error {
@@ -117,8 +118,8 @@ func (d crowdSec) Run(ctx context.Context, in <-chan logstore.RequestSignal, emi
 	}
 	var e *engine
 	var err error
-	if d.web {
-		e, err = loadScenarios(httpScenario, probeVersion, emit)
+	if d.probing {
+		e, err = loadProbingEngine(emit)
 	} else {
 		e, err = loadEngine(emit)
 	}
@@ -164,7 +165,7 @@ var errBucket = errors.New("cannot admit request to CrowdSec bucket")
 func Replay(ctx context.Context, rows []logstore.RequestSignal, emit func(Evidence)) error {
 	slices.SortFunc(rows, func(a, b logstore.RequestSignal) int {
 		return cmp.Or(a.IP.Compare(b.IP), cmp.Compare(a.SiteRouteID, b.SiteRouteID), cmp.Compare(a.Host, b.Host),
-			cmp.Compare(legacyNode(a), legacyNode(b)), cmp.Compare(a.StartedAtUnixUs, b.StartedAtUnixUs), cmp.Compare(a.RequestID, b.RequestID), cmp.Compare(a.LegacyID, b.LegacyID))
+			cmp.Compare(a.StartedAtUnixUs, b.StartedAtUnixUs), cmp.Compare(a.RequestID, b.RequestID))
 	})
 	return detect(ctx, func(ctx context.Context, push func(logstore.RequestSignal)) error {
 		for _, s := range rows {

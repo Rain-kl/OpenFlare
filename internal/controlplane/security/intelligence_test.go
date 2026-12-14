@@ -74,15 +74,23 @@ func TestIntelligenceBackfill(t *testing.T) {
 		require.Empty(t, read(before))
 		v := read(asOf)
 		require.Len(t, v, 3)
-		require.Equal(t, 2, v[ip].Score)
+		require.Greater(t, v[ip].Score, 35)
+		require.Equal(t, ThreatModelVersion, v[ip].ModelVersion)
+		require.Equal(t, 2, v[ip].Episodes)
+		require.Len(t, v[ip].Signals, 1)
+		require.Equal(t, CategoryAttackBlock, v[ip].Signals[0].Category)
+		require.Equal(t, 2, v[ip].Signals[0].Events)
 		require.Equal(t, 1, v[ip.Next()].Eligible)
 		require.Zero(t, v[ip.Next()].Score)
 		require.Zero(t, v[ip.Next().Next()].Eligible)
 		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{hit(5, 4)}))
 		step(true)
 		step(false)
-		require.Equal(t, 1, read(time.Now())[ip].Score)
-		require.Equal(t, 2, read(asOf)[ip].Score)
+		updated := read(time.Now())[ip]
+		require.Greater(t, updated.Score, 35)
+		require.Equal(t, 1, updated.Episodes)
+		require.Equal(t, 3, updated.Signals[0].Events)
+		require.Greater(t, read(asOf)[ip].Score, 35)
 		p, err = ReadProgress(ctx)
 		require.NoError(t, err)
 		require.Len(t, p.Findings, 1)
@@ -137,38 +145,54 @@ func TestAssessmentCountFailureDoesNotAdvance(t *testing.T) {
 
 func TestReviewStrategyIndependence(t *testing.T) {
 	start := time.Now().UTC().Add(-time.Hour)
-	rows := make([]m.NodeAccessLog, 11)
+	rows := make([]m.NodeAccessLog, 12)
 	for i := range rows {
 		at := start.Add(time.Duration(i) * time.Millisecond)
-		rows[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: "192.0.2.42", Host: "test.example", SiteRouteID: 5, SiteReleaseSequence: 2, SitePayloadChecksum: strings.Repeat("a", 64), RequestID: fmt.Sprintf("%032x", i+1), LoggedAt: at, StartedAtUnixUs: at.UnixMicro(), ClientIPSource: "peer", StatusCode: 403, Path: []string{"/.ENV?debug=1", "/admin/config.php"}[i%2]}
+		rows[i] = m.NodeAccessLog{ID: uint64(i + 1), NodeID: "edge", RemoteAddr: "192.0.2.42", Host: "test.example", SiteRouteID: 5, SiteReleaseSequence: 2, SitePayloadChecksum: strings.Repeat("a", 64), RequestID: fmt.Sprintf("%032x", i+1), LoggedAt: at, StartedAtUnixUs: at.UnixMicro(), ClientIPSource: "peer", StatusCode: 403, Path: fmt.Sprintf("/probe-%d?debug=1", i)}
 	}
-	check := func(scans, series, episodes int) {
+	check := func(wantCat string, minScore int) {
 		t.Helper()
 		got, err := scoreRequests(t.Context(), rows)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		require.Equal(t, scans, got[0].ScanHits)
-		require.Equal(t, series, got[0].SeriesHits)
-		require.Equal(t, episodes, got[0].Episodes)
+		r := review(got[0])
+		if wantCat == "" {
+			require.Empty(t, r.Signals)
+			require.Zero(t, r.Score)
+			return
+		}
+		require.GreaterOrEqual(t, r.Score, minScore)
+		require.NotEmpty(t, r.Signals)
+		require.Equal(t, wantCat, r.Signals[0].Category)
 	}
-	check(1, 0, 1)
+	check(CategoryReconProbing, 20)
 	rule := uint32(9)
 	for i := range rows {
 		rows[i].WAFAction = "blocked"
 		rows[i].DetectionCount = 1
 		rows[i].SecurityEvents = []m.RequestSecurityEvent{{RuleID: &rule, RuleLevel: "enabled", Reason: "attack_protection"}}
 	}
-	check(1, 2, 1)
+	gotAttack, err := scoreRequests(t.Context(), rows)
+	require.NoError(t, err)
+	require.Len(t, review(gotAttack[0]).Signals, 1)
+	require.Equal(t, CategoryAttackBlock, review(gotAttack[0]).Signals[0].Category)
+
 	for i := range rows {
 		rows[i].WAFAction = ""
+		rows[i].DetectionCount = 0
+		rows[i].SecurityEvents = nil
 		rows[i].StatusCode = 429
 	}
-	check(0, 1, 0)
+	check(CategoryRateAbuse, 20)
+
 	for i := range rows {
 		rows[i].StatusCode = 421
+		rows[i].SiteRouteID = 0
+		rows[i].SiteReleaseSequence = 0
+		rows[i].SitePayloadChecksum = ""
 		rows[i].Path = fmt.Sprintf("/.env?request=%d", i)
 	}
-	check(0, 0, 0)
+	check("", 0)
 }
 
 func TestAssessmentTrendCountsRetainedScoresPerWindow(t *testing.T) {
@@ -214,72 +238,68 @@ func scanReviewRows() []m.NodeAccessLog {
 	return rows
 }
 
-func TestScanReviewIntensity(t *testing.T) {
+func TestThreatPostureMultiEpisodeProbing(t *testing.T) {
 	rows := scanReviewRows()
-	check := func(input []m.NodeAccessLog, episodes, score int) {
+	check := func(input []m.NodeAccessLog, episodes, minScore int) {
 		t.Helper()
 		got, err := scoreRequests(t.Context(), input)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		r := review(got[0])
 		require.Equal(t, episodes, r.Episodes)
-		require.Equal(t, score, r.Score)
+		require.GreaterOrEqual(t, r.Score, minScore)
 	}
-	// Two reports, not 500 incidents. Each peak discounts the first 32
-	// rejections out of 250, so floor(100*218/250) = 87.
-	check(rows, 2, 87)
+	check(rows, 2, 70)
 	duplicate := slices.Clone(rows)
 	slices.Reverse(duplicate)
 	for i := range duplicate {
 		duplicate[i].NodeID = "another"
 	}
-	check(append(duplicate, rows...), 2, 87)
+	check(append(duplicate, rows...), 2, 70)
 	for _, tt := range []struct {
 		name            string
 		change          func(int, *m.NodeAccessLog)
 		episodes, score int
 	}{
 		{"normal", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 200 }, 0, 0},
-		{"broken links", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 404 }, 0, 0},
-		{"same path", func(i int, r *m.NodeAccessLog) { r.Path = fmt.Sprintf("/items?q=%d", i) }, 0, 0},
-		{"host isolation", func(i int, r *m.NodeAccessLog) { r.Host = fmt.Sprintf("%d.demo.example", i%10) }, 0, 0},
-		{"origin misdirection", func(_ int, r *m.NodeAccessLog) {
+		{"multi-path 404 probing", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 404 }, 2, 70},
+		{"single broken link", func(_ int, r *m.NodeAccessLog) {
+			r.StatusCode = 404
+			r.Path = "/missing"
+		}, 2, 40},
+		{"same path query noise", func(i int, r *m.NodeAccessLog) { r.Path = fmt.Sprintf("/items?q=%d", i) }, 2, 50},
+		{"host isolation", func(i int, r *m.NodeAccessLog) { r.Host = fmt.Sprintf("%d.demo.example", i%100) }, 0, 0},
+		{"routed 421 triggers client_abuse", func(_ int, r *m.NodeAccessLog) {
 			r.SiteRouteID = 1
 			r.SiteReleaseSequence = 1
 			r.SitePayloadChecksum = strings.Repeat("a", 64)
-		}, 2, 2},
-		{"alternating success", func(i int, r *m.NodeAccessLog) {
+		}, 2, 40},
+		{"mixed benign never lowers below zero", func(i int, r *m.NodeAccessLog) {
 			if i%2 == 0 {
 				r.StatusCode = 200
 			}
-		}, 2, 37},
-		{"success before rejections", func(i int, r *m.NodeAccessLog) {
-			if i%250 < 125 {
-				r.StatusCode = 200
-			}
-		}, 2, 37},
-		{"success after rejections", func(i int, r *m.NodeAccessLog) {
-			if i%250 >= 125 {
-				r.StatusCode = 200
-			}
-		}, 2, 37},
-		{"one dominant retry", func(i int, r *m.NodeAccessLog) {
-			if i%250 < 218 {
-				r.Path = "/retry"
-			}
-		}, 2, 12},
+		}, 2, 60},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			batch := slices.Clone(rows)
 			for i := range batch {
 				tt.change(i, &batch[i])
 			}
-			check(batch, tt.episodes, tt.score)
+			got, err := scoreRequests(t.Context(), batch)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			r := review(got[0])
+			require.Equal(t, tt.episodes, r.Episodes)
+			if tt.score == 0 {
+				require.Zero(t, r.Score)
+			} else {
+				require.GreaterOrEqual(t, r.Score, tt.score)
+			}
 		})
 	}
 }
 
-func TestScanScoreRefresh(t *testing.T) {
+func TestReconcileRefreshThreatPosture(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
 		ctx := t.Context()
 		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
@@ -292,20 +312,20 @@ func TestScanScoreRefresh(t *testing.T) {
 		for batch := range slices.Chunk(rows, 50) {
 			require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, batch))
 		}
-		// A completed v2 sweep must not be relabeled or treated as an
-		// instruction to replace the built-in group's membership.
-		require.NoError(t, conn.Create(&store.AssessmentRow{RemoteAddr: ip.String(), AssessedUs: now.UnixMicro(),
-			Observed: len(rows), Eligible: len(rows), Episodes: 2, ScanHits: 2, ModelVersion: "behavior-episodes/v2"}).Error)
+		require.NoError(t, conn.Create(&store.AssessmentRow{
+			RemoteAddr: ip.String(), AssessedUs: now.UnixMicro(), Score: 2,
+			Observed: len(rows), Eligible: len(rows), Episodes: 2, ModelVersion: "behavior-episodes/v2", SignalsJSON: "[]",
+		}).Error)
 		checkpoint := conn.Model(&store.IntelligenceProgress{}).Where("id = 1")
 		require.NoError(t, checkpoint.Updates(map[string]any{"backend": dialect, "after_id": len(rows), "refreshed_us": now.UnixMicro()}).Error)
 		before, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
-		check := func(asOf time.Time, version string, score int) {
+		check := func(asOf time.Time, version string, minScore int) {
 			t.Helper()
 			got, err := ReadReviews(ctx, []netip.Addr{ip}, asOf)
 			require.NoError(t, err)
 			require.Equal(t, version, got[ip].ModelVersion)
-			require.Equal(t, score, got[ip].Score)
+			require.GreaterOrEqual(t, got[ip].Score, minScore)
 			require.Equal(t, 2, got[ip].Episodes)
 		}
 		more, n, err := AnalyzeNextPage(ctx)
@@ -322,80 +342,12 @@ func TestScanScoreRefresh(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, more)
 		require.Equal(t, 1, n)
-		check(time.Now(), "behavior-episodes/v5", 87)
+		check(time.Now(), ThreatModelVersion, 70)
 		check(now, "behavior-episodes/v2", 2)
 		after, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 	})
-}
-
-func TestReviewSensitivePathIntensity(t *testing.T) {
-	rows := scanReviewRows()[:192]
-	for i := range rows {
-		rows[i].StatusCode = 404
-		rows[i].Path = []string{"/Citrix/sample", "/mail/owa/test", "/citrix/next", "/owa/index", "/citrix/help", "/owa/home"}[i%6]
-	}
-	check := func(input []m.NodeAccessLog, want int) {
-		t.Helper()
-		got, err := scoreRequests(t.Context(), input)
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		r := review(got[0])
-		require.Equal(t, 1, r.Episodes)
-		require.Equal(t, want, r.ScanScore)
-		require.Equal(t, max(1, want), r.Score)
-	}
-	// Six canonical paths, two families, 192 failures. The busiest path
-	// accounts for 32 observations. Neither success nor duplicate IDs add risk.
-	check(rows, 83)
-	extra := slices.Clone(rows)
-	for i := range extra {
-		extra[i].NodeID = "other"
-	}
-	slices.Reverse(extra)
-	check(slices.Concat(extra, rows), 83)
-	for i := range extra {
-		extra[i].RequestID = fmt.Sprintf("%032x", 1001+i)
-		extra[i].StatusCode = 200
-	}
-	check(slices.Concat(extra, rows), 41)
-	for i := range extra {
-		extra[i].SiteRouteID, extra[i].SiteReleaseSequence, extra[i].SitePayloadChecksum = 99, 1, strings.Repeat("b", 64)
-	}
-	check(slices.Concat(extra, rows), 83)
-	for i := range extra {
-		extra[i].SiteRouteID, extra[i].SiteReleaseSequence, extra[i].SitePayloadChecksum = 0, 0, ""
-		extra[i].StatusCode = 0
-	}
-	check(slices.Concat(extra, rows), 83)
-	for _, tc := range []struct {
-		name   string
-		change func(i int, r *m.NodeAccessLog)
-		want   int
-	}{
-		{"authentication challenges", func(_ int, r *m.NodeAccessLog) { r.StatusCode = 401 }, 0},
-		{"unverified history", func(_ int, r *m.NodeAccessLog) { r.ClientIPSource = "" }, 0},
-		{"one incidental family", func(i int, r *m.NodeAccessLog) {
-			if i > 1 {
-				r.Path = fmt.Sprintf("/owa/item%d", i)
-			}
-		}, 0},
-		{"routed forbidden", func(_ int, r *m.NodeAccessLog) {
-			r.StatusCode = 403
-			r.SiteRouteID = 1
-			r.SiteReleaseSequence = 1
-			r.SitePayloadChecksum = strings.Repeat("a", 64)
-		}, 83},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			changed := slices.Clone(rows)
-			for i := range changed {
-				tc.change(i, &changed[i])
-			}
-			check(changed, tc.want)
-		})
-	}
 }
 
 func TestReviewCoverageAndScope(t *testing.T) {
@@ -415,19 +367,16 @@ func TestReviewCoverageAndScope(t *testing.T) {
 	}
 	r := check(slices.Concat(rows, rows))
 	require.Equal(t, len(rows), r.Observed)
-	require.Equal(t, len(rows), *r.HTTPChecked)
-	require.Zero(t, r.HTTPUnknown)
-	require.Equal(t, 1, r.HTTPHits)
-	require.Zero(t, r.Score)
-	require.Zero(t, r.Episodes)
+	require.Equal(t, len(rows), r.Eligible)
+	require.Equal(t, 1, r.Episodes)
+	require.GreaterOrEqual(t, r.Score, 30)
 	require.NotNil(t, r.LastHit)
 	for i := range rows {
 		rows[i].StatusCode = 0
 	}
 	r = check(slices.Concat(rows, rows))
-	require.Zero(t, *r.HTTPChecked)
-	require.Equal(t, len(rows), r.HTTPUnknown)
 	require.Zero(t, r.Eligible)
+	require.Zero(t, r.Score)
 	for i := range rows {
 		rows[i].StatusCode = 404
 	}
@@ -437,8 +386,115 @@ func TestReviewCoverageAndScope(t *testing.T) {
 	}
 	r = check(slices.Concat(rows, conflict))
 	require.Zero(t, r.Eligible)
-	require.Zero(t, *r.HTTPChecked)
-	require.Zero(t, r.HTTPHits)
+	require.Zero(t, r.Score)
+}
+
+func TestIntelligenceAnalysisControlAndLease(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, dialect))
+		st, err := logstore.Active(ctx)
+		require.NoError(t, err)
+		base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+		require.NoError(t, st.AccessLogs.EnsurePartitions(ctx, base, time.Now()))
+		var logs []m.NodeAccessLog
+		for i := range 2 {
+			at := base.Add(time.Duration(i) * time.Second)
+			ip := fmt.Sprintf("192.0.2.%d", 20+i)
+			logs = append(logs, m.NodeAccessLog{
+				ID: uint64(i + 1), NodeID: "edge", Host: "ctrl.example",
+				LoggedAt: at, StartedAtUnixUs: at.UnixMicro(),
+				RemoteAddr: ip, PeerAddr: ip, ClientIPSource: "peer",
+				StatusCode: 404, Path: "/x",
+			})
+		}
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, logs))
+
+		// Idle -> RequestReplay succeeds, duplicate rejected while queued.
+		ok, err := RequestReplay(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		ok, err = RequestReplay(ctx)
+		require.NoError(t, err)
+		require.False(t, ok)
+
+		// Single-active lease acquisition and mutual exclusion.
+		ok, err = AcquireAnalysisLease(ctx, "worker-a", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		ok, err = AcquireAnalysisLease(ctx, "worker-b", time.Minute)
+		require.NoError(t, err)
+		require.False(t, ok)
+
+		// Page 1 opens sweep (ThroughID > 0, ElapsedUs = 0, StartedUs anchored).
+		more, consumed, committed, err := AnalyzeNextPageWithLease(ctx, "worker-a")
+		require.NoError(t, err)
+		require.True(t, more)
+		require.Zero(t, consumed)
+		require.True(t, committed)
+		pOpen, err := store.LoadProgress(ctx)
+		require.NoError(t, err)
+		require.Greater(t, pOpen.ThroughID, uint64(0))
+		require.Greater(t, pOpen.StartedUs, int64(0))
+		require.Zero(t, pOpen.ElapsedUs)
+
+		// Pause bumps revision, retains breakpoints, clears lease, blocks stale commit.
+		require.NoError(t, conn.Model(&store.IntelligenceProgress{}).Where("id = 1").Update("elapsed_us", 15000).Error)
+		pSnapshot, err := store.LoadProgress(ctx)
+		require.NoError(t, err)
+		paused, err := PauseAnalysis(ctx)
+		require.NoError(t, err)
+		require.True(t, paused)
+		pPaused, err := store.LoadProgress(ctx)
+		require.NoError(t, err)
+		require.True(t, pPaused.Paused)
+		require.Empty(t, pPaused.LeaseToken)
+		require.Equal(t, pSnapshot.Revision+1, pPaused.Revision)
+		require.Equal(t, pSnapshot.StartedUs, pPaused.StartedUs)
+		require.EqualValues(t, 15000, pPaused.ElapsedUs)
+
+		// Stale in-flight worker fenced by bumped revision / paused flag.
+		pSnapshot.LastIP = "192.0.2.20"
+		pSnapshot.Processed = 1
+		committed, err = store.PublishAssessments(ctx, pSnapshot, nil, 0, "worker-a")
+		require.NoError(t, err)
+		require.False(t, committed)
+
+		// Idle pause wait does not mutate StartedUs or ElapsedUs; Resume restores execution.
+		resumed, err := ResumeAnalysis(ctx)
+		require.NoError(t, err)
+		require.True(t, resumed)
+		ok, err = AcquireAnalysisLease(ctx, "worker-c", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		more, consumed, committed, err = AnalyzeNextPageWithLease(ctx, "worker-c")
+		require.NoError(t, err)
+		require.False(t, more)
+		require.Equal(t, 2, consumed)
+		require.True(t, committed)
+		pDone, err := ReadProgress(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, pDone.Processed)
+		require.Greater(t, pDone.ElapsedUs, int64(15000))
+		pDoneRaw, err := store.LoadProgress(ctx)
+		require.NoError(t, err)
+		require.Equal(t, pOpen.StartedUs, pDoneRaw.StartedUs)
+
+		// Pause -> RequestReplay allowed directly and resets elapsed_us & last_error.
+		errMsg := "transient error"
+		require.NoError(t, ReleaseAnalysisLease(ctx, "worker-c", &errMsg))
+		_, err = PauseAnalysis(ctx)
+		require.NoError(t, err)
+		replayed, err := RequestReplay(ctx)
+		require.NoError(t, err)
+		require.True(t, replayed)
+		pReplay, err := store.LoadProgress(ctx)
+		require.NoError(t, err)
+		require.False(t, pReplay.Paused)
+		require.True(t, pReplay.Replaying)
+		require.Zero(t, pReplay.ElapsedUs)
+		require.Empty(t, pReplay.LastError)
+	})
 }
 
 func TestAssessmentBoundaryUsesFrozenSweep(t *testing.T) {

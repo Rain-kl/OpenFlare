@@ -12,6 +12,13 @@ import { AccessLogService } from '@/lib/services/openflare';
 import { ProfileScore } from './profile-score';
 import { requestHref, type ProfileScope } from './profile-scope';
 
+const knownSignalCategories = new Set([
+  'attack_block',
+  'recon_probing',
+  'client_abuse',
+  'rate_abuse',
+]);
+
 export function RiskTab({ scope }: { scope: ProfileScope }) {
   const t = useTranslations('ipProfiles');
   const td = useTranslations('requestDesk');
@@ -79,38 +86,65 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
       {a.window_truncated && (
         <p className='text-xs text-muted-foreground'>{t('limited')}</p>
       )}
-      {!!a.unattributed_hits && (
-        <p className='text-xs text-muted-foreground'>
-          {t('unknownSite', { n: a.unattributed_hits })}
-        </p>
+      {a.mixed_traffic && (
+        <div className='rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground'>
+          <div className='font-medium text-foreground'>{t('mixedTraffic')}</div>
+          <p className='mt-0.5 leading-relaxed'>{t('mixedTrafficHint')}</p>
+        </div>
       )}
-      {a.http_checked !== undefined && (
-        <p className='text-xs text-muted-foreground'>
-          {t('webReview', { count: a.http_checked, matches: a.http_hits ?? 0 })}
-        </p>
-      )}
-      {!!a.http_unknown && (
-        <p className='text-xs text-muted-foreground'>
-          {t('webMissing', { n: a.http_unknown })}
-        </p>
-      )}
-      {!!a.scan_hits && (
-        <p className='text-sm'>{t('scan', { n: a.scan_hits })}</p>
-      )}
-      {!!a.scan_score && (
-        <p className='text-xs text-muted-foreground'>
-          {t('scanScore', { n: a.scan_score })}
-        </p>
-      )}
-      {!!a.legacy_hits && (
-        <p className='text-xs text-muted-foreground'>
-          {t('unverified', { n: a.legacy_hits })}
-        </p>
-      )}
-      {!!a.series_hits && (
-        <p className='text-xs text-muted-foreground'>
-          {t('crowd', { n: a.series_hits })}
-        </p>
+      {!!a.signals?.length && (
+        <section className='border-t border-dashed pt-3 space-y-2'>
+          <h3 className='text-sm font-semibold'>{t('signalsTitle')}</h3>
+          <ul className='space-y-2'>
+            {a.signals.map((sig) => (
+              <li
+                key={sig.category}
+                className='rounded-md border border-dashed p-2.5 text-xs'
+              >
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <span className='font-medium'>
+                      {knownSignalCategories.has(sig.category)
+                        ? t(`signalCategories.${sig.category}`)
+                        : sig.category}
+                    </span>
+                    {sig.taxonomy && (
+                      <StatusBadge tone='neutral'>
+                        <span className='font-mono'>{sig.taxonomy}</span>
+                      </StatusBadge>
+                    )}
+                  </div>
+                  <span className='font-semibold tabular-nums'>
+                    +{fmt.number(sig.points)}
+                  </span>
+                </div>
+                <div className='mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground tabular-nums'>
+                  <span>
+                    {t('signalSummary', {
+                      episodes: fmt.number(sig.episodes),
+                      events: fmt.number(sig.events),
+                    })}
+                  </span>
+                  {!!sig.targets && (
+                    <span>
+                      {t('signalTargets', {
+                        targets: fmt.number(sig.targets),
+                      })}
+                    </span>
+                  )}
+                  {sig.last_seen && (
+                    <span>
+                      {fmt.dateTime(new Date(sig.last_seen), {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <TemporalEvidence
         filters={{

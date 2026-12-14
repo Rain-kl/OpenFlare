@@ -22,8 +22,9 @@ function Finding({ item }: { item: TemporalObservation }) {
   const labels: Record<string, string> = {
     'openflare/repeated-429': t('rate'),
     'openflare/repeated-attack-rule': t('rule'),
-    'openflare/path-scan': t('scan'),
-    'crowdsecurity/http-probing': t('webReview'),
+    'crowdsecurity/http-probing': t('httpProbing'),
+    'openflare/unrouted-probing': t('unroutedProbing'),
+    'openflare/client-error-burst': t('clientErrorBurst'),
   };
   const scenario = Object.hasOwn(labels, item.scenario)
     ? labels[item.scenario]

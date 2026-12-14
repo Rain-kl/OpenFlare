@@ -12,10 +12,6 @@ import (
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
-// RoutinePathRunes is the capture limit of a non-WAF request log. Reaching
-// it leaves completeness unknown even if the historical SQL prefix is longer.
-const RoutinePathRunes = 100
-
 // RequestSignal is a value projection, never a reference to a request, its
 // audit JSON, or an optional attachment. Rule facts refer to the primary
 // decision only; an observation elsewhere in the graph did not cause a block.
@@ -28,13 +24,9 @@ type RequestSignal struct {
 	StartedAtUnixUs int64
 	StatusCode      int32
 	AttackRule      bool
-	// Path is a bounded prefix without query or fragment. Never persisted in evidence.
+	// Path holds a bounded 4xx path prefix (original case, without query or
+	// fragment) for distinct target counting. Never persisted in evidence.
 	Path string
-	// HTTPPath preserves case for distinct matching only when the entire
-	// path fits the common live and historical projection.
-	HTTPPath string
-	// Historical rows without a trustworthy identity are only used for aggregate review.
-	LegacyID uint64
 }
 
 // RequestSignals is a lossy, single-consumer tap on first committed writes.
@@ -76,18 +68,8 @@ func (q *RequestSignals) offer(rows []m.NodeAccessLog) {
 	}
 }
 
-// ProjectRequest validates identity separately from optional site attribution.
+// ProjectRequest validates identity, scope attribution and path projection.
 func ProjectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
-	return project(r, false)
-}
-
-// ProjectStored also accepts incomplete historic records for scan review. Never
-// manufacture a request ID, a trusted origin or a site for these records.
-func ProjectStored(r *m.NodeAccessLog) (RequestSignal, bool) {
-	return project(r, true)
-}
-
-func project(r *m.NodeAccessLog, history bool) (RequestSignal, bool) {
 	const maxHostLen, maxNodeLen = 253, 64
 	host := strings.ToLower(strings.TrimSuffix(r.Host, "."))
 	ip, err := netip.ParseAddr(r.RemoteAddr)
@@ -96,42 +78,48 @@ func project(r *m.NodeAccessLog, history bool) (RequestSignal, bool) {
 		r.NodeID == "" || len(r.NodeID) > maxNodeLen || host == "" || len(host) > maxHostLen {
 		return RequestSignal{}, false
 	}
-	s := RequestSignal{NodeID: r.NodeID, Host: host, IP: ip, RequestID: r.RequestID, StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: r.StatusCode, SiteRouteID: r.SiteRouteID}
-	if !validScope(r) || !validIdentity(r) {
+	if !validScope(r) || !validIdentity(r) || r.RequestID == "" || r.StartedAtUnixUs == 0 || r.ClientIPSource == "" {
 		return RequestSignal{}, false
 	}
-	s.Path, s.HTTPPath = candidatePath(r)
-	if s.RequestID == "" || s.StartedAtUnixUs == 0 || r.ClientIPSource == "" {
-		if !history || r.ID == 0 || s.Path == "" || r.LoggedAt.UnixMicro() <= 0 {
-			return RequestSignal{}, false
-		}
-		s.LegacyID = r.ID
-		if s.StartedAtUnixUs == 0 {
-			s.StartedAtUnixUs = r.LoggedAt.UnixMicro()
-		}
-		return s, true
-	}
-	s.AttackRule = s.SiteRouteID != 0 && primaryAttackRule(r)
-	return s, true
+	return RequestSignal{
+		NodeID:          r.NodeID,
+		Host:            host,
+		SiteRouteID:     r.SiteRouteID,
+		IP:              ip,
+		RequestID:       r.RequestID,
+		StartedAtUnixUs: r.StartedAtUnixUs,
+		StatusCode:      r.StatusCode,
+		AttackRule:      r.SiteRouteID != 0 && primaryAttackRule(r),
+		Path:            candidatePath(r),
+	}, true
 }
 
-func candidatePath(r *m.NodeAccessLog) (string, string) {
+func candidatePath(r *m.NodeAccessLog) string {
 	const maxPath = 256
 	if r.StatusCode < 400 || r.StatusCode >= 500 {
-		return "", ""
+		return ""
 	}
-	path := r.Path[:min(len(r.Path), maxPath)]
+	path := r.Path
 	if end := strings.IndexAny(path, "?#"); end >= 0 {
 		path = path[:end]
 	}
-	path = strings.Clone(path)
-	normalized := strings.ToLower(path)
-	// The SQL projection cannot tell exact-boundary from truncated rows.
-	if len(path) >= maxPath || !strings.HasPrefix(path, "/") || !utf8.ValidString(path) ||
-		r.WAFAction == "" && len(path) >= RoutinePathRunes && utf8.RuneCountInString(path) >= RoutinePathRunes {
-		return normalized, ""
+	path, valid := trimUTF8Prefix(path, maxPath)
+	if !valid || !strings.HasPrefix(path, "/") {
+		return ""
 	}
-	return normalized, path
+	return strings.Clone(path)
+}
+
+func trimUTF8Prefix(s string, maxBytes int) (string, bool) {
+	if len(s) <= maxBytes {
+		return s, utf8.ValidString(s)
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	prefix := s[:cut]
+	return prefix, utf8.ValidString(prefix)
 }
 
 func validScope(r *m.NodeAccessLog) bool {
@@ -141,8 +129,7 @@ func validScope(r *m.NodeAccessLog) bool {
 	return r.SiteReleaseSequence > 0 && deliveryDigest.MatchString(r.SitePayloadChecksum)
 }
 
-// Missing fields may qualify for historical review. Reject invalid values
-// even when the fallback for incomplete records is enabled.
+// validIdentity enforces well-formed request context fields.
 func validIdentity(r *m.NodeAccessLog) bool {
 	return (r.RequestID == "" || deliveryID.MatchString(r.RequestID) && r.RequestID != "00000000000000000000000000000000") &&
 		(r.ClientIPSource == "" || r.ClientIPSource == "peer" || r.ClientIPSource == "trusted_proxy") &&

@@ -2,18 +2,28 @@
 type: leaky
 name: openflare/repeated-attack-rule
 description: Repeated effective attack-rule decisions for one site and source
-filter: "true"
+filter: "evt.Meta.signal_kind == 'attack_rule'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
 capacity: 4
 leakspeed: 15s
+blackhole: 5m
 labels:
   remediation: false
+  behavior: "http:exploit"
+  classification:
+    - attack.T1190
 ---
 # A repeated response status is an observation, not a verdict of abuse.
 type: leaky
 name: openflare/repeated-429
 description: Repeated HTTP 429 responses for one site and source
-filter: "true"
+filter: "evt.Meta.http_status == '429'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
 capacity: 10
 leakspeed: 6s
+blackhole: 5m
 labels:
   remediation: false
+  behavior: "http:dos"
+  classification:
+    - attack.T1499

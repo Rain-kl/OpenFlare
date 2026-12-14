@@ -84,7 +84,7 @@ func TestCrowdSecEventTimeAndEvidence(t *testing.T) {
 	e.finish(result)
 	require.Len(t, out, 1)
 	hit := out[0]
-	require.Equal(t, attackSeries, hit.Scenario)
+	require.Equal(t, AttackRuleBurst, hit.Scenario)
 	require.Equal(t, scenarioVersion, hit.Version)
 	require.Equal(t, start, hit.StartedAt)
 	require.Equal(t, start.Add(4*time.Second), hit.EndedAt)
@@ -137,7 +137,7 @@ func TestRateSeriesDoesNotCompressSlowReplay(t *testing.T) {
 		t.Fatal("missing rate series")
 	}
 	require.Len(t, out, 1)
-	require.Equal(t, rateSeries, out[0].Scenario)
+	require.Equal(t, RateLimitBurst, out[0].Scenario)
 	cancel()
 	e.close()
 	require.Len(t, out, 1)

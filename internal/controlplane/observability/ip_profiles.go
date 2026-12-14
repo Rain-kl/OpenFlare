@@ -22,26 +22,31 @@ const (
 	riskScored       = "scored"
 )
 
+// AssessmentSignal explains one semantic category's contribution to an IP's threat score.
+type AssessmentSignal struct {
+	Category string     `json:"category"`
+	Taxonomy string     `json:"taxonomy"`
+	Points   int        `json:"points"`
+	Episodes int        `json:"episodes"`
+	Events   int        `json:"events"`
+	Targets  int        `json:"targets,omitempty"`
+	LastSeen *time.Time `json:"last_seen,omitempty"`
+}
+
 // IPAssessment describes a model result, never the WAF score of one request.
 // Zero is a valid score; an absent assessment must keep both numbers nil.
 type IPAssessment struct {
-	ScanScore        int        `json:"scan_score,omitempty"`
-	ScanHits         int        `json:"scan_hits,omitempty"`
-	LegacyHits       int        `json:"legacy_hits,omitempty"`
-	SeriesHits       int        `json:"series_hits,omitempty"`
-	HTTPChecked      *int       `json:"http_checked,omitempty"`
-	HTTPUnknown      int        `json:"http_unknown,omitempty"`
-	HTTPHits         int        `json:"http_hits,omitempty"`
-	UnattributedHits *int       `json:"unattributed_hits,omitempty"`
-	WindowTruncated  bool       `json:"window_truncated,omitempty"`
-	Episodes         *int       `json:"episodes,omitempty"`
-	Eligible         int        `json:"eligible,omitempty"`
-	Observed         int        `json:"observed,omitempty"`
-	Status           string     `json:"status" enums:"pending,scored,insufficient,unavailable"`
-	Score            *int       `json:"score" extensions:"x-nullable"`
-	Confidence       *float64   `json:"confidence" extensions:"x-nullable"`
-	ModelVersion     string     `json:"model_version,omitempty"`
-	AssessedAt       *time.Time `json:"assessed_at,omitempty"`
+	WindowTruncated bool               `json:"window_truncated,omitempty"`
+	MixedTraffic    bool               `json:"mixed_traffic,omitempty"`
+	Signals         []AssessmentSignal `json:"signals,omitempty"`
+	Episodes        *int               `json:"episodes,omitempty"`
+	Eligible        int                `json:"eligible,omitempty"`
+	Observed        int                `json:"observed,omitempty"`
+	Status          string             `json:"status" enums:"pending,scored,insufficient,unavailable"`
+	Score           *int               `json:"score" extensions:"x-nullable"`
+	Confidence      *float64           `json:"confidence" extensions:"x-nullable"`
+	ModelVersion    string             `json:"model_version,omitempty"`
+	AssessedAt      *time.Time         `json:"assessed_at,omitempty"`
 }
 
 // IPAssessmentReader resolves one page of authorized observations. The current
@@ -115,7 +120,7 @@ func validateAssessment(a IPAssessment, asOf time.Time) IPAssessment {
 		return IPAssessment{Status: riskPending}
 	}
 	if a.Status == riskInsufficient {
-		return IPAssessment{Status: riskInsufficient, HTTPUnknown: a.HTTPUnknown, WindowTruncated: a.WindowTruncated}
+		return IPAssessment{Status: riskInsufficient, WindowTruncated: a.WindowTruncated}
 	}
 	const maxScore = 100
 	if a.Status != riskScored || a.ModelVersion == "" || a.AssessedAt == nil || a.AssessedAt.IsZero() || a.AssessedAt.After(asOf) ||

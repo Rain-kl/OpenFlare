@@ -90,7 +90,7 @@ func TestTemporalInvestigation(t *testing.T) {
 		unmatched := ip + "&site_route_id=0&exact_host=demo.example&request_id=" + id
 		require.Empty(t, read(unmatched, http.StatusOK).Items)
 		scan := rows[0]
-		scan.SiteRouteID, scan.Scenario, scan.EvidenceID = 0, m.PathScanScenario, strings.Repeat("c", 64)
+		scan.SiteRouteID, scan.Scenario, scan.EvidenceID = 0, "openflare/unrouted-probing", strings.Repeat("c", 64)
 		require.NoError(t, st.AccessLogs.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
 		items := read(unmatched, http.StatusOK).Items
 		require.Len(t, items, 1)

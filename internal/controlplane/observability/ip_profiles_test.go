@@ -60,6 +60,6 @@ func TestIPAssessmentContract(t *testing.T) {
 	fake.Status = "pending"
 	require.Equal(t, IPAssessment{Status: "pending"}, validateAssessment(fake, now))
 	fake.Status = riskInsufficient
-	fake.HTTPUnknown = 2
-	require.Equal(t, IPAssessment{Status: riskInsufficient, HTTPUnknown: 2}, validateAssessment(fake, now))
+	fake.Eligible = 0
+	require.Equal(t, IPAssessment{Status: riskInsufficient}, validateAssessment(fake, now))
 }

@@ -23,7 +23,7 @@ func validateTemporal(rows []m.TemporalEvidence) error {
 		ip, err := netip.ParseAddr(r.RemoteAddr)
 		if err != nil || ip.Zone() != "" || ip.Unmap().String() != r.RemoteAddr || !deliveryDigest.MatchString(r.EvidenceID) ||
 			r.StartedAtUnixUs <= 0 || r.StartedAtUnixUs > r.LoggedAt.UnixMicro() || r.AvailableAtUnixUs < r.LoggedAt.UnixMicro() ||
-			(r.SiteRouteID == 0 && r.Scenario != m.PathScanScenario) || r.Host == "" || r.NodeID == "" || r.Scenario == "" || r.ScenarioVersion == "" || !validLinks(r) {
+			r.Host == "" || r.NodeID == "" || r.Scenario == "" || r.ScenarioVersion == "" || !validLinks(r) {
 			return errTemporalFact
 		}
 	}

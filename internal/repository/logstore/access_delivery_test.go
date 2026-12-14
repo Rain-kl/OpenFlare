@@ -318,7 +318,7 @@ func checkPresetDelivery(t *testing.T, store logstore.AccessLogStore, node strin
 	require.NoError(t, err)
 	require.Len(t, page, 2)
 	for i := range page {
-		s, ok := logstore.ProjectStored(&page[i])
+		s, ok := logstore.ProjectRequest(&page[i])
 		require.True(t, ok)
 		require.Equal(t, live[s.RequestID], s)
 		require.Equal(t, proofs[1-i], page[i].SecurityEvents[0].EffectiveAttackRule)

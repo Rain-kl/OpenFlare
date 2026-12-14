@@ -35,7 +35,7 @@ func TestTemporalWorkerUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	w := startTemporalWorker(t.Context(), out)
 	defer func() { require.NoError(t, w.stop(t.Context())) }()
-	require.Eventually(t, w.scoring.Load, 3*time.Second, 10*time.Millisecond)
+	require.Never(t, func() bool { return w.Stats().Running }, 250*time.Millisecond, 10*time.Millisecond)
 	require.False(t, w.Stats().Running)
 }
 
@@ -89,15 +89,20 @@ func exerciseTemporalWorker(t *testing.T, dialect string) {
 	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
 
 	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyIntelligenceEngineEnabled, "false"))
-	require.Eventually(t, func() bool { return !w.Stats().Running && !w.scoring.Load() }, 5*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { return !w.Stats().Running }, 5*time.Second, 50*time.Millisecond)
 	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyIntelligenceEngineEnabled, "true"))
-	require.Eventually(t, func() bool {
-		if !w.Stats().Running || !w.scoring.Load() {
-			return false
+	require.Eventually(t, func() bool { return w.Stats().Running }, 5*time.Second, 50*time.Millisecond)
+	for {
+		more, _, err := security.AnalyzeNextPage(ctx)
+		require.NoError(t, err)
+		if !more {
+			break
 		}
-		progress, err := security.ReadProgress(ctx)
-		return err == nil && progress.Processed == 1 && !progress.Processing
-	}, 8*time.Second, 50*time.Millisecond)
+	}
+	progress, err := security.ReadProgress(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, progress.Processed)
+	require.False(t, progress.Processing)
 	require.NoError(t, w.stop(ctx))
 	require.False(t, w.Stats().Running)
 	require.Empty(t, began)

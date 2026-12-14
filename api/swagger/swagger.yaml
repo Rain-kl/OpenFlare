@@ -4448,6 +4448,10 @@ definitions:
     type: object
   apps_openflare_dashboard.Traffic:
     properties:
+      bytes_provided:
+        type: integer
+      bytes_received:
+        type: integer
       error_count:
         type: integer
       estimated_qps:
@@ -4473,7 +4477,27 @@ definitions:
           items: {}
           type: array
         type: array
+      top_browsers:
+        items:
+          items: {}
+          type: array
+        type: array
       top_domains:
+        items:
+          items: {}
+          type: array
+        type: array
+      top_operating_systems:
+        items:
+          items: {}
+          type: array
+        type: array
+      top_paths:
+        items:
+          items: {}
+          type: array
+        type: array
+      top_user_agents:
         items:
           items: {}
           type: array
@@ -6259,6 +6283,8 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review'
         type: array
+      paused:
+        type: boolean
       processed:
         type: integer
       processing:
@@ -10968,6 +10994,23 @@ definitions:
       verification_status:
         type: string
     type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal:
+    properties:
+      category:
+        type: string
+      episodes:
+        type: integer
+      events:
+        type: integer
+      last_seen:
+        type: string
+      points:
+        type: integer
+      targets:
+        type: integer
+      taxonomy:
+        type: string
+    type: object
   github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment:
     properties:
       assessed_at:
@@ -10979,27 +11022,19 @@ definitions:
         type: integer
       episodes:
         type: integer
-      http_checked:
-        type: integer
-      http_hits:
-        type: integer
-      http_unknown:
-        type: integer
-      legacy_hits:
-        type: integer
+      mixed_traffic:
+        type: boolean
       model_version:
         type: string
       observed:
         type: integer
-      scan_hits:
-        type: integer
-      scan_score:
-        type: integer
       score:
         type: integer
         x-nullable: true
-      series_hits:
-        type: integer
+      signals:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal'
+        type: array
       status:
         enum:
         - pending
@@ -11007,8 +11042,6 @@ definitions:
         - insufficient
         - unavailable
         type: string
-      unattributed_hits:
-        type: integer
       window_truncated:
         type: boolean
     type: object
@@ -11150,34 +11183,41 @@ definitions:
         type: integer
       episodes:
         type: integer
-      http_checked:
-        type: integer
-      http_hits:
-        type: integer
-      http_unknown:
-        type: integer
       last_hit:
         type: string
-      legacy_hits:
-        type: integer
+      mixed_traffic:
+        type: boolean
       model_version:
         type: string
       observed:
         type: integer
       remote_addr:
         type: string
-      scan_hits:
-        type: integer
-      scan_score:
-        type: integer
       score:
         type: integer
-      series_hits:
-        type: integer
-      unattributed_hits:
-        type: integer
+      signals:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.RiskSignal'
+        type: array
       window_truncated:
         type: boolean
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_security.RiskSignal:
+    properties:
+      category:
+        type: string
+      episodes:
+        type: integer
+      events:
+        type: integer
+      last_seen:
+        type: string
+      points:
+        type: integer
+      targets:
+        type: integer
+      taxonomy:
+        type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
     properties:
@@ -24391,6 +24431,36 @@ paths:
       summary: 查询情报中心设置、检测进度及最近发现
       tags:
       - openflare-observability
+  /api/v1/d/access-logs/intelligence/pause:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 暂停 IP 批量分析与评分任务
+      tags:
+      - openflare-observability
   /api/v1/d/access-logs/intelligence/replay:
     post:
       produces:
@@ -24419,6 +24489,36 @@ paths:
       security:
       - SessionCookie: []
       summary: 重新分析近 30 天保留的请求
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/intelligence/start:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 启动或恢复 IP 批量分析与评分任务
       tags:
       - openflare-observability
   /api/v1/d/access-logs/intelligence/trend:
@@ -26607,6 +26707,11 @@ paths:
   /api/v1/d/dashboard/overview:
     get:
       description: 聚合节点与可观测性数据，返回 OpenFlare 控制台仪表盘概览，需要管理员权限
+      parameters:
+      - description: 统计时间范围（24、72 或 168 小时，默认 24）
+        in: query
+        name: hours
+        type: integer
       produces:
       - application/json
       responses:
@@ -26642,10 +26747,10 @@ paths:
       - openflare-dashboard
   /api/v1/d/dashboard/overview/events:
     get:
-      description: 通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 和 hosts 只筛选 pressure。section-error
-        的数据为出错的事件名称。
+      description: 通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 控制整体看板统计窗口（24、72
+        或 168 小时，并自适应请求压力分桶粒度），hosts 仅筛选 pressure。section-error 的数据为出错的事件名称。
       parameters:
-      - description: 请求压力统计范围（24 或 72 小时，默认 24）
+      - description: 统计时间范围（24、72 或 168 小时，默认 24）
         in: query
         name: hours
         type: integer

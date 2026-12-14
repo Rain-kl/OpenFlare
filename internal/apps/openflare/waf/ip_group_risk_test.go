@@ -60,34 +60,33 @@ func TestRiskIPGroup(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, due)
 
-		insertAssessment := func(ip string, at time.Time, observed, eligible, episodes, scanScore, legacyHits int, unattributed *int, truncated bool) {
+		insertAssessment := func(ip string, at time.Time, observed, eligible, episodes, score int, mixedTraffic, truncated bool) {
 			err := conn.Exec(
 				`INSERT INTO of_ip_assessments
-				(remote_addr, assessed_us, observed, eligible, episodes, last_hit_us, model_version, scan_hits, legacy_hits, series_hits, scan_score, unattributed_hits, window_truncated)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				ip, at.UnixMicro(), observed, eligible, episodes, at.UnixMicro(), "behavior-episodes/v5", 1, legacyHits, 0, scanScore, unattributed, truncated,
+				(remote_addr, assessed_us, score, observed, eligible, episodes, last_hit_us, window_truncated, mixed_traffic, signals_json, model_version)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				ip, at.UnixMicro(), score, observed, eligible, episodes, at.UnixMicro(), truncated, mixedTraffic, "[]", cpsecurity.ThreatModelVersion,
 			).Error
 			require.NoError(t, err)
 		}
 
 		t1 := base.Add(2 * time.Minute)
-		unattributed := 1
-		// Qualified public profiles above threshold 70 (decoupled from unattributed/window_truncated gates).
-		insertAssessment("198.51.100.10", t1.Add(-time.Minute), 100, 100, 1, 87, 0, &unattributed, false)
-		insertAssessment("198.51.100.11", t1.Add(-time.Minute), 100, 80, 71, 0, 0, nil, true)
-		insertAssessment("::ffff:198.51.100.7", t1.Add(-time.Minute), 10, 9, 88, 0, 0, nil, false)
-		insertAssessment("2001:db8::1", t1.Add(-time.Minute), 10, 10, 75, 0, 0, nil, false)
+		// Qualified public profiles above threshold 70 (decoupled from mixed_traffic/window_truncated gates).
+		insertAssessment("198.51.100.10", t1.Add(-time.Minute), 100, 100, 1, 87, true, false)
+		insertAssessment("198.51.100.11", t1.Add(-time.Minute), 100, 80, 1, 71, false, true)
+		insertAssessment("::ffff:198.51.100.7", t1.Add(-time.Minute), 10, 9, 1, 88, false, false)
+		insertAssessment("2001:db8::1", t1.Add(-time.Minute), 10, 10, 1, 75, false, false)
 		// Boundary and excluded profiles.
-		insertAssessment("198.51.100.12", t1.Add(-time.Minute), 10, 10, 70, 0, 0, nil, false)     // score == threshold
-		insertAssessment("198.51.100.13", t1.Add(-time.Minute), 10, 10, 69, 0, 0, nil, false)     // score < threshold
-		insertAssessment("198.51.100.14", t1.Add(-time.Minute), 10, 0, 90, 0, 0, nil, false)      // insufficient
-		insertAssessment("198.51.100.15", t1.Add(-2*time.Minute), 10, 10, 90, 0, 0, nil, false)   // superseded high
-		insertAssessment("198.51.100.15", t1.Add(-time.Minute), 10, 10, 20, 0, 0, nil, false)     // latest low
-		insertAssessment("198.51.100.16", t1.Add(-2*time.Minute), 10, 10, 20, 0, 0, nil, false)   // superseded low
-		insertAssessment("198.51.100.16", t1.Add(-time.Minute), 10, 10, 85, 0, 0, nil, false)     // latest high
-		insertAssessment("198.51.100.17", t1.Add(-31*24*time.Hour), 10, 10, 95, 0, 0, nil, false) // expired > 30d
-		insertAssessment("192.168.1.10", t1.Add(-time.Minute), 10, 10, 95, 0, 0, nil, false)      // private IPv4
-		insertAssessment("127.0.0.1", t1.Add(-time.Minute), 10, 10, 95, 0, 0, nil, false)         // loopback
+		insertAssessment("198.51.100.12", t1.Add(-time.Minute), 10, 10, 1, 70, false, false)     // score == threshold
+		insertAssessment("198.51.100.13", t1.Add(-time.Minute), 10, 10, 1, 69, false, false)     // score < threshold
+		insertAssessment("198.51.100.14", t1.Add(-time.Minute), 10, 0, 1, 90, false, false)      // insufficient
+		insertAssessment("198.51.100.15", t1.Add(-2*time.Minute), 10, 10, 1, 90, false, false)   // superseded high
+		insertAssessment("198.51.100.15", t1.Add(-time.Minute), 10, 10, 1, 20, false, false)     // latest low
+		insertAssessment("198.51.100.16", t1.Add(-2*time.Minute), 10, 10, 1, 20, false, false)   // superseded low
+		insertAssessment("198.51.100.16", t1.Add(-time.Minute), 10, 10, 1, 85, false, false)     // latest high
+		insertAssessment("198.51.100.17", t1.Add(-31*24*time.Hour), 10, 10, 1, 95, false, false) // expired > 30d
+		insertAssessment("192.168.1.10", t1.Add(-time.Minute), 10, 10, 1, 95, false, false)      // private IPv4
+		insertAssessment("127.0.0.1", t1.Add(-time.Minute), 10, 10, 1, 95, false, false)         // loopback
 
 		res1, err := syncOpenFlareWAFIPGroup(ctx, readModel(), t1)
 		require.NoError(t, err)
@@ -107,8 +106,8 @@ func TestRiskIPGroup(t *testing.T) {
 
 		// Full replacement ("delete old then insert new") on next sync.
 		t2 := t1.Add(2 * time.Minute)
-		insertAssessment("198.51.100.11", t2, 10, 10, 10, 0, 0, nil, false)
-		insertAssessment("203.0.113.50", t2, 10, 10, 92, 0, 0, nil, false)
+		insertAssessment("198.51.100.11", t2, 10, 10, 1, 10, false, false)
+		insertAssessment("203.0.113.50", t2, 10, 10, 1, 92, false, false)
 		res2, err := syncOpenFlareWAFIPGroup(ctx, readModel(), t2)
 		require.NoError(t, err)
 		want2 := []string{"198.51.100.10", "198.51.100.16", "198.51.100.7", "2001:db8::1", "203.0.113.50"}

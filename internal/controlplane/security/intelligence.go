@@ -5,6 +5,7 @@ package security
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"time"
@@ -18,30 +19,83 @@ const (
 	reconcileEvery = 24 * time.Hour
 )
 
-// RequestReplay schedules an idle worker without clearing prior reviews.
+// RequestReplay schedules the next full sweep when idle or paused without deleting prior reviews.
 func RequestReplay(ctx context.Context) (bool, error) {
 	return store.RequestReplay(ctx, time.Now().UTC().UnixMicro())
+}
+
+// AcquireAnalysisLease claims a single-active batch lease for ttl.
+func AcquireAnalysisLease(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if token == "" || ttl <= 0 {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	return store.AcquireAnalysisLease(ctx, token, now.UnixMicro(), now.Add(ttl).UnixMicro())
+}
+
+// RenewAnalysisLease refreshes the batch lease held by token.
+func RenewAnalysisLease(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if token == "" || ttl <= 0 {
+		return false, nil
+	}
+	return store.RenewAnalysisLease(ctx, token, time.Now().UTC().Add(ttl).UnixMicro())
+}
+
+// ReleaseAnalysisLease clears the batch lease held by token and optionally updates last_error.
+func ReleaseAnalysisLease(ctx context.Context, token string, lastErr *string) error {
+	if token == "" {
+		return nil
+	}
+	return store.ReleaseAnalysisLease(ctx, token, lastErr)
+}
+
+// PauseAnalysis pauses batch processing while keeping checkpoints for resumption.
+func PauseAnalysis(ctx context.Context) (bool, error) {
+	return store.PauseAnalysis(ctx)
+}
+
+// ResumeAnalysis resumes paused batch processing from preserved checkpoints.
+func ResumeAnalysis(ctx context.Context) (bool, error) {
+	return store.ResumeAnalysis(ctx)
 }
 
 // AnalyzeNextPage recomputes each changed address from retained evidence.
 // A daily sweep also picks up lower IDs committed late and expired evidence.
 func AnalyzeNextPage(ctx context.Context) (bool, int, error) {
+	more, consumed, _, err := AnalyzeNextPageWithLease(ctx, "")
+	return more, consumed, err
+}
+
+// AnalyzeNextPageWithLease runs one assessment page and guards commit with leaseToken when non-empty.
+func AnalyzeNextPageWithLease(ctx context.Context, leaseToken string) (bool, int, bool, error) {
 	p, err := store.LoadProgress(ctx)
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
+	}
+	if p.Paused {
+		return false, 0, false, nil
 	}
 	st, err := logstore.Active(ctx)
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
 	}
 	backend, err := st.Status.ActiveDatabase(ctx)
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
 	}
 	// Start the sweep at the same precision persisted in StartedUs for later pages.
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if p.Backend != backend {
-		p = store.IntelligenceProgress{ID: p.ID, Revision: p.Revision, Backend: backend, Replaying: p.Replaying, ReplayUs: p.ReplayUs}
+		p = store.IntelligenceProgress{
+			ID:           p.ID,
+			Revision:     p.Revision,
+			Backend:      backend,
+			Replaying:    p.Replaying,
+			ReplayUs:     p.ReplayUs,
+			Paused:       p.Paused,
+			LeaseToken:   p.LeaseToken,
+			LeaseUntilUs: p.LeaseUntilUs,
+		}
 	}
 	if p.ThroughID == 0 {
 		var prune int64
@@ -52,35 +106,39 @@ func AnalyzeNextPage(ctx context.Context) (bool, int, error) {
 		}
 		high, n, err := st.AccessLogs.AssessmentWindow(ctx, p.AfterID, now.Add(-reviewWindow))
 		if err != nil {
-			return false, 0, err
+			return false, 0, false, err
 		}
 		if n == 0 && prune == 0 {
-			return false, 0, nil
+			return false, 0, true, nil
 		}
-		p.ThroughID, p.Total, p.Processed, p.StartedUs = high, n, 0, now.UnixMicro()
+		p.ThroughID, p.Total, p.Processed, p.StartedUs, p.ElapsedUs = high, n, 0, now.UnixMicro(), 0
 		if n == 0 {
 			p.Replaying = false
 		}
-		return n > 0, 0, store.PublishAssessments(ctx, p, nil, prune)
+		committed, err := store.PublishAssessments(ctx, p, nil, prune, leaseToken)
+		return n > 0 && committed, 0, committed, err
 	}
 	since := time.UnixMicro(p.StartedUs).UTC().Add(-reviewWindow)
+	pageStart := time.Now()
 	ips, err := st.AccessLogs.AssessmentSources(ctx, p.AfterID, p.ThroughID, p.LastIP, since)
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
 	}
 	rows, consumed, err := assessSources(ctx, st.AccessLogs, ips, p.ThroughID, since)
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
 	}
 	if consumed > 0 {
 		p.LastIP = ips[consumed-1]
 		p.Processed += int64(consumed)
+		p.ElapsedUs += max(int64(1), time.Since(pageStart).Microseconds())
 	}
 	if consumed == 0 || p.Processed >= p.Total {
 		p.Replaying = false
 		p.AfterID, p.ThroughID, p.LastIP, p.Total = p.ThroughID, 0, "", p.Processed
 	}
-	return p.ThroughID != 0, consumed, store.PublishAssessments(ctx, p, rows, 0)
+	committed, err := store.PublishAssessments(ctx, p, rows, 0, leaseToken)
+	return p.ThroughID != 0 && committed, consumed, committed, err
 }
 
 // Commit a bounded prefix even when every address on this page is busy.
@@ -137,33 +195,37 @@ func assessSources(ctx context.Context, logs logstore.AccessLogStore, ips []stri
 
 // Review ranks observed activity, never a calibrated probability.
 type Review struct {
-	ScanScore        int        `json:"scan_score,omitempty"`
-	ScanHits         int        `json:"scan_hits,omitempty"`
-	LegacyHits       int        `json:"legacy_hits,omitempty"`
-	SeriesHits       int        `json:"series_hits,omitempty"`
-	HTTPChecked      *int       `json:"http_checked,omitempty"`
-	HTTPUnknown      int        `json:"http_unknown,omitempty"`
-	HTTPHits         int        `json:"http_hits,omitempty"`
-	UnattributedHits *int       `json:"unattributed_hits,omitempty"`
-	WindowTruncated  bool       `json:"window_truncated,omitempty"`
-	IP               string     `json:"remote_addr"`
-	Score            int        `json:"score"`
-	Episodes         int        `json:"episodes"`
-	Eligible         int        `json:"eligible"`
-	Observed         int        `json:"observed"`
-	ModelVersion     string     `json:"model_version"`
-	AssessedAt       time.Time  `json:"assessed_at"`
-	LastHit          *time.Time `json:"last_hit,omitempty"`
+	IP              string       `json:"remote_addr"`
+	Score           int          `json:"score"`
+	Episodes        int          `json:"episodes"`
+	Eligible        int          `json:"eligible"`
+	Observed        int          `json:"observed"`
+	WindowTruncated bool         `json:"window_truncated,omitempty"`
+	MixedTraffic    bool         `json:"mixed_traffic,omitempty"`
+	Signals         []RiskSignal `json:"signals,omitempty"`
+	ModelVersion    string       `json:"model_version"`
+	AssessedAt      time.Time    `json:"assessed_at"`
+	LastHit         *time.Time   `json:"last_hit,omitempty"`
 }
 
 func review(r store.AssessmentRow) Review {
 	const maxScore = 100
-	// Both measures describe the same requests. Never sum them.
 	v := Review{
-		ScanScore: r.ScanScore, ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits,
-		HTTPChecked: r.HTTPChecked, HTTPUnknown: r.HTTPUnknown, HTTPHits: r.HTTPHits, UnattributedHits: r.UnattributedHits, WindowTruncated: r.WindowTruncated,
-		IP: r.RemoteAddr, Score: min(maxScore, max(r.Episodes, r.ScanScore)), Episodes: r.Episodes,
-		Eligible: r.Eligible, Observed: r.Observed, ModelVersion: r.ModelVersion, AssessedAt: time.UnixMicro(r.AssessedUs).UTC(),
+		IP:              r.RemoteAddr,
+		Score:           min(maxScore, max(0, r.Score)),
+		Episodes:        r.Episodes,
+		Eligible:        r.Eligible,
+		Observed:        r.Observed,
+		WindowTruncated: r.WindowTruncated,
+		MixedTraffic:    r.MixedTraffic,
+		ModelVersion:    r.ModelVersion,
+		AssessedAt:      time.UnixMicro(r.AssessedUs).UTC(),
+	}
+	if r.SignalsJSON != "" && r.SignalsJSON != "[]" {
+		var sigs []RiskSignal
+		if err := json.Unmarshal([]byte(r.SignalsJSON), &sigs); err == nil && len(sigs) > 0 {
+			v.Signals = sigs
+		}
 	}
 	if r.LastHitUs > 0 {
 		at := time.UnixMicro(r.LastHitUs).UTC()
@@ -217,9 +279,13 @@ func ListScoredReviewsAbove(ctx context.Context, threshold int, asOf time.Time) 
 type AnalysisProgress struct {
 	Replaying  bool       `json:"replaying"`
 	ReplayAt   *time.Time `json:"replay_at,omitempty"`
+	Paused     bool       `json:"paused"`
 	Processing bool       `json:"processing"`
 	Processed  int64      `json:"processed"`
 	Total      int64      `json:"total"`
+	Active     bool       `json:"-"`
+	ElapsedUs  int64      `json:"-"`
+	Failed     bool       `json:"-"`
 	Findings   []Review   `json:"findings"`
 }
 
@@ -230,7 +296,18 @@ func ReadProgress(ctx context.Context) (AnalysisProgress, error) {
 		return AnalysisProgress{}, err
 	}
 	rows, err := store.LatestFindings(ctx, time.Now().Add(-reviewWindow).UnixMicro())
-	v := AnalysisProgress{Replaying: p.Replaying, Processing: p.ThroughID != 0, Processed: p.Processed, Total: p.Total, Findings: make([]Review, 0, len(rows))}
+	nowUs := time.Now().UTC().UnixMicro()
+	v := AnalysisProgress{
+		Replaying:  p.Replaying,
+		Paused:     p.Paused,
+		Processing: p.ThroughID != 0,
+		Processed:  p.Processed,
+		Total:      p.Total,
+		Active:     p.LeaseToken != "" && p.LeaseUntilUs > nowUs,
+		ElapsedUs:  p.ElapsedUs,
+		Failed:     p.LastError != "",
+		Findings:   make([]Review, 0, len(rows)),
+	}
 	if p.ReplayUs > 0 {
 		at := time.UnixMicro(p.ReplayUs).UTC()
 		v.ReplayAt = &at

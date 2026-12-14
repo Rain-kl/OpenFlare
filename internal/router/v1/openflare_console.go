@@ -4,6 +4,7 @@
 package v1
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
@@ -14,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/option"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
@@ -91,9 +93,13 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 		httpx.RegisterCollection(accessLogRoute, "GET", observability.GetAccessLogsHandler)
 		accessLogRoute.GET("/overview", observability.GetAccessLogOverviewHandler)
 		accessLogRoute.GET("/:request_id/detail", oauth.DisallowTokenAuth(), observability.GetRequestDetailHandler)
-		accessLogRoute.GET("/intelligence", oauth.DisallowTokenAuth(), observability.IntelligenceHandler(logwriter.IntelligenceRuntime))
+		accessLogRoute.GET("/intelligence", oauth.DisallowTokenAuth(), observability.IntelligenceHandler(logwriter.DetectorRunning, func(ctx context.Context) bool {
+			return task.HasActiveWorkers(ctx, task.QueueDefault)
+		}))
 		accessLogRoute.GET("/intelligence/trend", oauth.DisallowTokenAuth(), observability.AssessmentTrendHandler)
 		accessLogRoute.POST("/intelligence/replay", oauth.DisallowTokenAuth(), observability.ReplayIntelligenceHandler)
+		accessLogRoute.POST("/intelligence/pause", oauth.DisallowTokenAuth(), observability.PauseIntelligenceHandler)
+		accessLogRoute.POST("/intelligence/start", oauth.DisallowTokenAuth(), observability.StartIntelligenceHandler)
 		accessLogRoute.GET("/ip-profiles", oauth.DisallowTokenAuth(), observability.IPProfilesHandler)
 		accessLogRoute.GET("/ip-profiles/stats", oauth.DisallowTokenAuth(), observability.IPProfileStatsHandler)
 		accessLogRoute.GET("/temporal-evidence", oauth.DisallowTokenAuth(), observability.TemporalEvidenceHandler)

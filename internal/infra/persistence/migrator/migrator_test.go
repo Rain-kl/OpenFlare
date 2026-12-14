@@ -405,6 +405,7 @@ func assertScheduleLogDefaults(t *testing.T) {
 		"of_dns_account_refresh",
 		"of_automation_cleanup",
 		"of_pages_ofpd_backfill",
+		"of_intelligence_analysis",
 	}, failureOnlyTypes)
 }
 

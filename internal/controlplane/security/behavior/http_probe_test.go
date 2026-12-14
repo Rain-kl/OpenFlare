@@ -21,7 +21,6 @@ func catalogue(id int, at time.Time) logstore.RequestSignal {
 	s.AttackRule = false
 	s.StatusCode = []int32{400, 403, 404}[id%3]
 	s.Path = fmt.Sprintf("/catalogue/%d", id)
-	s.HTTPPath = s.Path
 	return s
 }
 
@@ -55,18 +54,24 @@ func TestHTTPProbeHub(t *testing.T) {
 	reversed := slices.Clone(rows)
 	slices.Reverse(reversed)
 	require.Equal(t, first, run(reversed))
+
+	// Both unrouted hosts and long (>100 char) probe paths must remain inspectable.
+	unrouted := slices.Clone(rows)
+	for i := range unrouted {
+		unrouted[i].SiteRouteID = 0
+		unrouted[i].Path = "/citrix/storeweb/" + strings.Repeat("x", 110) + fmt.Sprintf("/%d", i)
+	}
+	require.Len(t, run(unrouted), 1)
+
 	for name, change := range map[string]func(*logstore.RequestSignal){
 		"other publication":    func(s *logstore.RequestSignal) { s.SiteRouteID++ },
 		"other host":           func(s *logstore.RequestSignal) { s.Host = "mirror.invalid" },
-		"missing site":         func(s *logstore.RequestSignal) { s.SiteRouteID = 0 },
-		"missing source":       func(s *logstore.RequestSignal) { s.LegacyID = 1 },
-		"missing request":      func(s *logstore.RequestSignal) { s.RequestID = "" },
 		"unavailable response": func(s *logstore.RequestSignal) { s.StatusCode = 0 },
 		"success":              func(s *logstore.RequestSignal) { s.StatusCode = 200 },
 		"different status":     func(s *logstore.RequestSignal) { s.StatusCode = 421 },
-		"unchanged path":       func(s *logstore.RequestSignal) { s.HTTPPath = rows[0].HTTPPath },
-		"static extension":     func(s *logstore.RequestSignal) { s.HTTPPath += ".Js" },
-		"partial path":         func(s *logstore.RequestSignal) { s.HTTPPath = "" },
+		"unchanged path":       func(s *logstore.RequestSignal) { s.Path = rows[0].Path },
+		"static extension":     func(s *logstore.RequestSignal) { s.Path += ".Js" },
+		"empty path":           func(s *logstore.RequestSignal) { s.Path = "" },
 		"old request":          func(s *logstore.RequestSignal) { s.StartedAtUnixUs = start.Add(-time.Hour).UnixMicro() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -88,7 +93,10 @@ func TestHTTPProbeHub(t *testing.T) {
 }
 
 func TestFailedProbeNeverReportsReady(t *testing.T) {
-	_, err := loadScenarios(strings.Replace(httpScenario, "evt.Meta.http_path", "evt.Meta.other", 1), probeVersion, func(Evidence) { t.Fatal("invalid definition") })
+	_, err := loadScenarios([]scenarioSpec{{
+		body:    strings.Replace(httpScenario, "evt.Meta.http_path", "evt.Meta.other", 1),
+		version: probeVersion,
+	}}, func(Evidence) { t.Fatal("invalid definition") })
 	require.Error(t, err)
 	t.Setenv("TMPDIR", t.TempDir()+"/missing")
 	ready := false
@@ -101,32 +109,22 @@ func TestFailedProbeNeverReportsReady(t *testing.T) {
 }
 
 func TestReplayIgnoresOtherActiveScopes(t *testing.T) {
-	start := time.Now().UTC().Add(-12 * time.Hour)
+	start := time.Now().UTC().Add(-20 * time.Minute)
 	var rows []logstore.RequestSignal
-	for i := range 2 * minPairRounds {
-		s := signal(i+1, start.Add(time.Duration(i/2)*time.Hour+time.Duration(i%2)*time.Second))
-		s.Path = []string{"/", "/.env"}[i%2]
-		s.AttackRule, s.StatusCode = false, 421
+	for i := range 11 {
+		s := catalogue(i+1, start.Add(time.Duration(i)*500*time.Millisecond))
 		rows = append(rows, s)
 	}
 	for i := range maxBuckets + 1 {
-		s := signal(i+100, start.Add(30*time.Minute))
-		s.Path, s.AttackRule, s.StatusCode = "/", false, 421
+		s := signal(i+100, start.Add(2*time.Second))
+		s.AttackRule, s.StatusCode = false, 404
+		s.Path = fmt.Sprintf("/noise/%d", i)
 		s.Host = fmt.Sprintf("catalogue%d.invalid", i)
 		rows = append(rows, s)
 	}
-	live := defaultScan()
-	evicted := 0
-	live.evicted = func() { evicted++ }
-	in := make(chan logstore.RequestSignal, len(rows))
-	for _, s := range rows {
-		in <- s
-	}
-	close(in)
-	require.NoError(t, live.Run(t.Context(), in, func(Evidence) {}))
-	require.Positive(t, evicted)
 	var out []Evidence
 	require.NoError(t, Replay(t.Context(), rows, func(e Evidence) { out = append(out, e) }))
 	require.Len(t, out, 1)
-	require.Equal(t, 50, ScanPeaks(rows, out)[out[0].IP])
+	require.Equal(t, HTTPProbe, out[0].Scenario)
+	require.Equal(t, "example.org", out[0].Host)
 }

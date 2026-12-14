@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/behavior"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -29,9 +28,6 @@ type temporalWorker struct {
 	cancel          context.CancelFunc
 	done            chan struct{}
 	detectorRunning atomic.Bool
-	scoring         atomic.Bool
-	failed          atomic.Bool
-	speed           atomic.Int64
 }
 
 func flushTemporal(ctx context.Context, sink logstore.AccessLogStore, rows []m.TemporalEvidence) error {
@@ -55,14 +51,12 @@ func startTemporalWorker(parent context.Context, writer *batchwriter.Writer[m.Te
 	return w
 }
 
-const rateScale = 1000
-
-// IntelligenceRuntime describes the workers on the serving controller.
-func IntelligenceRuntime() (live, scoring, failed bool, rate float64) {
+// DetectorRunning reports whether the real-time behavior detector and its evidence writer are active.
+func DetectorRunning() bool {
 	if temporal == nil {
-		return false, false, false, 0
+		return false
 	}
-	return temporal.Stats().Running, temporal.scoring.Load(), temporal.failed.Load(), float64(temporal.speed.Load()) / rateScale
+	return temporal.Stats().Running
 }
 
 func (w *temporalWorker) run(ctx context.Context) {
@@ -118,52 +112,9 @@ func (w *temporalWorker) resume(ctx context.Context) func() {
 		}
 	})
 	w.signals.Pause(false)
-	workers.Go(func() { w.backfill(run) })
 	return func() {
 		cancel()
 		workers.Wait()
-	}
-}
-
-func (w *temporalWorker) backfill(ctx context.Context) {
-	w.speed.Store(0)
-	w.failed.Store(false)
-	w.scoring.Store(true)
-	defer w.scoring.Store(false)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		const timeout = 30 * time.Second
-		page, cancel := context.WithTimeout(ctx, timeout)
-		start := time.Now()
-		more, n, err := security.AnalyzeNextPage(page)
-		cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		w.failed.Store(err != nil)
-		const throttle = 100 * time.Millisecond
-		const idle = 10 * time.Second
-		if err != nil {
-			logger.ErrorF(ctx, "[OpenFlare] IP assessment failed: %v", err)
-			timer.Reset(idle)
-			continue
-		}
-		if n == 0 {
-			w.speed.Store(0)
-		} else {
-			w.speed.Store(int64(float64(n) * rateScale / (time.Since(start) + throttle).Seconds()))
-		}
-		if more {
-			timer.Reset(throttle)
-		} else {
-			timer.Reset(idle)
-		}
 	}
 }
 

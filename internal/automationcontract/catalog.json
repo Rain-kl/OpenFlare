@@ -11931,6 +11931,23 @@
               },
               "status": {
                 "type": "string"
+              },
+              "tags": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "tag_id": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "type": "object"

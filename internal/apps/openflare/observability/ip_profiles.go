@@ -84,16 +84,38 @@ func (reviewReader) Assessments(ctx context.Context, ips []netip.Addr, asOf time
 	}
 	out := make(map[netip.Addr]cpobs.IPAssessment, len(reviews))
 	for ip, r := range reviews {
-		if r.Eligible == 0 && r.LegacyHits == 0 {
-			out[ip] = cpobs.IPAssessment{Status: "insufficient", HTTPUnknown: r.HTTPUnknown, WindowTruncated: r.WindowTruncated}
+		if r.Eligible == 0 {
+			out[ip] = cpobs.IPAssessment{Status: "insufficient", WindowTruncated: r.WindowTruncated}
 			continue
+		}
+		var signals []cpobs.AssessmentSignal
+		if len(r.Signals) > 0 {
+			signals = make([]cpobs.AssessmentSignal, len(r.Signals))
+			for i, sig := range r.Signals {
+				signals[i] = cpobs.AssessmentSignal{
+					Category: sig.Category,
+					Taxonomy: sig.Taxonomy,
+					Points:   sig.Points,
+					Episodes: sig.Episodes,
+					Events:   sig.Events,
+					Targets:  sig.Targets,
+					LastSeen: sig.LastSeen,
+				}
+			}
 		}
 		coverage := float64(r.Eligible) / float64(r.Observed)
 		out[ip] = cpobs.IPAssessment{
-			Status: "scored", ScanScore: r.ScanScore, ScanHits: r.ScanHits, LegacyHits: r.LegacyHits, SeriesHits: r.SeriesHits,
-			HTTPChecked: r.HTTPChecked, HTTPUnknown: r.HTTPUnknown, HTTPHits: r.HTTPHits, UnattributedHits: r.UnattributedHits, WindowTruncated: r.WindowTruncated,
-			Score: &r.Score, Confidence: &coverage, ModelVersion: r.ModelVersion, AssessedAt: &r.AssessedAt,
-			Episodes: &r.Episodes, Eligible: r.Eligible, Observed: r.Observed,
+			Status:          "scored",
+			WindowTruncated: r.WindowTruncated,
+			MixedTraffic:    r.MixedTraffic,
+			Signals:         signals,
+			Score:           &r.Score,
+			Confidence:      &coverage,
+			ModelVersion:    r.ModelVersion,
+			AssessedAt:      &r.AssessedAt,
+			Episodes:        &r.Episodes,
+			Eligible:        r.Eligible,
+			Observed:        r.Observed,
 		}
 	}
 	return out, nil

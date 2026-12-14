@@ -31,7 +31,7 @@ import (
 const (
 	maxHeartbeatItems             = 1024
 	maxHeartbeatBatches           = 64
-	accessLogPathMaxLength        = logstore.RoutinePathRunes
+	accessLogPathMaxLength        = 100
 	accessLogUserAgentMaxLength   = 512
 	accessLogCacheStatusMaxLength = 32
 )

@@ -279,36 +279,48 @@ it('shows scan intensity only for the selected assessment and keeps the episode 
           episodes: 2,
           eligible: 500,
           observed: 500,
-          scan_hits: 2,
-          scan_score: 87,
-          http_checked: 12,
-          http_hits: 1,
-          http_unknown: 3,
-          unattributed_hits: 2,
+          mixed_traffic: true,
+          signals: [
+            {
+              category: 'recon_probing',
+              taxonomy: 'T1595',
+              points: 72,
+              episodes: 2,
+              events: 500,
+              targets: 11,
+              last_seen: '2026-12-13T12:00:00Z',
+            },
+          ],
           window_truncated: true,
-          score: 87,
+          score: 72,
         },
       },
       scored,
     ],
   });
-  const explanation = t.scanScore.replace('{n}', '87');
-  expect(await screen.findByText(explanation)).toBeVisible();
+  expect(
+    await screen.findByText(t.signalCategories.recon_probing),
+  ).toBeVisible();
+  expect(screen.getByText('T1595')).toBeVisible();
+  expect(screen.getByText('+72')).toBeVisible();
+  expect(screen.getByText(t.mixedTraffic)).toBeVisible();
   const basis = t.basis
     .replace('{eligible}', '500')
     .replace('{observed}', '500')
     .replace('{episodes}', '2');
   expect(screen.getByText(basis)).toBeVisible();
-  const checked = t.webReview
-    .replace('{count}', '12')
-    .replace('{matches}', '1');
-  expect(screen.getByText(checked)).toBeVisible();
-  expect(screen.getByText(t.webMissing.replace('{n}', '3'))).toBeVisible();
-  expect(screen.getByText(t.unknownSite.replace('{n}', '2'))).toBeVisible();
+  expect(
+    screen.getByText(
+      t.signalSummary.replace('{episodes}', '2').replace('{events}', '500'),
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText(t.signalTargets.replace('{targets}', '11')),
+  ).toBeVisible();
   expect(screen.getByText(t.limited)).toBeVisible();
   await user.click(screen.getByText(scored.remote_addr));
-  expect(screen.queryByText(explanation)).toBeNull();
-  expect(screen.queryByText(checked)).toBeNull();
+  expect(screen.queryByText(t.signalCategories.recon_probing)).toBeNull();
+  expect(screen.queryByText(t.mixedTraffic)).toBeNull();
   expect(screen.queryByText(t.limited)).toBeNull();
 });
 it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {

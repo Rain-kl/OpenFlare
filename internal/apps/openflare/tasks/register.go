@@ -185,5 +185,6 @@ func RegisterTasks() {
 		task.Definition{Type: WAFIPGroupSyncTask, Handler: &WAFIPGroupSyncHandler{}, Meta: WAFIPGroupSyncMeta},
 		task.Definition{Type: UptimeKumaSyncTask, Handler: &UptimeKumaSyncHandler{}, Meta: UptimeKumaSyncMeta},
 		task.Definition{Type: LogDBSwitchTask, Handler: &LogDBSwitchHandler{}, Meta: LogDBSwitchMeta},
+		task.Definition{Type: IntelligenceAnalysisTask, Handler: &IntelligenceAnalysisHandler{}, Meta: IntelligenceAnalysisMeta},
 	)
 }

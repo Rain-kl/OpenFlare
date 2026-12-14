@@ -871,9 +871,20 @@ export interface RequestFilters
   trend?: boolean;
 }
 
+export interface AssessmentSignal {
+  category: string;
+  taxonomy: string;
+  points: number;
+  episodes: number;
+  events: number;
+  targets?: number;
+  last_seen?: string;
+}
+
 export interface IntelligenceStatus {
   replaying?: boolean;
   replay_at?: string;
+  paused: boolean;
   enabled: boolean;
   capture: boolean;
   retention_days: number;
@@ -893,14 +904,8 @@ export interface IntelligenceStatus {
     eligible: number;
     observed: number;
     episodes: number;
-    scan_score?: number;
-    scan_hits?: number;
-    legacy_hits?: number;
-    series_hits?: number;
-    http_checked?: number;
-    http_unknown?: number;
-    http_hits?: number;
-    unattributed_hits?: number;
+    mixed_traffic?: boolean;
+    signals?: AssessmentSignal[];
     window_truncated?: boolean;
     model_version: string;
     assessed_at: string;
@@ -925,14 +930,8 @@ export interface IPProfile extends AccessLogIPSummaryItem {
     model_version?: string;
     assessed_at?: string;
     episodes?: number;
-    scan_score?: number;
-    scan_hits?: number;
-    legacy_hits?: number;
-    series_hits?: number;
-    http_checked?: number;
-    http_unknown?: number;
-    http_hits?: number;
-    unattributed_hits?: number;
+    mixed_traffic?: boolean;
+    signals?: AssessmentSignal[];
     window_truncated?: boolean;
     eligible?: number;
     observed?: number;

@@ -60,6 +60,14 @@ export class AccessLogService extends OpenFlareBaseService {
     return this.post<void>('/intelligence/replay', {});
   }
 
+  static pauseIntelligence(): Promise<void> {
+    return this.post<void>('/intelligence/pause', {});
+  }
+
+  static startIntelligence(): Promise<void> {
+    return this.post<void>('/intelligence/start', {});
+  }
+
   static intelligence(): Promise<IntelligenceStatus> {
     return this.get<IntelligenceStatus>('/intelligence');
   }

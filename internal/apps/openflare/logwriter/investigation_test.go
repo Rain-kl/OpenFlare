@@ -93,7 +93,7 @@ func investigationReader(t *testing.T, user *identity.User) func(string, int) ma
 	group.GET("/requests", obs.SearchRequestsHandler)
 	group.GET("/incidents", obs.SecurityIncidentsHandler)
 	group.GET("/ip-profiles", obs.IPProfilesHandler)
-	group.GET("/intelligence", obs.IntelligenceHandler(IntelligenceRuntime))
+	group.GET("/intelligence", obs.IntelligenceHandler(DetectorRunning, func(context.Context) bool { return false }))
 	group.GET("/ip-profiles/stats", obs.IPProfileStatsHandler)
 	group.GET("/:request_id/detail", obs.GetRequestDetailHandler)
 	return func(url string, code int) map[string]any {

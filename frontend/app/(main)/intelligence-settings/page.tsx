@@ -1,8 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Pause,
+  Play,
   RotateCcw,
   RefreshCw,
   Settings2,
@@ -39,21 +42,155 @@ import {
   type IntelligenceStatus,
 } from '@/lib/services/openflare';
 
-function Analysis({ data }: { data: IntelligenceStatus }) {
+const knownSignalCategories = new Set([
+  'attack_block',
+  'recon_probing',
+  'client_abuse',
+  'rate_abuse',
+]);
+
+function AnalysisControls({
+  data,
+  disabled,
+  refresh,
+}: {
+  data: IntelligenceStatus;
+  disabled: boolean;
+  refresh: () => Promise<unknown>;
+}) {
+  const t = useTranslations('intelligence');
+  const fmt = useFormatter();
+  const [errorKey, setErrorKey] = useState<
+    'startError' | 'pauseError' | 'replayError' | null
+  >(null);
+  const start = useMutation({
+    mutationFn: () => AccessLogService.startIntelligence(),
+    retry: false,
+    onMutate: () => setErrorKey(null),
+    onError: () => setErrorKey('startError'),
+    onSettled: async () => {
+      await refresh();
+    },
+  });
+  const pause = useMutation({
+    mutationFn: () => AccessLogService.pauseIntelligence(),
+    retry: false,
+    onMutate: () => setErrorKey(null),
+    onError: () => setErrorKey('pauseError'),
+    onSettled: async () => {
+      await refresh();
+    },
+  });
+  const replay = useMutation({
+    mutationFn: () => AccessLogService.replayIntelligence(),
+    retry: false,
+    onMutate: () => setErrorKey(null),
+    onError: () => setErrorKey('replayError'),
+    onSettled: async () => {
+      await refresh();
+    },
+  });
+  const busy =
+    disabled || start.isPending || pause.isPending || replay.isPending;
+  const startDisabled =
+    busy ||
+    !data.enabled ||
+    !data.scorer_running ||
+    (!data.paused && (data.processing || data.replaying));
+  const pauseDisabled = busy || !data.enabled || data.paused;
+  const replayDisabled =
+    busy ||
+    !data.enabled ||
+    !data.scorer_running ||
+    (!data.paused && (data.processing || data.replaying));
+  return (
+    <div className='space-y-3 border-t border-dashed pt-4'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h3 className='text-sm font-medium'>{t('history')}</h3>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={startDisabled}
+            onClick={() => start.mutate()}
+          >
+            <Play className='size-4' />
+            {start.isPending ? t('submitting') : t('start')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={pauseDisabled}
+            onClick={() => pause.mutate()}
+          >
+            <Pause className='size-4' />
+            {pause.isPending ? t('submitting') : t('pause')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            aria-describedby='replay-scope'
+            disabled={replayDisabled}
+            onClick={() => replay.mutate()}
+          >
+            <RotateCcw className='size-4' />
+            {replay.isPending
+              ? t('submitting')
+              : data.replaying
+                ? t('replaying')
+                : t('replay')}
+          </Button>
+        </div>
+      </div>
+      <p
+        id='replay-scope'
+        className='text-xs leading-relaxed text-muted-foreground'
+      >
+        {t('replayHint')}
+      </p>
+      {data.replay_at && (
+        <div role='status' className='text-xs text-muted-foreground'>
+          {t(data.replaying ? 'requested' : 'finished', {
+            at: fmt.dateTime(new Date(data.replay_at), {
+              dateStyle: 'short',
+              timeStyle: 'medium',
+            }),
+          })}
+        </div>
+      )}
+      {errorKey && <ErrorInline message={t(errorKey)} />}
+    </div>
+  );
+}
+
+function Analysis({
+  data,
+  disabled,
+  refresh,
+}: {
+  data: IntelligenceStatus;
+  disabled: boolean;
+  refresh: () => Promise<unknown>;
+}) {
   const t = useTranslations('intelligence');
   const fmt = useFormatter();
   const percent = data.total ? (data.processed * 100) / data.total : 0;
   const state = !data.enabled
-    ? 'paused'
-    : data.failed
-      ? 'retrying'
-      : !data.scorer_running
-        ? 'offline'
-        : data.processing
-          ? 'processing'
-          : data.replaying
-            ? 'queued'
-            : 'idle';
+    ? 'engineDisabled'
+    : data.paused
+      ? 'paused'
+      : data.failed
+        ? 'retrying'
+        : !data.scorer_running
+          ? 'offline'
+          : data.processing
+            ? 'processing'
+            : data.replaying
+              ? 'queued'
+              : 'idle';
   const eta = data.eta_seconds;
   return (
     <SectionCard
@@ -67,7 +204,7 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
               ? 'info'
               : state === 'idle'
                 ? 'success'
-                : state === 'paused'
+                : state === 'paused' || state === 'engineDisabled'
                   ? 'neutral'
                   : 'warning'
           }
@@ -139,77 +276,12 @@ function Analysis({ data }: { data: IntelligenceStatus }) {
               ? 'running'
               : data.enabled
                 ? 'offline'
-                : 'paused',
+                : 'engineDisabled',
           )}
         </StatusBadge>
       </div>
+      <AnalysisControls data={data} disabled={disabled} refresh={refresh} />
     </SectionCard>
-  );
-}
-
-function ReplayControl({
-  data,
-  disabled,
-  refresh,
-}: {
-  data: IntelligenceStatus;
-  disabled: boolean;
-  refresh: () => Promise<unknown>;
-}) {
-  const t = useTranslations('intelligence');
-  const fmt = useFormatter();
-  const replay = useMutation({
-    mutationFn: () => AccessLogService.replayIntelligence(),
-    retry: false,
-    onSettled: async () => {
-      await refresh();
-    },
-  });
-  return (
-    <div className='space-y-2'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <h3 className='text-sm font-medium'>{t('history')}</h3>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          aria-describedby='replay-scope'
-          disabled={
-            disabled ||
-            !data.enabled ||
-            data.failed ||
-            !data.scorer_running ||
-            data.processing ||
-            data.replaying ||
-            replay.isPending
-          }
-          onClick={() => replay.mutate()}
-        >
-          <RotateCcw className='size-4' />
-          {replay.isPending
-            ? t('submitting')
-            : data.replaying
-              ? t('replaying')
-              : t('replay')}
-        </Button>
-      </div>
-      <p
-        id='replay-scope'
-        className='text-xs leading-relaxed text-muted-foreground'
-      >
-        {t('replayHint')}
-      </p>
-      <div role='status' className='text-xs text-muted-foreground'>
-        {data.replay_at &&
-          t(data.replaying ? 'requested' : 'finished', {
-            at: fmt.dateTime(new Date(data.replay_at), {
-              dateStyle: 'short',
-              timeStyle: 'medium',
-            }),
-          })}
-      </div>
-      {replay.error && <ErrorInline message={t('replayError')} />}
-    </div>
   );
 }
 
@@ -253,19 +325,25 @@ function Findings({ data }: { data: IntelligenceStatus }) {
                   >
                     {row.remote_addr}
                   </Link>
-                  {!!row.http_hits && (
+                  {!!row.signals?.length && (
+                    <div className='mt-1 flex flex-wrap gap-1'>
+                      {row.signals.map((sig) => (
+                        <StatusBadge key={sig.category} tone='neutral'>
+                          {knownSignalCategories.has(sig.category)
+                            ? p(`signalCategories.${sig.category}`)
+                            : sig.category}
+                        </StatusBadge>
+                      ))}
+                    </div>
+                  )}
+                  {row.mixed_traffic && (
                     <div className='mt-1 text-xs text-muted-foreground'>
-                      {t('webReview', { n: row.http_hits })}
+                      {p('mixedTraffic')}
                     </div>
                   )}
                   {row.window_truncated && (
                     <div className='mt-1 text-xs text-muted-foreground'>
                       {t('limited')}
-                    </div>
-                  )}
-                  {!!row.scan_hits && (
-                    <div className='mt-1 text-xs text-muted-foreground'>
-                      {row.legacy_hits ? t('legacyScan') : t('scan')}
                     </div>
                   )}
                 </TableCell>
@@ -355,12 +433,16 @@ function Settings() {
         <>
           <AssessmentTrend />
           <div className='grid min-w-0 gap-4 lg:grid-cols-2'>
-            <Analysis data={data} />
+            <Analysis
+              data={data}
+              disabled={update.isPending || !!status.error}
+              refresh={() => status.refetch()}
+            />
             <SectionCard
               title={t('controls')}
               icon={SlidersHorizontal}
-              className='h-80 min-w-0 gap-3'
-              contentClassName='min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4'
+              className='min-w-0'
+              contentClassName='space-y-4'
             >
               {(['enabled', 'capture'] as const).map((policy) => (
                 <div
@@ -385,11 +467,6 @@ function Settings() {
                   />
                 </div>
               ))}
-              <ReplayControl
-                data={data}
-                disabled={update.isPending || !!status.error}
-                refresh={() => status.refetch()}
-              />
               {update.error && <ErrorInline message={t('saveError')} />}
             </SectionCard>
           </div>

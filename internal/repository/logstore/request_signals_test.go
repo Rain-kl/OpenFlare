@@ -27,12 +27,24 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 	s, ok := ProjectRequest(&r)
 	require.True(t, ok)
 	require.Equal(t, RequestSignal{NodeID: r.NodeID, Host: "test.example", SiteRouteID: 8, IP: netip.MustParseAddr("192.0.2.4"), RequestID: r.RequestID, StartedAtUnixUs: r.StartedAtUnixUs, StatusCode: 403, AttackRule: true}, s)
+
+	unrouted := r
+	unrouted.SiteRouteID, unrouted.SiteReleaseSequence, unrouted.SitePayloadChecksum = 0, 0, ""
+	unrouted.WAFAction, unrouted.DetectionCount, unrouted.SecurityEvents = "", 0, nil
+	unrouted.StatusCode, unrouted.Path = 421, "/citrix/storeweb/probe"
+	us, ok := ProjectRequest(&unrouted)
+	require.True(t, ok)
+	require.Zero(t, us.SiteRouteID)
+	require.False(t, us.AttackRule)
+	require.Equal(t, "/citrix/storeweb/probe", us.Path)
+
 	for _, mutate := range []func(*m.NodeAccessLog){
 		func(x *m.NodeAccessLog) { x.NodeID = "" },
 		func(x *m.NodeAccessLog) { x.SiteRouteID = 0 },
 		func(x *m.NodeAccessLog) { x.SitePayloadChecksum = "" },
 		func(x *m.NodeAccessLog) { x.ClientIPSource = "" },
 		func(x *m.NodeAccessLog) { x.RequestID = strings.Repeat("0", 32) },
+		func(x *m.NodeAccessLog) { x.StartedAtUnixUs = 0 },
 		func(x *m.NodeAccessLog) { x.StartedAtUnixUs++ },
 		func(x *m.NodeAccessLog) { x.RemoteAddr = "::ffff:10.0.0.1" },
 		func(x *m.NodeAccessLog) { x.RemoteAddr = "invalid" },
@@ -66,10 +78,7 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 		x.SecurityEvents = []m.RequestSecurityEvent{e}
 		live, ok := ProjectRequest(&x)
 		require.True(t, ok)
-		history, ok := ProjectStored(&x)
-		require.True(t, ok)
 		require.Equal(t, tc.want, live.AttackRule)
-		require.Equal(t, live, history)
 	}
 	for _, mutate := range []func(*m.NodeAccessLog){
 		func(x *m.NodeAccessLog) { x.WAFAction = "observed" },
@@ -88,27 +97,24 @@ func TestProjectedRequestRequiresTrustedScopeAndPrimaryDecision(t *testing.T) {
 	}
 }
 
-func TestHTTPPathProjection(t *testing.T) {
-	for _, tc := range []struct{ raw, want string }{
-		{"/Catalog/A?item=25", "/Catalog/A"},
-		{"/docs/ABC#intro", "/docs/ABC"},
-		{"/" + strings.Repeat("A", 98), "/" + strings.Repeat("A", 98)},
-		{"/" + strings.Repeat("A", 99), ""},
-		{"/" + strings.Repeat("é", 98), "/" + strings.Repeat("é", 98)},
-		{"/" + strings.Repeat("é", 99), ""},
-		{"/" + strings.Repeat("A", 254), ""},
-		{"/" + strings.Repeat("A", 255), ""},
-		{"/" + strings.Repeat("啊", 85), ""},
-		{"catalogue", ""},
-		{"/broken\xff", ""},
+func TestPathProjection(t *testing.T) {
+	for _, tc := range []struct {
+		status int32
+		raw    string
+		want   string
+	}{
+		{404, "/Catalog/A?item=25", "/Catalog/A"},
+		{403, "/docs/ABC#intro", "/docs/ABC"},
+		{404, "/" + strings.Repeat("A", 99), "/" + strings.Repeat("A", 99)},
+		{404, "/" + strings.Repeat("A", 255), "/" + strings.Repeat("A", 255)},
+		{404, "/" + strings.Repeat("A", 300), "/" + strings.Repeat("A", 255)},
+		{404, "/" + strings.Repeat("啊", 85), "/" + strings.Repeat("啊", 85)},
+		{404, "/" + strings.Repeat("啊", 90), "/" + strings.Repeat("啊", 85)},
+		{200, "/Catalog/A", ""},
+		{404, "catalogue", ""},
+		{404, "/broken\xff", ""},
 	} {
-		_, got := candidatePath(&m.NodeAccessLog{StatusCode: 404, Path: tc.raw})
+		got := candidatePath(&m.NodeAccessLog{StatusCode: tc.status, Path: tc.raw})
 		require.Equal(t, tc.want, got)
 	}
-	observed := &m.NodeAccessLog{StatusCode: 403, WAFAction: "blocked", Path: "/" + strings.Repeat("A", 254)}
-	_, got := candidatePath(observed)
-	require.Equal(t, observed.Path, got)
-	observed.Path += "b"
-	_, got = candidatePath(observed)
-	require.Empty(t, got)
 }

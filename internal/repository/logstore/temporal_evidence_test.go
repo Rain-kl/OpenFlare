@@ -90,9 +90,12 @@ func checkEvidence(t *testing.T, st logstore.AccessLogStore) {
 	check()
 	scan := rows[0]
 	scan.SiteRouteID = 0
-	require.Error(t, st.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
-	scan.Scenario = m.PathScanScenario
+	scan.Scenario = "crowdsecurity/http-probing"
 	scan.EvidenceID = strings.Repeat("c", 64)
 	require.NoError(t, st.BatchInsertTemporal(ctx, []m.TemporalEvidence{scan}))
 	check(scan)
+	badHost := scan
+	badHost.Host = ""
+	badHost.EvidenceID = strings.Repeat("d", 64)
+	require.Error(t, st.BatchInsertTemporal(ctx, []m.TemporalEvidence{badHost}))
 }

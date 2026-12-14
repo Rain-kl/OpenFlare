@@ -48,20 +48,24 @@
     "out": "Outbound",
     "hosts": "Distinct hosts",
     "paths": "Distinct paths",
-    "trend": "Requests over time",
+    "trend": "Request trend",
     "distribution": "Traffic distribution",
     "topPaths": "Top paths",
     "topHosts": "Top hosts",
     "share": "Share",
     "emptyRank": "No records to rank",
-    "missing": "This address no longer has records for this period.",
-    "scan": "Suspected path scans: {n}.",
-    "scanScore": "Peak scan intensity: {n}.",
-    "unverified": "Missing request IDs, timestamps or source details affect {n} of these findings.",
-    "crowd": "CrowdSec matches: {n}.",
-    "webReview": "CrowdSec HTTP probing: {count} candidate records checked, {matches} findings.",
-    "webMissing": "Another {n} records lack a response, source, site or complete path.",
-    "limited": "This address exceeded the limit. Only the latest 8,192 records were checked.",
-    "unknownSite": "Site attribution is unconfirmed for {n} scan findings."
+    "missing": "This address has no recorded requests in this period.",
+    "limited": "This source exceeded the fetch cap. Only the latest 8,192 records were reviewed.",
+    "mixedTraffic": "Mixed traffic",
+    "mixedTrafficHint": "This source mixes benign requests with anomalous activity. The risk score evaluates threat behavior independently without dilution from normal traffic.",
+    "signalsTitle": "Threat signals",
+    "signalCategories": {
+      "attack_block": "Attack exploitation",
+      "recon_probing": "Reconnaissance probing",
+      "client_abuse": "Client error burst",
+      "rate_abuse": "Rate abuse"
+    },
+    "signalSummary": "{episodes} episodes · {events} hits",
+    "signalTargets": "{targets} targets"
   }
 }

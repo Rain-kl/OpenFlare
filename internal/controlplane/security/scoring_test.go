@@ -1,0 +1,215 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package security
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
+	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/stretchr/testify/require"
+)
+
+func makeVerifiedLog(id uint64, at time.Time, host, path string, status int, site uint64) m.NodeAccessLog {
+	row := m.NodeAccessLog{
+		ID:              id,
+		RequestID:       fmt.Sprintf("%032x", id),
+		NodeID:          "edge-1",
+		Host:            host,
+		Path:            path,
+		StatusCode:      int32(status),
+		LoggedAt:        at,
+		StartedAtUnixUs: at.UnixMicro(),
+		RemoteAddr:      "159.223.230.42",
+		PeerAddr:        "159.223.230.42",
+		ClientIPSource:  "peer",
+		SiteRouteID:     site,
+	}
+	if site > 0 {
+		row.SiteReleaseSequence = 2
+		row.SitePayloadChecksum = strings.Repeat("a", 64)
+	}
+	return row
+}
+
+func TestThreatPostureCitrix539UnroutedScanScoresHigh(t *testing.T) {
+	base := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Second)
+	paths := []string{
+		"/citrix/storeweb/(X(A))/:%E2%80%9D,1)/...",
+		"/Citrix/StoreWeb/(X(A))/:%E2%80%9D,1)/...",
+		"/ClientWebServic/(X(A))/:%E2%80%9D,1)/...",
+		"/mail/owa/(X(A))/:%E2%80%9D,1)%E2%80%9D...",
+		"/microsoft-server-activesync/(X(A))/:%E...",
+		"/owa/auth/logon.aspx",
+		"/ecp/default.aspx",
+		"/autodiscover/autodiscover.xml",
+		"/powershell",
+		"/ews/exchange.asmx",
+		"/mapi/nspi/",
+	}
+	rows := make([]m.NodeAccessLog, 539)
+	for i := range rows {
+		at := base.Add(time.Duration(i) * 150 * time.Millisecond)
+		rows[i] = makeVerifiedLog(uint64(i+1), at, "154.17.25.134", paths[i%len(paths)], http.StatusMisdirectedRequest, 0)
+	}
+
+	got, err := scoreRequestsAt(t.Context(), rows, base.Add(2*time.Minute).UnixMicro())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	r := review(got[0])
+	require.Equal(t, ThreatModelVersion, r.ModelVersion)
+	require.Equal(t, 539, r.Observed)
+	require.Equal(t, 539, r.Eligible)
+	require.GreaterOrEqual(t, r.Score, 75)
+	require.False(t, r.MixedTraffic)
+	require.NotEmpty(t, r.Signals)
+	require.Equal(t, CategoryReconProbing, r.Signals[0].Category)
+	require.Equal(t, "T1595", r.Signals[0].Taxonomy)
+	require.GreaterOrEqual(t, r.Signals[0].Targets, 9)
+}
+
+func TestThreatPostureLongPathsNotDiscarded(t *testing.T) {
+	base := time.Now().UTC().Add(-15 * time.Minute).Truncate(time.Second)
+	longPrefix := "/" + strings.Repeat("subpath/", 14) // > 110 runes
+	rows := make([]m.NodeAccessLog, 20)
+	for i := range rows {
+		at := base.Add(time.Duration(i) * 300 * time.Millisecond)
+		rows[i] = makeVerifiedLog(uint64(i+1), at, "app.example.com", fmt.Sprintf("%starget-%d", longPrefix, i%12), http.StatusNotFound, 7)
+	}
+	got, err := scoreRequestsAt(t.Context(), rows, base.Add(time.Minute).UnixMicro())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	r := review(got[0])
+	require.GreaterOrEqual(t, r.Score, 35)
+	require.NotEmpty(t, r.Signals)
+	require.Equal(t, CategoryReconProbing, r.Signals[0].Category)
+}
+
+func TestThreatPosturePositiveMonotonicityAndMixedTraffic(t *testing.T) {
+	base := time.Now().UTC().Add(-15 * time.Minute).Truncate(time.Second)
+	scan := make([]m.NodeAccessLog, 40)
+	for i := range scan {
+		at := base.Add(time.Duration(i) * 200 * time.Millisecond)
+		scan[i] = makeVerifiedLog(uint64(i+1), at, "shop.example.com", fmt.Sprintf("/probe/%d", i%12), http.StatusNotFound, 9)
+	}
+	cutoff := base.Add(10 * time.Minute).UnixMicro()
+	pureGot, err := scoreRequestsAt(t.Context(), scan, cutoff)
+	require.NoError(t, err)
+	pure := review(pureGot[0])
+	require.GreaterOrEqual(t, pure.Score, 40)
+	require.False(t, pure.MixedTraffic)
+
+	mixed := make([]m.NodeAccessLog, 0, len(scan)+200)
+	mixed = append(mixed, scan...)
+	for i := range 200 {
+		at := base.Add(2*time.Minute + time.Duration(i)*200*time.Millisecond)
+		mixed = append(mixed, makeVerifiedLog(uint64(1000+i), at, "shop.example.com", fmt.Sprintf("/product/%d", i), http.StatusOK, 9))
+	}
+	mixedGot, err := scoreRequestsAt(t.Context(), mixed, cutoff)
+	require.NoError(t, err)
+	res := review(mixedGot[0])
+	require.GreaterOrEqual(t, res.Score, pure.Score, "benign traffic must never dilute threat score")
+	require.True(t, res.MixedTraffic)
+}
+
+func TestThreatPostureAttackBlockDoesNotDoubleCountRecon(t *testing.T) {
+	base := time.Now().UTC().Add(-15 * time.Minute).Truncate(time.Second)
+	rule := uint32(42)
+	rows := make([]m.NodeAccessLog, 12)
+	for i := range rows {
+		at := base.Add(time.Duration(i) * 200 * time.Millisecond)
+		r := makeVerifiedLog(uint64(i+1), at, "api.example.com", fmt.Sprintf("/v1/item/%d", i%8), http.StatusForbidden, 3)
+		r.WAFAction = "blocked"
+		r.DetectionCount = 1
+		r.SecurityEvents = []m.RequestSecurityEvent{{EventID: fmt.Sprintf("%032x", i+100), RuleID: &rule, RuleLevel: "enabled", Reason: "attack_protection"}}
+		rows[i] = r
+	}
+	got, err := scoreRequestsAt(t.Context(), rows, base.Add(2*time.Minute).UnixMicro())
+	require.NoError(t, err)
+	r := review(got[0])
+	require.Len(t, r.Signals, 1)
+	require.Equal(t, CategoryAttackBlock, r.Signals[0].Category)
+	require.Equal(t, "T1190", r.Signals[0].Taxonomy)
+}
+
+func TestThreatPostureClientAbuseAndRateAbuseAndOverlapExclusion(t *testing.T) {
+	base := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	var rows []m.NodeAccessLog
+	// 36 single-path 401 errors within 3.6s -> client_abuse (T1110) without recon diversity.
+	for i := range 36 {
+		at := base.Add(time.Duration(i) * 100 * time.Millisecond)
+		rows = append(rows, makeVerifiedLog(uint64(i+1), at, "auth.example.com", "/login", http.StatusUnauthorized, 4))
+	}
+	// Separate site/host 429 burst -> rate_abuse (T1499).
+	for i := range 12 {
+		at := base.Add(time.Duration(i) * 250 * time.Millisecond)
+		rows = append(rows, makeVerifiedLog(uint64(100+i), at, "rate.example.com", "/submit", http.StatusTooManyRequests, 5))
+	}
+	got, err := scoreRequestsAt(t.Context(), rows, base.Add(time.Minute).UnixMicro())
+	require.NoError(t, err)
+	r := review(got[0])
+	require.Len(t, r.Signals, 2)
+	cats := map[string]RiskSignal{}
+	for _, s := range r.Signals {
+		cats[s.Category] = s
+	}
+	require.Contains(t, cats, CategoryClientAbuse)
+	require.Equal(t, "T1110", cats[CategoryClientAbuse].Taxonomy)
+	require.Contains(t, cats, CategoryRateAbuse)
+	require.Equal(t, "T1499", cats[CategoryRateAbuse].Taxonomy)
+
+	// Confirm overlap exclusion: on the same (site, host), a recon probing burst
+	// of 404s does not also award a client_abuse signal in the same window.
+	var overlap []m.NodeAccessLog
+	for i := range 35 {
+		at := base.Add(time.Duration(i) * 200 * time.Millisecond)
+		overlap = append(overlap, makeVerifiedLog(uint64(200+i), at, "scan.example.com", fmt.Sprintf("/admin-%d.php", i%12), http.StatusNotFound, 6))
+	}
+	ovGot, err := scoreRequestsAt(t.Context(), overlap, base.Add(time.Minute).UnixMicro())
+	require.NoError(t, err)
+	ov := review(ovGot[0])
+	require.Len(t, ov.Signals, 1)
+	require.Equal(t, CategoryReconProbing, ov.Signals[0].Category)
+}
+
+func TestThreatPostureTimeDecayAndDiversityBonus(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	buildScan := func(end time.Time) []m.NodeAccessLog {
+		out := make([]m.NodeAccessLog, 20)
+		for i := range out {
+			at := end.Add(-time.Duration(20-i) * 200 * time.Millisecond)
+			out[i] = makeVerifiedLog(uint64(i+1), at, "edge.example.com", fmt.Sprintf("/p/%d", i%12), http.StatusNotFound, 8)
+		}
+		return out
+	}
+	recent := review(mustScoreSingle(t, buildScan(now), now.UnixMicro()))
+	aged := review(mustScoreSingle(t, buildScan(now.Add(-72*time.Hour)), now.UnixMicro()))
+	require.Greater(t, recent.Score, aged.Score+15)
+
+	// Multi-tactic diversity bonus: adding an attack episode increases total beyond max single category.
+	rule := uint32(7)
+	combined := append(buildScan(now), func() m.NodeAccessLog {
+		r := makeVerifiedLog(999, now.Add(-time.Second), "edge.example.com", "/sql", http.StatusForbidden, 8)
+		r.WAFAction = "blocked"
+		r.DetectionCount = 1
+		r.SecurityEvents = []m.RequestSecurityEvent{{EventID: strings.Repeat("f", 32), RuleID: &rule, RuleLevel: "enabled", Reason: "attack_protection"}}
+		return r
+	}())
+	multi := review(mustScoreSingle(t, combined, now.UnixMicro()))
+	require.Greater(t, multi.Score, recent.Score)
+	require.Len(t, multi.Signals, 2)
+	require.LessOrEqual(t, multi.Score, 100)
+}
+
+func mustScoreSingle(t *testing.T, rows []m.NodeAccessLog, cutoffUs int64) store.AssessmentRow {
+	t.Helper()
+	got, err := scoreRequestsAt(t.Context(), rows, cutoffUs)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	return got[0]
+}

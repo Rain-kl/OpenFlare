@@ -2,6 +2,8 @@
 
 Status: implemented
 
+> 更新说明：后续已将 `behavior-episodes/v5` 与进程内 `backfill` 演进为 `threat-posture/v1` 与 Asynq 独立任务调度，详见[统一语义威胁评分与分析任务调度解耦](./2026-12-14-unified-threat-scoring.md)。
+
 ## Problem
 
 旧的[时序分析](./2026-12-12-temporal-evidence.md)在投递前要求完整的站点发布信息。对直接访问 IP、没有匹配路由的请求，日志能显示 421，检测器却收不到。内置 CrowdSec 两个场景只接收重复的攻击规则阻断和 429。即使放宽站点筛选，集中探测多类敏感路径仍缺少对应场景。[历史评分](./2026-12-12-log-history.md)还需要区分可核验和身份信息缺失的记录。

@@ -1,0 +1,30 @@
+# Multi-path 421 probes against hosts without a published site route.
+type: leaky
+name: openflare/unrouted-probing
+description: Multi-path HTTP 421 probes against unmatched hosts from a single IP
+filter: "evt.Meta.service == 'http' && evt.Meta.http_status == '421' && evt.Meta.site_routed == 'false'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
+distinct: "evt.Meta.http_path"
+capacity: 7
+leakspeed: "10s"
+blackhole: 5m
+labels:
+  remediation: false
+  behavior: "http:scan"
+  classification:
+    - attack.T1595
+---
+# Sustained client error bursts capture concentrated hammering and credential brute-force.
+type: leaky
+name: openflare/client-error-burst
+description: Sustained high-rate client error bursts from a single IP
+filter: "evt.Meta.service == 'http' && evt.Meta.http_status in ['400', '401', '403', '404', '421'] && evt.Parsed.static_ressource == 'false'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
+capacity: 30
+leakspeed: "2s"
+blackhole: 5m
+labels:
+  remediation: false
+  behavior: "http:abuse"
+  classification:
+    - attack.T1110

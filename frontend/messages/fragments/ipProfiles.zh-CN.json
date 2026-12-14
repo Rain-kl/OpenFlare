@@ -55,13 +55,17 @@
     "share": "占比",
     "emptyRank": "无可统计的记录",
     "missing": "此地址在当前时段已无记录。",
-    "scan": "疑似路径扫描 {n} 次。",
-    "scanScore": "扫描强度峰值为 {n} 分。",
-    "unverified": "{n} 次来自缺少请求标识、时间或来源依据的历史记录。",
-    "crowd": "CrowdSec 命中 {n} 次。",
-    "webReview": "CrowdSec 网页探测：检查 {count} 条候选记录，发现 {matches} 次。",
-    "webMissing": "另有 {n} 条记录缺少响应、来源、站点或完整路径。",
     "limited": "该地址超过读取上限，仅复核最近 8192 条记录。",
-    "unknownSite": "{n} 次扫描线索的站点归属未确认。"
+    "mixedTraffic": "混合流量特征",
+    "mixedTrafficHint": "该来源同时包含正常访问与异常请求；风险评分按威胁行为独立评估，不会被正常流量稀释。",
+    "signalsTitle": "风险行为构成",
+    "signalCategories": {
+      "attack_block": "漏洞利用拦截",
+      "recon_probing": "路径与侦察探测",
+      "client_abuse": "客户端高频异常",
+      "rate_abuse": "高频限流触发"
+    },
+    "signalSummary": "{episodes} 个行为段 · {events} 次命中",
+    "signalTargets": "{targets} 个目标"
   }
 }

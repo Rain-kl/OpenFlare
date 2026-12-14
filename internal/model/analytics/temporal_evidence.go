@@ -47,5 +47,3 @@ type TemporalQuery struct {
 	Limit                       int
 }
 
-// PathScanScenario can describe unmatched hosts without a site route.
-const PathScanScenario = "openflare/path-scan"
