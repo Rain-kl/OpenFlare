@@ -162,3 +162,65 @@ func TestListSystemConfigsByKeys_PopulatesRAMOnMiss(t *testing.T) {
 		t.Fatalf("RAM cache value = %q, want %q", cachedConfig.Value, "Wavelet")
 	}
 }
+
+func TestInvalidateAllSystemConfigCaches_IgnoresSelfBroadcastEchoAndHonorsRemote(t *testing.T) {
+	dbConn, cleanup := setupSystemConfigTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	ResetSystemConfigRAMCacheForTest()
+	if err := InvalidateAllSystemConfigCaches(ctx); err != nil {
+		t.Fatalf("InvalidateAllSystemConfigCaches() error = %v", err)
+	}
+
+	// Warm RAM immediately without waiting for any self-published Redis broadcast.
+	warm, err := GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	if err != nil {
+		t.Fatalf("GetSystemConfigByKey(site_name) warm error = %v", err)
+	}
+	if warm.Value != "Wavelet" {
+		t.Fatalf("GetSystemConfigByKey(site_name).Value = %q, want %q", warm.Value, "Wavelet")
+	}
+
+	if err := dbConn.Model(&model.SystemConfig{}).
+		Where("key = ?", model.ConfigKeySiteName).
+		Update("value", "updated_after_warm").Error; err != nil {
+		t.Fatalf("Update(site_name) error = %v", err)
+	}
+
+	// Allow delayed Redis delivery of our own broadcast; it must not evict the freshly warmed RAM entry.
+	time.Sleep(50 * time.Millisecond)
+
+	cached, err := GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	if err != nil {
+		t.Fatalf("GetSystemConfigByKey(site_name) cached error = %v", err)
+	}
+	if cached.Value != "Wavelet" {
+		t.Fatalf("GetSystemConfigByKey(site_name).Value = %q, want stale RAM value %q", cached.Value, "Wavelet")
+	}
+
+	// A remote node broadcast (different or omitted origin) must still invalidate local RAM.
+	remotePayload, err := json.Marshal(systemConfigBroadcastMessage{
+		Origin: "remote-node",
+		Type:   ConfigCacheType,
+		Key:    model.ConfigKeySiteName,
+	})
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if err := db.PublishInvalidation(ctx, SystemConfigBroadcastChannel, remotePayload); err != nil {
+		t.Fatalf("PublishInvalidation() error = %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		afterRemote, err := GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+		if err == nil && afterRemote.Value == "updated_after_warm" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("GetSystemConfigByKey(site_name) after remote broadcast = %q (err=%v), want %q", afterRemote.Value, err, "updated_after_warm")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

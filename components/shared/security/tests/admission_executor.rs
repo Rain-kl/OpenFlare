@@ -10,6 +10,21 @@ use std::task::{Context, RawWaker, RawWakerVTable, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
+fn wait_for_idle(executor: &BoundedSecurityExecutor) {
+    let start = Instant::now();
+    loop {
+        let metrics = executor.admission().metrics();
+        if metrics.prod_active == 0 && metrics.shadow_active == 0 {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "executor did not become idle in time: {metrics:?}"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn test_limits() -> ResourceLimits {
     ResourceLimits {
         max_header_bytes: 4096,
@@ -136,11 +151,7 @@ fn timeout_holds_permits_until_worker_exits_and_discards_late_result() {
 
     // Allow the slow worker to exit; late result must be discarded and permits returned cleanly.
     release_worker.store(true, Ordering::Release);
-    let start_wait = Instant::now();
-    while executor.admission().metrics().prod_active > 0 {
-        assert!(start_wait.elapsed() < Duration::from_secs(2));
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_idle(&executor);
 
     let after = executor.admission().metrics();
     assert!(worker_finished.load(Ordering::Acquire));
@@ -284,6 +295,7 @@ fn tenant_fairness_and_shadow_isolation_under_contention() {
     }
     assert_eq!(h_s1.wait_blocking(), ExecutionOutcome::Completed(1));
     assert_eq!(h_s2.wait_blocking(), ExecutionOutcome::Completed(2));
+    wait_for_idle(&executor);
 
     let m = executor.admission().metrics();
     assert!(m.tenant_queue_rejections >= 1);
@@ -337,11 +349,7 @@ fn dropping_future_handle_cancels_and_retains_permits_until_worker_exits() {
     assert_eq!(executor.admission().metrics().prod_active, 1);
 
     gate.store(false, Ordering::Release);
-    let start = Instant::now();
-    while executor.admission().metrics().prod_active > 0 {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_idle(&executor);
 
     let m = executor.admission().metrics();
     assert_eq!(saw_cancel.load(Ordering::Acquire), 1);
@@ -386,6 +394,7 @@ fn expired_queue_items_worker_panic_and_concurrent_clones_behave_cleanly() {
         after_panic.wait_blocking(),
         ExecutionOutcome::Completed(42)
     );
+    wait_for_idle(&executor);
     assert_eq!(executor.admission().metrics().prod_buffer_bytes, 0);
 
     // 2. Expired jobs mixed with non-expired jobs in same tenant queue must all drain without skipping.

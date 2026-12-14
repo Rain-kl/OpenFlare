@@ -15,6 +15,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 const (
@@ -34,9 +35,12 @@ const (
 )
 
 type systemConfigBroadcastMessage struct {
-	Type string `json:"type"`
-	Key  string `json:"key"`
+	Origin string `json:"origin,omitempty"`
+	Type   string `json:"type"`
+	Key    string `json:"key"`
 }
+
+var systemConfigBroadcastOrigin = util.GenerateUniqueIDSimple()
 
 // ConfigLoader loads configuration data from the database.
 type ConfigLoader struct{}
@@ -96,6 +100,10 @@ var systemConfigListener = db.NewPubSubListener(
 			ram.UpdateTypeItems(ConfigCacheType, nil)
 			return
 		}
+		if payload.Origin != "" && payload.Origin == systemConfigBroadcastOrigin {
+			// Local RAM was already invalidated synchronously before publishing.
+			return
+		}
 		if payload.Key == "*" || payload.Key == "" {
 			ram.UpdateTypeItems(payload.Type, nil)
 			return
@@ -153,7 +161,11 @@ func InvalidateAllSystemConfigCaches(ctx context.Context) error {
 }
 
 func publishSystemConfigBroadcast(ctx context.Context, configType string, key string) {
-	payload, err := json.Marshal(systemConfigBroadcastMessage{Type: configType, Key: key})
+	payload, err := json.Marshal(systemConfigBroadcastMessage{
+		Origin: systemConfigBroadcastOrigin,
+		Type:   configType,
+		Key:    key,
+	})
 	if err != nil {
 		return
 	}
