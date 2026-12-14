@@ -233,7 +233,24 @@ func ListEdgeAttachments(ctx context.Context, ownerID uint64, edgeID uint, now, 
 	if ownerID == 0 {
 		return nil, nil
 	}
-	return loadEdgeSessions(ctx, ownerID, edgeID, now, freshSince, edgeID == 0)
+	sessions, err := loadEdgeSessions(ctx, ownerID, edgeID, now, freshSince, edgeID == 0)
+	// Only the attachment's own ingress needs its verification key. Route
+	// discovery signs with the candidate keys already loaded by publication.
+	if err != nil || edgeID == 0 || len(sessions) == 0 {
+		return sessions, err
+	}
+	ids := make([]uint, len(sessions))
+	for i := range sessions {
+		ids[i] = sessions[i].ComputeNodeID
+	}
+	auth, err := cpnode.BatchDirectComputeAuth(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, id := range ids {
+		sessions[i].ComputeCallKey = auth[id].MeshPublicKey
+	}
+	return sessions, nil
 }
 
 // ListAllEdgeSessions lists all active Compute-to-Edge sessions across owners for topology views.
@@ -248,17 +265,11 @@ func loadEdgeSessions(ctx context.Context, ownerID uint64, edgeID uint, now, fre
 	}
 
 	nodeSet := make(map[uint]struct{}, len(rows)*nodesPerSessionPair)
-	computeSet := make(map[uint]struct{}, len(rows))
 	for _, row := range rows {
 		nodeSet[row.ComputeNodeID] = struct{}{}
 		nodeSet[row.EdgeNodeID] = struct{}{}
-		computeSet[row.ComputeNodeID] = struct{}{}
 	}
 	nodeMeta, err := cpnode.ListBasicMetaByIDs(ctx, slices.Sorted(maps.Keys(nodeSet)))
-	if err != nil {
-		return nil, err
-	}
-	authByCompute, err := cpnode.BatchDirectComputeAuth(ctx, slices.Sorted(maps.Keys(computeSet)))
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +298,6 @@ func loadEdgeSessions(ctx context.Context, ownerID uint64, edgeID uint, now, fre
 			CreatedAt:        row.CreatedAt,
 			UpdatedAt:        row.UpdatedAt,
 			EdgeNodePublicID: edgeMeta.NodeID,
-			ComputeCallKey:   authByCompute[row.ComputeNodeID].MeshPublicKey,
 		})
 	}
 	return sessions, nil

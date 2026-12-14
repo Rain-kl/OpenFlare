@@ -230,13 +230,13 @@ func BatchDirectComputeAuth(ctx context.Context, nodeIDs []uint) (map[uint]Direc
 	}
 	auth := make(map[uint]DirectComputeAuth, len(tokens))
 	for id, token := range tokens {
-		trimmed := strings.TrimSpace(token)
-		if trimmed == "" {
+		key := DirectComputeSigningKeyForToken(token)
+		if key == nil {
 			continue
 		}
 		auth[id] = DirectComputeAuth{
-			SigningKey:    protocol.DirectComputeSigningKey(token),
-			MeshPublicKey: protocol.DirectComputePublicKey(token),
+			SigningKey:    key,
+			MeshPublicKey: protocol.EncodeComputePublicKey(key),
 		}
 	}
 	return auth, nil

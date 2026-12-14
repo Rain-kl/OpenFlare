@@ -71,6 +71,9 @@ type ComputeReplicaPaths struct {
 	DeploymentID uint          `json:"deployment_id,omitempty"`
 }
 
+// ComputePathLocalUnix is the only transport with a separate readiness probe grant.
+const ComputePathLocalUnix = "local_unix"
+
 // ComputePath carries a short-lived grant and metadata for a single execution transport.
 type ComputePath struct {
 	Kind           string           `json:"kind"`
@@ -174,7 +177,11 @@ func DirectComputeSigningKey(token string) ed25519.PrivateKey {
 
 // DirectComputePublicKey returns the base64url-encoded Ed25519 verifying key derived from a node token.
 func DirectComputePublicKey(token string) string {
-	key := DirectComputeSigningKey(token)
+	return EncodeComputePublicKey(DirectComputeSigningKey(token))
+}
+
+// EncodeComputePublicKey reuses the signing key when both keys are needed.
+func EncodeComputePublicKey(key ed25519.PrivateKey) string {
 	pub, _ := key.Public().(ed25519.PublicKey)
 	return base64.RawURLEncoding.EncodeToString(pub)
 }
@@ -192,5 +199,8 @@ func SignComputePath(path *ComputePath, key ed25519.PrivateKey, nodeID, deployme
 	if deploymentID != 0 {
 		path.Grant = sign(callPurpose)
 	}
-	path.ProbeGrant = sign(probePurpose)
+	// Ingress sessions and mesh peers track readiness separately.
+	if path.Kind == ComputePathLocalUnix {
+		path.ProbeGrant = sign(probePurpose)
+	}
 }

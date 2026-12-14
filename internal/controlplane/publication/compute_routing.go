@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	pathKindLocalUnix       = "local_unix"
+	pathKindLocalUnix       = protocol.ComputePathLocalUnix
 	pathKindEdgeMesh        = "ofc"
 	pathKindEdgeIngress     = "edge_ingress"
 	pathPriorityLocalUnix   = 1
@@ -274,7 +274,6 @@ func addComputeAttachmentPaths(
 				ExpiresAt: min(expires, attachment.LeaseExpiresAt.Unix()),
 			}
 			protocol.SignComputePath(&local, key, cand.executor.ID, cand.replica.DeploymentID, edge.ID)
-			local.ProbeGrant = "" // The attachment's own health probe already checks this endpoint.
 			paths = append(paths, local)
 		} else {
 			peers = append(peers, attachment.EdgeNodePublicID)
@@ -305,7 +304,6 @@ func addComputeAttachmentPaths(
 		ExpiresAt:     expires,
 	}
 	protocol.SignComputePath(&remote, key, cand.executor.ID, cand.replica.DeploymentID, edge.ID)
-	remote.ProbeGrant = ""
 	return append(paths, remote)
 }
 
@@ -336,7 +334,6 @@ func addComputeMeshPaths(
 		ExpiresAt: min(cand.replica.ReadyUntil.Unix(), now.Add(protocol.ComputeGrantTTL).Unix()),
 	}
 	protocol.SignComputePath(&path, auth.SigningKey, cand.executor.ID, cand.replica.DeploymentID, edgeID)
-	path.ProbeGrant = "" // QUIC reachability and deployment readiness are tracked separately.
 	return append(paths, path)
 }
 
