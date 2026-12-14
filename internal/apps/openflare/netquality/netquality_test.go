@@ -28,6 +28,7 @@ import (
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func setupNetQualityTestDB(t *testing.T) func() {
@@ -856,3 +857,227 @@ func TestRollupTransitionsUnrefreshedRowsToStaleAndHalvesConfidence(t *testing.T
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func referenceForwardEWMA(points []struct {
+	ts  time.Time
+	rtt float64
+}) float64 {
+	if len(points) == 0 {
+		return 0
+	}
+	ewma := points[0].rtt
+	prevT := points[0].ts
+	for i := 1; i < len(points); i++ {
+		dtHours := max(0.0, points[i].ts.Sub(prevT).Hours())
+		alpha := max(ewmaZeroDtAlpha, 1.0-math.Exp(-dtHours/ewmaHalfLifeHours))
+		ewma = alpha*points[i].rtt + (1.0-alpha)*ewma
+		prevT = points[i].ts
+	}
+	return ewma
+}
+
+func TestReverseStreamingEWMAMatchesForwardReference(t *testing.T) {
+	base := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	buildCase := func(n int) []struct {
+		ts  time.Time
+		rtt float64
+	} {
+		pts := make([]struct {
+			ts  time.Time
+			rtt float64
+		}, n)
+		cur := base
+		for i := range n {
+			// Include repeated equal timestamps (step == 0) alongside growing gaps.
+			if i > 0 && i%5 != 0 {
+				cur = cur.Add(time.Duration(1+(i%17)) * time.Minute)
+			}
+			pts[i] = struct {
+				ts  time.Time
+				rtt float64
+			}{
+				ts:  cur,
+				rtt: 15.0 + float64((i*37)%180) + 0.25*float64(i%7),
+			}
+		}
+		return pts
+	}
+
+	for _, count := range []int{1, 2, 10, 5000} {
+		t.Run(fmt.Sprintf("n=%d", count), func(t *testing.T) {
+			pts := buildCase(count)
+			want := referenceForwardEWMA(pts)
+			var acc ewmaStreamAccum
+			for i := len(pts) - 1; i >= 0; i-- {
+				acc.addReverse(pts[i].ts, pts[i].rtt)
+			}
+			require.InDelta(t, want, acc.value(), 1e-9)
+		})
+	}
+}
+
+func TestRollupIncrementalMatrixWritesAndStaleTransitions(t *testing.T) {
+	cleanup := setupNetQualityTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, n := range []cpnode.OpenFlareNode{
+		{NodeID: "edge-best", Name: "Best", IP: "203.0.113.31", ASN: 13335, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-best"},
+		{NodeID: "edge-cand", Name: "Cand", IP: "203.0.113.32", ASN: 4134, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-cand"},
+	} {
+		require.NoError(t, cpnode.CreateNode(ctx, &n))
+	}
+
+	// Fresh sample on edge-best within grace window (5m <= 30m) + cooled down (>= 5 samples).
+	var h LogHistogram64
+	for range 10 {
+		h.Add(20.0)
+	}
+	require.NoError(t, db.DB(ctx).Create(&analyticsmodel.NetworkQualitySample{
+		NodeID:        "edge-best",
+		ClientASN:     9808,
+		ClientCountry: "CN",
+		IPFamily:      pkgnetintel.IPFamilyIPv4,
+		StatsVersion:  networkquality.StatsVersionHist64,
+		Source:        networkquality.SourceTCPPassive,
+		SampleCount:   10,
+		RTTMinMs:      18,
+		RTTP50Ms:      20,
+		RTTP95Ms:      24,
+		RTTHist:       h.Encode(),
+		CapturedAt:    now.Add(-5 * time.Minute),
+		CreatedAt:     now.Add(-5 * time.Minute),
+	}).Error)
+
+	// Seed an aged-out measured row on edge-cand (> 24h lookback, < 7d retention) initially marked healthy.
+	staleObsAt := now.Add(-26 * time.Hour)
+	require.NoError(t, networkquality.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
+		{
+			NodeID:            "edge-cand",
+			NodeASN:           4134,
+			ClientASN:         9808,
+			ClientCountry:     "CN",
+			IPFamily:          pkgnetintel.IPFamilyIPv4,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
+			TCPRTTP50Ms:       40,
+			TCPSampleCount:    12,
+			TCPLastSeenAt:     &staleObsAt,
+			EffectiveRTTMs:    40,
+			ObservedRTTMs:     40,
+			PredictedRTTMs:    28,
+			RTTEWMAms:         40,
+			MeasurementSource: networkquality.SourceTCPPassive,
+			QualityScore:      66,
+			Confidence:        0.8,
+			QualityState:      networkquality.QualityStateHealthy,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
+			LastObservedAt:    &staleObsAt,
+		},
+	}))
+
+	// Rollup 1: edge-best written from sample; edge-cand transitions healthy -> stale (halving confidence and raising explore priority).
+	sum1, err := RunRollup(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, sum1.MeasuredRows)
+	require.Equal(t, 2, sum1.WrittenRows)
+	require.Equal(t, 0, sum1.SkippedUnchangedRows)
+	genAfterFirst := CurrentRollupGeneration()
+
+	// Rollup 2: nothing changed -> 0 SQL matrix writes and rollupGeneration stays constant.
+	writeCalls := 0
+	const writeCallback = "test:count_matrix_writes"
+	require.NoError(t, db.DB(ctx).Callback().Create().Before("gorm:create").Register(writeCallback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "of_network_quality_matrix" {
+			writeCalls++
+		}
+	}))
+	require.NoError(t, db.DB(ctx).Callback().Update().Before("gorm:update").Register(writeCallback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "of_network_quality_matrix" {
+			writeCalls++
+		}
+	}))
+	sum2, err := RunRollup(ctx)
+	require.NoError(t, db.DB(ctx).Callback().Create().Remove(writeCallback))
+	require.NoError(t, db.DB(ctx).Callback().Update().Remove(writeCallback))
+	require.NoError(t, err)
+	require.Equal(t, 0, writeCalls)
+	require.Equal(t, 2, sum2.MeasuredRows)
+	require.Equal(t, 0, sum2.WrittenRows)
+	require.Equal(t, 2, sum2.SkippedUnchangedRows)
+	require.Equal(t, genAfterFirst, CurrentRollupGeneration())
+
+	// Taking edge-best offline drops online peer count below minOnlineNodesToExplore, changing edge-cand.ExplorePriority -> 0.
+	offlineAt := now.Add(-10 * time.Minute)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareNode{}).
+		Where("node_id = ?", "edge-best").
+		Updates(map[string]any{"status": "offline", "last_seen_at": offlineAt}).Error)
+
+	sum3, err := RunRollup(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, sum3.MeasuredRows)
+	require.Equal(t, 1, sum3.WrittenRows)
+	require.Equal(t, 1, sum3.SkippedUnchangedRows)
+	require.Greater(t, CurrentRollupGeneration(), genAfterFirst)
+
+	rows, _, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, networkquality.MatrixQuery{
+		Page: 1, PageSize: 10, NodeID: "edge-cand", ClientASN: 9808, ClientCountry: "CN", IPFamily: "ipv4",
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, networkquality.QualityStateStale, rows[0].QualityState)
+	require.Equal(t, 0.0, rows[0].ExplorePriority)
+}
+
+func TestRollupPrunesByLastObservedAtNotUpdatedAt(t *testing.T) {
+	cleanup := setupNetQualityTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	expiredObs := now.Add(-8 * 24 * time.Hour)
+	keptObs := now.Add(-3 * 24 * time.Hour)
+
+	require.NoError(t, networkquality.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
+		{
+			NodeID: "edge-expired", NodeASN: 13335, ClientASN: 4134, ClientCountry: "CN", IPFamily: "ipv4",
+			AggregationLevel: networkquality.QualityAggregationLevelCountry, StatsVersion: networkquality.StatsVersionHist64,
+			EffectiveRTTMs: 30, QualityScore: 80, Confidence: 0.4, QualityState: networkquality.QualityStateStale,
+			DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: &expiredObs,
+		},
+		{
+			NodeID: "edge-kept", NodeASN: 13335, ClientASN: 4809, ClientCountry: "CN", IPFamily: "ipv4",
+			AggregationLevel: networkquality.QualityAggregationLevelCountry, StatsVersion: networkquality.StatsVersionHist64,
+			EffectiveRTTMs: 40, QualityScore: 70, Confidence: 0.4, QualityState: networkquality.QualityStateStale,
+			DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: &keptObs,
+		},
+		{
+			NodeID: "edge-null", NodeASN: 13335, ClientASN: 9808, ClientCountry: "CN", IPFamily: "ipv4",
+			AggregationLevel: networkquality.QualityAggregationLevelCountry, StatsVersion: networkquality.StatsVersionHist64,
+			EffectiveRTTMs: 50, QualityScore: 60, Confidence: 0.4, QualityState: networkquality.QualityStateStale,
+			DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: nil,
+		},
+	}))
+
+	// Force recent updated_at on edge-expired (reproducing the bug where updated_at lagged 7d beyond last_observed_at),
+	// and expired updated_at on edge-null to test the NULL last_observed_at fallback.
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareNetworkQualityMatrix{}).
+		Where("node_id = ?", "edge-expired").
+		Update("updated_at", now.Add(-time.Minute)).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareNetworkQualityMatrix{}).
+		Where("node_id = ?", "edge-null").
+		Update("updated_at", now.Add(-8*24*time.Hour)).Error)
+
+	summary, err := RunRollup(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), summary.PrunedRows)
+	require.Equal(t, 1, summary.MeasuredRows)
+	require.Equal(t, 0, summary.WrittenRows)
+	require.Equal(t, 1, summary.SkippedUnchangedRows)
+
+	remaining, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	require.NoError(t, err)
+	require.Len(t, remaining, 1)
+	require.Equal(t, "edge-kept", remaining[0].NodeID)
+}

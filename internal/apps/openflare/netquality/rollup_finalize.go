@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -41,21 +40,24 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	}
 
 	now := time.Now().UTC()
-	inputs, err := loadRollupInputs(ctx, now)
+	rc, err := loadRollupContext(ctx, now)
 	if err != nil {
 		return nil, err
 	}
-	groups := accumulateRollupGroups(inputs, now)
-
-	rows := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(groups)+len(inputs.prevByKey))
-	for key, acc := range groups {
-		rows = append(rows, finalizeMeasuredRow(acc, inputs.nodeByID[key.nodeID], inputs.prevByKey[key], now))
+	groups, samplesRead, err := streamAndAccumulateRollupGroups(ctx, rc, now)
+	if err != nil {
+		return nil, err
 	}
-	for key, prev := range inputs.prevByKey {
+
+	rows := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(groups)+len(rc.prevByKey))
+	for key, acc := range groups {
+		rows = append(rows, finalizeMeasuredRow(acc, rc.nodeByID[key.nodeID], rc.prevByKey[key], now))
+	}
+	for key, prev := range rc.prevByKey {
 		if _, ok := groups[key]; ok || prev == nil || prev.LastObservedAt == nil {
 			continue
 		}
-		if now.Sub(*prev.LastObservedAt) > rollupStaleRetention {
+		if prev.StatsVersion < networkquality.StatsVersionHist64 || now.Sub(*prev.LastObservedAt) > rollupStaleRetention {
 			continue
 		}
 		staleRow := *prev
@@ -67,20 +69,27 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 		staleRow.ConsecutiveGoodWindows = 0
 		rows = append(rows, &staleRow)
 	}
-	assignExplorePriorities(rows, inputs.nodeByID, now)
+	assignExplorePriorities(rows, rc.nodeByID, now)
 
-	pruned, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, rows, now.Add(-rollupStaleRetention))
+	changedRows := filterChangedMatrixRows(rows, rc.prevByKey)
+	skippedUnchanged := len(rows) - len(changedRows)
+
+	pruned, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, changedRows, now.Add(-rollupStaleRetention))
 	if err != nil {
 		return nil, fmt.Errorf("replace network quality matrix snapshot: %w", err)
 	}
-	rollupGeneration.Add(1)
+	if len(changedRows) > 0 || pruned > 0 {
+		rollupGeneration.Add(1)
+	}
 
 	return &RollupSummary{
-		SamplesRead:   len(inputs.samples),
-		MeasuredRows:  len(rows),
-		PredictedRows: 0,
-		PrunedRows:    pruned,
-		DurationMs:    time.Since(started).Milliseconds(),
+		SamplesRead:          samplesRead,
+		MeasuredRows:         len(rows),
+		WrittenRows:          len(changedRows),
+		SkippedUnchangedRows: skippedUnchanged,
+		PredictedRows:        0,
+		PrunedRows:           pruned,
+		DurationMs:           time.Since(started).Milliseconds(),
 	}, nil
 }
 
@@ -181,7 +190,7 @@ func finalizeMeasuredRow(
 		tcpP50, tcpRetrans, tcpActiveP50, tcpActiveLoss, icmpActiveP50, icmpActiveLoss, traceP50, traceLoss,
 	)
 
-	rttEWMA := computeOrderedEWMA(acc.ewmaPoints, measurementSource)
+	rttEWMA := acc.resolveEWMA(measurementSource)
 	if rttEWMA <= 0 {
 		rttEWMA = baselineRTT
 	}
@@ -348,45 +357,128 @@ func resolveSourceRTTAndLoss(hist *WeightedLogHistogram64, legP50Sum, legWeight,
 	return p50, loss
 }
 
-func computeOrderedEWMA(points []ewmaObservation, preferredSource string) float64 {
-	if len(points) == 0 {
-		return 0
+func filterChangedMatrixRows(
+	rows []*networkquality.OpenFlareNetworkQualityMatrix,
+	prevByKey map[matrixGroupKey]*networkquality.OpenFlareNetworkQualityMatrix,
+) []*networkquality.OpenFlareNetworkQualityMatrix {
+	if len(rows) == 0 {
+		return nil
 	}
-	filtered := make([]ewmaObservation, 0, len(points))
-	for _, pt := range points {
-		if pt.rttMs <= 0 {
+	changed := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(rows))
+	for _, row := range rows {
+		if row == nil || strings.TrimSpace(row.NodeID) == "" || row.ClientASN == 0 {
 			continue
 		}
-		if preferredSource != "" && preferredSource != networkquality.MeasurementSourceNone && pt.source != preferredSource {
+		prev := prevByKey[matrixGroupKeyForRow(row)]
+		if matrixRowBusinessEqual(row, prev) {
 			continue
 		}
-		filtered = append(filtered, pt)
+		changed = append(changed, row)
 	}
-	if len(filtered) == 0 {
-		for _, pt := range points {
-			if pt.rttMs > 0 {
-				filtered = append(filtered, pt)
-			}
-		}
+	return changed
+}
+
+func matrixRowBusinessEqual(next, prev *networkquality.OpenFlareNetworkQualityMatrix) bool {
+	if next == nil || prev == nil {
+		return next == nil && prev == nil
 	}
-	if len(filtered) == 0 {
-		return 0
+	return matrixRowIdentityAndMetaEqual(next, prev) &&
+		matrixRowTCPEqual(next, prev) &&
+		matrixRowProbeTraceEqual(next, prev) &&
+		matrixRowScoreAndAdaptiveEqual(next, prev)
+}
+
+func matrixRowIdentityAndMetaEqual(a, b *networkquality.OpenFlareNetworkQualityMatrix) bool {
+	return a.NodeASN == b.NodeASN &&
+		normalizeMatrixStatsVersion(a.StatsVersion) == normalizeMatrixStatsVersion(b.StatsVersion) &&
+		strings.TrimSpace(a.ClientASNName) == strings.TrimSpace(b.ClientASNName) &&
+		normalizeMatrixTracePath(a.TraceASPath) == normalizeMatrixTracePath(b.TraceASPath) &&
+		a.GeoSource == b.GeoSource &&
+		a.MeasurementSource == b.MeasurementSource &&
+		normalizeMatrixQualityState(a.QualityState) == normalizeMatrixQualityState(b.QualityState) &&
+		a.ConsecutiveGoodWindows == b.ConsecutiveGoodWindows &&
+		normalizeMatrixDataSource(a.DataSource) == normalizeMatrixDataSource(b.DataSource) &&
+		a.ProbeProto == b.ProbeProto
+}
+
+func matrixRowTCPEqual(a, b *networkquality.OpenFlareNetworkQualityMatrix) bool {
+	return almostEqualFloat(a.TCPRTTP50Ms, b.TCPRTTP50Ms) &&
+		almostEqualFloat(a.TCPRTTP95Ms, b.TCPRTTP95Ms) &&
+		almostEqualFloat(a.TCPMinRTTMs, b.TCPMinRTTMs) &&
+		almostEqualFloat(a.TCPRetransRate, b.TCPRetransRate) &&
+		a.TCPSampleCount == b.TCPSampleCount &&
+		equalOptionalTime(a.TCPLastSeenAt, b.TCPLastSeenAt)
+}
+
+func matrixRowProbeTraceEqual(a, b *networkquality.OpenFlareNetworkQualityMatrix) bool {
+	return almostEqualFloat(a.ProbeRTTP50Ms, b.ProbeRTTP50Ms) &&
+		almostEqualFloat(a.ProbeLossRate, b.ProbeLossRate) &&
+		a.ProbeSampleCount == b.ProbeSampleCount &&
+		equalOptionalTime(a.ProbeLastSeenAt, b.ProbeLastSeenAt) &&
+		almostEqualFloat(a.TraceRTTP50Ms, b.TraceRTTP50Ms) &&
+		almostEqualFloat(a.TraceLossRate, b.TraceLossRate) &&
+		a.TraceHopCount == b.TraceHopCount &&
+		a.TraceSampleCount == b.TraceSampleCount &&
+		equalOptionalTime(a.TraceLastSeenAt, b.TraceLastSeenAt)
+}
+
+func matrixRowScoreAndAdaptiveEqual(a, b *networkquality.OpenFlareNetworkQualityMatrix) bool {
+	return almostEqualFloat(a.EffectiveRTTMs, b.EffectiveRTTMs) &&
+		almostEqualFloat(a.ObservedRTTMs, b.ObservedRTTMs) &&
+		almostEqualFloat(a.PredictedRTTMs, b.PredictedRTTMs) &&
+		almostEqualFloat(a.ShortRTTP50Ms, b.ShortRTTP50Ms) &&
+		almostEqualFloat(a.ShortRTTP95Ms, b.ShortRTTP95Ms) &&
+		a.ShortSampleCount == b.ShortSampleCount &&
+		almostEqualFloat(a.RTTEWMAms, b.RTTEWMAms) &&
+		a.DistinctPrefixCount == b.DistinctPrefixCount &&
+		almostEqualFloat(a.GeoBaseRTTMs, b.GeoBaseRTTMs) &&
+		almostEqualFloat(a.GeoAccuracyKm, b.GeoAccuracyKm) &&
+		almostEqualFloat(a.GeoConfidence, b.GeoConfidence) &&
+		almostEqualFloat(a.QualityScore, b.QualityScore) &&
+		almostEqualFloat(a.Confidence, b.Confidence) &&
+		almostEqualFloat(a.ExplorePriority, b.ExplorePriority) &&
+		equalOptionalTime(a.LastObservedAt, b.LastObservedAt)
+}
+
+func almostEqualFloat(a, b float64) bool {
+	return math.Abs(a-b) <= floatEqualityEpsilon
+}
+
+func equalOptionalTime(a, b *time.Time) bool {
+	aEmpty := a == nil || a.IsZero()
+	bEmpty := b == nil || b.IsZero()
+	if aEmpty || bEmpty {
+		return aEmpty && bEmpty
 	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		return filtered[i].capturedAt.Before(filtered[j].capturedAt)
-	})
-	ewma := filtered[0].rttMs
-	prevT := filtered[0].capturedAt
-	for i := 1; i < len(filtered); i++ {
-		dtHours := max(0.0, filtered[i].capturedAt.Sub(prevT).Hours())
-		alpha := 1.0 - math.Exp(-dtHours/ewmaHalfLifeHours)
-		if alpha < ewmaZeroDtAlpha {
-			alpha = ewmaZeroDtAlpha
-		}
-		ewma = alpha*filtered[i].rttMs + (1.0-alpha)*ewma
-		prevT = filtered[i].capturedAt
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
+}
+
+func normalizeMatrixStatsVersion(v int) int {
+	if v <= 0 {
+		return networkquality.StatsVersionHist64
 	}
-	return ewma
+	return v
+}
+
+func normalizeMatrixTracePath(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "[]"
+	}
+	return s
+}
+
+func normalizeMatrixDataSource(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return networkquality.QualityMatrixDataSourceMeasured
+	}
+	return s
+}
+
+func normalizeMatrixQualityState(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return networkquality.QualityStateHealthy
+	}
+	return s
 }
 
 func latestTimePtr(candidates ...*time.Time) *time.Time {

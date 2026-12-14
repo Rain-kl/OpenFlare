@@ -95,9 +95,11 @@ func (h *RollupHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult
 		}, nil
 	}
 	msg := fmt.Sprintf(
-		"Network quality rollup finished: samples=%d measured_rows=%d pruned=%d (%dms)",
+		"Network quality rollup finished: samples=%d measured_rows=%d written=%d skipped_unchanged=%d pruned=%d (%dms)",
 		summary.SamplesRead,
 		summary.MeasuredRows,
+		summary.WrittenRows,
+		summary.SkippedUnchangedRows,
 		summary.PrunedRows,
 		summary.DurationMs,
 	)
@@ -110,12 +112,14 @@ func (h *RollupHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult
 
 // RollupSummary reports counts from one matrix rollup cycle.
 type RollupSummary struct {
-	Skipped       bool  `json:"skipped,omitempty"`
-	SamplesRead   int   `json:"samples_read"`
-	MeasuredRows  int   `json:"measured_rows"`
-	PredictedRows int   `json:"predicted_rows"`
-	PrunedRows    int64 `json:"pruned_rows"`
-	DurationMs    int64 `json:"duration_ms"`
+	Skipped              bool  `json:"skipped,omitempty"`
+	SamplesRead          int   `json:"samples_read"`
+	MeasuredRows         int   `json:"measured_rows"`
+	WrittenRows          int   `json:"written_rows,omitempty"`
+	SkippedUnchangedRows int   `json:"skipped_unchanged_rows,omitempty"`
+	PredictedRows        int   `json:"predicted_rows"`
+	PrunedRows           int64 `json:"pruned_rows"`
+	DurationMs           int64 `json:"duration_ms"`
 }
 
 type matrixGroupKey struct {
@@ -135,10 +139,62 @@ type tracePathKey struct {
 	ipFamily      string
 }
 
-type ewmaObservation struct {
-	capturedAt time.Time
-	rttMs      float64
-	source     string
+const (
+	ewmaSourceTCPPassive = iota
+	ewmaSourceTCPActive
+	ewmaSourceICMPActive
+	ewmaSourceTraceroute
+	ewmaSourceCount
+)
+
+type ewmaStreamAccum struct {
+	count     int
+	sum       float64
+	remWeight float64
+	prevTime  time.Time
+	prevRTT   float64
+}
+
+func (a *ewmaStreamAccum) addReverse(capturedAt time.Time, rttMs float64) {
+	if rttMs <= 0 {
+		return
+	}
+	if a.count == 0 {
+		a.count = 1
+		a.remWeight = 1.0
+		a.prevTime = capturedAt
+		a.prevRTT = rttMs
+		return
+	}
+	dtHours := max(0.0, a.prevTime.Sub(capturedAt).Hours())
+	alpha := max(ewmaZeroDtAlpha, 1.0-math.Exp(-dtHours/ewmaHalfLifeHours))
+	a.sum += a.remWeight * alpha * a.prevRTT
+	a.remWeight *= 1.0 - alpha
+	a.prevTime = capturedAt
+	a.prevRTT = rttMs
+	a.count++
+}
+
+func (a *ewmaStreamAccum) value() float64 {
+	if a.count == 0 {
+		return 0
+	}
+	return a.sum + a.remWeight*a.prevRTT
+}
+
+func ewmaSourceIndex(source string) int {
+	switch source {
+	case networkquality.SourceTCPPassive:
+		return ewmaSourceTCPPassive
+	case networkquality.SourceTCPActive:
+		return ewmaSourceTCPActive
+	case networkquality.SourceICMPActive:
+		return ewmaSourceICMPActive
+	case networkquality.SourceTraceroute:
+		return ewmaSourceTraceroute
+	default:
+		return -1
+	}
 }
 
 type pairAccum struct {
@@ -199,25 +255,28 @@ type pairAccum struct {
 	traceLegWeight  float64
 	traceLegP50Sum  float64
 
-	ewmaPoints []ewmaObservation
+	ewmaBySource [ewmaSourceCount]ewmaStreamAccum
+	ewmaAny      ewmaStreamAccum
 
 	shortWin   windowGroup
 	instantWin windowGroup
 }
 
-type rollupInputs struct {
-	samples    []analyticsmodel.NetworkQualitySample
+func (acc *pairAccum) resolveEWMA(preferredSource string) float64 {
+	if idx := ewmaSourceIndex(preferredSource); idx >= 0 && acc.ewmaBySource[idx].count > 0 {
+		return acc.ewmaBySource[idx].value()
+	}
+	return acc.ewmaAny.value()
+}
+
+type rollupContext struct {
 	nodeByID   map[string]cpnode.OpenFlareNode
 	tracePaths map[tracePathKey]string
 	prevByKey  map[matrixGroupKey]*networkquality.OpenFlareNetworkQualityMatrix
 }
 
-func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error) {
+func loadRollupContext(ctx context.Context, now time.Time) (*rollupContext, error) {
 	since := now.Add(-rollupLookbackWindow)
-	samples, err := loadPaginatedQualitySamples(ctx, since)
-	if err != nil {
-		return nil, fmt.Errorf("list quality samples: %w", err)
-	}
 	traces, err := networkquality.ListRecentOpenFlareTracerouteRecordsSince(ctx, since, maxRollupTraces)
 	if err != nil {
 		logger.WarnF(ctx, "[NetQuality] list recent traceroute records warning: %v", err)
@@ -244,41 +303,51 @@ func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error)
 
 	prevByKey := make(map[matrixGroupKey]*networkquality.OpenFlareNetworkQualityMatrix, len(prevRows))
 	for _, row := range prevRows {
-		if row == nil || row.NodeID == "" || row.ClientASN == 0 {
+		if row == nil || strings.TrimSpace(row.NodeID) == "" || row.ClientASN == 0 {
 			continue
 		}
-		prevByKey[matrixGroupKey{
-			nodeID:           row.NodeID,
-			clientASN:        row.ClientASN,
-			clientCountry:    strings.ToUpper(strings.TrimSpace(row.ClientCountry)),
-			clientRegion:     strings.ToUpper(strings.TrimSpace(row.ClientRegion)),
-			ipFamily:         normalizePredictorIPFamily(row.IPFamily),
-			aggregationLevel: normalizePredictorAggLevel(row.AggregationLevel),
-		}] = row
+		prevByKey[matrixGroupKeyForRow(row)] = row
 	}
 
-	return &rollupInputs{
-		samples:    samples,
+	return &rollupContext{
 		nodeByID:   nodeByID,
 		tracePaths: latestTracePaths(traces),
 		prevByKey:  prevByKey,
 	}, nil
 }
 
-func loadPaginatedQualitySamples(ctx context.Context, since time.Time) ([]analyticsmodel.NetworkQualitySample, error) {
-	var all []analyticsmodel.NetworkQualitySample
+func matrixGroupKeyForRow(row *networkquality.OpenFlareNetworkQualityMatrix) matrixGroupKey {
+	return matrixGroupKey{
+		nodeID:           strings.TrimSpace(row.NodeID),
+		clientASN:        row.ClientASN,
+		clientCountry:    strings.ToUpper(strings.TrimSpace(row.ClientCountry)),
+		clientRegion:     strings.ToUpper(strings.TrimSpace(row.ClientRegion)),
+		ipFamily:         normalizePredictorIPFamily(row.IPFamily),
+		aggregationLevel: normalizePredictorAggLevel(row.AggregationLevel),
+	}
+}
+
+func streamAndAccumulateRollupGroups(
+	ctx context.Context,
+	rc *rollupContext,
+	now time.Time,
+) (map[matrixGroupKey]*pairAccum, int, error) {
+	since := now.Add(-rollupLookbackWindow)
+	groups := make(map[matrixGroupKey]*pairAccum)
 	var beforeTime *time.Time
 	var beforeID uint64
-	for len(all) < maxRollupTotalSamples {
-		pageLimit := min(rollupSamplePageSize, maxRollupTotalSamples-len(all))
+	totalRead := 0
+	for totalRead < maxRollupTotalSamples {
+		pageLimit := min(rollupSamplePageSize, maxRollupTotalSamples-totalRead)
 		page, err := networkquality.ListOpenFlareNetworkQualitySamplesPage(ctx, since, beforeTime, beforeID, pageLimit)
 		if err != nil {
-			return nil, err
+			return nil, 0, fmt.Errorf("list quality samples: %w", err)
 		}
 		if len(page) == 0 {
 			break
 		}
-		all = append(all, page...)
+		totalRead += len(page)
+		accumulateSamplePage(groups, page, rc, now)
 		if len(page) < pageLimit {
 			break
 		}
@@ -290,17 +359,31 @@ func loadPaginatedQualitySamples(ctx context.Context, since time.Time) ([]analyt
 		beforeTime = &t
 		beforeID = last.ID
 	}
-	if len(all) >= maxRollupTotalSamples {
+	if totalRead >= maxRollupTotalSamples {
 		logger.WarnF(ctx, "[NetQuality] rollup sample load reached cap (%d since %s); excess samples truncated", maxRollupTotalSamples, since.UTC().Format(time.RFC3339))
 	}
-	return all, nil
+	return groups, totalRead, nil
 }
 
-func accumulateRollupGroups(inputs *rollupInputs, now time.Time) map[matrixGroupKey]*pairAccum {
-	groups := make(map[matrixGroupKey]*pairAccum)
+type decodedSampleObs struct {
+	hist           *LogHistogram64
+	hasV2Hist      bool
+	pointRTT       float64
+	prefixSketch   *PrefixSketch
+	hasSketchField bool
+	decay          float64
+	capturedAt     time.Time
+	now            time.Time
+}
 
-	for i := range inputs.samples {
-		s := inputs.samples[i]
+func accumulateSamplePage(
+	groups map[matrixGroupKey]*pairAccum,
+	page []analyticsmodel.NetworkQualitySample,
+	rc *rollupContext,
+	now time.Time,
+) {
+	for i := range page {
+		s := &page[i]
 		nodeID := strings.TrimSpace(s.NodeID)
 		if nodeID == "" || s.ClientASN == 0 {
 			continue
@@ -322,6 +405,24 @@ func accumulateRollupGroups(inputs *rollupInputs, now time.Time) map[matrixGroup
 		ageHours := max(0.0, now.Sub(capturedAt).Hours())
 		decay := math.Exp(-math.Ln2 * ageHours / rollupHalfLifeHours)
 
+		// Decode histogram and prefix sketch once per sample before fanning into country/region/window buckets.
+		decodedHist, hasV2Hist := decodeSampleHistogram(s)
+		decodedSketch, hasSketchField := decodeSamplePrefixSketch(s)
+		pointRTT := s.RTTP50Ms
+		if decodedHist != nil {
+			pointRTT = decodedHist.Quantile(percentileMedian)
+		}
+		obs := decodedSampleObs{
+			hist:           decodedHist,
+			hasV2Hist:      hasV2Hist,
+			pointRTT:       pointRTT,
+			prefixSketch:   decodedSketch,
+			hasSketchField: hasSketchField,
+			decay:          decay,
+			capturedAt:     capturedAt,
+			now:            now,
+		}
+
 		// Always aggregate into country-level row (region = "").
 		countryKey := matrixGroupKey{
 			nodeID:           nodeID,
@@ -331,8 +432,8 @@ func accumulateRollupGroups(inputs *rollupInputs, now time.Time) map[matrixGroup
 			ipFamily:         ipFamily,
 			aggregationLevel: networkquality.QualityAggregationLevelCountry,
 		}
-		countryAcc := ensurePairAccum(groups, countryKey, inputs, s.NodeASN)
-		applySampleToPair(countryAcc, &s, decay, capturedAt, now)
+		countryAcc := ensurePairAccum(groups, countryKey, rc, s.NodeASN)
+		applySampleToPair(countryAcc, s, obs)
 
 		// Additionally aggregate into region-level row only when country is in drilldown whitelist and region is known.
 		if rawRegion != "" && pkgnetintel.IsRegionDrilldownCountry(country) {
@@ -344,11 +445,10 @@ func accumulateRollupGroups(inputs *rollupInputs, now time.Time) map[matrixGroup
 				ipFamily:         ipFamily,
 				aggregationLevel: networkquality.QualityAggregationLevelRegion,
 			}
-			regionAcc := ensurePairAccum(groups, regionKey, inputs, s.NodeASN)
-			applySampleToPair(regionAcc, &s, decay, capturedAt, now)
+			regionAcc := ensurePairAccum(groups, regionKey, rc, s.NodeASN)
+			applySampleToPair(regionAcc, s, obs)
 		}
 	}
-	return groups
 }
 
 func resolveSampleTime(captured, created, fallback time.Time) time.Time {
@@ -364,7 +464,7 @@ func resolveSampleTime(captured, created, fallback time.Time) time.Time {
 func ensurePairAccum(
 	groups map[matrixGroupKey]*pairAccum,
 	key matrixGroupKey,
-	inputs *rollupInputs,
+	rc *rollupContext,
 	sampleNodeASN uint32,
 ) *pairAccum {
 	acc := groups[key]
@@ -372,7 +472,7 @@ func ensurePairAccum(
 		return acc
 	}
 	nodeASN := sampleNodeASN
-	if n, ok := inputs.nodeByID[key.nodeID]; ok && n.ASN > 0 {
+	if n, ok := rc.nodeByID[key.nodeID]; ok && n.ASN > 0 {
 		nodeASN = n.ASN
 	}
 	acc = &pairAccum{
@@ -383,7 +483,7 @@ func ensurePairAccum(
 		clientRegion:     key.clientRegion,
 		ipFamily:         key.ipFamily,
 		aggregationLevel: key.aggregationLevel,
-		traceASPathJSON:  resolveTracePath(inputs.tracePaths, key),
+		traceASPathJSON:  resolveTracePath(rc.tracePaths, key),
 	}
 	groups[key] = acc
 	return acc
@@ -403,50 +503,58 @@ func resolveTracePath(paths map[tracePathKey]string, key matrixGroupKey) string 
 	return ""
 }
 
-func applySampleToPair(acc *pairAccum, s *analyticsmodel.NetworkQualitySample, decay float64, capturedAt, now time.Time) {
+func applySampleToPair(acc *pairAccum, s *analyticsmodel.NetworkQualitySample, obs decodedSampleObs) {
 	sampleCount := max(1, int(s.SampleCount))
-	bucketWeight := decay * math.Max(1.0, math.Log1p(float64(sampleCount)))
+	bucketWeight := obs.decay * math.Max(1.0, math.Log1p(float64(sampleCount)))
 
-	accumulateSamplePrefixes(acc, s)
-	accumulateSampleGeo(acc, s, decay)
-	decodedHist := decodeSampleHist(acc, s)
-
-	pointRTT := s.RTTP50Ms
-	if decodedHist != nil {
-		pointRTT = decodedHist.Quantile(percentileMedian)
-	}
-	if pointRTT > 0 {
-		acc.ewmaPoints = append(acc.ewmaPoints, ewmaObservation{
-			capturedAt: capturedAt,
-			rttMs:      pointRTT,
-			source:     s.Source,
-		})
+	accumulateSamplePrefixes(acc, s, obs.prefixSketch, obs.hasSketchField)
+	accumulateSampleGeo(acc, s, obs.decay)
+	if obs.hasV2Hist {
+		acc.hasV2Hist = true
 	}
 
-	accumulateSampleSource(acc, s, decodedHist, decay, bucketWeight, sampleCount, capturedAt)
+	if obs.pointRTT > 0 {
+		acc.ewmaAny.addReverse(obs.capturedAt, obs.pointRTT)
+		if idx := ewmaSourceIndex(s.Source); idx >= 0 {
+			acc.ewmaBySource[idx].addReverse(obs.capturedAt, obs.pointRTT)
+		}
+	}
 
-	age := max(time.Duration(0), now.Sub(capturedAt))
+	accumulateSampleSource(acc, s, obs.hist, obs.decay, bucketWeight, sampleCount, obs.capturedAt)
+
+	age := max(time.Duration(0), obs.now.Sub(obs.capturedAt))
 	if age <= shortLatencyWindow {
 		shortDecay := math.Exp(-math.Ln2 * age.Minutes() / shortHalfLifeMinutes)
 		shortWeight := shortDecay * math.Max(1.0, math.Log1p(float64(sampleCount)))
-		applySampleToWindowGroup(&acc.shortWin, s, decodedHist, shortDecay, shortWeight, sampleCount)
+		applySampleToWindowGroup(&acc.shortWin, s, obs.hist, obs.prefixSketch, obs.hasSketchField, shortDecay, shortWeight, sampleCount)
 	}
 	if age <= instantLatencyWindow {
 		instantWeight := math.Max(1.0, math.Log1p(float64(sampleCount)))
-		applySampleToWindowGroup(&acc.instantWin, s, decodedHist, 1.0, instantWeight, sampleCount)
+		applySampleToWindowGroup(&acc.instantWin, s, obs.hist, obs.prefixSketch, obs.hasSketchField, 1.0, instantWeight, sampleCount)
 	}
 }
 
-func accumulateSamplePrefixes(acc *pairAccum, s *analyticsmodel.NetworkQualitySample) {
-	if strings.TrimSpace(s.PrefixSketch) != "" {
-		if sk, err := DecodePrefixSketch(s.PrefixSketch); err == nil {
-			acc.prefixSketch.Union(sk)
+func accumulateSamplePrefixes(acc *pairAccum, s *analyticsmodel.NetworkQualitySample, decodedSketch *PrefixSketch, hasSketchField bool) {
+	if hasSketchField {
+		if decodedSketch != nil {
+			acc.prefixSketch.Union(decodedSketch)
 		}
 		return
 	}
 	if int(s.DistinctPrefixCount) > acc.legacyMaxPfx {
 		acc.legacyMaxPfx = int(s.DistinctPrefixCount)
 	}
+}
+
+func decodeSamplePrefixSketch(s *analyticsmodel.NetworkQualitySample) (*PrefixSketch, bool) {
+	if strings.TrimSpace(s.PrefixSketch) == "" {
+		return nil, false
+	}
+	sk, err := DecodePrefixSketch(s.PrefixSketch)
+	if err != nil {
+		return nil, true
+	}
+	return sk, true
 }
 
 func accumulateSampleGeo(acc *pairAccum, s *analyticsmodel.NetworkQualitySample, decay float64) {
@@ -473,16 +581,15 @@ func normalizeSampleGeoAccuracy(accKm float64, geoSource string) float64 {
 	return minGeoSourceWeightFallback
 }
 
-func decodeSampleHist(acc *pairAccum, s *analyticsmodel.NetworkQualitySample) *LogHistogram64 {
+func decodeSampleHistogram(s *analyticsmodel.NetworkQualitySample) (*LogHistogram64, bool) {
 	if s.StatsVersion < networkquality.StatsVersionHist64 || strings.TrimSpace(s.RTTHist) == "" {
-		return nil
+		return nil, false
 	}
 	h, err := DecodeLogHistogram64(s.RTTHist)
 	if err != nil || h.Count == 0 {
-		return nil
+		return nil, false
 	}
-	acc.hasV2Hist = true
-	return h
+	return h, true
 }
 
 func accumulateSampleSource(

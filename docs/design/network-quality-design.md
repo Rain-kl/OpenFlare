@@ -46,7 +46,7 @@ BGP 的 IP 最长前缀匹配与 ASN 分页共用紧凑只读二进制索引 `bg
 
 ## 3. 自适应多窗口质量矩阵与 5 级预测器
 
-异步任务 `of_netquality_rollup` 定期扫描最近 24 小时内的 `of_network_quality_samples`（含主动与被动来源，单次最多读取 `100,000` 条）以及 `of_traceroute_records`（最多 `5,000` 条），合并生成两级聚合行（`country` 与白名单国家的 `region` 级下钻）写入 `of_network_quality_matrix`。
+异步任务 `of_netquality_rollup` 按 `(captured_at DESC, id DESC)` 键集分页（每页 `5,000` 条、最多 `100,000` 条）流式消费最近 24 小时内的 `of_network_quality_samples`（每页即刻反序累加 EWMA 并完成直方图 / `PrefixSketch` 单次解码与分桶聚合，不再保留全量样本切片）以及 `of_traceroute_records`（最多 `5,000` 条），合并生成两级聚合行（`country` 与白名单国家的 `region` 级下钻）；与上一轮实测矩阵做全字段业务比对后，仅对新增或状态/置信度/探索优先级/指标发生变化的记录增量 UPSERT 写入 `of_network_quality_matrix`，并在事务内按 `last_observed_at`（`NULL` 回退 `updated_at`）清理超过 `7` 天的过期记录，未变化陈旧行跳过写入并保留至 7 天窗口期满。
 
 ### 3.1 多时间窗口自适应状态机 (`adaptive_state.go`)
 

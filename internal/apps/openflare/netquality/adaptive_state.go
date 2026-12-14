@@ -5,7 +5,6 @@ package netquality
 
 import (
 	"math"
-	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
@@ -109,6 +108,8 @@ func applySampleToWindowGroup(
 	wg *windowGroup,
 	s *analyticsmodel.NetworkQualitySample,
 	decodedHist *LogHistogram64,
+	decodedSketch *PrefixSketch,
+	hasSketchField bool,
 	decay, bucketWeight float64,
 	sampleCount int,
 ) {
@@ -128,9 +129,9 @@ func applySampleToWindowGroup(
 	} else {
 		b.lossSum += s.LossRate * bucketWeight
 	}
-	if strings.TrimSpace(s.PrefixSketch) != "" {
-		if sk, err := DecodePrefixSketch(s.PrefixSketch); err == nil {
-			b.prefixes.Union(sk)
+	if hasSketchField {
+		if decodedSketch != nil {
+			b.prefixes.Union(decodedSketch)
 		}
 	} else if int(s.DistinctPrefixCount) > b.legMaxPfx {
 		b.legMaxPfx = int(s.DistinctPrefixCount)
@@ -423,7 +424,8 @@ func resolveRecoveryState(
 		return applyDegradedResolution(res, freshest)
 	}
 
-	hasFreshEvidence := prev.LastObservedAt == nil || (in.lastObservedAt != nil && in.lastObservedAt.After(*prev.LastObservedAt))
+	hasFreshEvidence := prev.LastObservedAt == nil ||
+		(in.lastObservedAt != nil && in.lastObservedAt.UTC().Truncate(time.Microsecond).After(prev.LastObservedAt.UTC().Truncate(time.Microsecond)))
 	nextGood := prev.ConsecutiveGoodWindows
 	if hasFreshEvidence {
 		nextGood++
