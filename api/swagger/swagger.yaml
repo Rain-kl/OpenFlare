@@ -6400,6 +6400,11 @@ definitions:
       body:
         type: string
         x-nullable: true
+      body_encoding:
+        enum:
+        - utf8
+        - base64
+        type: string
       body_state:
         enum:
         - absent
@@ -6408,11 +6413,17 @@ definitions:
         - withheld
         - projected
         type: string
+      body_truncated:
+        type: boolean
       headers:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.ProjectedHeader'
         type: array
       headers_truncated:
+        type: boolean
+      query:
+        type: string
+      query_truncated:
         type: boolean
     type: object
   apps_openflare_observability.requestPage:

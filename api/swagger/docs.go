@@ -45587,6 +45587,13 @@ const docTemplate = `{
                     "type": "string",
                     "x-nullable": true
                 },
+                "body_encoding": {
+                    "type": "string",
+                    "enum": [
+                        "utf8",
+                        "base64"
+                    ]
+                },
                 "body_state": {
                     "type": "string",
                     "enum": [
@@ -45597,6 +45604,9 @@ const docTemplate = `{
                         "projected"
                     ]
                 },
+                "body_truncated": {
+                    "type": "boolean"
+                },
                 "headers": {
                     "type": "array",
                     "items": {
@@ -45604,6 +45614,12 @@ const docTemplate = `{
                     }
                 },
                 "headers_truncated": {
+                    "type": "boolean"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "query_truncated": {
                     "type": "boolean"
                 }
             }

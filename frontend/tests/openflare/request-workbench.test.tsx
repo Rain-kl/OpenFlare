@@ -163,13 +163,16 @@ it('keeps rows collapsed until selected and loads protected details only on dema
         : page,
     );
   const read = vi.spyOn(AccessLogService, 'inspectDetail').mockResolvedValue({
+    query: 'token=raw-secret&id=1',
     headers: [
       { name: 'accept', value: 'application/json' },
+      { name: 'cookie', value: 'sid=raw-cookie' },
       { name: 'accept', value: null },
     ],
     headers_truncated: true,
     body_state: 'projected',
-    body: '{"page":3}',
+    body: '{"page":3,"password":"raw"}',
+    body_truncated: true,
   });
   const lookup = vi
     .spyOn(AccessLogService, 'temporal')
@@ -229,15 +232,26 @@ it('keeps rows collapsed until selected and loads protected details only on dema
   );
   expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByRole('tab', { name: t.payload }));
-  expect(await screen.findAllByText('accept')).toHaveLength(2);
+  expect(await screen.findByText('token=raw-secret&id=1')).toBeVisible();
+  expect(screen.getAllByText('accept')).toHaveLength(2);
+  expect(screen.getByText('sid=raw-cookie')).toBeVisible();
   expect(screen.getByText(t.withheld)).toBeVisible();
   expect(screen.getByText(t.truncated)).toBeVisible();
+  expect(screen.getByText(t.bodyTruncated)).toBeVisible();
+  expect(screen.getByRole('region', { name: t.headers })).toHaveClass(
+    'max-h-72',
+    'overflow-y-auto',
+  );
+  expect(screen.getByRole('region', { name: t.body })).toHaveClass(
+    'max-h-72',
+    'overflow-y-auto',
+  );
   expect(read).toHaveBeenCalledWith(id);
   expect(read).toHaveBeenCalledTimes(1);
-  expect(await screen.findByText('{"page":3}')).toBeVisible();
+  expect(await screen.findByText('{"page":3,"password":"raw"}')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'GET /two' }));
   expect(await screen.findByText(other)).toBeVisible();
-  expect(screen.queryByText('{"page":3}')).toBeNull();
+  expect(screen.queryByText('{"page":3,"password":"raw"}')).toBeNull();
   await user.click(screen.getByRole('tab', { name: t.payload }));
   expect(screen.getByText(t.disabled)).toBeVisible();
   expect(read).not.toHaveBeenCalledWith(other);
@@ -372,4 +386,25 @@ it('loads 50 at a time at the table end, retains rows on error, and de-duplicate
   expect(
     search.mock.calls.map(([q]) => [q?.p, q?.page_size, q?.since, q?.until]),
   ).toEqual([0, 1, 1].map((n) => [n, 50, first?.since, first?.until]));
+});
+
+it('toggles base64 binary body preview without altering raw payload', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(AccessLogService, 'searchRequests').mockResolvedValue(page);
+  const raw = btoa('hello\x00world');
+  vi.spyOn(AccessLogService, 'inspectDetail').mockResolvedValue({
+    headers: [{ name: 'content-encoding', value: 'gzip' }],
+    headers_truncated: false,
+    body_state: 'projected',
+    body: raw,
+    body_encoding: 'base64',
+  });
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'GET /demo' }));
+  await user.click(await screen.findByRole('tab', { name: t.payload }));
+  expect(await screen.findByText(raw)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: t.decodedText }));
+  expect(await screen.findByText(/hello/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: t.rawBase64 }));
+  expect(await screen.findByText(raw)).toBeVisible();
 });

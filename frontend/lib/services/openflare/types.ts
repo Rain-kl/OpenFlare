@@ -1077,6 +1077,8 @@ export interface RequestPage extends Omit<AccessLogList, 'items'> {
 }
 
 export interface RequestDetail {
+  query?: string;
+  query_truncated?: boolean;
   headers: { name: string; value: string | null }[] | null;
   headers_truncated: boolean;
   body_state:
@@ -1086,6 +1088,8 @@ export interface RequestDetail {
     | 'withheld'
     | 'projected';
   body: string | null;
+  body_encoding?: 'utf8' | 'base64';
+  body_truncated?: boolean;
 }
 
 export interface FoldedAccessLogFilters extends AccessLogFilters {

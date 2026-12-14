@@ -45580,6 +45580,13 @@
                     "type": "string",
                     "x-nullable": true
                 },
+                "body_encoding": {
+                    "type": "string",
+                    "enum": [
+                        "utf8",
+                        "base64"
+                    ]
+                },
                 "body_state": {
                     "type": "string",
                     "enum": [
@@ -45590,6 +45597,9 @@
                         "projected"
                     ]
                 },
+                "body_truncated": {
+                    "type": "boolean"
+                },
                 "headers": {
                     "type": "array",
                     "items": {
@@ -45597,6 +45607,12 @@
                     }
                 },
                 "headers_truncated": {
+                    "type": "boolean"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "query_truncated": {
                     "type": "boolean"
                 }
             }

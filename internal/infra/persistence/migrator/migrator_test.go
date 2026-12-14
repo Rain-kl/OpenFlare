@@ -751,3 +751,38 @@ func TestSQLiteLogTimeMigrationPreservesOffsetsAndPrecision(t *testing.T) {
 	require.Equal(t, "2026-12-11 23:59:59.999999999+00:00", edge)
 	require.Equal(t, "2026-12-12 00:00:00+00:00", audit)
 }
+
+func TestExpandRequestDetailsMigrationPreservesRows(t *testing.T) {
+	ctx := t.Context()
+	g, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := g.DB()
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	dir, err := fs.Sub(migrationFS, "goose/sqlite")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, dir, goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, 202612140005)
+	require.NoError(t, err)
+
+	reqID := strings.Repeat("a", 32)
+	checksum := strings.Repeat("b", 64)
+	require.NoError(t, g.Exec(`INSERT INTO of_request_details (access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum, expires_at_unix_us, detail_json) VALUES (1, '2026-12-14 00:00:00+00:00', ?, 'edge-1', 2, 3, ?, 9999999999999999, '{"old":1}')`, reqID, checksum).Error)
+
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+
+	var kept string
+	require.NoError(t, g.Raw("SELECT detail_json FROM of_request_details WHERE access_log_id = 1").Scan(&kept).Error)
+	require.Equal(t, `{"old":1}`, kept)
+
+	large := strings.Repeat("x", 131072)
+	require.NoError(t, g.Exec(`INSERT INTO of_request_details (access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum, expires_at_unix_us, detail_json) VALUES (2, '2026-12-14 00:00:00+00:00', ?, 'edge-1', 2, 3, ?, 9999999999999999, ?)`, reqID, checksum, large).Error)
+	require.Error(t, g.Exec(`INSERT INTO of_request_details (access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum, expires_at_unix_us, detail_json) VALUES (3, '2026-12-14 00:00:00+00:00', ?, 'edge-1', 2, 3, ?, 9999999999999999, ?)`, reqID, checksum, large+"y").Error)
+
+	_, err = provider.DownTo(ctx, 202612140005)
+	require.NoError(t, err)
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+}

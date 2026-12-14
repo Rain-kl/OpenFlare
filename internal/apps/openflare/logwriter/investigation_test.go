@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func investigationFixture(t *testing.T, dialect string, conn *gorm.DB) (*cpnode.
         "waf":{"action":"observed"},"site_match":{"route_id":2,"release_sequence":9,"payload_checksum":"%s"},
         "detections":{"events":[{"event_id":"%s","flow_id":1,"reason":"rule"},{"event_id":"%s","flow_id":2,"reason":"rule"}]}
       }]}],
-      "access_log_details":[{"batch_id":"%s","request_id":"%s","headers":[{"name":"cookie","value":null}],"body_state":"absent"}]
+      "access_log_details":[{"batch_id":"%s","request_id":"%s","query":"q=UNREDACTED","headers":[{"name":"cookie","value":"sid=UNREDACTED_COOKIE"}],"body_state":"projected","body":"{\"password\":\"UNREDACTED_BODY\"}"}]
     }`
 	data := protocol.NodePayload{
 		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
@@ -174,7 +175,13 @@ func exerciseInvestigationHandoff(t *testing.T, dialect string, conn *gorm.DB) {
 	stats := get("/ip-profiles/stats?remote_addr=192.0.2.18", http.StatusOK)
 	require.EqualValues(t, 1, stats["requests"])
 	detail := get("/"+caseRequest+"/detail", http.StatusOK)
-	require.Equal(t, []any{map[string]any{"name": "cookie", "value": nil}}, detail["headers"])
+	require.Equal(t, "q=UNREDACTED", detail["query"])
+	require.Equal(t, []any{map[string]any{"name": "cookie", "value": "sid=UNREDACTED_COOKIE"}}, detail["headers"])
+	require.Equal(t, `{"password":"UNREDACTED_BODY"}`, detail["body"])
+	var storedDetail string
+	require.NoError(t, conn.Raw("SELECT detail_json FROM of_request_details WHERE request_id = ?", caseRequest).Scan(&storedDetail).Error)
+	require.True(t, strings.HasPrefix(storedDetail, "enc:v1:"))
+	require.NotContains(t, storedDetail, "UNREDACTED")
 	active, err := logstore.Active(ctx)
 	require.NoError(t, err)
 	audits, total, err := active.UserAccessLogs.List(ctx, m.AccessLogFilter{UserIDs: []uint64{admin.ID}}, 0, 10)

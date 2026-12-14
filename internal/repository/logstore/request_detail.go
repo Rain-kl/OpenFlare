@@ -5,14 +5,22 @@ package logstore
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
@@ -36,9 +44,12 @@ const (
 	detailUniquenessLimit = 2
 	// Do not even transfer the projection out of the DB after absolute expiry.
 	detailColumns = "access_log_id, logged_at, request_id, node_id, site_route_id, site_release_sequence, site_payload_checksum, expires_at_unix_us, CASE WHEN expires_at_unix_us > ? THEN detail_json ELSE '' END AS detail_json"
+
+	detailCipherPrefix = "enc:v1:"
+	detailKeyContext   = "openflare:request_detail:v1:"
 )
 
-// Never log backend errors which may contain projected data.
+// Never log backend errors which may contain request data.
 func validProjection(content string) (*m.RequestProjection, bool) {
 	var p m.RequestProjection
 	if content == "" || len(content) > m.MaxRequestProjectionBytes || json.Unmarshal([]byte(content), &p) != nil || p.Canonical() != content {
@@ -47,24 +58,113 @@ func validProjection(content string) (*m.RequestProjection, bool) {
 	return &p, true
 }
 
-func validateDetails(rows []m.RequestDetail) error {
+func detailEncryptionKey() ([]byte, bool) {
+	if config.Config == nil {
+		return nil, false
+	}
+	secret := config.Config.App.SessionSecret
+	if strings.TrimSpace(secret) == "" {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(detailKeyContext + secret))
+	return sum[:], true
+}
+
+func detailAAD(r *m.RequestDetail) []byte {
+	return []byte(fmt.Sprintf("%d|%d|%s|%s|%d|%d|%s",
+		r.AccessLogID,
+		logTimestamp(r.LoggedAt).UnixMicro(),
+		r.RequestID,
+		r.NodeID,
+		r.SiteRouteID,
+		r.SiteReleaseSequence,
+		r.SitePayloadChecksum,
+	))
+}
+
+func sealDetailProjection(key []byte, row *m.RequestDetail) (string, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(row.Projection), detailAAD(row))
+	encoded := detailCipherPrefix + base64.StdEncoding.EncodeToString(sealed)
+	if len(encoded) > m.MaxStoredRequestDetailBytes {
+		return "", ErrRequestDetailUnavailable
+	}
+	return encoded, nil
+}
+
+func openDetailProjection(row *m.RequestDetail) (string, error) {
+	if !strings.HasPrefix(row.Projection, detailCipherPrefix) {
+		return row.Projection, nil
+	}
+	key, ok := detailEncryptionKey()
+	if !ok {
+		return "", ErrRequestDetailUnavailable
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(row.Projection, detailCipherPrefix))
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	nonceSize := gcm.NonceSize()
+	if len(raw) < nonceSize {
+		return "", ErrRequestDetailUnavailable
+	}
+	plaintext, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], detailAAD(row))
+	if err != nil {
+		return "", ErrRequestDetailUnavailable
+	}
+	return string(plaintext), nil
+}
+
+func prepareDetailsForStorage(rows []m.RequestDetail) ([]m.RequestDetail, error) {
 	if len(rows) > maxDetailRows {
-		return ErrRequestDetailUnavailable
+		return nil, ErrRequestDetailUnavailable
+	}
+	key, ok := detailEncryptionKey()
+	if !ok {
+		return nil, ErrRequestDetailUnavailable
 	}
 	now := time.Now().UnixMicro()
 	seen := make(map[uint64]bool, len(rows))
+	sealed := make([]m.RequestDetail, len(rows))
 	for i := range rows {
-		row := &rows[i]
+		row := rows[i]
 		row.LoggedAt = logTimestamp(row.LoggedAt)
-		if seen[row.AccessLogID] || row.AccessLogID == 0 || row.ExpiresAtUnixUs <= row.LoggedAt.UnixMicro() || row.ExpiresAtUnixUs <= now {
-			return ErrRequestDetailUnavailable
+		if seen[row.AccessLogID] || row.AccessLogID == 0 || row.RequestID == "" || row.NodeID == "" ||
+			row.SiteRouteID == 0 || row.SiteReleaseSequence <= 0 || row.SitePayloadChecksum == "" ||
+			row.ExpiresAtUnixUs <= row.LoggedAt.UnixMicro() || row.ExpiresAtUnixUs <= now {
+			return nil, ErrRequestDetailUnavailable
 		}
 		if _, ok := validProjection(row.Projection); !ok {
-			return ErrRequestDetailUnavailable
+			return nil, ErrRequestDetailUnavailable
 		}
+		ciphertext, err := sealDetailProjection(key, &row)
+		if err != nil {
+			return nil, err
+		}
+		row.Projection = ciphertext
+		sealed[i] = row
 		seen[row.AccessLogID] = true
 	}
-	return nil
+	return sealed, nil
 }
 
 func detailEligible(parent *model.OpenFlareAccessLog) bool {
@@ -86,7 +186,11 @@ func openDetail(parent *model.OpenFlareAccessLog, rows []m.RequestDetail) (*m.Re
 	if r.ExpiresAtUnixUs <= time.Now().UnixMicro() {
 		return nil, ErrRequestDetailExpired
 	}
-	p, ok := validProjection(r.Projection)
+	plaintext, err := openDetailProjection(r)
+	if err != nil {
+		return nil, ErrRequestDetailUnavailable
+	}
+	p, ok := validProjection(plaintext)
 	if !ok {
 		return nil, ErrRequestDetailUnavailable
 	}
@@ -117,11 +221,12 @@ func (s *gormLogStore) BatchInsertRequestDetails(ctx context.Context, rows []m.R
 	if err := s.ensureWritable(ctx); err != nil {
 		return err
 	}
-	if err := validateDetails(rows); err != nil {
+	sealed, err := prepareDetailsForStorage(rows)
+	if err != nil {
 		return err
 	}
 	conn := s.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
-	if conn.Create(&rows).Error != nil {
+	if conn.Create(&sealed).Error != nil {
 		return ErrRequestDetailUnavailable
 	}
 	return nil

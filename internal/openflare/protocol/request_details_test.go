@@ -4,6 +4,7 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -15,7 +16,7 @@ import (
 const (
 	detailBatch   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	detailRequest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	detailEntry   = `{"batch_id":"` + detailBatch + `","request_id":"` + detailRequest + `","headers":[{"name":"cookie","value":null},{"name":"cookie","value":null},{"name":"content-type","value":"application/json"}],"headers_truncated":true,"body_state":"projected","body":"{\"page\":\"53\",\"_omitted\":\"[REDACTED]\"}"}`
+	detailEntry   = `{"batch_id":"` + detailBatch + `","request_id":"` + detailRequest + `","query":"token=SECRET_Q&id=1","headers":[{"name":"cookie","value":"sid=SECRET_A"},{"name":"cookie","value":"csrf=SECRET_B"},{"name":"authorization","value":"Bearer JWT_SECRET"},{"name":"content-type","value":"application/json; charset=utf-8"}],"headers_truncated":true,"body_state":"projected","body":"{\"username\":\"admin\",\"password\":\"SECRET_PASS\"}"}`
 )
 
 func detailPayload(t *testing.T, extras string) NodePayload {
@@ -28,14 +29,17 @@ func detailPayload(t *testing.T, extras string) NodePayload {
 }
 
 func TestAccessDetailAttachmentAssociation(t *testing.T) {
-	item := strings.Replace(detailEntry, `"batch_id"`, `"unknown":"PRIVATE","batch_id"`, 1)
+	item := strings.Replace(detailEntry, `"batch_id"`, `"unknown":"IGNORED","batch_id"`, 1)
 	p := detailPayload(t, "["+item+"]")
 	b := &p.AccessLogBatches[0]
 	detail := p.AccessLogDetails.Projection(b, detailRequest)
-	require.Equal(t, 2, strings.Count(detail, `"name":"cookie","value":null`))
+	require.Contains(t, detail, `"query":"token=SECRET_Q&id=1"`)
+	require.Contains(t, detail, `"value":"sid=SECRET_A"`)
+	require.Contains(t, detail, `"value":"csrf=SECRET_B"`)
+	require.Contains(t, detail, `"value":"Bearer JWT_SECRET"`)
 	require.Contains(t, detail, `"headers_truncated":true`)
-	require.Contains(t, detail, "53")
-	require.NotContains(t, detail, "PRIVATE")
+	require.Contains(t, detail, `SECRET_PASS`)
+	require.NotContains(t, detail, "IGNORED")
 	echoed, err := json.Marshal(p)
 	require.NoError(t, err)
 	require.NotContains(t, string(echoed), "cookie")
@@ -56,14 +60,14 @@ func TestAccessDetailAttachmentAssociation(t *testing.T) {
 func TestAccessDetailItemsStayIndependent(t *testing.T) {
 	t.Parallel()
 	const secondID = "cccccccccccccccccccccccccccccccc"
-	second := strings.NewReplacer(detailRequest, secondID, "53", "17").Replace(detailEntry)
+	second := strings.NewReplacer(detailRequest, secondID, "SECRET_PASS", "OTHER_PASS").Replace(detailEntry)
 	// A partial item must not inherit identifiers or fields from either neighbor.
 	raw := "[" + detailEntry + `,{"headers":[],"body_state":"absent"},` + second + "]"
 	var details AccessLogDetails
 	require.NoError(t, json.Unmarshal([]byte(raw), &details))
 	require.Len(t, details.projections, 2)
-	require.Contains(t, details.projections[detailKey{detailBatch, detailRequest}], "53")
-	require.Contains(t, details.projections[detailKey{detailBatch, secondID}], "17")
+	require.Contains(t, details.projections[detailKey{detailBatch, detailRequest}], "SECRET_PASS")
+	require.Contains(t, details.projections[detailKey{detailBatch, secondID}], "OTHER_PASS")
 
 	// A reused receiver must not retain old details or publish an over-limit prefix.
 	for _, replacement := range []string{"[]", "{}", "[" + detailEntry + strings.Repeat(",null", maxDetailAttachments) + "]"} {
@@ -73,38 +77,43 @@ func TestAccessDetailItemsStayIndependent(t *testing.T) {
 	}
 }
 
-func TestAccessDetailRejectionNeverChangesReceiptIdentity(t *testing.T) {
+func TestAccessDetailPreservesArbitraryValuesAndRejectsMalformedInput(t *testing.T) {
 	original := detailPayload(t, "null")
 	expected := original.AccessLogBatches[0].Digest
 	require.NotEmpty(t, expected)
-	check := func(payload string) {
+
+	// Binary base64 and long header values (>1 KiB) are accepted without redaction.
+	b64Body := base64.StdEncoding.EncodeToString([]byte{0x1f, 0x8b, 0x08, 0x00, 0xff})
+	longOrigin := "https://" + strings.Repeat("a", 2048) + ".example"
+	fullEntry := fmt.Sprintf(`{"batch_id":%q,"request_id":%q,"headers":[{"name":"origin","value":%q},{"name":"x-custom","value":"raw"}],"headers_truncated":false,"body_state":"projected","body":%q,"body_encoding":"base64","body_truncated":true}`, detailBatch, detailRequest, longOrigin, b64Body)
+	fullPayload := detailPayload(t, "["+fullEntry+"]")
+	fullProj := fullPayload.AccessLogDetails.Projection(&fullPayload.AccessLogBatches[0], detailRequest)
+	require.Contains(t, fullProj, longOrigin)
+	require.Contains(t, fullProj, b64Body)
+	require.Contains(t, fullProj, `"body_encoding":"base64"`)
+	require.Contains(t, fullProj, `"body_truncated":true`)
+
+	checkRejected := func(payload string) {
 		t.Helper()
 		p := detailPayload(t, payload)
 		batch := &p.AccessLogBatches[0]
 		require.Equal(t, expected, batch.Digest)
 		require.Empty(t, p.AccessLogDetails.Projection(batch, detailRequest))
 	}
-	check("null")
-	check(`{"unexpected":"PRIVATE"}`)
-	check("[" + detailEntry + "," + detailEntry + "]")
-	check("[" + detailEntry + "," + strings.Repeat("null,", maxDetailAttachments-1) + "null]")
-	check("[" + detailEntry + "," + strings.Repeat(" ", maxDetailUpload) + "null]")
+	checkRejected("null")
+	checkRejected(`{"unexpected":"IGNORED"}`)
+	checkRejected("[" + detailEntry + "," + detailEntry + "]")
+	checkRejected("[" + detailEntry + "," + strings.Repeat("null,", maxDetailAttachments-1) + "null]")
+	checkRejected("[" + detailEntry + "," + strings.Repeat(" ", maxDetailUpload) + "null]")
 	for _, pair := range [][2]string{
-		{`"cookie","value":null`, `"authorization","value":"PRIVATE"`},
-		{`"cookie","value":null`, `"x-custom","value":"PRIVATE"`},
-		{`"content-type","value":"application/json"`, `"content-type","value":"application/json; token=PRIVATE"`},
-		{`"content-type","value":"application/json"`, `"content-length","value":"0012"`},
-		{`"content-type","value":"application/json"`, `"content-encoding","value":"gzip, PRIVATE"`},
-		{"cookie", strings.Repeat("a", 16<<10)},
+		{"cookie", strings.Repeat("a", 25<<10)},
 		{"cookie", "invalid name"},
 		{"projected", "absent"},
-		{"page", "password"},
-		{"53", "PRIVATE"},
-		{"53", "1000001"},
-		{"[REDACTED]", "PRIVATE"},
+		{`"body_state":"projected"`, `"body_state":"projected","body_encoding":"invalid"`},
+		{`"body_state":"projected"`, `"body_state":"projected","body_encoding":"base64"`},
 	} {
 		altered := strings.Replace(detailEntry, pair[0], pair[1], 1)
 		require.NotEqual(t, detailEntry, altered)
-		check("[" + altered + "]")
+		checkRejected("[" + altered + "]")
 	}
 }

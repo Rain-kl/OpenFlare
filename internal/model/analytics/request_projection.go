@@ -4,40 +4,54 @@
 package analytics
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
-	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/http/httpguts"
 )
 
-// MaxRequestProjectionBytes also bounds the encoded representation, including
-// field names, JSON syntax and escaping, not just the observed value lengths.
-const MaxRequestProjectionBytes = 24 << 10
+const (
+	// MaxRequestProjectionBytes bounds the plaintext canonical JSON projection
+	// so encrypted storage always stays within MaxStoredRequestDetailBytes.
+	MaxRequestProjectionBytes = 96_000
+	// MaxStoredRequestDetailBytes matches the encrypted detail_json CHECK limit across all log stores.
+	MaxStoredRequestDetailBytes = 128 << 10
+)
 
-// ProjectedHeader keeps repeated names and distinguishes withheld values.
+// ProjectedHeader preserves repeated HTTP header names and raw values.
 type ProjectedHeader struct {
 	Name  string  `json:"name"`
 	Value *string `json:"value" extensions:"x-nullable"`
 }
 
-// RequestProjection is a typed representation, never a raw request.
+// RequestProjection holds the bounded, unredacted request query, headers, and body.
 type RequestProjection struct {
 	ExpiresAtUnixUs  int64             `json:"-"`
+	Query            string            `json:"query,omitempty"`
+	QueryTruncated   bool              `json:"query_truncated,omitempty"`
 	Headers          []ProjectedHeader `json:"headers"`
 	HeadersTruncated bool              `json:"headers_truncated"`
 	BodyState        string            `json:"body_state"`
 	Body             *string           `json:"body"`
+	BodyEncoding     string            `json:"body_encoding,omitempty"`
+	BodyTruncated    bool              `json:"body_truncated,omitempty"`
 }
 
-// Canonical returns a fresh encoding of the approved fields only. The same
-// check is used at ingestion and when opening a stored projection.
+// Canonical validates structure and bounds, returning a canonical JSON string
+// with all query, header, and body values preserved verbatim.
 func (p RequestProjection) Canonical() string {
 	const (
+		maxQueryBytes  = 16 << 10
 		maxFields      = 128
-		headerBudget   = 16 << 10
+		headerBudget   = 24 << 10
 		separatorBytes = 4
 	)
+	if !utf8.ValidString(p.Query) || len(p.Query) > maxQueryBytes {
+		return ""
+	}
 	if p.Headers == nil || len(p.Headers) > maxFields {
 		return ""
 	}
@@ -54,94 +68,52 @@ func (p RequestProjection) Canonical() string {
 	if !p.normalizeBody() {
 		return ""
 	}
-	raw, err := json.Marshal(p)
-	if err != nil || len(raw) > MaxRequestProjectionBytes {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(p); err != nil {
+		return ""
+	}
+	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	if len(raw) > MaxRequestProjectionBytes {
 		return ""
 	}
 	return string(raw)
 }
 
 func (h ProjectedHeader) valid() bool {
-	const maxValue = 1024
 	if !httpguts.ValidHeaderFieldName(h.Name) || strings.ToLower(h.Name) != h.Name {
 		return false
 	}
 	if h.Value == nil {
 		return true
 	}
-	v := *h.Value
-	if len(v) > maxValue {
-		return false
-	}
-	switch h.Name {
-	case "content-length":
-		n, err := strconv.ParseUint(v, 10, 64)
-		return err == nil && strconv.FormatUint(n, 10) == v
-	case "content-type":
-		switch v {
-		case "application/json", "application/x-www-form-urlencoded", "application/octet-stream", "multipart/form-data", "text/plain", "text/html", "application/problem+json":
-			return true
-		}
-	case "dnt":
-		return v == "0" || v == "1"
-	case "accept-encoding", "content-encoding", "transfer-encoding":
-		for token := range strings.SplitSeq(v, ",") {
-			switch strings.Trim(token, " \t") {
-			case "gzip", "deflate", "br", "zstd", "identity", "chunked":
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	return false
+	return utf8.ValidString(*h.Value)
 }
 
 func (p *RequestProjection) normalizeBody() bool {
-	const maxBody = 8 << 10
+	const maxBody = 90_000
 	switch p.BodyState {
-	case "absent", "not_observed", "over_limit", "withheld":
-		return p.Body == nil
+	case "absent", "not_observed", "withheld":
+		return p.Body == nil && p.BodyEncoding == "" && !p.BodyTruncated
+	case "over_limit":
+		return p.Body == nil && p.BodyEncoding == ""
 	case "projected":
-		if p.Body == nil || len(*p.Body) > maxBody {
+		if p.Body == nil || len(*p.Body) > maxBody || !utf8.ValidString(*p.Body) {
 			return false
 		}
 	default:
 		return false
 	}
-	var fields map[string]string
-	if json.Unmarshal([]byte(*p.Body), &fields) != nil || len(fields) == 0 {
-		return false
-	}
-	for k, v := range fields {
-		if !validProjectedField(k, v) {
+	switch p.BodyEncoding {
+	case "", "utf8":
+		p.BodyEncoding = ""
+	case "base64":
+		if _, err := base64.StdEncoding.DecodeString(*p.Body); err != nil {
 			return false
 		}
-	}
-	if _, omitted := fields["_omitted"]; omitted && len(fields) == 1 {
+	default:
 		return false
 	}
-	raw, err := json.Marshal(fields)
-	if err != nil {
-		return false
-	}
-	body := string(raw)
-	p.Body = &body
 	return true
-}
-
-func validProjectedField(key, v string) bool {
-	const maxPage = 1_000_000
-	switch key {
-	case "page", "limit", "offset", "size", "per_page":
-		n, err := strconv.ParseUint(v, 10, 32)
-		return err == nil && n <= maxPage && strconv.FormatUint(n, 10) == v
-	case "order":
-		return v == "asc" || v == "desc"
-	case "format":
-		return v == "json" || v == "xml" || v == "csv" || v == "html"
-	case "_omitted":
-		return v == "[REDACTED]"
-	}
-	return false
 }

@@ -23,6 +23,7 @@
     "file_access_whitelist": ["免登录访问的文件业务类型白名单 (JSON 数组格式)"],
     "cap_auto_solve": ["打开页面后是否自动开始计算，关闭则需用户手动点击触发"],
     "cap_challenge_count": ["客户端需求解的 PoW 难题总数，默认 1，推荐 1～5"],
-    "server_address": ["服务器地址（用于跨域源控制，不设定则允许任意源）"]
+    "server_address": ["服务器地址（用于跨域源控制，不设定则允许任意源）"],
+    "request_detail_capture_enabled": ["保存安全命中请求的受限详情（默认关闭）"]
   }
 }

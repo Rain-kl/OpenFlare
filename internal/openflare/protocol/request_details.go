@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxDetailUpload      = 256 << 10
+	maxDetailUpload      = 512 << 10
 	maxDetailAttachments = 32
 )
 

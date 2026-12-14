@@ -12,6 +12,7 @@ import {
   StatusBadge,
 } from '@/components/common';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
 import {
   AccessLogService,
   type RequestSummary,
@@ -88,10 +89,21 @@ function RequestOverview({ item }: { item: RequestSummary }) {
   );
 }
 
+function decodeBase64Preview(encoded: string): string {
+  try {
+    const binary = atob(encoded);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return encoded;
+  }
+}
+
 // Mount only after explicit selection. A tab change or selection change
 // removes the observer; never persist the projection or retry an audited read.
 function Projection({ id }: { id: string }) {
   const t = useTranslations('requestDesk');
+  const [decodeBase64, setDecodeBase64] = useState(false);
   const detail = useQuery({
     queryKey: ['openflare', 'request-detail', id],
     queryFn: () => AccessLogService.inspectDetail(id),
@@ -121,40 +133,109 @@ function Projection({ id }: { id: string }) {
     );
   }
   const { data } = detail;
+  const renderedBody =
+    data.body != null && data.body_encoding === 'base64' && decodeBase64
+      ? decodeBase64Preview(data.body)
+      : data.body;
   return (
-    <div className='grid min-w-0 gap-4 md:grid-cols-2'>
-      <section className='min-w-0'>
-        <h3 className='mb-2 text-xs font-semibold'>{t('headers')}</h3>
-        {data.headers_truncated && (
-          <span className='text-xs text-muted-foreground'>
-            {t('truncated')}
-          </span>
-        )}
-        {!data.headers?.length && <EmptyInline message={t('absent')} />}
-        {data.headers?.map(({ name, value }, i) => (
-          <div
-            key={name + '-' + i}
-            className='grid grid-cols-[minmax(5rem,1fr)_2fr] gap-x-3 border-b border-dashed py-1.5 text-xs break-all'
-          >
-            <code className='font-semibold'>{name}</code>
-            {value === null ? (
-              <span className='text-muted-foreground'>{t('withheld')}</span>
-            ) : (
-              <code>{value}</code>
+    <div className='flex min-w-0 flex-col gap-4'>
+      {data.query && (
+        <section className='min-w-0'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+            <h3 className='text-xs font-semibold'>{t('queryString')}</h3>
+            {data.query_truncated && (
+              <span className='text-xs text-muted-foreground'>
+                {t('truncated')}
+              </span>
             )}
           </div>
-        ))}
-      </section>
-      <section className='min-w-0'>
-        <h3 className='mb-2 text-xs font-semibold'>{t('body')}</h3>
-        {data.body_state === 'projected' && data.body != null ? (
-          <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
-            {data.body}
-          </pre>
-        ) : (
-          <EmptyInline message={t(data.body_state)} />
-        )}
-      </section>
+          <div
+            role='region'
+            tabIndex={0}
+            aria-label={t('queryString')}
+            className='max-h-24 overflow-y-auto overscroll-contain rounded-md border border-dashed px-3 py-2'
+          >
+            <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
+              {data.query}
+            </pre>
+          </div>
+        </section>
+      )}
+      <div className='grid min-w-0 gap-4 md:grid-cols-2'>
+        <section className='min-w-0'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+            <h3 className='text-xs font-semibold'>{t('headers')}</h3>
+            {data.headers_truncated && (
+              <span className='text-xs text-muted-foreground'>
+                {t('truncated')}
+              </span>
+            )}
+          </div>
+          <div
+            role='region'
+            tabIndex={0}
+            aria-label={t('headers')}
+            className='max-h-72 overflow-y-auto overscroll-contain rounded-md border border-dashed px-3 py-1'
+          >
+            {!data.headers?.length && <EmptyInline message={t('absent')} />}
+            {data.headers?.map(({ name, value }, i) => (
+              <div
+                key={name + '-' + i}
+                className='grid grid-cols-[minmax(5rem,1fr)_2fr] gap-x-3 border-b border-dashed py-1.5 text-xs break-all last:border-b-0'
+              >
+                <code className='font-semibold'>{name}</code>
+                {value === null ? (
+                  <span className='text-muted-foreground'>{t('withheld')}</span>
+                ) : value === '' ? (
+                  <span className='font-mono text-muted-foreground'>
+                    &quot;&quot;
+                  </span>
+                ) : (
+                  <code>{value}</code>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className='min-w-0'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <h3 className='text-xs font-semibold'>{t('body')}</h3>
+              {(data.body_truncated || data.body_state === 'over_limit') && (
+                <span className='text-xs text-muted-foreground'>
+                  {t('bodyTruncated')}
+                </span>
+              )}
+            </div>
+            {data.body_encoding === 'base64' && data.body != null && (
+              <Button
+                type='button'
+                size='xs'
+                variant='dashed'
+                onClick={() => setDecodeBase64((prev) => !prev)}
+              >
+                {decodeBase64 ? t('rawBase64') : t('decodedText')}
+              </Button>
+            )}
+          </div>
+          <div
+            role='region'
+            tabIndex={0}
+            aria-label={t('body')}
+            className='max-h-72 overflow-y-auto overscroll-contain rounded-md border border-dashed p-3'
+          >
+            {renderedBody != null &&
+            (data.body_state === 'projected' ||
+              data.body_state === 'over_limit') ? (
+              <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
+                {renderedBody}
+              </pre>
+            ) : (
+              <EmptyInline message={t(data.body_state)} />
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -170,7 +251,7 @@ function ProtectedView({ item }: { item: RequestSummary }) {
   return (
     <div className='flex flex-col gap-3'>
       <p className='text-xs text-muted-foreground'>{t('audit')}</p>
-      <Projection id={item.request_id} />
+      <Projection key={item.request_id} id={item.request_id} />
     </div>
   );
 }

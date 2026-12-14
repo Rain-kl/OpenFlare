@@ -13,7 +13,7 @@ use std::{
 
 const MAX_ITEMS: usize = 128;
 const MAX_ATTACHMENTS: usize = 32;
-const MAX_UPLOAD_BYTES: usize = 256 * 1024;
+const MAX_UPLOAD_BYTES: usize = 512 * 1024;
 const LEASE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +30,6 @@ pub(crate) enum DetailState {
 pub(crate) enum BodyState {
     Absent,
     NotObserved,
-    Withheld,
     OverLimit,
     Projected,
 }
@@ -43,10 +42,18 @@ pub(crate) struct HeaderField {
 
 #[derive(Serialize)]
 pub(crate) struct Projection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub query_truncated: bool,
     pub headers: Vec<HeaderField>,
     pub headers_truncated: bool,
     pub body_state: BodyState,
     pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub body_truncated: bool,
 }
 
 #[derive(Serialize)]
@@ -223,10 +230,14 @@ mod tests {
     use super::*;
     fn sample() -> Projection {
         Projection {
+            query: None,
+            query_truncated: false,
             headers: vec![],
             headers_truncated: false,
             body_state: BodyState::Absent,
             body: None,
+            body_encoding: None,
+            body_truncated: false,
         }
     }
     #[test]

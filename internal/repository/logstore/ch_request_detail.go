@@ -26,11 +26,15 @@ func (s *clickhouseLogStore) CheckRequestDetailsEmpty(ctx context.Context) error
 }
 
 func (s *clickhouseLogStore) BatchInsertRequestDetails(ctx context.Context, rows []m.RequestDetail) error {
-	if err := validateDetails(rows); err != nil {
+	if len(rows) == 0 {
+		return nil
+	}
+	sealed, err := prepareDetailsForStorage(rows)
+	if err != nil {
 		return err
 	}
-	err := chBatchInsert(ctx, s, m.RequestDetail{}.BatchInsertSQL(), len(rows), func(batch driver.Batch, _ time.Time) error {
-		for _, r := range rows {
+	err = chBatchInsert(ctx, s, m.RequestDetail{}.BatchInsertSQL(), len(sealed), func(batch driver.Batch, _ time.Time) error {
+		for _, r := range sealed {
 			if err := batch.Append(r.AccessLogID, r.LoggedAt, r.RequestID, r.NodeID, r.SiteRouteID, r.SiteReleaseSequence, r.SitePayloadChecksum, r.ExpiresAtUnixUs, r.Projection); err != nil {
 				return err
 			}

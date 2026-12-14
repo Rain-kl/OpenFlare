@@ -39,10 +39,17 @@ func TestRequestDetailRequiresLiveAdminAndDurableAudit(t *testing.T) {
 		row := m.NodeAccessLog{ID: 17, LoggedAt: now, NodeID: "edge", RequestID: strings.Repeat("b", 32), Host: "site.test", WAFAction: "blocked", DetailState: "collected",
 			SiteRouteID: 51, SiteReleaseSequence: 4, SitePayloadChecksum: strings.Repeat("c", 64)}
 		require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row}))
-		body := `{"page":"74053"}`
+		cookieVal := "sid=SECRET_COOKIE"
+		body := `{"password":"SECRET_BODY","payload":"' OR 1=1--"}`
 		detail := m.RequestDetail{AccessLogID: row.ID, LoggedAt: now, NodeID: row.NodeID, RequestID: row.RequestID, SiteRouteID: row.SiteRouteID, SiteReleaseSequence: row.SiteReleaseSequence, SitePayloadChecksum: row.SitePayloadChecksum,
-			ExpiresAtUnixUs: now.Add(time.Hour).UnixMicro(), Projection: m.RequestProjection{Headers: []m.ProjectedHeader{{Name: "cookie"}}, BodyState: "projected", Body: &body}.Canonical()}
+			ExpiresAtUnixUs: now.Add(time.Hour).UnixMicro(), Projection: m.RequestProjection{Query: "token=SECRET_QUERY", Headers: []m.ProjectedHeader{{Name: "cookie", Value: &cookieVal}}, BodyState: "projected", Body: &body}.Canonical()}
 		require.NoError(t, store.AccessLogs.BatchInsertRequestDetails(ctx, []m.RequestDetail{detail}))
+		var stored string
+		require.NoError(t, conn.Raw("SELECT detail_json FROM of_request_details WHERE access_log_id = ?", row.ID).Scan(&stored).Error)
+		require.True(t, strings.HasPrefix(stored, "enc:v1:"))
+		require.NotContains(t, stored, "SECRET_COOKIE")
+		require.NotContains(t, stored, "SECRET_BODY")
+		require.NotContains(t, stored, "SECRET_QUERY")
 		r := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
 		r.GET("/api/v1/d/access-logs/:request_id/detail", GetRequestDetailHandler)
 		get := func(id string, expected int) {
@@ -53,9 +60,11 @@ func TestRequestDetailRequiresLiveAdminAndDurableAudit(t *testing.T) {
 			require.Equal(t, expected, rec.Code)
 			require.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
 			if expected == http.StatusOK {
-				require.Contains(t, rec.Body.String(), "74053")
+				require.Contains(t, rec.Body.String(), "SECRET_COOKIE")
+				require.Contains(t, rec.Body.String(), "SECRET_BODY")
+				require.Contains(t, rec.Body.String(), "SECRET_QUERY")
 			} else {
-				require.NotContains(t, rec.Body.String(), "74053")
+				require.NotContains(t, rec.Body.String(), "SECRET_BODY")
 			}
 		}
 		get("invalid", http.StatusBadRequest)

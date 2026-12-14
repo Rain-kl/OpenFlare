@@ -34,7 +34,7 @@ func detailInput(t *testing.T, now time.Time, checksum string) protocol.NodePayl
             {"request_id":"%s","logged_at_unix":%d,"host":"example.test","path":"/example","detail_state":"collected",
              "waf":{"action":"observed"},"site_match":{"route_id":2,"release_sequence":9,"payload_checksum":"%s"}}
         ]}],
-        "access_log_details":[{"batch_id":"%s","request_id":"%s","headers":[{"name":"cookie","value":null}],"body_state":"absent"}]
+        "access_log_details":[{"batch_id":"%s","request_id":"%s","query":"token=RAW_QUERY","headers":[{"name":"cookie","value":"sid=RAW_COOKIE"}],"body_state":"projected","body":"raw-body-payload"}]
     }`
 	p := protocol.NodePayload{
 		SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
@@ -128,8 +128,13 @@ func TestRequestDetailHeartbeat(t *testing.T) {
 		projection, err := st.AccessLogs.OpenRequestDetail(ctx, hits[0])
 		require.NoError(t, err)
 		require.Equal(t, deadline, projection.ExpiresAtUnixUs)
+		require.Equal(t, "token=RAW_QUERY", projection.Query)
 		require.Len(t, projection.Headers, 1)
 		require.Equal(t, "cookie", projection.Headers[0].Name)
-		require.Nil(t, projection.Headers[0].Value)
+		require.NotNil(t, projection.Headers[0].Value)
+		require.Equal(t, "sid=RAW_COOKIE", *projection.Headers[0].Value)
+		require.Equal(t, "projected", projection.BodyState)
+		require.NotNil(t, projection.Body)
+		require.Equal(t, "raw-body-payload", *projection.Body)
 	})
 }

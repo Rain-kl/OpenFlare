@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn attachment_limits_apply_to_encoded_heartbeat_and_count() {
         use crate::telemetry::detail::{BodyState, HeaderField, Projection};
-        for (fields, expected) in [(0, 32), (100, 0)] {
+        for (fields, expected) in [(0, 32), (200, 0)] {
             let cache = DetailCache::default();
             cache.refresh(Some("security_v1"));
             let mut group = AccessBatch {
@@ -931,6 +931,8 @@ mod tests {
                 row.request_id = format!("{id:032x}");
                 row.detail_state = Some(cache.capture(&row.request_id, || {
                     Projection {
+                        query: None,
+                        query_truncated: false,
                         headers: (0..fields)
                             .map(|_| HeaderField {
                                 name: "x".repeat(120),
@@ -940,6 +942,8 @@ mod tests {
                         headers_truncated: false,
                         body_state: BodyState::Absent,
                         body: None,
+                        body_encoding: None,
+                        body_truncated: false,
                     }
                 }));
                 group.entries.push(LogEntry { id, log: row });
@@ -951,7 +955,7 @@ mod tests {
             } else {
                 assert!((1..32).contains(&selected.len()));
             }
-            assert!(serde_json::to_vec(&selected).unwrap().len() <= 256 * 1024);
+            assert!(serde_json::to_vec(&selected).unwrap().len() <= 512 * 1024);
             assert!(cache.take(&pending).is_empty());
         }
     }
@@ -971,10 +975,14 @@ mod tests {
             body_omitted: false,
         });
         row.detail_state = Some(buffer.details.capture(&row.request_id, || Projection {
+            query: None,
+            query_truncated: false,
             headers: vec![],
             headers_truncated: false,
             body_state: BodyState::Projected,
             body: Some(r#"{"page":"734"}"#.into()),
+            body_encoding: None,
+            body_truncated: false,
         }));
         buffer.push(row);
         drop(writer);

@@ -4,11 +4,13 @@
 package logstore_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	m "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
@@ -24,6 +26,59 @@ func TestRequestDetails(t *testing.T) {
 		exerciseDetails(t, store.AccessLogs, func(d m.RequestDetail) {
 			require.NoError(t, conn.Create(&d).Error)
 		})
+
+		// Verify encrypted storage at rest in of_request_details.detail_json and AAD tampering resistance.
+		now := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+		row := m.NodeAccessLog{
+			ID: 654, NodeID: "enc-edge", LoggedAt: now, RequestID: strings.Repeat("e", 32),
+			Host: "enc.example", Path: "/login", WAFAction: "blocked", DetailState: "collected",
+			SiteRouteID: 36, SiteReleaseSequence: 10, SitePayloadChecksum: strings.Repeat("f", 64),
+		}
+		require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(t.Context(), []m.NodeAccessLog{row}))
+		parents, err := store.AccessLogs.List(t.Context(), model.OpenFlareAccessLogQuery{NodeID: row.NodeID, RequestID: row.RequestID})
+		require.NoError(t, err)
+		require.Len(t, parents, 1)
+
+		secretBody := `{"password":"SECRET_BODY_PASSWORD"}`
+		cookieVal := "sid=SECRET_COOKIE_TOKEN"
+		proj := m.RequestProjection{
+			Query:          "token=SECRET_QUERY_TOKEN",
+			Headers:        []m.ProjectedHeader{{Name: "cookie", Value: &cookieVal}},
+			BodyState:      "projected",
+			Body:           &secretBody,
+			BodyTruncated:  true,
+		}
+		expiry := now.Add(24 * time.Hour)
+		detail := m.RequestDetail{
+			AccessLogID: row.ID, LoggedAt: row.LoggedAt, RequestID: row.RequestID, NodeID: row.NodeID,
+			SiteRouteID: row.SiteRouteID, SiteReleaseSequence: row.SiteReleaseSequence, SitePayloadChecksum: row.SitePayloadChecksum,
+			Projection: proj.Canonical(), ExpiresAtUnixUs: expiry.UnixMicro(),
+		}
+		require.NoError(t, store.AccessLogs.BatchInsertRequestDetails(t.Context(), []m.RequestDetail{detail}))
+
+		var stored string
+		require.NoError(t, conn.Raw("SELECT detail_json FROM of_request_details WHERE access_log_id = ?", row.ID).Scan(&stored).Error)
+		require.True(t, strings.HasPrefix(stored, "enc:v1:"))
+		require.NotContains(t, stored, "SECRET_BODY_PASSWORD")
+		require.NotContains(t, stored, "SECRET_COOKIE_TOKEN")
+		require.NotContains(t, stored, "SECRET_QUERY_TOKEN")
+
+		opened, err := store.AccessLogs.OpenRequestDetail(t.Context(), parents[0])
+		require.NoError(t, err)
+		proj.ExpiresAtUnixUs = expiry.UnixMicro()
+		require.Equal(t, proj, *opened)
+
+		// Wrong SessionSecret must reject decryption.
+		prevSecret := config.Config.App.SessionSecret
+		config.Config.App.SessionSecret = "wrong-secret-for-decryption-test"
+		_, err = store.AccessLogs.OpenRequestDetail(t.Context(), parents[0])
+		require.ErrorIs(t, err, logstore.ErrRequestDetailUnavailable)
+		config.Config.App.SessionSecret = prevSecret
+
+		// Tampering with stored ciphertext must fail authentication.
+		require.NoError(t, conn.Exec("UPDATE of_request_details SET detail_json = ? WHERE access_log_id = ?", stored+"A", row.ID).Error)
+		_, err = store.AccessLogs.OpenRequestDetail(t.Context(), parents[0])
+		require.ErrorIs(t, err, logstore.ErrRequestDetailUnavailable)
 	})
 }
 
@@ -67,16 +122,26 @@ func exerciseDetails(t *testing.T, store logstore.AccessLogStore, seedExpired fu
 	_, err := store.OpenRequestDetail(ctx, parent)
 	require.ErrorIs(t, err, logstore.ErrRequestDetailUnavailable)
 	require.NoError(t, store.CheckRequestDetailsEmpty(ctx))
-	body := `{"page":"53"}`
-	p := m.RequestProjection{Headers: []m.ProjectedHeader{{Name: "cookie"}, {Name: "cookie"}}, BodyState: "projected", Body: &body}
+	cookieA := "sid=raw-a"
+	cookieB := "csrf=raw-b"
+	authVal := "Bearer " + strings.Repeat("x", 1500)
+	body := base64.StdEncoding.EncodeToString([]byte{0x1f, 0x8b, 0x08, 0x00, 0xff})
+	p := m.RequestProjection{
+		Query:         "token=raw-query",
+		Headers:       []m.ProjectedHeader{{Name: "cookie", Value: &cookieA}, {Name: "cookie", Value: &cookieB}, {Name: "authorization", Value: &authVal}},
+		BodyState:     "projected",
+		Body:          &body,
+		BodyEncoding:  "base64",
+		BodyTruncated: true,
+	}
 	expiry := now.Add(24 * time.Hour)
 	d := m.RequestDetail{AccessLogID: row.ID, LoggedAt: row.LoggedAt, RequestID: row.RequestID, NodeID: row.NodeID, SiteRouteID: row.SiteRouteID, SiteReleaseSequence: row.SiteReleaseSequence,
 		SitePayloadChecksum: row.SitePayloadChecksum, Projection: p.Canonical(), ExpiresAtUnixUs: expiry.UnixMicro()}
 	bad := d
-	bad.Projection = `{"headers":[{"name":"cookie","value":"PRIVATE"}],"body_state":"absent"}`
+	bad.Projection = `{"headers":[{"name":"invalid name","value":"SECRET"}],"body_state":"absent"}`
 	err = store.BatchInsertRequestDetails(ctx, []m.RequestDetail{bad})
 	require.ErrorIs(t, err, logstore.ErrRequestDetailUnavailable)
-	require.NotContains(t, err.Error(), "PRIVATE")
+	require.NotContains(t, err.Error(), "SECRET")
 	bad = d
 	bad.ExpiresAtUnixUs = now.UnixMicro()
 	require.ErrorIs(t, store.BatchInsertRequestDetails(ctx, []m.RequestDetail{bad}), logstore.ErrRequestDetailUnavailable)

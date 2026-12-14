@@ -22,7 +22,7 @@
     "enabled": "Detection engine",
     "engineHint": "Controls both live temporal detection and background batch analysis. Task controls remain unavailable while turned off.",
     "capture": "Record request bodies",
-    "captureHint": "Save filtered headers and redacted body fields only for security matches. New records expire after {days} days. Scoring works without capture.",
+    "captureHint": "Encrypt and store raw headers, query string, and request body only for security matches (separate table, off by default). New records expire after {days} days. Scoring works without capture.",
     "saveError": "Settings could not be saved. Try again.",
     "tables": "Detected tables · {db}",
     "noTables": "No matching tables found",

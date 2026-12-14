@@ -33,10 +33,14 @@ func requestAdmin(c *gin.Context) (uint64, bool) {
 
 // Keep storage identity, retention metadata and any future internal attributes private.
 type requestDetailView struct {
+	Query            string                      `json:"query,omitempty"`
+	QueryTruncated   bool                        `json:"query_truncated,omitempty"`
 	Headers          []analytics.ProjectedHeader `json:"headers"`
 	HeadersTruncated bool                        `json:"headers_truncated"`
 	BodyState        string                      `json:"body_state" enums:"absent,not_observed,over_limit,withheld,projected"`
 	Body             *string                     `json:"body" extensions:"x-nullable"`
+	BodyEncoding     string                      `json:"body_encoding,omitempty" enums:"utf8,base64"`
+	BodyTruncated    bool                        `json:"body_truncated,omitempty"`
 }
 
 // GetRequestDetailHandler returns an independently audited short-lived projection.
@@ -64,7 +68,14 @@ func GetRequestDetailHandler(c *gin.Context) {
 	switch status {
 	case http.StatusOK:
 		c.JSON(http.StatusOK, response.OK(requestDetailView{
-			Headers: detail.Headers, HeadersTruncated: detail.HeadersTruncated, BodyState: detail.BodyState, Body: detail.Body,
+			Query:            detail.Query,
+			QueryTruncated:   detail.QueryTruncated,
+			Headers:          detail.Headers,
+			HeadersTruncated: detail.HeadersTruncated,
+			BodyState:        detail.BodyState,
+			Body:             detail.Body,
+			BodyEncoding:     detail.BodyEncoding,
+			BodyTruncated:    detail.BodyTruncated,
 		}))
 	case http.StatusBadRequest:
 		response.AbortBadRequest(c, "Invalid request ID")
