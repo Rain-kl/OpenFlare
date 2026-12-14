@@ -30,6 +30,10 @@ SmartDNS 要同时满足三件事：策略用可视化流程图编排、Go 控�
 
 修复：默认 tracing 过滤为 `info,hickory_server=warn`；引入零分配 `ClientPrefixKey`（`/24` v4、`/48` v6 位掩码枚举）、结构化 `AnswerCacheKey`、提前 RRL 检查、`ArcSwap::load()` 守卫、在字符串规范化之前先查 L1、`dns/src/metrics.rs` 用 16 分片 `try_lock` 直方图。release 基准（`queries=40000, concurrency=32`，64 个不同 `/24` ECS 前缀）达到 `ratio = 0.871`（80,931 QPS vs bare hickory 92,904），目标为 ≥ 70%。
 
+`components/dns/src/snapshot.rs` 将 L1 绑定到每个 `CompiledSnapshot`。主控进程重启后版本号会从 1 重新计数，单靠版本号区分缓存可能让新策略读到旧应答。对端限流和 ECS 应答构造保留在查缓存之前，缓存只存通过权威范围和策略检查的记录。未命中时仅把允许缓存的查询计入命中率分母。切换快照后需要重新预热，在途请求仍持有旧快照及其缓存。
+
+验证时运行 `cargo test --locked --manifest-path components/dns/Cargo.toml`，其中 UDP 测试覆盖同版本替换快照、精确地址和时段条件。CI 用 `bench --queries 3000 --concurrency 4 --rounds 7` 交替测量两个服务，按每轮比值的中位数判断是否达到 0.70。单轮 1,000 次请求只需数十毫秒，短暂的调度延迟就能改变判定。固定轮数会增加压测耗时，但所有轮次都参与判定，任何一轮收包超时都会失败。
+
 ### 分支与标签
 
 流程图保存结构化条件，控制面编译到既有 JDM。`smartdns_request` 携带时区、匹配参数、客户端前缀范围与节点池。分支主备池共享既有评分算法但独立约束候选范围：主池先选，备用池接管整份应答，**避免混合池 TTL**；启用过载切换时按单项容量利用率剔除节点。已有无分支限制的策略继续使用历史回退。

@@ -1,3 +1,4 @@
+use crate::cache::AnswerCache;
 use crate::engine::CompiledPolicy;
 use crate::protocol::{ApiEnvelope, SnapshotEnvelope};
 use crate::quality::SnapshotQualityOracle;
@@ -16,6 +17,8 @@ pub struct CompiledSnapshot {
     pub raw: SnapshotEnvelope,
     pub policies: Vec<CompiledPolicy>,
     pub oracle: SnapshotQualityOracle,
+    // Controller versions can repeat after a restart. Only this snapshot's answers are valid.
+    pub answers: AnswerCache,
 }
 
 impl CompiledSnapshot {
@@ -31,6 +34,7 @@ impl CompiledSnapshot {
             raw,
             policies,
             oracle,
+            answers: AnswerCache::new(65_536),
         }
     }
 

@@ -1,4 +1,4 @@
-use crate::cache::{AnswerCache, AnswerCacheKey, CachedAnswer, PrefixRrl};
+use crate::cache::{AnswerCacheKey, CachedAnswer, PrefixRrl};
 use crate::config::ServeArgs;
 use crate::control::{register_if_needed, spawn_control_loops};
 use crate::engine::{
@@ -33,7 +33,6 @@ pub struct SmartDnsHandler {
     pub store: Arc<SnapshotStore>,
     pub geo: Arc<GeoLookup>,
     pub rrl: Arc<PrefixRrl>,
-    pub cache: Arc<AnswerCache>,
     ecs_miss_budget: PrefixRrl,
     pub hysteresis: Arc<HysteresisTracker>,
     pub metrics: Arc<DnsMetrics>,
@@ -44,7 +43,6 @@ impl SmartDnsHandler {
         store: Arc<SnapshotStore>,
         geo: Arc<GeoLookup>,
         rrl: Arc<PrefixRrl>,
-        cache: Arc<AnswerCache>,
         hysteresis: Arc<HysteresisTracker>,
         metrics: Arc<DnsMetrics>,
     ) -> Self {
@@ -52,7 +50,6 @@ impl SmartDnsHandler {
             store,
             geo,
             rrl,
-            cache,
             ecs_miss_budget: PrefixRrl::new(100, 200),
             hysteresis,
             metrics,
@@ -169,6 +166,36 @@ impl RequestHandler for SmartDnsHandler {
         }
 
         let qtype = info.query.query_type();
+        // Only authoritative, prefix-cacheable answers enter this snapshot's cache.
+        let cache_key = if matches!(qtype, RecordType::A | RecordType::AAAA) {
+            let key = AnswerCacheKey {
+                qname: info.query.name().clone(),
+                qtype,
+                prefix: client_prefix_key(client_ip),
+                ecs_source_bits: source_bits,
+            };
+            if let Some(hit) = snap.answers.get_valid(&key, now) {
+                self.metrics.cache_lookups.fetch_add(1, Ordering::Relaxed);
+                self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+                self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
+                let out = self
+                    .send_records_response(
+                        request,
+                        response_handle,
+                        hit.rcode,
+                        &hit.answers,
+                        &hit.soa,
+                        reply_edns.as_ref(),
+                    )
+                    .await;
+                self.metrics.record_latency(start.elapsed());
+                return out;
+            }
+            Some(key)
+        } else {
+            None
+        };
+
         let qname_orig = Name::from(info.query.name().clone());
         let clean_qname = normalize_domain(&info.query.name().to_string());
 
@@ -302,35 +329,12 @@ impl RequestHandler for SmartDnsHandler {
                     bits.max(scope),
                 )));
         }
-        let cache_key = if !policy.context.precise_client && policy.context.time_zones.is_empty() {
-            let key = AnswerCacheKey {
-                version: snap.raw.version,
-                qname: info.query.name().clone(),
-                qtype,
-                prefix: client_prefix_key(client_ip),
-                ecs_source_bits: source_bits,
-            };
+        // Count only cache-eligible misses, as before the early lookup.
+        let cache_key = cache_key
+            .filter(|_| !policy.context.precise_client && policy.context.time_zones.is_empty());
+        if cache_key.is_some() {
             self.metrics.cache_lookups.fetch_add(1, Ordering::Relaxed);
-            if let Some(hit) = self.cache.get_valid(&key, now) {
-                self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
-                self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
-                let out = self
-                    .send_records_response(
-                        request,
-                        response_handle,
-                        hit.rcode,
-                        &hit.answers,
-                        &hit.soa,
-                        reply_edns.as_ref(),
-                    )
-                    .await;
-                self.metrics.record_latency(start.elapsed());
-                return out;
-            }
-            Some(key)
-        } else {
-            None
-        };
+        }
 
         // A resolver can reuse cached subnets, but unseen ECS values share a budget by peer.
         if from_ecs && !self.ecs_miss_budget.allow(peer_prefix, now) {
@@ -403,7 +407,7 @@ impl RequestHandler for SmartDnsHandler {
                 if let Some(key) = cache_key
                     && (!selection.branch_scoped || !cached.answers.is_empty())
                 {
-                    self.cache.insert(key, cached.clone());
+                    snap.answers.insert(key, cached.clone());
                 }
                 self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
                 let out = self
@@ -638,7 +642,6 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
 
     let geo = Arc::new(GeoLookup::load_from_dir(&args.geoip_dir));
     let rrl = Arc::new(PrefixRrl::new(args.rrl_qps, args.rrl_burst));
-    let cache = Arc::new(AnswerCache::new(65_536));
     let hysteresis = Arc::new(HysteresisTracker::new(65_536));
     let metrics = Arc::new(DnsMetrics::new());
 
@@ -654,7 +657,7 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         crate::update::RemoteUpdate::from_service(std::path::Path::new(&args.cache_dir)),
     );
 
-    let handler = SmartDnsHandler::new(store, geo, rrl, cache, hysteresis, metrics);
+    let handler = SmartDnsHandler::new(store, geo, rrl, hysteresis, metrics);
     let mut server = Server::new(handler);
 
     let workers = if args.workers == 0 {

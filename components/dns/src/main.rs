@@ -33,7 +33,7 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::bench::build_bench_snapshot;
-    use crate::cache::{AnswerCache, PrefixRrl};
+    use crate::cache::PrefixRrl;
     use crate::engine::{HysteresisTracker, evaluate_and_select, match_policy};
     use crate::geo::{ClientProfile, GeoLookup};
     use crate::metrics::DnsMetrics;
@@ -416,7 +416,6 @@ mod tests {
             Arc::new(SnapshotStore::with_snapshot(compiled)),
             Arc::new(GeoLookup::empty()),
             Arc::new(PrefixRrl::new(1000, 2000)),
-            Arc::new(AnswerCache::new(1024)),
             Arc::new(HysteresisTracker::new(1024)),
             metrics.clone(),
         );
@@ -443,6 +442,7 @@ mod tests {
         assert_eq!(nodata.metadata.response_code, ResponseCode::NoError);
         assert!(nodata.answers.is_empty());
         assert_eq!(nodata.authorities[0].ttl, 0);
+        assert_eq!(metrics.cache_lookups.load(Ordering::Relaxed), 0);
         assert_eq!(metrics.cache_hits.load(Ordering::Relaxed), 0);
         server.shutdown_gracefully().await.unwrap();
     }
@@ -627,11 +627,10 @@ mod tests {
         let store = Arc::new(SnapshotStore::with_snapshot(compiled));
         let geo = Arc::new(GeoLookup::empty());
         let rrl = Arc::new(PrefixRrl::new(1000, 2000));
-        let cache = Arc::new(AnswerCache::new(1024));
         let hysteresis = Arc::new(HysteresisTracker::new(1024));
         let metrics = Arc::new(DnsMetrics::new());
 
-        let handler = SmartDnsHandler::new(store, geo, rrl, cache, hysteresis, metrics.clone());
+        let handler = SmartDnsHandler::new(store.clone(), geo, rrl, hysteresis, metrics.clone());
         let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = sock.local_addr().unwrap();
         let mut server = Server::new(handler);
@@ -705,6 +704,23 @@ mod tests {
         // 5. Out-of-zone query -> REFUSED
         let reply_refused = udp_query(addr, "outside.invalid.", RecordType::A, None).await;
         assert_eq!(reply_refused.metadata.response_code, ResponseCode::Refused);
+
+        // A restarted controller can publish different contents under the same version.
+        let mut replacement = build_bench_snapshot();
+        replacement.etag = "replacement".into();
+        for node in &mut replacement.nodes {
+            node.ipv4 = "192.0.2.42".into();
+        }
+        store.update_from_envelope(replacement);
+        let updated = udp_query(
+            addr,
+            "bench.sdns.example.com.",
+            RecordType::A,
+            Some((IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)), 24)),
+        )
+        .await;
+        assert_eq!(updated.answers[0].data.to_string(), "192.0.2.42");
+        assert_eq!(metrics.cache_hits.load(Ordering::Relaxed), 1);
 
         server.shutdown_gracefully().await.unwrap();
     }

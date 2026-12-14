@@ -20,7 +20,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 系统支持 **独立 Rust 高性能实例 (`openflare-dns`)** 与 **控制面内嵌 Go 引擎** 两种运行形态，共享一致的查询语义与评分规则：
 
 * **网络监听与协议合规（`components/dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
-* **EDNS0 ECS、RRL 与 L1 缓存**。常规策略按快照版本、域名、记录类型、标准化客户端前缀和 ECS 来源缓存。包含客户端 IP/CIDR 或时段条件的策略跳过 L1 应答缓存。IP/CIDR 只检查 ECS 已提供的地址位数，作用域结合该策略的最长匹配前缀与请求的 ECS 长度计算。分支空应答的 SOA 负缓存 TTL 为 `0`。
+* **EDNS0 ECS、RRL 与 L1 缓存**。独立 Rust 实例的每份快照都有独立的 L1 应答缓存。请求通过来源限流后，实例按域名、记录类型、标准化客户端前缀和 ECS 来源前缀长度查找 A、AAAA 应答。命中时直接返回记录，未命中时再检查权威范围并匹配策略。含客户端 IP/CIDR 或时段条件的策略不写入应答缓存。IP/CIDR 只检查 ECS 已提供的地址位数，作用域结合该策略的最长匹配前缀与请求的 ECS 长度计算。分支空应答的 SOA 负缓存 TTL 为 `0`。
 * **JDM 求值**。控制面从流程图编译 JDM 条件及动作。JDM 内的 `smartdns_request` 提供字符串参数、时区、ECS 作用域和节点池，由 Go 与 Rust 填入各自的求值上下文。独立实例在阻塞线程池中运行 `zen-engine` 的 `!Send` 求值。求值失败返回 `SERVFAIL`。
 * **远程自更新与双模式运行**：`openflare-dns` 支持静态配置、心跳携带 `UpdateReceipt` 以及在托管环境下接收远程升级指令（`update.rs`）平滑切换版本。
 

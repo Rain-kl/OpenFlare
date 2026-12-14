@@ -1,4 +1,4 @@
-use crate::cache::{AnswerCache, PrefixRrl};
+use crate::cache::PrefixRrl;
 use crate::config::BenchArgs;
 use crate::engine::HysteresisTracker;
 use crate::geo::GeoLookup;
@@ -332,6 +332,8 @@ async fn blast_udp(
 }
 
 pub async fn run_bench(args: BenchArgs) -> Result<()> {
+    let rounds = args.rounds;
+    anyhow::ensure!(rounds % 2 == 1, "--rounds must be a positive odd number");
     let concurrency = args.concurrency.max(1);
     let queries = args.queries.max(concurrency * 10);
 
@@ -356,20 +358,15 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
     )?);
     bare_server.register_socket(bare_sock);
 
-    blast_udp(bare_addr, packets.clone(), 256, concurrency.min(16)).await?;
-    let bare_elapsed = blast_udp(bare_addr, packets.clone(), queries, concurrency).await?;
-    bare_server.shutdown_gracefully().await?;
-
     // 2. SmartDNS handler (L1 AnswerCache + SnapshotStore + QualityOracle + zen-engine + GeoLookup + RRL bypassed).
     let snap = CompiledSnapshot::from_envelope(build_bench_snapshot());
     let store = Arc::new(SnapshotStore::with_snapshot(snap));
     let geo = Arc::new(GeoLookup::empty());
     let rrl = Arc::new(PrefixRrl::new(0, 0));
-    let cache = Arc::new(AnswerCache::new(65_536));
     let hysteresis = Arc::new(HysteresisTracker::new(65_536));
     let metrics = Arc::new(DnsMetrics::new());
 
-    let sdns_handler = SmartDnsHandler::new(store, geo, rrl, cache, hysteresis, metrics.clone());
+    let sdns_handler = SmartDnsHandler::new(store, geo, rrl, hysteresis, metrics.clone());
     let sdns_sock = UdpSocket::bind("127.0.0.1:0").await?;
     let sdns_addr = sdns_sock.local_addr()?;
     let mut sdns_server = Server::new(sdns_handler);
@@ -377,15 +374,35 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
 
     prime_udp(sdns_addr, packets.clone(), concurrency.min(16)).await?;
     blast_udp(sdns_addr, packets.clone(), 256, concurrency.min(16)).await?;
-    let sdns_elapsed = blast_udp(sdns_addr, packets.clone(), queries, concurrency).await?;
+    blast_udp(bare_addr, packets.clone(), 256, concurrency.min(16)).await?;
+
+    // Alternate the order to limit drift. Keep the QPS values from the same pair.
+    let measure = |addr| blast_udp(addr, packets.clone(), queries, concurrency);
+    let mut samples = Vec::with_capacity(rounds.into());
+    for round in 0..rounds {
+        let (bare, sdns) = if round % 2 == 0 {
+            (measure(bare_addr).await?, measure(sdns_addr).await?)
+        } else {
+            let sdns = measure(sdns_addr).await?;
+            (measure(bare_addr).await?, sdns)
+        };
+        samples.push((bare.div_duration_f64(sdns), bare, sdns));
+    }
+    bare_server.shutdown_gracefully().await?;
     sdns_server.shutdown_gracefully().await?;
 
+    anyhow::ensure!(
+        metrics.queries_success.load(Ordering::Relaxed)
+            == metrics.queries_total.load(Ordering::Relaxed),
+        "SmartDNS benchmark received unsuccessful responses"
+    );
+    samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let (ratio, bare_elapsed, sdns_elapsed) = samples[samples.len() / 2];
     let bare_qps = queries as f64 / bare_elapsed.as_secs_f64();
     let sdns_qps = queries as f64 / sdns_elapsed.as_secs_f64();
-    let ratio = sdns_qps / bare_qps;
 
     println!(
-        "SmartDNS Bench (queries={queries}, concurrency={concurrency}):\n  bare_hickory_qps = {:.1} ({:.1} ms)\n  smartdns_qps     = {:.1} ({:.1} ms)\n  ratio            = {:.3} ({:.1}%)\n  cache_hits       = {} / {}",
+        "SmartDNS Bench (queries={queries}, concurrency={concurrency}, rounds={rounds}):\n  bare_hickory_qps = {:.1} ({:.1} ms)\n  smartdns_qps     = {:.1} ({:.1} ms)\n  ratio            = {:.3} ({:.1}%)\n  cache_hits       = {} / {}",
         bare_qps,
         bare_elapsed.as_secs_f64() * 1000.0,
         sdns_qps,

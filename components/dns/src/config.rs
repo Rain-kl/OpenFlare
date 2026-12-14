@@ -81,6 +81,10 @@ pub struct BenchArgs {
     #[arg(long, default_value_t = 40000)]
     pub queries: usize,
 
+    /// Odd number of paired measurements. Use the median QPS ratio.
+    #[arg(long, default_value_t = 1)]
+    pub rounds: u8,
+
     #[arg(long, default_value_t = 32)]
     pub concurrency: usize,
 }

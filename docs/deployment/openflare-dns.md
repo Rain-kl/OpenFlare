@@ -77,6 +77,14 @@ sudo systemctl status openflare-dns
 dig @203.0.113.53 sdns.example.com NS +norecurse
 ```
 
+在仓库根目录运行与 CI 相同的本地 UDP 基准，无需连接主控。
+
+```bash
+cargo run --locked --manifest-path components/dns/Cargo.toml -- bench --queries 3000 --concurrency 4 --rounds 7
+```
+
+基准预热 64 个 ECS 网段后，每轮分别向 Hickory 和 SmartDNS 发送 3,000 次查询，逐轮交换先后顺序。程序取 7 轮 QPS 比值的中位数，低于 0.70 时退出并报错。两项 QPS 来自中位数对应的同一轮，缓存计数包含预热和全部测量轮次。省略 `--rounds` 时只测一轮。
+
 卸载 systemd 服务与程序文件（追加 `--remove-state` 同时清除身份凭据、离线快照与 GeoIP 数据）：
 
 ```bash

@@ -73,7 +73,6 @@ impl PrefixRrl {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AnswerCacheKey {
-    pub version: u64,
     pub qname: LowerName,
     pub qtype: RecordType,
     pub prefix: ClientPrefixKey,
