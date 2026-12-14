@@ -255,9 +255,9 @@ func computeBGPToolsFingerprint(
 	tableSt DatasetFileStatus, tableInfo os.FileInfo,
 ) [bgpIdxFingerprintLen]byte {
 	h := sha256.New()
-	var buf [8]byte
-	binary.LittleEndian.PutUint32(buf[:4], bgpIdxFormatVersion)
-	_, _ = h.Write(buf[:4])
+	var buf [uint32ByteSize]byte
+	binary.LittleEndian.PutUint32(buf[:], bgpIdxFormatVersion)
+	_, _ = h.Write(buf[:])
 
 	writeSourceFPPart(h, manifest, asnsSt, asnsInfo)
 	writeSourceFPPart(h, manifest, tagsSt, tagsInfo)
@@ -281,11 +281,12 @@ func writeSourceFPPart(h io.Writer, manifest *Manifest, st DatasetFileStatus, in
 	}
 	_, _ = io.WriteString(h, shaHex)
 	_, _ = h.Write([]byte{0})
-	var buf [24]byte
+	const sourceFPMetaBytes = 3 * uint64ByteSize
+	var buf [sourceFPMetaBytes]byte
 	if info != nil {
-		binary.LittleEndian.PutUint64(buf[0:8], uint64(info.Size()))                //nolint:gosec // file size >= 0
-		binary.LittleEndian.PutUint64(buf[8:16], uint64(info.ModTime().UnixNano())) //nolint:gosec // bit pattern preserved
-		binary.LittleEndian.PutUint64(buf[16:24], fileIdentity(info))
+		binary.LittleEndian.PutUint64(buf[0:uint64ByteSize], uint64(info.Size()))                              //nolint:gosec // file size >= 0
+		binary.LittleEndian.PutUint64(buf[uint64ByteSize:2*uint64ByteSize], uint64(info.ModTime().UnixNano())) //nolint:gosec // bit pattern preserved
+		binary.LittleEndian.PutUint64(buf[2*uint64ByteSize:sourceFPMetaBytes], fileIdentity(info))
 	}
 	_, _ = h.Write(buf[:])
 }

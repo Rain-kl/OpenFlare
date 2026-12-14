@@ -325,7 +325,7 @@ func (p *QualityProvider) refreshCacheLocked(
 func precomputeCompactMatrix(
 	measuredRows []*networkquality.OpenFlareNetworkQualityMatrix,
 ) ([]qualityapi.CompactQualityEntry, map[string]float64) {
-	allEntries, extrasByNode := buildCompactQualityEntries(measuredRows, nil)
+	allEntries, extrasByNode := buildCompactQualityEntries(measuredRows)
 	medianExtraByNode := make(map[string]float64, len(extrasByNode))
 	for nodeID, extras := range extrasByNode {
 		medianExtraByNode[nodeID] = round2(medianFloat64(extras))
@@ -433,15 +433,11 @@ func canonicalNodeFilterKey(nodeIDs []string) string {
 
 func buildCompactQualityEntries(
 	measuredRows []*networkquality.OpenFlareNetworkQualityMatrix,
-	allowed map[string]bool,
 ) ([]qualityapi.CompactQualityEntry, map[string][]float64) {
 	entries := make([]qualityapi.CompactQualityEntry, 0, len(measuredRows))
 	extrasByNode := make(map[string][]float64)
 	for _, row := range measuredRows {
 		if row == nil || row.NodeID == "" || row.ClientASN == 0 || row.DataSource != networkquality.QualityMatrixDataSourceMeasured {
-			continue
-		}
-		if len(allowed) > 0 && !allowed[row.NodeID] {
 			continue
 		}
 		if row.EffectiveRTTMs <= 0 {
