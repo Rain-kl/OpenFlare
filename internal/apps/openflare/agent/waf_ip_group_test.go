@@ -202,7 +202,17 @@ func TestIPGroupResourcesTrackOnlyActiveRevisions(t *testing.T) {
 		require.Equal(t, []string{expectedIP}, group.IPList)
 		return resource
 	}
+	// Re-read the active identity but never fetch the full immutable release
+	// again while editing the separately versioned group membership.
 	before := read("203.0.113.44")
+	queries := db.DB(ctx).Callback().Query()
+	const callback = "test:count_full_releases"
+	var fullReads int
+	require.NoError(t, queries.Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == (&fixtures.ConfigVersion{}).TableName() && len(tx.Statement.Selects) == 0 {
+			fullReads++
+		}
+	}))
 	require.Equal(t, before, read("203.0.113.44"))
 	ipGroup.IPList = `["203.0.113.45"]`
 	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
@@ -212,6 +222,14 @@ func TestIPGroupResourcesTrackOnlyActiveRevisions(t *testing.T) {
 	require.NotEqual(t, before.SHA256, after.SHA256)
 	_, err := pullConfigResource(ctx, nil, key, before.SHA256)
 	require.ErrorIs(t, err, errConfigResourceChanged)
+	require.NoError(t, queries.Remove(callback))
+	require.Zero(t, fullReads)
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
+		Version: "next-release", ReleaseSequence: 2, IsActive: true, SnapshotJSON: `{"routes":[]}`, Checksum: "empty",
+	}).Error)
+	resources, err := describeIPGroups(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, resources)
 }
 
 func TestActiveWAFIPGroupsClearDisabledMembers(t *testing.T) {

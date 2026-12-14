@@ -4,37 +4,25 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
-
-type activeConfigSnapshot struct {
-	WAF edgeconfig.WAFDocument `json:"waf"`
-}
-
-type runtimeIPMatchConfig struct {
-	IPs        []string `json:"ips,omitempty"`
-	CIDRs      []string `json:"cidrs,omitempty"`
-	IPGroupIDs []uint   `json:"ip_group_ids,omitempty"`
-}
 
 // The Edge compares revisions against its applied groups. Validate the full
 // active set before advertising any individual resource, even on a single pull.
 func activeWAFIPGroups(ctx context.Context) (map[string]protocol.WAFIPGroup, error) {
-	ids, err := activeConfigWAFIPGroupIDs(ctx)
+	ids, err := publication.ActiveWAFIPGroupIDs(ctx)
+	if isActiveConfigNotFound(err) {
+		return nil, nil
+	}
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
@@ -97,78 +85,4 @@ func checksumAgentWAFIPGroup(group protocol.WAFIPGroup) string {
 	data, _ := json.Marshal(payload)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
-}
-
-func activeConfigWAFIPGroupIDs(ctx context.Context) ([]uint, error) {
-	version, err := publication.ActiveSiteRelease(ctx, enginePingora)
-	if err != nil {
-		if isActiveConfigNotFound(err) {
-			return []uint{}, nil
-		}
-		return nil, err
-	}
-	snapshot, err := parseActiveConfigSnapshot(version.SnapshotJSON)
-	if err != nil {
-		return nil, err
-	}
-	idSet := make(map[uint]struct{})
-	for _, group := range snapshot.WAF.RuleGroups {
-		// Retain legacy flattened references while older active snapshots may
-		// still exist during a rolling Server upgrade.
-		for _, id := range group.IPWhitelistGroups {
-			if id > 0 {
-				idSet[id] = struct{}{}
-			}
-		}
-		for _, id := range group.IPBlacklistGroups {
-			if id > 0 {
-				idSet[id] = struct{}{}
-			}
-		}
-		for nodeID, node := range group.Graph.Nodes {
-			if node.Type != "ip_match" {
-				continue
-			}
-			ids, err := runtimeIPMatchGroupIDs(node.Config)
-			if err != nil {
-				return nil, fmt.Errorf("invalid IP match configuration in active WAF rule %d, node %s: %w", group.ID, nodeID, err)
-			}
-			for _, id := range ids {
-				if id > 0 {
-					idSet[id] = struct{}{}
-				}
-			}
-		}
-	}
-	ids := make([]uint, 0, len(idSet))
-	for id := range idSet {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids, nil
-}
-
-func runtimeIPMatchGroupIDs(raw json.RawMessage) ([]uint, error) {
-	var config runtimeIPMatchConfig
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
-		return nil, err
-	}
-	return config.IPGroupIDs, nil
-}
-
-func parseActiveConfigSnapshot(snapshotJSON string) (*activeConfigSnapshot, error) {
-	text := strings.TrimSpace(snapshotJSON)
-	if text == "" {
-		return &activeConfigSnapshot{}, nil
-	}
-	var snapshot activeConfigSnapshot
-	if err := json.Unmarshal([]byte(text), &snapshot); err != nil {
-		return nil, err
-	}
-	if snapshot.WAF.RuleGroups == nil {
-		snapshot.WAF.RuleGroups = []edgeconfig.WAFRuleGroup{}
-	}
-	return &snapshot, nil
 }

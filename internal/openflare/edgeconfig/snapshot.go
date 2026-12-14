@@ -5,10 +5,13 @@
 package edgeconfig
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -174,20 +177,25 @@ func ActiveCertificateDigests(snapshotJSON, supportFilesJSON string) (map[uint]s
 	return digests, nil
 }
 
-// SiteIndex contains only the routing and Pages identities, never the full
+// SiteIndex contains only routing, Pages and WAF identities, never the full
 // configuration, its secrets or the contents of the matching requests.
 type SiteIndex struct {
 	PagesProjects map[uint]struct{}
 	routes        map[string]uint64
+	wafGroupIDs   []uint
+	wafGroupErr   error
 }
 
-// IndexPublishedSites compiles both lookups from a single immutable release.
+// IndexPublishedSites compiles resource lookups from a single immutable release.
 func IndexPublishedSites(snapshotJSON string) (*SiteIndex, error) {
 	var snapshot Document
 	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
 		return nil, err
 	}
 	index := &SiteIndex{PagesProjects: make(map[uint]struct{}), routes: make(map[string]uint64)}
+	// A malformed IP match must fail IP group delivery without disabling
+	// independent Pages and access-log lookups for the same release.
+	index.wafGroupIDs, index.wafGroupErr = referencedIPGroups(snapshot.WAF.RuleGroups)
 	for _, route := range snapshot.Routes {
 		if !route.Enabled {
 			continue
@@ -237,4 +245,42 @@ func siteHost(host string) string {
 		}
 	}
 	return strings.ToLower(host)
+}
+
+// WAFIPGroupIDs returns the immutable references, not the mutable membership.
+func (index *SiteIndex) WAFIPGroupIDs() ([]uint, error) {
+	return slices.Clone(index.wafGroupIDs), index.wafGroupErr
+}
+
+func referencedIPGroups(groups []WAFRuleGroup) ([]uint, error) {
+	ids := make(map[uint]struct{})
+	add := func(values []uint) {
+		for _, id := range values {
+			if id != 0 {
+				ids[id] = struct{}{}
+			}
+		}
+	}
+	for _, group := range groups {
+		// Active releases may still contain flattened references during an upgrade.
+		add(group.IPWhitelistGroups)
+		add(group.IPBlacklistGroups)
+		for nodeID, node := range group.Graph.Nodes {
+			if node.Type != "ip_match" {
+				continue
+			}
+			var config struct {
+				IPs        []string `json:"ips"`
+				CIDRs      []string `json:"cidrs"`
+				IPGroupIDs []uint   `json:"ip_group_ids"`
+			}
+			decoder := json.NewDecoder(bytes.NewReader(node.Config))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&config); err != nil {
+				return nil, fmt.Errorf("invalid IP match configuration in active WAF rule %d, node %s: %w", group.ID, nodeID, err)
+			}
+			add(config.IPGroupIDs)
+		}
+	}
+	return slices.Sorted(maps.Keys(ids)), nil
 }
