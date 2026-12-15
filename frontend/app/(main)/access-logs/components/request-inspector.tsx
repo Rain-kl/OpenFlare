@@ -302,7 +302,11 @@ export function RequestInspector({
             className='max-w-full flex-wrap data-[orientation=horizontal]:h-auto min-h-9'
           >
             {['summary', 'payload', 'evidence'].map((k) => (
-              <TabsTrigger key={k} value={k}>
+              <TabsTrigger
+                key={k}
+                value={k}
+                data-testid={`request-inspector-tab-${k}`}
+              >
                 {t(k)}
               </TabsTrigger>
             ))}

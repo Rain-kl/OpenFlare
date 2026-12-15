@@ -6,7 +6,7 @@ import { RequireAdminAuth } from '@/components/auth/require-auth';
 import Link from 'next/link';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { Fingerprint, Download, RefreshCw } from 'lucide-react';
+import { Fingerprint, Download, RefreshCw, ShieldPlus } from 'lucide-react';
 import {
   PageContainer,
   PageHeader,
@@ -14,6 +14,7 @@ import {
   ErrorInline,
   LoadingStateWithBorder,
   EmptyInline,
+  IPGroupQuickAddBody,
 } from '@/components/common';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
@@ -50,6 +51,7 @@ import {
 
 function ProfileDetail({ scope }: { scope: ProfileScope }) {
   const t = useTranslations('ipProfiles');
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const valid = addressBits(scope.row.remote_addr) > 0;
   return (
     <Tabs defaultValue='risk'>
@@ -97,10 +99,38 @@ function ProfileDetail({ scope }: { scope: ProfileScope }) {
             <Link href={requestHref(scope)}>{t('requests')}</Link>
           </Button>
         )}
+        {valid && (
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            aria-expanded={quickAddOpen}
+            aria-controls='ip-profile-quick-add-panel'
+            data-testid='ip-profile-quick-add-toggle'
+            onClick={() => setQuickAddOpen((open) => !open)}
+          >
+            <ShieldPlus className='size-3.5' />
+            {t('quickAdd')}
+          </Button>
+        )}
         <Button size='sm' variant='outline' asChild>
           <Link href='/ip-groups'>{t('groups')}</Link>
         </Button>
       </div>
+      {valid && quickAddOpen && (
+        <section
+          id='ip-profile-quick-add-panel'
+          data-testid='ip-profile-quick-add-panel'
+          aria-label={t('quickAdd')}
+          className='mt-3 rounded-lg border border-dashed p-3'
+        >
+          <IPGroupQuickAddBody
+            key={scope.row.remote_addr}
+            ip={scope.row.remote_addr}
+            enabled={quickAddOpen}
+          />
+        </section>
+      )}
     </Tabs>
   );
 }

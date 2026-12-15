@@ -28,6 +28,8 @@ import {
   type IPProfile,
   type IPProfilePage,
   type RequestSummary,
+  type WAFIPGroup,
+  WafService,
 } from '@/lib/services/openflare';
 import messages from '@/messages/zh-CN.json';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -486,3 +488,81 @@ it.each([
     if (status !== 'scored') expect(number).toHaveAttribute('title', t[status]);
   },
 );
+
+it('quickly adds and removes an observed IP from manual IP groups inline without leaving IP profiles', async () => {
+  const user = userEvent.setup();
+  const manualGroup: WAFIPGroup = {
+    id: 91,
+    name: '黑名单',
+    type: 'manual',
+    enabled: true,
+    ip_list: [],
+    auto_config: {},
+    ext_ips: [],
+    subscription_url: '',
+    subscription_format: 'text',
+    subscription_mapping_rule: '',
+    sync_interval_minutes: 1440,
+    last_sync_status: '',
+    last_sync_message: '',
+    referenced_by_rule_count: 1,
+    created_at: '2026-12-12T00:00:00Z',
+    updated_at: '2026-12-12T00:00:00Z',
+  };
+  const existingManualGroup: WAFIPGroup = {
+    ...manualGroup,
+    id: 17,
+    name: 'Office',
+    ip_list: [row.remote_addr],
+  };
+  let groupsState: WAFIPGroup[] = [existingManualGroup, manualGroup];
+  const listGroups = vi
+    .spyOn(WafService, 'listIPGroups')
+    .mockImplementation(async () => groupsState);
+  const updateGroup = vi
+    .spyOn(WafService, 'updateIPGroup')
+    .mockImplementation(async (id, payload) => {
+      const next = groupsState.map((item) =>
+        item.id === id ? { ...item, ip_list: payload.ip_list } : item,
+      );
+      groupsState = next;
+      return next.find((item) => item.id === id)!;
+    });
+
+  const { list } = mount();
+  const toggle = await screen.findByTestId('ip-profile-quick-add-toggle');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(listGroups).not.toHaveBeenCalled();
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const panel = await screen.findByTestId('ip-profile-quick-add-panel');
+  expect(listGroups).toHaveBeenCalledTimes(1);
+
+  await user.click(within(panel).getByTestId('ip-group-quick-select'));
+  await user.click(screen.getByTestId('ip-group-option-91'));
+  await user.click(within(panel).getByTestId('ip-group-quick-submit'));
+
+  await waitFor(() =>
+    expect(updateGroup).toHaveBeenCalledWith(
+      91,
+      expect.objectContaining({
+        name: '黑名单',
+        type: 'manual',
+        ip_list: [row.remote_addr],
+      }),
+    ),
+  );
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+  await user.click(within(panel).getByTestId('ip-group-remove-17'));
+  await waitFor(() =>
+    expect(updateGroup).toHaveBeenCalledWith(
+      17,
+      expect.objectContaining({
+        name: 'Office',
+        ip_list: [],
+      }),
+    ),
+  );
+});

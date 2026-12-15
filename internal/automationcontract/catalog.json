@@ -14015,6 +14015,12 @@
               "flow_node_id": {
                 "type": "string"
               },
+              "flow_node_name": {
+                "type": "string"
+              },
+              "flow_node_type": {
+                "type": "string"
+              },
               "group_count": {
                 "type": "integer"
               },

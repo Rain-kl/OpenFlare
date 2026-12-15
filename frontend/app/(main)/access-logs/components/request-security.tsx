@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import {
@@ -8,6 +9,7 @@ import {
   TemporalEvidence,
 } from '@/components/common';
 import type { RequestSummary } from '@/lib/services/openflare';
+import { resolveWAFNodeTitle } from '@/lib/utils/waf-node';
 import { RequestIdentifier } from './request-identifier';
 
 type Detection = NonNullable<RequestSummary['detections']>[number];
@@ -73,12 +75,20 @@ function DecisionSummary({ decision }: { decision: Decision }) {
 function DetectionRow({ event, number }: { event: Detection; number: number }) {
   const t = useTranslations('requestDesk'),
     logs = useTranslations('attackLogs'),
-    protection = useTranslations('attackProtection');
+    protection = useTranslations('attackProtection'),
+    rt = useTranslations('runtime');
   const id = event.rule_id;
+  const nodeTitle = resolveWAFNodeTitle(
+    { type: event.flow_node_type, label: event.flow_node_name },
+    rt,
+  );
+  const flowTitle = event.flow_name?.trim();
   const title =
     id && logs.has(`rules.${id}`)
       ? logs(`rules.${id}`)
-      : t('event', { number });
+      : nodeTitle
+        ? `${t('event', { number })} · ${nodeTitle}`
+        : t('event', { number });
   const reason =
     event.reason && logs.has(`reasons.${event.reason}`)
       ? logs(`reasons.${event.reason}`)
@@ -87,9 +97,41 @@ function DetectionRow({ event, number }: { event: Detection; number: number }) {
     event.rule_level && protection.has(`levels.${event.rule_level}`)
       ? protection(`levels.${event.rule_level}`)
       : event.rule_level;
+  const rawFlowNode = [event.flow_id, event.flow_node_id]
+    .filter(Boolean)
+    .join(' / ');
+  const hasResolvedFlowOrNode = Boolean(flowTitle || nodeTitle);
+  const showRawFlowNode = Boolean(
+    rawFlowNode &&
+      ((flowTitle && flowTitle !== event.flow_id) ||
+        (nodeTitle && nodeTitle !== event.flow_node_id)),
+  );
+  const flowDisplay = flowTitle ? (
+    event.flow_id ? (
+      <Link
+        href={'/waf/rules/editor?id=' + event.flow_id}
+        data-testid={`detection-flow-link-${event.event_id}`}
+        className='text-primary hover:underline'
+      >
+        {flowTitle}
+      </Link>
+    ) : (
+      flowTitle
+    )
+  ) : (
+    event.flow_id
+  );
+  const nodeDisplay = nodeTitle || event.flow_node_id;
+  const groupTitle = event.attack_group_name?.trim();
   return (
-    <details className='group/event'>
-      <summary className='grid min-h-9 cursor-pointer list-none grid-cols-[1rem_minmax(0,1fr)] items-baseline gap-x-2 rounded-sm px-1 py-1.5 text-xs hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring sm:grid-cols-[1rem_minmax(0,3fr)_minmax(0,2fr)] [&::-webkit-details-marker]:hidden'>
+    <details
+      className='group/event'
+      data-testid={`detection-item-${event.event_id}`}
+    >
+      <summary
+        data-testid={`detection-summary-${event.event_id}`}
+        className='grid min-h-9 cursor-pointer list-none grid-cols-[1rem_minmax(0,1fr)] items-baseline gap-x-2 rounded-sm px-1 py-1.5 text-xs hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring sm:grid-cols-[1rem_minmax(0,3fr)_minmax(0,2fr)] [&::-webkit-details-marker]:hidden'
+      >
         <ChevronRight
           aria-hidden
           className='size-3.5 self-center text-muted-foreground group-open/event:rotate-90'
@@ -122,15 +164,43 @@ function DetectionRow({ event, number }: { event: Detection; number: number }) {
           },
           {
             label: t('flow'),
-            value:
-              [event.flow_id, event.flow_node_id].filter(Boolean).join(' / ') ||
-              '—',
-            mono: true,
+            value: hasResolvedFlowOrNode ? (
+              <span
+                className='flex flex-wrap items-baseline gap-x-2 gap-y-0.5'
+                data-testid={`detection-flow-${event.event_id}`}
+              >
+                <span>
+                  {flowDisplay}
+                  {flowDisplay && nodeDisplay ? ' / ' : null}
+                  {nodeDisplay}
+                </span>
+                {showRawFlowNode && (
+                  <span className='font-mono text-[11px] font-normal text-muted-foreground'>
+                    ({rawFlowNode})
+                  </span>
+                )}
+              </span>
+            ) : (
+              rawFlowNode || '—'
+            ),
+            mono: !hasResolvedFlowOrNode,
           },
           {
             label: t('group'),
-            value: event.attack_group_id || '—',
-            mono: true,
+            value: groupTitle ? (
+              <span className='flex flex-wrap items-baseline gap-x-2 gap-y-0.5'>
+                <span>{groupTitle}</span>
+                {event.attack_group_id &&
+                  groupTitle !== event.attack_group_id && (
+                    <span className='font-mono text-[11px] font-normal text-muted-foreground'>
+                      ({event.attack_group_id})
+                    </span>
+                  )}
+              </span>
+            ) : (
+              event.attack_group_id || '—'
+            ),
+            mono: !groupTitle,
           },
         ]}
       />

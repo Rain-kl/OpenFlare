@@ -28,6 +28,13 @@ const (
 // ErrWAFGroupGlobal identifies flows that cannot be managed through site bindings.
 var ErrWAFGroupGlobal = errors.New("global WAF flow applies independently of site bindings")
 
+// WAFRuleGroupSummary is a minimal read projection of a rule group's name and graph.
+type WAFRuleGroupSummary struct {
+	ID    uint
+	Name  string
+	Graph string
+}
+
 // ListWAFRuleGroups returns all WAF rule groups ordered by global status and ID.
 func ListWAFRuleGroups(ctx context.Context) ([]*WAFRuleGroup, error) {
 	conn := db.DB(ctx)
@@ -39,6 +46,20 @@ func ListWAFRuleGroups(ctx context.Context) ([]*WAFRuleGroup, error) {
 		return nil, err
 	}
 	return groups, nil
+}
+
+// ListWAFRuleGroupSummariesByIDs returns name and raw graph for the supplied rule group IDs.
+func ListWAFRuleGroupSummariesByIDs(ctx context.Context, ids []uint) ([]WAFRuleGroupSummary, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []WAFRuleGroupSummary
+	err := conn.Model(&wafRuleGroupRow{}).Select("id", "name", "graph").Where("id IN ?", ids).Find(&rows).Error
+	return rows, err
 }
 
 // GetWAFRuleGroupByID returns a rule group by primary key.

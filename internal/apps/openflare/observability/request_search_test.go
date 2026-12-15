@@ -42,11 +42,31 @@ func TestRequestSearch(t *testing.T) {
 		requestID := strings.Repeat("a", 32)
 		first, second := strings.Repeat("b", 32), strings.Repeat("c", 32)
 		rule := uint32(101)
+		attackGroup := fixtures.OpenFlareAttackGroup{
+			ID:            12,
+			Name:          "Strict SQLi",
+			Levels:        map[string]string{"sql_injection": "strict"},
+			RuleOverrides: map[string]string{},
+		}
+		require.NoError(t, db.Create(&attackGroup).Error)
+		attackGroupID := int64(attackGroup.ID)
+		flowOne := fixtures.OpenFlareWAFRuleGroup{
+			ID:    1,
+			Name:  "Edge Ingress",
+			Graph: `{"schema_version":1,"nodes":[{"id":"one","type":"ip_match","label":"黑名单"}],"edges":[]}`,
+		}
+		flowTwo := fixtures.OpenFlareWAFRuleGroup{
+			ID:    2,
+			Name:  "Default Flow",
+			Graph: `{"schema_version":1,"nodes":[{"id":"two","type":"security_check"}],"edges":[]}`,
+		}
+		require.NoError(t, db.Create(&flowOne).Error)
+		require.NoError(t, db.Create(&flowTwo).Error)
 		row := m.NodeAccessLog{ID: 101, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/one?PRIVATE", RemoteAddr: "192.0.2.1", RequestID: requestID, HTTPMethod: "POST", StatusCode: 200, DetailState: "collected",
 			WAFAudit:  `{"request":{"message":"PRIVATE"},"raw_units":7,"display_score":33.5,"actual_action":"observe"}`,
 			WAFAction: "observed", DetectionCount: 2, SecurityEvents: []m.RequestSecurityEvent{
 				{EventID: first, RuleID: &rule, FlowID: 1, FlowNodeID: "one", Reason: "rule", RuleLevel: "observe"},
-				{EventID: second, RuleID: &rule, FlowID: 2, FlowNodeID: "two", Reason: "rule", RuleLevel: "observe"},
+				{EventID: second, RuleID: &rule, FlowID: 2, FlowNodeID: "two", AttackGroupID: &attackGroupID, Reason: "rule", RuleLevel: "observe"},
 			}}
 		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row, {ID: 102, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/legacy", RemoteAddr: "192.0.2.10"}}))
 		router := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
@@ -230,7 +250,14 @@ func TestRequestSearch(t *testing.T) {
 			hit := result.Items[0]
 			require.Equal(t, requestID, hit.RequestID)
 			require.Len(t, hit.Detections, 2)
+			require.Equal(t, "Edge Ingress", hit.Detections[0].FlowName)
+			require.Equal(t, "黑名单", hit.Detections[0].FlowNodeName)
+			require.Equal(t, "ip_match", hit.Detections[0].FlowNodeType)
 			require.Equal(t, second, hit.Detections[1].EventID)
+			require.Equal(t, "Default Flow", hit.Detections[1].FlowName)
+			require.Empty(t, hit.Detections[1].FlowNodeName)
+			require.Equal(t, "security_check", hit.Detections[1].FlowNodeType)
+			require.Equal(t, "Strict SQLi", hit.Detections[1].AttackGroupName)
 			require.NotNil(t, hit.Decision)
 			require.Equal(t, 33.5, *hit.Decision.DisplayScore)
 		}

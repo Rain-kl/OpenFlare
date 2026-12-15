@@ -1054,9 +1054,13 @@ export interface RequestSummary extends AccessLogItem {
     event_id: string;
     ordinal: number;
     flow_id: string;
+    flow_name?: string;
     flow_node_id: string;
+    flow_node_name?: string;
+    flow_node_type?: string;
     reason: string;
     attack_group_id?: string;
+    attack_group_name?: string;
     rule_id?: number;
     rule_level?: string;
   }[];

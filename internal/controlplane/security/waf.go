@@ -35,6 +35,69 @@ func ListWAFRuleGroups(ctx context.Context) ([]*WAFRuleGroup, error) {
 	return store.ListWAFRuleGroups(ctx)
 }
 
+// WAFFlowNodeMeta describes one node's display metadata inside a WAF rule graph.
+type WAFFlowNodeMeta struct {
+	Type  string
+	Label string
+}
+
+// WAFFlowMeta describes a WAF rule group's name and indexed node metadata.
+type WAFFlowMeta struct {
+	Name  string
+	Nodes map[string]WAFFlowNodeMeta
+}
+
+// ResolveWAFFlowMeta resolves rule group names and node labels/types for the supplied flow IDs.
+func ResolveWAFFlowMeta(ctx context.Context, flowIDs []uint) (map[uint]WAFFlowMeta, error) {
+	unique := make([]uint, 0, len(flowIDs))
+	seen := make(map[uint]struct{}, len(flowIDs))
+	for _, id := range flowIDs {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return map[uint]WAFFlowMeta{}, nil
+	}
+	summaries, err := store.ListWAFRuleGroupSummariesByIDs(ctx, unique)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uint]WAFFlowMeta, len(summaries))
+	for _, summary := range summaries {
+		meta := WAFFlowMeta{Name: summary.Name}
+		if raw := strings.TrimSpace(summary.Graph); raw != "" {
+			var parsed struct {
+				Nodes []struct {
+					ID    string `json:"id"`
+					Type  string `json:"type"`
+					Label string `json:"label"`
+				} `json:"nodes"`
+			}
+			if json.Unmarshal([]byte(raw), &parsed) == nil && len(parsed.Nodes) > 0 {
+				meta.Nodes = make(map[string]WAFFlowNodeMeta, len(parsed.Nodes))
+				for _, node := range parsed.Nodes {
+					id := strings.TrimSpace(node.ID)
+					if id == "" {
+						continue
+					}
+					meta.Nodes[id] = WAFFlowNodeMeta{
+						Type:  strings.TrimSpace(node.Type),
+						Label: strings.TrimSpace(node.Label),
+					}
+				}
+			}
+		}
+		result[summary.ID] = meta
+	}
+	return result, nil
+}
+
 // GetWAFRuleGroupByID returns a rule group by primary key.
 func GetWAFRuleGroupByID(ctx context.Context, id uint) (*WAFRuleGroup, error) {
 	return store.GetWAFRuleGroupByID(ctx, id)
