@@ -3,7 +3,6 @@ mod ofc;
 use crate::config::MatchedRoute;
 use crate::protocol::config::{CachePolicy, CustomHeader, RouteCache};
 use crate::runtime::performance::{Cache, LivePolicy};
-use async_trait::async_trait;
 use http::header;
 pub(crate) use ofc::HTTP_CACHE_SERVICE;
 use ofc::{HttpStorage, LookupPolicy};
@@ -18,8 +17,6 @@ use pingora::{
         RespCacheable, VarianceBuilder,
     },
     proxy::Session,
-    server::ShutdownWatch,
-    services::background::BackgroundService,
     Result,
 };
 use pingora_http::{RequestHeader, ResponseHeader};
@@ -28,12 +25,10 @@ use std::{
     sync::{Arc, LazyLock, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::time::{interval, MissedTickBehavior};
 use url::Url;
 
 const MIB: usize = 1024 * 1024;
 const DEFAULT_MAX_OBJECT_MIB: usize = 16;
-const INDEX_INACTIVITY: Duration = Duration::from_secs(48 * 60 * 60);
 static CACHE_LOCK: LazyLock<CacheLock> = LazyLock::new(|| CacheLock::new(Duration::from_secs(60)));
 
 pub(super) struct EdgeCache {
@@ -59,10 +54,6 @@ impl EdgeCache {
 
     pub(super) fn rpc_handler(&self) -> Arc<dyn RpcHandler> {
         self.storage.rpc_handler()
-    }
-
-    pub(super) fn index_cleanup(&self) -> IndexCleanup {
-        IndexCleanup(self.storage)
     }
 
     pub(super) fn bind_request(
@@ -274,23 +265,6 @@ fn request_requires_revalidation_static(request: &RequestHeader) -> bool {
 
 pub(super) fn only_if_cached(request: &RequestHeader) -> bool {
     CacheControl::from_req_headers(request).is_some_and(|control| control.only_if_cached())
-}
-
-pub(super) struct IndexCleanup(&'static HttpStorage);
-
-#[async_trait]
-impl BackgroundService for IndexCleanup {
-    async fn start(&self, mut shutdown: ShutdownWatch) {
-        let mut ticker = interval(Duration::from_secs(3600));
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                biased;
-                _ = shutdown.changed() => return,
-                _ = ticker.tick() => self.0.sweep(INDEX_INACTIVITY),
-            }
-        }
-    }
 }
 
 fn suffix_matches(path: &str, rules: &[String]) -> bool {

@@ -161,7 +161,6 @@ pub fn run_server(
     let cache =
         super::cache::EdgeCache::new(control.block_cache(), control.mesh(), performance.clone());
     control.set_http_cache_rpc(cache.rpc_handler());
-    let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {
             upgrade,
@@ -280,10 +279,6 @@ pub fn run_server(
             )
         })
         .transpose()?;
-    server.add_service(pingora::services::background::background_service(
-        "http-cache-index-cleanup",
-        index_cleanup,
-    ));
     let proxy = server.add_service(service);
     proxy.add_dependency(&bootstrap);
     let control = server.add_service(pingora::services::background::background_service(

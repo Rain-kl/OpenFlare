@@ -74,6 +74,8 @@ pub(in crate::proxy) struct HttpStorage {
 }
 
 struct Index {
+    // Bound residency by bytes and LRU. HTTP freshness is checked separately,
+    // so infrequent reads can still use long-lived responses and validators.
     entries: LruCache<CompactCacheKey, Record>,
     used: usize,
     max_bytes: usize,
@@ -91,7 +93,6 @@ struct Record {
     metadata: Arc<(Vec<u8>, Vec<u8>)>,
     blocks: Arc<[BlockKey]>,
     length: usize,
-    touched: Instant,
     resource: Option<ResourceKey>,
 }
 
@@ -363,25 +364,6 @@ impl HttpStorage {
             (disk_mib * MIB / 5).saturating_sub(BLOCK_SIZE)
         }
     }
-
-    pub(super) fn sweep(&self, inactive: Duration) {
-        let mut index = self
-            .index
-            .lock()
-            .expect("OFC HTTP cache index lock poisoned");
-        while let Some((_, record)) = index.entries.peek_lru() {
-            if record.touched.elapsed() < inactive {
-                break;
-            }
-            let (key, record) = index
-                .entries
-                .pop_lru()
-                .expect("OFC HTTP cache record exists");
-            index.forget(&key, &record);
-        }
-        index.active_fences.retain(|_, weak| weak.strong_count() > 0);
-        index.fence_prune_at = (index.active_fences.len() * 2).max(FENCE_PRUNE_MIN);
-    }
 }
 
 impl HttpStorage {
@@ -400,11 +382,8 @@ impl HttpStorage {
             .lock()
             .expect("OFC HTTP cache index lock poisoned")
             .entries
-            .get_mut(compact)
-            .map(|entry| {
-                entry.touched = Instant::now();
-                entry.clone()
-            });
+            .get(compact)
+            .cloned();
         let Some(record) = record else {
             return Ok(None);
         };
@@ -619,7 +598,6 @@ impl HttpStorage {
                     metadata: Arc::new(serialized_meta),
                     blocks: block_keys.clone(),
                     length,
-                    touched: Instant::now(),
                     resource: resource.map(|stamp| stamp.id),
                 };
                 index.insert(compact.clone(), record).then_some(id)
@@ -700,11 +678,10 @@ impl HttpStorage {
             } else {
                 None
             }?;
-            let entry = index.entries.get_mut(&lookup_key)?;
+            let entry = index.entries.get(&lookup_key)?;
             if entry.length > max_bytes || entry.blocks.len() > max_bytes.div_ceil(BLOCK_SIZE) {
                 return None;
             }
-            entry.touched = Instant::now();
             (
                 entry.blocks.clone(),
                 entry.length,
@@ -855,7 +832,6 @@ impl Storage for HttpStorage {
         meta.expire_at(SystemTime::now());
         record.metadata = Arc::new(meta.serialize()?);
         record.revision += 1;
-        record.touched = Instant::now();
         index.pending.remove(key);
         if index.insert(key.clone(), record) {
             Ok(PurgeOutcome::Expired)
@@ -886,7 +862,6 @@ impl Storage for HttpStorage {
         }
         record.metadata = Arc::new(metadata);
         record.revision += 1;
-        record.touched = Instant::now();
         Ok(index.insert(key, record))
     }
 
@@ -1024,7 +999,6 @@ impl HandleMiss for Miss {
                     metadata: Arc::new(admission.metadata),
                     blocks: self.blocks.iter().map(BlockRef::key).collect(),
                     length: self.length,
-                    touched: Instant::now(),
                     resource: admission.resource.map(|stamp| stamp.id),
                 },
             )
@@ -1436,6 +1410,50 @@ mod tests {
 
     fn local_storage(blocks: Arc<ofc::Cache>) -> &'static HttpStorage {
         Box::leak(Box::new(HttpStorage::new(blocks, None, None)))
+    }
+
+    #[tokio::test]
+    async fn long_lived_responses_keep_their_deadline_and_follow_lru_under_pressure() {
+        let storage = local_storage(Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        )));
+        let trace = Span::inactive().handle();
+        let day = Duration::from_secs(86400);
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + 4 * day,
+            now - 3 * day,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+        let store = async |key: &CacheKey| {
+            let mut fill = storage.get_miss_handler(key, &meta, &trace).await.unwrap();
+            fill.write_body(Bytes::from_static(b"asset"), true)
+                .await
+                .unwrap();
+            fill.finish().await.unwrap();
+        };
+        let [a, b, c] = ["a", "b", "c"].map(|name| CacheKey::new(name, ""));
+        store(&a).await;
+        store(&b).await;
+        // Limit the index to two responses, then make A more recent than B.
+        {
+            let mut index = storage.index.lock().unwrap();
+            index.max_bytes = index.used;
+        }
+        let (hit, _) = storage.lookup(&a, &trace).await.unwrap().unwrap();
+        assert!(hit.is_fresh(now));
+        assert!(!hit.is_fresh(now + 5 * day));
+        store(&c).await;
+        assert!(storage.lookup(&a, &trace).await.unwrap().is_some());
+        assert!(storage.lookup(&b, &trace).await.unwrap().is_none());
+        assert!(storage.lookup(&c, &trace).await.unwrap().is_some());
     }
 
     #[tokio::test]
