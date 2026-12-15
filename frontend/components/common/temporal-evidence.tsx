@@ -50,7 +50,10 @@ function Finding({ item }: { item: TemporalObservation }) {
         <time dateTime={item.end}>{stamp(item.end)}</time>
       </div>
       <details>
-        <summary className='cursor-pointer text-primary'>
+        <summary
+          data-testid='temporal-links'
+          className='cursor-pointer text-primary'
+        >
           {t('links', { n: item.request_ids.length })}
         </summary>
         <div className='mt-2 space-y-1 break-all'>
@@ -65,6 +68,7 @@ function Finding({ item }: { item: TemporalObservation }) {
             <div key={id}>
               <Link
                 className='font-mono text-primary underline-offset-4 hover:underline'
+                data-testid='temporal-request'
                 prefetch={false}
                 target='_blank'
                 rel='noopener noreferrer'
@@ -135,6 +139,7 @@ function Timeline({ filters }: { filters: TemporalFilters }) {
             type='button'
             size='xs'
             variant='dashed'
+            data-testid='temporal-more'
             disabled={q.isFetchingNextPage}
             onClick={() => void q.fetchNextPage()}
           >

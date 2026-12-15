@@ -1,8 +1,7 @@
 'use client';
 import { requestMicros } from '@/lib/utils/request-time';
 import { Fragment, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useTableEnd } from '@/hooks/use-table-end';
+import { useQuery } from '@tanstack/react-query';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
 import {
   ArrowRight,
@@ -21,7 +20,6 @@ import {
   ListActionButton,
   PageContainer,
   PageHeader,
-  SectionCard,
   StatusBadge,
   TemporalEvidence,
 } from '@/components/common';
@@ -85,6 +83,7 @@ function PageControls({
       <Button
         size='sm'
         variant='outline'
+        data-testid='incident-next'
         disabled={!more || page >= 10000}
         onClick={() => change(page + 1)}
       >
@@ -109,33 +108,8 @@ function Instant({ value }: { value: string }) {
   );
 }
 
-function SitePosture({
-  pages,
-  more,
-  loading,
-  failed,
-  load,
-}: {
-  pages: SitePosturePage[];
-  more: boolean;
-  loading: boolean;
-  failed: boolean;
-  load: () => void;
-}) {
+function SiteSummary({ data }: { data: SitePosturePage }) {
   const t = useTranslations('incidents');
-  const td = useTranslations('requestDesk');
-  const common = useTranslations('common');
-  const { scroll, sentinel } = useTableEnd(more && !loading && !failed, load);
-  const data = pages[0];
-  // Live posture can reorder a site across page boundaries.
-  const seen = new Set<string>();
-  const rows = pages.flatMap((page) =>
-    page.items.filter((row) => {
-      if (seen.has(row.site_route_id)) return false;
-      seen.add(row.site_route_id);
-      return true;
-    }),
-  );
   const summary = [
     [t('activeSites'), data.active_sites + ' / ' + data.sites],
     [t('active'), data.ongoing],
@@ -143,120 +117,17 @@ function SitePosture({
     [t('quiet'), data.quiet_sites],
   ];
   return (
-    <>
-      <dl className='grid grid-cols-2 gap-4 rounded-lg border border-dashed p-4 md:grid-cols-4'>
-        {summary.map(([name, value]) => (
-          <div key={name} className='min-w-0'>
-            <dt className='text-muted-foreground text-xs'>{name}</dt>
-            <dd className='text-xl font-semibold tabular-nums'>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <SectionCard
-        title={t('posture')}
-        description={
-          <>
-            {t('scope', { minutes: data.gap_seconds / 60 })} ·{' '}
-            <Instant value={data.as_of} />
-          </>
-        }
-      >
-        <DataTableFrame
-          footer={
-            <>
-              <span className='text-xs text-muted-foreground'>
-                {t('outside', { n: data.outside_roster })}
-              </span>
-              <div className='flex min-h-8 items-center gap-2 text-xs tabular-nums text-muted-foreground'>
-                {failed ? (
-                  <>
-                    <span role='status' className='text-destructive'>
-                      {t('sitesError')}
-                    </span>
-                    <Button variant='outline' size='sm' onClick={load}>
-                      {common('retry')}
-                    </Button>
-                  </>
-                ) : more && typeof IntersectionObserver === 'undefined' ? (
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    disabled={loading}
-                    onClick={load}
-                  >
-                    {td('loadMore')}
-                  </Button>
-                ) : (
-                  <span role='status'>
-                    {loading
-                      ? td('loading')
-                      : t('loadedSites', { n: rows.length, total: data.sites })}
-                  </span>
-                )}
-              </div>
-            </>
-          }
-        >
-          {rows.length ? (
-            <Table
-              className='text-xs'
-              containerProps={{
-                ref: scroll,
-                role: 'region',
-                'aria-label': t('posture'),
-                tabIndex: 0,
-                // Keep the previous six-row viewport, even when fetching thirty records.
-                className: 'max-h-[16.34rem] overflow-auto overscroll-contain',
-              }}
-            >
-              <TableHeader className='sticky top-0 z-10 bg-background'>
-                <TableRow>
-                  {[
-                    'site',
-                    'state',
-                    'active',
-                    'blocks',
-                    'requests',
-                    'last',
-                  ].map((k) => (
-                    <TableHead key={k}>{t(k)}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.site_route_id}>
-                    <TableCell className='max-w-60 truncate font-medium'>
-                      {row.name || row.site_route_id}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge tone={row.ongoing ? 'warning' : 'neutral'}>
-                        {t(row.ongoing ? 'recent' : 'noRecent')}
-                      </StatusBadge>
-                    </TableCell>
-                    <TableCell>{row.ongoing}</TableCell>
-                    <TableCell>{row.blocked}</TableCell>
-                    <TableCell>{row.requests}</TableCell>
-                    <TableCell>
-                      {row.last ? <Instant value={row.last} /> : '—'}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-              {more && !failed && (
-                <TableBody aria-hidden='true'>
-                  <TableRow ref={sentinel}>
-                    <TableCell colSpan={6} className='h-px p-0' />
-                  </TableRow>
-                </TableBody>
-              )}
-            </Table>
-          ) : (
-            <EmptyInline message={t('emptySites')} />
-          )}
-        </DataTableFrame>
-      </SectionCard>
-    </>
+    <dl
+      data-testid='incident-summary'
+      className='grid grid-cols-2 gap-4 rounded-lg border border-dashed p-4 md:grid-cols-4'
+    >
+      {summary.map(([name, value]) => (
+        <div key={name} className='min-w-0'>
+          <dt className='text-muted-foreground text-xs'>{name}</dt>
+          <dd className='text-xl font-semibold tabular-nums'>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -350,6 +221,7 @@ function IncidentTable({
                     />
                     {profile && row.site_route_id !== '0' && row.host && (
                       <ListActionButton
+                        data-testid='incident-inspect'
                         icon={History}
                         label={tt('inspect', {
                           ip: row.remote_addr,
@@ -404,13 +276,10 @@ export function IncidentDashboard({ onHistory }: { onHistory: () => void }) {
     page_size: 12,
   });
   const [revision, setRevision] = useState(0);
-  const sites = useInfiniteQuery({
-    queryKey: ['openflare', 'site-posture', revision],
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      AccessLogService.sitePosture({ p: pageParam, page_size: 30 }),
-    getNextPageParam: (last) =>
-      last.has_more && last.page < 10000 ? last.page + 1 : undefined,
+  const sites = useQuery({
+    queryKey: ['openflare', 'site-posture', 'summary', revision],
+    // Totals cover all enabled sites regardless of the requested page size.
+    queryFn: () => AccessLogService.sitePosture({ p: 0, page_size: 1 }),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -440,6 +309,7 @@ export function IncidentDashboard({ onHistory }: { onHistory: () => void }) {
             </Button>
             <Button
               size='sm'
+              data-testid='incident-refresh'
               disabled={sites.isFetching || incidents.isFetching}
               onClick={refresh}
             >
@@ -457,14 +327,7 @@ export function IncidentDashboard({ onHistory }: { onHistory: () => void }) {
           onRetry={() => void sites.refetch()}
         />
       ) : (
-        <SitePosture
-          key={revision}
-          pages={sites.data.pages}
-          more={!!sites.hasNextPage}
-          loading={sites.isFetchingNextPage}
-          failed={sites.isFetchNextPageError}
-          load={() => void sites.fetchNextPage({ cancelRefetch: false })}
-        />
+        <SiteSummary data={sites.data} />
       )}
       <div className='flex flex-wrap gap-2 items-center justify-between'>
         <h2 className='font-medium'>{t('events')}</h2>

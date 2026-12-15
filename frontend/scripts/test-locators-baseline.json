@@ -19,7 +19,6 @@
   "tests/openflare/compute-connection-editor.test.tsx": 3,
   "tests/openflare/compute-detail-overview.test.tsx": 8,
   "tests/openflare/edge-node-detail.test.tsx": 23,
-  "tests/openflare/incident-dashboard.test.tsx": 7,
   "tests/openflare/intelligence-settings.test.tsx": 9,
   "tests/openflare/ip-groups.test.tsx": 59,
   "tests/openflare/ip-profiles.test.tsx": 15,
