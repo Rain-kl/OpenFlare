@@ -2,7 +2,7 @@ use super::{ProxyService, RequestLogContext};
 use crate::policy::{self, PolicyDecision, RequestContext};
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{
-    ConnectionClosed, HTTPStatus, InternalError, ReadError, WriteError,
+    ConnectionClosed, HTTPStatus, InternalError, ReadError, WriteError, WriteTimedout,
 };
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
@@ -130,7 +130,7 @@ impl ProxyService {
             _ => match error.esource() {
                 pingora::ErrorSource::Upstream => 502,
                 pingora::ErrorSource::Downstream => match error.etype() {
-                    WriteError | ReadError | ConnectionClosed => 0,
+                    WriteTimedout | WriteError | ReadError | ConnectionClosed => 0,
                     _ => 400,
                 },
                 _ if error.etype() == &ConnectionClosed => 0,
@@ -171,7 +171,11 @@ impl ProxyService {
         }
         pingora::proxy::FailToProxy {
             error_code: status,
-            can_reuse_downstream: false,
+            // A stalled response's H2 stream can be abandoned without tearing
+            // down its TCP connection or disrupting multiplexed siblings.
+            can_reuse_downstream: session.req_header().version == http::Version::HTTP_2
+                && error.etype() == &WriteTimedout
+                && error.esource() == &pingora::ErrorSource::Downstream,
         }
     }
 }

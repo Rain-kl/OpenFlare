@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Real HTTP/2 flow-control deadline and multiplexing against an isolated Edge.
+
+No deployed services or production credentials are accessed. The Go client
+trusts only the test's ephemeral SAN certificate and verifies its hostname.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from smoke_harness import Controller, SmokeEdge, release, route, wait_for
+
+
+HOST = "h2-stream.edge.test"
+STALL_SIZE = 32 * 1024 * 1024
+CHUNK = b"x" * (16 * 1024)
+
+
+class StreamOrigin(Controller):
+    def do_GET(self):
+        if self.path == "/test":
+            self.answer(b"http2-fixture /test")
+            return
+        if self.path == "/stall-download":
+            self.send_response(200)
+            self.send_header("Content-Length", str(STALL_SIZE))
+            self.end_headers()
+            try:
+                for _ in range(STALL_SIZE // len(CHUNK)):
+                    self.wfile.write(CHUNK)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                # The downstream H2 flow-control stall aborts only this body.
+                pass
+            return
+        super().do_GET()
+
+    def do_POST(self):
+        if self.path != "/progress":
+            return super().do_POST()
+        body = self.read_request_body()
+        if body is not None:
+            self.answer(
+                json.dumps({
+                    "bytes": len(body),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                }).encode(),
+                headers=(("Content-Type", "application/json"),),
+            )
+
+
+def main(binary: Path) -> None:
+    with SmokeEdge(binary) as edge:
+        edge.origin_server.RequestHandlerClass = StreamOrigin
+        # The standard fixture's default certificate has no SAN for HOST.
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-subj", f"/CN={HOST}", "-days", "1",
+             "-addext", f"subjectAltName=DNS:{HOST}",
+             "-out", str(edge.certificate), "-keyout", str(edge.key)],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["openssl", "verify", "-CAfile", str(edge.certificate),
+             "-verify_hostname", HOST, str(edge.certificate)],
+            check=True, capture_output=True,
+        )
+        cert = edge.certificate.read_text()
+        key = edge.key.read_text()
+        fingerprint = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
+        edge.server.cert_keys = {"1": (fingerprint, key)}
+        edge.server.active = release(
+            2, edge.origin, edge.tls_origin, cert, key,
+            extra_routes=(route(edge.origin, 90, HOST),),
+        )
+        # The connection-level idle timeout must exceed the per-stream
+        # writer deadline, otherwise the test cannot prove sibling reuse.
+        edge.server.performance["h2_idle_timeout"] = 120
+        edge.wake(force=True)
+        wait_for(
+            lambda: (
+                (edge.path / "snapshot.json").exists()
+                and json.loads((edge.path / "snapshot.json").read_text())
+                .get("release_sequence") == 2
+            ),
+            seconds=40,
+        )
+        wait_for(
+            lambda: json.loads((edge.path / "performance-policy.json").read_text())
+            .get("settings", {}).get("h2_idle_timeout") == 120,
+            seconds=40,
+        )
+        ready = subprocess.run(
+            ["curl", "--silent", "--show-error", "--cacert", str(edge.certificate),
+             "--http2", "--resolve", f"{HOST}:{edge.tls_port}:127.0.0.1",
+             "--write-out", "\\n%{http_version}",
+             f"https://{HOST}:{edge.tls_port}/test"],
+            capture_output=True, text=True, timeout=15, check=True,
+        )
+        assert ready.stdout.splitlines() == ["http2-fixture /test", "2"], ready.stdout
+        helper = edge.path / "http2-write-timeout-probe"
+        source = Path(__file__).parent / "testdata" / "http2_write_timeout.go"
+        subprocess.run(
+            ["go", "build", "-o", str(helper), str(source)],
+            check=True,
+            env={**os.environ, "GO111MODULE": "off", "CGO_ENABLED": "0"},
+            timeout=70,
+        )
+        result = subprocess.run(
+            [str(helper), "--host", HOST,
+             "--addr", f"127.0.0.1:{edge.tls_port}",
+             "--ca-cert", str(edge.certificate), "--wait", "65s"],
+            capture_output=True, text=True, timeout=145,
+        )
+        print(result.stdout, end="", flush=True)
+        assert result.returncode == 0, (
+            f"HTTP/2 flow-control regression failed (exit {result.returncode}): "
+            f"{result.stdout[-3000:]} {result.stderr[-3000:]}"
+        )
+    print("ALL_HTTP2_FLOW_CONTROL_ISOLATION_GATES_PASS", flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    main(Path(sys.argv[1]).resolve())

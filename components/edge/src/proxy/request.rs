@@ -12,7 +12,15 @@ use openflare_security::{
 };
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus};
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+// Scope a blocked HTTP/2 response writer to its own stream. Pingora 0.9.1
+// already honors downstream H2 write timeouts; no core fork is required.
+const H2_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MAX_INSPECTED_BODY_BYTES: usize = 64 * 1024;
 const COMPUTE_REQUEST_BYTES: u64 = 1 << 20;
@@ -90,6 +98,11 @@ impl ProxyService {
         // timeout cleared on 101, not by this between-requests limit.
         if session.get_keepalive().is_some() {
             session.set_keepalive(Some(self.performance.h1_idle_timeout()));
+        }
+        if session.req_header().version == http::Version::HTTP_2 {
+            session
+                .as_downstream_mut()
+                .set_write_timeout(Some(H2_RESPONSE_WRITE_TIMEOUT));
         }
         // Drop obsolete private relay headers on all TCP entry points as well;
         // H3 now supplies its identity through the native Custom Session.
