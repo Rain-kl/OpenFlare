@@ -70,30 +70,38 @@ func scoreRequestsAt(ctx context.Context, requests []m.NodeAccessLog, cutoff int
 	reviews := make(map[netip.Addr]*store.AssessmentRow)
 	signals := reviewSignals(requests, cutoff, reviews)
 
-	signalsByIP := make(map[netip.Addr][]logstore.RequestSignal)
-	for _, s := range signals {
-		signalsByIP[s.IP] = append(signalsByIP[s.IP], s)
-	}
-
-	evidencesByIP := make(map[netip.Addr][]behavior.Evidence)
+	triggers := make(map[string]int64)
 	// Live evidence is immutable. Replay recomputes the review snapshot only,
 	// preserving the first availability of real-time findings.
 	if err := behavior.Replay(ctx, signals, func(e behavior.Evidence) {
-		evidencesByIP[e.IP] = append(evidencesByIP[e.IP], e)
+		// Request IDs are unique across the page. The last retained link
+		// identifies the trigger even when the earlier links were trimmed.
+		triggers[e.RequestIDs[len(e.RequestIDs)-1]] = e.StartedAt.UnixMicro()
 	}); err != nil {
 		return nil, err
 	}
 
-	out := make([]store.AssessmentRow, 0, len(reviews))
-	// Record publication time separately from this sweep's event cutoff.
-	assessed := time.Now().UTC().UnixMicro()
-	for ip, row := range reviews {
-		eval := evaluateIP(signalsByIP[ip], evidencesByIP[ip], cutoff)
+	// Replay leaves each scope in event order, including equal-time requests.
+	for start := 0; start < len(signals); {
+		ip := signals[start].IP
+		end := start + 1
+		for end < len(signals) && signals[end].IP == ip {
+			end++
+		}
+		row := reviews[ip]
+		eval := evaluateIP(signals[start:end], triggers, cutoff)
 		row.Score = eval.score
 		row.Episodes = eval.episodes
 		row.LastHitUs = eval.lastHitUs
 		row.MixedTraffic = eval.mixedTraffic
 		row.SignalsJSON = eval.signalsJSON
+		start = end
+	}
+
+	out := make([]store.AssessmentRow, 0, len(reviews))
+	// Publish even sources without eligible requests, separately from the sweep cutoff.
+	assessed := time.Now().UTC().UnixMicro()
+	for _, row := range reviews {
 		row.AssessedUs = assessed
 		out = append(out, *row)
 	}

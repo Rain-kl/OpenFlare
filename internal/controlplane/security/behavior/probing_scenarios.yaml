@@ -14,12 +14,12 @@ labels:
   classification:
     - attack.T1595
 ---
-# Sustained client error bursts capture concentrated hammering and credential brute-force.
+# Group authentication failures by the digest of the query-free path.
 type: leaky
 name: openflare/client-error-burst
-description: Sustained high-rate client error bursts from a single IP
-filter: "evt.Meta.service == 'http' && evt.Meta.http_status in ['400', '401', '403', '404', '421'] && evt.Parsed.static_ressource == 'false'"
-groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
+description: Repeated authentication failures on one endpoint
+filter: "evt.Meta.service == 'http' && evt.Meta.http_status == '401' && evt.Meta.site_routed == 'true' && evt.Parsed.static_ressource == 'false'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn + '/' + evt.Meta.http_path"
 capacity: 30
 leakspeed: "2s"
 blackhole: 5m

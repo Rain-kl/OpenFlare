@@ -17,7 +17,7 @@ labels:
 type: leaky
 name: openflare/repeated-429
 description: Repeated HTTP 429 responses for one site and source
-filter: "evt.Meta.http_status == '429'"
+filter: "evt.Meta.signal_kind == 'http' && evt.Meta.http_status == '429'"
 groupby: "evt.Meta.source_ip + '/' + evt.Meta.target_fqdn"
 capacity: 10
 leakspeed: 6s

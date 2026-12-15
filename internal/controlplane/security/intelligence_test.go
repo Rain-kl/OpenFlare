@@ -266,14 +266,14 @@ func TestThreatPostureMultiEpisodeProbing(t *testing.T) {
 		{"single broken link", func(_ int, r *m.NodeAccessLog) {
 			r.StatusCode = 404
 			r.Path = "/missing"
-		}, 2, 40},
-		{"same path query noise", func(i int, r *m.NodeAccessLog) { r.Path = fmt.Sprintf("/items?q=%d", i) }, 2, 50},
+		}, 0, 0},
+		{"same path query noise", func(i int, r *m.NodeAccessLog) { r.Path = fmt.Sprintf("/items?q=%d", i) }, 0, 0},
 		{"host isolation", func(i int, r *m.NodeAccessLog) { r.Host = fmt.Sprintf("%d.demo.example", i%100) }, 0, 0},
-		{"routed 421 triggers client_abuse", func(_ int, r *m.NodeAccessLog) {
+		{"routed 421 is not an authentication failure", func(_ int, r *m.NodeAccessLog) {
 			r.SiteRouteID = 1
 			r.SiteReleaseSequence = 1
 			r.SitePayloadChecksum = strings.Repeat("a", 64)
-		}, 2, 40},
+		}, 0, 0},
 		{"mixed benign never lowers below zero", func(i int, r *m.NodeAccessLog) {
 			if i%2 == 0 {
 				r.StatusCode = 200
@@ -316,8 +316,22 @@ func TestReconcileRefreshThreatPosture(t *testing.T) {
 			RemoteAddr: ip.String(), AssessedUs: now.UnixMicro(), Score: 2,
 			Observed: len(rows), Eligible: len(rows), Episodes: 2, ModelVersion: "behavior-episodes/v2", SignalsJSON: "[]",
 		}).Error)
+		// Policy-generated denials must not keep a previously high-scoring
+		// address in the next risk group snapshot.
+		denied := ip.Next()
+		blocks := make([]m.NodeAccessLog, 120)
+		for i := range blocks {
+			r := makeVerifiedLog(uint64(len(rows)+i+1), rows[i].LoggedAt, "demo.example", fmt.Sprintf("/p/%d", i), 403, 1)
+			r.RemoteAddr, r.PeerAddr, r.WAFAction = denied.String(), denied.String(), "blocked"
+			blocks[i] = r
+		}
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, blocks))
+		require.NoError(t, conn.Create(&store.AssessmentRow{
+			RemoteAddr: denied.String(), AssessedUs: now.UnixMicro(), Score: 71,
+			Observed: len(blocks), Eligible: len(blocks), Episodes: 1, ModelVersion: "threat-posture/v1", SignalsJSON: "[]",
+		}).Error)
 		checkpoint := conn.Model(&store.IntelligenceProgress{}).Where("id = 1")
-		require.NoError(t, checkpoint.Updates(map[string]any{"backend": dialect, "after_id": len(rows), "refreshed_us": now.UnixMicro()}).Error)
+		require.NoError(t, checkpoint.Updates(map[string]any{"backend": dialect, "after_id": len(rows) + len(blocks), "refreshed_us": now.UnixMicro()}).Error)
 		before, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
 		check := func(asOf time.Time, version string, minScore int) {
@@ -341,9 +355,15 @@ func TestReconcileRefreshThreatPosture(t *testing.T) {
 		more, n, err = AnalyzeNextPage(ctx)
 		require.NoError(t, err)
 		require.False(t, more)
-		require.Equal(t, 1, n)
+		require.Equal(t, 2, n)
 		check(time.Now(), ThreatModelVersion, 70)
 		check(now, "behavior-episodes/v2", 2)
+		for at, want := range map[time.Time]netip.Addr{now: denied, time.Now(): ip} {
+			high, err := ListScoredReviewsAbove(ctx, 70, at)
+			require.NoError(t, err)
+			require.Len(t, high, 1)
+			require.Equal(t, want.String(), high[0].IP)
+		}
 		after, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
 		require.Equal(t, before, after)

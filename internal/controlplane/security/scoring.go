@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"math"
-	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -19,7 +18,7 @@ import (
 )
 
 // ThreatModelVersion identifies the unified temporal semantic threat posture model.
-const ThreatModelVersion = "threat-posture/v1"
+const ThreatModelVersion = "threat-posture/v2"
 
 // Canonical behavioral threat categories aligned with MITRE ATT&CK tactics.
 const (
@@ -56,13 +55,39 @@ var (
 )
 
 type signalScope struct {
-	site uint64
-	host string
+	site                     uint64
+	host, scenario, authPath string
 }
 
 type timeSpan struct {
 	startUs int64
 	endUs   int64
+	burst   bool
+}
+
+type scopedActivity struct {
+	requests []logstore.RequestSignal
+	spans    []timeSpan
+}
+
+// Assign evidence to its exact bucket without persisting authentication paths.
+func (a *scopedActivity) add(s logstore.RequestSignal, triggerStartUs, gapUs int64) {
+	a.requests = append(a.requests, s)
+	burst := triggerStartUs != 0
+	if !burst && !s.AttackRule {
+		return
+	}
+	start := s.StartedAtUnixUs
+	if burst {
+		start = triggerStartUs
+	}
+	if n := len(a.spans); n > 0 && start-a.spans[n-1].endUs < gapUs {
+		last := &a.spans[n-1]
+		last.endUs = s.StartedAtUnixUs
+		last.burst = last.burst || burst
+		return
+	}
+	a.spans = append(a.spans, timeSpan{startUs: start, endUs: s.StartedAtUnixUs, burst: burst})
 }
 
 type scoredEpisode struct {
@@ -75,52 +100,12 @@ type ipEvaluation struct {
 	episodes     int
 	lastHitUs    int64
 	mixedTraffic bool
-	signals      []RiskSignal
 	signalsJSON  string
-}
-
-func clusterEvidences(evidences []behavior.Evidence, gapUs int64) map[signalScope][]timeSpan {
-	grouped := make(map[signalScope][]behavior.Evidence)
-	for _, ev := range evidences {
-		k := signalScope{site: ev.SiteRouteID, host: ev.Host}
-		grouped[k] = append(grouped[k], ev)
-	}
-	out := make(map[signalScope][]timeSpan, len(grouped))
-	for k, items := range grouped {
-		slices.SortFunc(items, func(a, b behavior.Evidence) int {
-			return cmp.Or(a.StartedAt.Compare(b.StartedAt), a.EndedAt.Compare(b.EndedAt), cmp.Compare(a.ID, b.ID))
-		})
-		var spans []timeSpan
-		for _, ev := range items {
-			sUs, eUs := ev.StartedAt.UnixMicro(), ev.EndedAt.UnixMicro()
-			if n := len(spans); n > 0 && sUs-spans[n-1].endUs < gapUs {
-				if eUs > spans[n-1].endUs {
-					spans[n-1].endUs = eUs
-				}
-				continue
-			}
-			spans = append(spans, timeSpan{startUs: sUs, endUs: eUs})
-		}
-		out[k] = spans
-	}
-	return out
-}
-
-func overlapsAny(spans []timeSpan, startUs, endUs int64) bool {
-	for _, sp := range spans {
-		if endUs >= sp.startUs && startUs <= sp.endUs {
-			return true
-		}
-	}
-	return false
 }
 
 func sliceTimeWindow(sigs []logstore.RequestSignal, startUs, untilUs int64) []logstore.RequestSignal {
 	first := sort.Search(len(sigs), func(i int) bool { return sigs[i].StartedAtUnixUs >= startUs })
 	last := sort.Search(len(sigs), func(i int) bool { return sigs[i].StartedAtUnixUs >= untilUs })
-	if last <= first {
-		return nil
-	}
 	return sigs[first:last]
 }
 
@@ -128,12 +113,12 @@ func aggregateCategory(spec categorySpec, episodes []scoredEpisode, events, targ
 	if len(episodes) == 0 {
 		return 0, nil
 	}
-	var sumDecay, peakDecayed, peakDecay float64
+	var sumDecay, peakDecayed, peakDecay, latestDecay float64
 	var lastSeenUs int64
 	for _, ep := range episodes {
 		ageHours := max(0.0, float64(cutoffUs-ep.lastUs)/float64(time.Hour.Microseconds()))
-		decay := math.Pow(2, -ageHours/spec.halfLifeHours)
-		decayed := ep.score * decay
+		decay := math.Exp2(-ageHours / spec.halfLifeHours)
+		decayed := min(spec.cap, ep.score) * decay
 		sumDecay += decay
 		if decayed > peakDecayed {
 			peakDecayed = decayed
@@ -141,9 +126,13 @@ func aggregateCategory(spec categorySpec, episodes []scoredEpisode, events, targ
 		}
 		if ep.lastUs > lastSeenUs {
 			lastSeenUs = ep.lastUs
+			latestDecay = decay
 		}
 	}
-	catScore := min(spec.cap, peakDecayed+spec.recurrence*math.Log(1+max(0.0, sumDecay-peakDecay)))
+	// Scale the recurrence bonus and ceiling with the latest evidence.
+	// Advancing the cutoff by one half-life halves even a saturated category.
+	repeats := max(0.0, sumDecay-peakDecay) / latestDecay
+	catScore := min(spec.cap*latestDecay, peakDecayed+spec.recurrence*latestDecay*math.Log1p(repeats))
 	var lastSeen *time.Time
 	if lastSeenUs > 0 {
 		at := time.UnixMicro(lastSeenUs).UTC()
@@ -161,186 +150,68 @@ func aggregateCategory(spec categorySpec, episodes []scoredEpisode, events, targ
 	return catScore, sig
 }
 
-func evaluateIP(signals []logstore.RequestSignal, evidences []behavior.Evidence, cutoffUs int64) ipEvaluation {
+func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cutoffUs int64) ipEvaluation {
 	gapUs := model.IncidentGap.Microseconds()
-	byScope := make(map[signalScope][]logstore.RequestSignal)
+	byScope := make(map[signalScope]*scopedActivity)
 	benign2xx := 0
 	for _, s := range signals {
-		k := signalScope{site: s.SiteRouteID, host: s.Host}
-		byScope[k] = append(byScope[k], s)
-		if !s.AttackRule && s.StatusCode >= 200 && s.StatusCode <= 299 {
+		if !s.AttackRule && !s.PolicyBlocked && s.StatusCode >= 200 && s.StatusCode <= 299 {
 			benign2xx++
 		}
-	}
-	for _, sigs := range byScope {
-		slices.SortFunc(sigs, func(a, b logstore.RequestSignal) int {
-			return cmp.Or(cmp.Compare(a.StartedAtUnixUs, b.StartedAtUnixUs), cmp.Compare(a.RequestID, b.RequestID))
-		})
-	}
-
-	var attackBursts, probeEvidences, clientBursts, rateBursts []behavior.Evidence
-	for _, ev := range evidences {
-		switch ev.Scenario {
-		case behavior.AttackRuleBurst:
-			attackBursts = append(attackBursts, ev)
-		case behavior.HTTPProbe, behavior.UnroutedProbing:
-			probeEvidences = append(probeEvidences, ev)
-		case behavior.ClientErrorBurst:
-			clientBursts = append(clientBursts, ev)
-		case behavior.RateLimitBurst:
-			rateBursts = append(rateBursts, ev)
-		}
-	}
-
-	covered := make(map[signalScope][]timeSpan)
-
-	// 1. Confirmed WAF attack protection decisions (T1190).
-	attackSpans := clusterEvidences(attackBursts, gapUs)
-	var attackEpisodes []scoredEpisode
-	attackEvents := 0
-	for scope, sigs := range byScope {
-		var curStart, curEnd int64
-		curCount := 0
-		flushAttack := func() {
-			if curCount == 0 {
-				return
-			}
-			burst := 0.0
-			if overlapsAny(attackSpans[scope], curStart, curEnd) {
-				burst = 8.0
-			}
-			attackEpisodes = append(attackEpisodes, scoredEpisode{
-				lastUs: curEnd,
-				score:  32.0 + 10.0*math.Log(float64(curCount)) + burst,
-			})
-			attackEvents += curCount
-			covered[scope] = append(covered[scope], timeSpan{startUs: curStart, endUs: curEnd + gapUs})
-		}
-		for _, s := range sigs {
-			if !s.AttackRule {
-				continue
-			}
-			if curCount > 0 && s.StartedAtUnixUs-curEnd < gapUs {
-				curEnd = max(curEnd, s.StartedAtUnixUs)
-				curCount++
-			} else {
-				flushAttack()
-				curStart, curEnd, curCount = s.StartedAtUnixUs, s.StartedAtUnixUs, 1
-			}
-		}
-		flushAttack()
-	}
-
-	// 2. Multi-path reconnaissance & unrouted probing (T1595).
-	const minReconEvents = 8
-	var reconEpisodes []scoredEpisode
-	reconEvents := 0
-	reconTargets := make(map[string]struct{})
-	for scope, eps := range clusterEvidences(probeEvidences, gapUs) {
-		sigs := byScope[scope]
-		for _, ep := range eps {
-			epPaths := make(map[string]struct{})
-			events := 0
-			var lastSigUs int64
-			for _, s := range sliceTimeWindow(sigs, ep.startUs, ep.endUs+gapUs) {
-				if s.AttackRule || s.Path == "" || behavior.StaticResource(s.Path) {
-					continue
-				}
-				var pathKey string
-				switch {
-				case s.StatusCode == 400 || s.StatusCode == 403 || s.StatusCode == 404:
-					pathKey = s.Path
-				case s.StatusCode == 421 && s.SiteRouteID == 0:
-					pathKey = strings.ToLower(s.Path)
-				default:
-					continue
-				}
-				events++
-				epPaths[pathKey] = struct{}{}
-				if s.StartedAtUnixUs > lastSigUs {
-					lastSigUs = s.StartedAtUnixUs
-				}
-			}
-			if events < minReconEvents || len(epPaths) == 0 {
-				continue
-			}
-			for p := range epPaths {
-				reconTargets[p] = struct{}{}
-			}
-			reconEvents += events
-			reconEpisodes = append(reconEpisodes, scoredEpisode{
-				lastUs: max(ep.endUs, lastSigUs),
-				score:  max(20.0, 12.0*math.Log(float64(events))+4.0*math.Log(float64(len(epPaths)))-6.0),
-			})
-			covered[scope] = append(covered[scope], timeSpan{startUs: ep.startUs, endUs: ep.endUs + gapUs})
-		}
-	}
-
-	// 3. Concentrated client-error & brute-force bursts (T1110), excluding
-	// windows already scored by attack_block or recon_probing.
-	const minClientBurstEvents = 10
-	var filteredClientBursts []behavior.Evidence
-	for _, ev := range clientBursts {
-		k := signalScope{site: ev.SiteRouteID, host: ev.Host}
-		if overlapsAny(covered[k], ev.StartedAt.UnixMicro(), ev.EndedAt.UnixMicro()) {
+		scenario := behavior.CandidateScenario(s)
+		if scenario == "" {
 			continue
 		}
-		filteredClientBursts = append(filteredClientBursts, ev)
-	}
-	var clientEpisodes []scoredEpisode
-	clientEvents := 0
-	for scope, eps := range clusterEvidences(filteredClientBursts, gapUs) {
-		sigs := byScope[scope]
-		for _, ep := range eps {
-			events := 0
-			var lastSigUs int64
-			for _, s := range sliceTimeWindow(sigs, ep.startUs, ep.endUs+gapUs) {
-				if s.AttackRule || s.Path == "" || behavior.StaticResource(s.Path) {
-					continue
-				}
-				switch s.StatusCode {
-				case 400, 401, 403, 404, 421:
-					events++
-					if s.StartedAtUnixUs > lastSigUs {
-						lastSigUs = s.StartedAtUnixUs
-					}
-				}
-			}
-			if events < minClientBurstEvents {
-				continue
-			}
-			clientEvents += events
-			clientEpisodes = append(clientEpisodes, scoredEpisode{
-				lastUs: max(ep.endUs, lastSigUs),
-				score:  min(65.0, max(20.0, 11.0*math.Log(float64(events))-4.0)),
-			})
+		k := signalScope{site: s.SiteRouteID, host: s.Host, scenario: scenario}
+		if scenario == behavior.ClientErrorBurst {
+			k.authPath = s.Path
 		}
+		if byScope[k] == nil {
+			byScope[k] = new(scopedActivity)
+		}
+		byScope[k].add(s, triggers[s.RequestID], gapUs)
 	}
 
-	// 4. Published site rate-limit abuse bursts (T1499).
-	var rateEpisodes []scoredEpisode
-	rateEvents := 0
-	for scope, eps := range clusterEvidences(rateBursts, gapUs) {
-		sigs := byScope[scope]
-		for _, ep := range eps {
-			events := 0
-			var lastSigUs int64
-			for _, s := range sliceTimeWindow(sigs, ep.startUs, ep.endUs+gapUs) {
-				if s.SiteRouteID != 0 && s.StatusCode == http.StatusTooManyRequests {
-					events++
-					if s.StartedAtUnixUs > lastSigUs {
-						lastSigUs = s.StartedAtUnixUs
-					}
+	var attackEpisodes, reconEpisodes, clientEpisodes, rateEpisodes []scoredEpisode
+	var attackEvents, reconEvents, clientEvents, rateEvents int
+	reconTargets := make(map[string]struct{})
+	for scope, activity := range byScope {
+		for _, span := range activity.spans {
+			// During the detector cooldown, retain only matching requests.
+			rows := sliceTimeWindow(activity.requests, span.startUs, span.endUs+gapUs)
+			n := len(rows)
+			ep := scoredEpisode{lastUs: rows[n-1].StartedAtUnixUs}
+			logCount := math.Log(float64(n))
+			switch scope.scenario {
+			case behavior.AttackRuleBurst:
+				ep.score = 32 + 10*logCount
+				if span.burst {
+					ep.score += 8
 				}
+				attackEvents += n
+				attackEpisodes = append(attackEpisodes, ep)
+			case behavior.HTTPProbe, behavior.UnroutedProbing:
+				paths := make(map[string]struct{})
+				for _, s := range rows {
+					path := s.Path
+					if scope.scenario == behavior.UnroutedProbing {
+						path = strings.ToLower(path)
+					}
+					paths[path] = struct{}{}
+					reconTargets[path] = struct{}{}
+				}
+				ep.score = max(20, 12*logCount+4*math.Log(float64(len(paths)))-6)
+				reconEvents += n
+				reconEpisodes = append(reconEpisodes, ep)
+			case behavior.ClientErrorBurst:
+				ep.score = min(65, max(20, 11*logCount-4))
+				clientEvents += n
+				clientEpisodes = append(clientEpisodes, ep)
+			case behavior.RateLimitBurst:
+				ep.score = max(18, 9*logCount+2)
+				rateEvents += n
+				rateEpisodes = append(rateEpisodes, ep)
 			}
-			if events == 0 {
-				continue
-			}
-			rateEvents += events
-			rateEpisodes = append(rateEpisodes, scoredEpisode{
-				lastUs: max(ep.endUs, lastSigUs),
-				score:  max(18.0, 9.0*math.Log(float64(events))+2.0),
-			})
 		}
 	}
 
@@ -410,7 +281,6 @@ func evaluateIP(signals []logstore.RequestSignal, evidences []behavior.Evidence,
 		episodes:     totalEpisodes,
 		lastHitUs:    lastHitUs,
 		mixedTraffic: mixed,
-		signals:      riskSignals,
 		signalsJSON:  string(rawJSON),
 	}
 }

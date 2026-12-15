@@ -11,7 +11,6 @@ import (
 	"errors"
 	"net/netip"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +28,7 @@ import (
 const (
 	AttackRuleBurst = "openflare/repeated-attack-rule"
 	RateLimitBurst  = "openflare/repeated-429"
-	scenarioVersion = "1.0"
+	scenarioVersion = "2.0"
 )
 
 //go:embed scenarios.yaml
@@ -53,7 +52,6 @@ type bucketScope struct {
 type engine struct {
 	evicted   func()
 	factories map[string]*leakybucket.BucketFactory
-	order     []string
 	cooldowns map[string]time.Duration
 	muted     *simplelru.LRU[string, time.Time]
 	store     *leakybucket.BucketStore
@@ -127,7 +125,6 @@ func loadScenarios(specs []scenarioSpec, emit func(Evidence)) (_ *engine, err er
 	}
 	e := &engine{
 		factories: make(map[string]*leakybucket.BucketFactory, len(holders)),
-		order:     make([]string, 0, len(holders)),
 		cooldowns: make(map[string]time.Duration, len(holders)),
 		muted:     muted,
 		store:     leakybucket.NewBucketStore(),
@@ -160,9 +157,7 @@ func loadScenarios(specs []scenarioSpec, emit func(Evidence)) (_ *engine, err er
 			}
 		}
 		e.factories[f.Spec.Name] = f
-		e.order = append(e.order, f.Spec.Name)
 	}
-	slices.Sort(e.order)
 	return e, nil
 }
 
@@ -173,10 +168,7 @@ func signalKind(s logstore.RequestSignal) string {
 	return "http"
 }
 
-func newEvent(s logstore.RequestSignal, at time.Time, f *leakybucket.BucketFactory) (*pipeline.Event, bool) {
-	if f.Spec.Distinct != "" && s.Path == "" {
-		return nil, false
-	}
+func newEvent(s logstore.RequestSignal, at time.Time, f *leakybucket.BucketFactory) *pipeline.Event {
 	meta := map[string]string{
 		"service":     "http",
 		"source_ip":   s.IP.String(),
@@ -187,7 +179,7 @@ func newEvent(s logstore.RequestSignal, at time.Time, f *leakybucket.BucketFacto
 		"site_routed": strconv.FormatBool(s.SiteRouteID != 0),
 		"signal_kind": signalKind(s),
 	}
-	if f.Spec.Distinct != "" {
+	if f.Spec.Distinct != "" || f.Spec.Name == ClientErrorBurst {
 		targetPath := s.Path
 		if f.Spec.Name == UnroutedProbing {
 			targetPath = strings.ToLower(targetPath)
@@ -203,44 +195,39 @@ func newEvent(s logstore.RequestSignal, at time.Time, f *leakybucket.BucketFacto
 		MarshaledTime: at.Format(time.RFC3339Nano),
 		Meta:          meta,
 		Parsed:        map[string]string{"static_ressource": strconv.FormatBool(StaticResource(s.Path))},
-	}, true
+	}
 }
 
-// add evaluates all loaded scenarios against s in deterministic order using
-// isolated Event objects so concurrent bucket goroutines never share mutable maps.
+// Evaluate only the selected scenario. The pinned YAML still owns filtering,
+// grouping, capacity and leak rate.
 func (e *engine) add(ctx context.Context, s logstore.RequestSignal) bool {
-	at := time.UnixMicro(s.StartedAtUnixUs).UTC()
-	for _, name := range e.order {
-		f := e.factories[name]
-		evt, ok := newEvent(s, at, f)
-		if !ok {
-			continue
-		}
-		env := map[string]any{"evt": evt}
-		allowed, err := expr.Run(f.RunTimeFilter, env)
-		if err != nil {
-			return false
-		}
-		if allowed == false {
-			continue
-		}
-		if allowed != true {
-			return false
-		}
-		groupRaw, err := expr.Run(f.RunTimeGroupBy, env)
-		if err != nil {
-			return false
-		}
-		group, ok := groupRaw.(string)
-		if !ok || group == "" {
-			return false
-		}
-		key := f.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + group)
-		if !e.pour(ctx, key, at, s, f, evt) {
-			return false
-		}
+	f := e.factories[CandidateScenario(s)]
+	if f == nil {
+		return false
 	}
-	return true
+	at := time.UnixMicro(s.StartedAtUnixUs).UTC()
+	evt := newEvent(s, at, f)
+	env := map[string]any{"evt": evt}
+	allowed, err := expr.Run(f.RunTimeFilter, env)
+	if err != nil {
+		return false
+	}
+	if allowed == false {
+		return true
+	}
+	if allowed != true {
+		return false
+	}
+	groupRaw, err := expr.Run(f.RunTimeGroupBy, env)
+	if err != nil {
+		return false
+	}
+	group, ok := groupRaw.(string)
+	if !ok || group == "" {
+		return false
+	}
+	key := f.BucketKey(strconv.FormatUint(s.SiteRouteID, 10) + "/" + group)
+	return e.pour(ctx, key, at, s, f, evt)
 }
 
 func (e *engine) pour(ctx context.Context, key string, at time.Time, s logstore.RequestSignal, f *leakybucket.BucketFactory, evt *pipeline.Event) bool {

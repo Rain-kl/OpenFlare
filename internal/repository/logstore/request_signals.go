@@ -24,6 +24,7 @@ type RequestSignal struct {
 	StartedAtUnixUs int64
 	StatusCode      int32
 	AttackRule      bool
+	PolicyBlocked   bool // WAF response without a confirmed primary attack rule.
 	// Path holds a bounded 4xx path prefix (original case, without query or
 	// fragment) for distinct target counting. Never persisted in evidence.
 	Path string
@@ -81,6 +82,7 @@ func ProjectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
 	if !validScope(r) || !validIdentity(r) || r.RequestID == "" || r.StartedAtUnixUs == 0 || r.ClientIPSource == "" {
 		return RequestSignal{}, false
 	}
+	attack := r.SiteRouteID != 0 && primaryAttackRule(r)
 	return RequestSignal{
 		NodeID:          r.NodeID,
 		Host:            host,
@@ -89,7 +91,8 @@ func ProjectRequest(r *m.NodeAccessLog) (RequestSignal, bool) {
 		RequestID:       r.RequestID,
 		StartedAtUnixUs: r.StartedAtUnixUs,
 		StatusCode:      r.StatusCode,
-		AttackRule:      r.SiteRouteID != 0 && primaryAttackRule(r),
+		AttackRule:      attack,
+		PolicyBlocked:   r.WAFAction == "blocked" && !attack,
 		Path:            candidatePath(r),
 	}, true
 }

@@ -33,7 +33,7 @@ func TestReplayFanOutAndIsolation(t *testing.T) {
 		return out
 	}
 	first := run(rows)
-	require.Len(t, first[HTTPProbe], 1)
+	require.Empty(t, first[HTTPProbe])
 	require.Len(t, first[AttackRuleBurst], 1)
 	require.Equal(t, first, run(rows))
 
@@ -100,7 +100,7 @@ func TestProbingAndClientBurstScenarios(t *testing.T) {
 		wantScenario string
 	}{
 		{"unrouted 421 multi-path long urls", 0, 60, 11, 421, "/citrix/" + strings.Repeat("p", 110) + "/", "", 50 * time.Millisecond, UnroutedProbing},
-		{"unrouted 421 case variants collapse", 0, 60, 1, 421, "/Citrix/StoreWeb", "", 50 * time.Millisecond, ClientErrorBurst},
+		{"unrouted 421 case variants collapse", 0, 60, 1, 421, "/Citrix/StoreWeb", "", 50 * time.Millisecond, ""},
 		{"routed 421 skips unrouted-probing", 5, 11, 11, 421, "/probe/", "", 50 * time.Millisecond, ""},
 		{"concentrated 401 credential brute-force", 5, 40, 1, 401, "/login", "", 50 * time.Millisecond, ClientErrorBurst},
 		{"static asset 404 ignored", 5, 40, 20, 404, "/assets/img-", ".png", 50 * time.Millisecond, ""},

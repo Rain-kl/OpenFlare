@@ -93,11 +93,36 @@ type crowdSec struct {
 	probing bool
 }
 
-func (d crowdSec) Accept(s logstore.RequestSignal) bool {
-	if d.probing {
-		return s.Path != "" && (s.StatusCode == 400 || s.StatusCode == 401 || s.StatusCode == 403 || s.StatusCode == 404 || s.StatusCode == 421)
+// CandidateScenario gives the detector and the scorer the same request
+// population. A policy response cannot independently prove HTTP abuse.
+func CandidateScenario(s logstore.RequestSignal) string {
+	switch {
+	case s.AttackRule && s.SiteRouteID != 0:
+		return AttackRuleBurst
+	case s.PolicyBlocked:
+		return ""
+	case s.StatusCode == http.StatusTooManyRequests && s.SiteRouteID != 0:
+		return RateLimitBurst
+	case s.Path == "" || StaticResource(s.Path):
+		return ""
+	case s.StatusCode == http.StatusUnauthorized && s.SiteRouteID != 0:
+		return ClientErrorBurst
+	case s.StatusCode == http.StatusMisdirectedRequest && s.SiteRouteID == 0:
+		return UnroutedProbing
+	case s.StatusCode == http.StatusBadRequest || s.StatusCode == http.StatusForbidden || s.StatusCode == http.StatusNotFound:
+		return HTTPProbe
 	}
-	return s.SiteRouteID != 0 && (s.AttackRule || s.StatusCode == http.StatusTooManyRequests)
+	return ""
+}
+
+func (d crowdSec) Accept(s logstore.RequestSignal) bool {
+	switch CandidateScenario(s) {
+	case HTTPProbe, UnroutedProbing, ClientErrorBurst:
+		return d.probing
+	case AttackRuleBurst, RateLimitBurst:
+		return !d.probing
+	}
+	return false
 }
 
 func (d crowdSec) Run(ctx context.Context, in <-chan logstore.RequestSignal, emit func(Evidence)) error {
