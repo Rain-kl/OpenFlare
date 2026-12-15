@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -407,4 +414,73 @@ it('toggles base64 binary body preview without altering raw payload', async () =
   expect(await screen.findByText(/hello/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: t.rawBase64 }));
   expect(await screen.findByText(raw)).toBeVisible();
+});
+
+it('displays resolved WAF flow, node and attack group names alongside raw identifiers', async () => {
+  const user = userEvent.setup();
+  const namedEvent = '4'.repeat(32);
+  const typedEvent = '5'.repeat(32);
+  vi.spyOn(AccessLogService, 'searchRequests').mockImplementation(async (q) =>
+    q?.request_id
+      ? {
+          ...page,
+          items: [
+            {
+              ...sample,
+              detections: [
+                {
+                  event_id: namedEvent,
+                  ordinal: 0,
+                  flow_id: '4',
+                  flow_name: '全局防护',
+                  flow_node_id: 'ip_match-0da6de67',
+                  flow_node_name: '黑名单',
+                  flow_node_type: 'ip_match',
+                  reason: 'ip_match',
+                },
+                {
+                  event_id: typedEvent,
+                  ordinal: 1,
+                  flow_id: '4',
+                  flow_name: '全局防护',
+                  flow_node_id: 'security_check-12345678',
+                  flow_node_type: 'security_check',
+                  attack_group_id: '12',
+                  attack_group_name: '严格模式',
+                  reason: 'attack_protection',
+                  rule_id: 11151,
+                  rule_level: 'balanced',
+                },
+              ],
+            },
+          ],
+        }
+      : page,
+  );
+  mount();
+  await user.click(await screen.findByTestId(`request-row-toggle-${id}`));
+  await user.click(screen.getByTestId('request-inspector-tab-evidence'));
+
+  const namedItem = await screen.findByTestId(`detection-item-${namedEvent}`);
+  expect(
+    within(namedItem).getByText(`${t.event.replace('{number}', '1')} · 黑名单`),
+  ).toBeVisible();
+  await user.click(screen.getByTestId(`detection-summary-${namedEvent}`));
+  expect(within(namedItem).getByText('(4 / ip_match-0da6de67)')).toBeVisible();
+  expect(
+    within(namedItem).getByTestId(`detection-flow-link-${namedEvent}`),
+  ).toHaveAttribute('href', '/waf/rules/editor?id=4');
+
+  const typedItem = screen.getByTestId(`detection-item-${typedEvent}`);
+  await user.click(screen.getByTestId(`detection-summary-${typedEvent}`));
+  expect(
+    within(typedItem).getByText('(4 / security_check-12345678)'),
+  ).toBeVisible();
+  expect(
+    within(typedItem).getByTestId(`detection-flow-${typedEvent}`),
+  ).toHaveTextContent(
+    `全局防护 / ${getRuntimeTranslator('zh-CN')('security_checks_e09822e6')}`,
+  );
+  expect(within(typedItem).getByText('严格模式')).toBeVisible();
+  expect(within(typedItem).getByText('(12)')).toBeVisible();
 });

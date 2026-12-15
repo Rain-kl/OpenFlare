@@ -40,6 +40,7 @@
     "requests": "查看此 IP 的请求",
     "currentGroups": "当前 IP 组",
     "groups": "管理 IP 组",
+    "quickAdd": "添加到 IP 组",
     "history": "该来源地址格式异常。",
     "totals": "指标概览",
     "requestsCount": "总请求",

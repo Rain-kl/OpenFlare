@@ -791,6 +791,7 @@
       "addToOther": "Add to another IP group",
       "noWritable": "No writable manual IP groups (or they already contain this IP).",
       "selectManual": "Select a manual IP group",
+      "createManualGroup": "Create manual IP group",
       "close": "Close",
       "processing": "Working...",
       "joinSelected": "Add to selected IP group",

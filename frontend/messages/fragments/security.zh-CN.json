@@ -791,6 +791,7 @@
       "addToOther": "添加到其他 IP 组",
       "noWritable": "暂无可写入的手动 IP 组（或所有组均已包含该 IP）。",
       "selectManual": "选择手动 IP 组",
+      "createManualGroup": "新建手动 IP 组",
       "close": "关闭",
       "processing": "处理中...",
       "joinSelected": "加入所选 IP 组",

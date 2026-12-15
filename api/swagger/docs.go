@@ -45294,6 +45294,9 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "attack_group_name": {
+                    "type": "string"
+                },
                 "event_id": {
                     "type": "string"
                 },
@@ -45301,7 +45304,16 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "flow_name": {
+                    "type": "string"
+                },
                 "flow_node_id": {
+                    "type": "string"
+                },
+                "flow_node_name": {
+                    "type": "string"
+                },
+                "flow_node_type": {
                     "type": "string"
                 },
                 "ordinal": {
@@ -49329,6 +49341,12 @@ const docTemplate = `{
                 "flow_node_id": {
                     "type": "string"
                 },
+                "flow_node_name": {
+                    "type": "string"
+                },
+                "flow_node_type": {
+                    "type": "string"
+                },
                 "group_count": {
                     "type": "integer"
                 },
@@ -52237,6 +52255,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "flow_node_id": {
+                    "type": "string"
+                },
+                "flow_node_name": {
+                    "type": "string"
+                },
+                "flow_node_type": {
                     "type": "string"
                 },
                 "group_count": {

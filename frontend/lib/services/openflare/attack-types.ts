@@ -82,6 +82,8 @@ export type AttackLog = {
   flow_id: number;
   flow_name: string;
   flow_node_id: string;
+  flow_node_name?: string;
+  flow_node_type?: string;
   attack_group_id?: number;
   attack_group_name?: string;
   anomaly_score?: number;

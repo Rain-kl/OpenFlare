@@ -1,4 +1,8 @@
 import type { WAFRuleNode } from '@/lib/services/openflare';
+import {
+  WAF_NODE_TYPE_LABEL_KEYS,
+  resolveWAFNodeTitle,
+} from '@/lib/utils/waf-node';
 
 export const WAF_NODE_DRAG_MIME = 'application/openflare-waf-node';
 
@@ -7,16 +11,7 @@ export type AddableNodeType = Extract<
   'ip_match' | 'geo_match' | 'ua_check' | 'security_check' | 'pow' | 'block'
 >;
 
-export const NODE_TYPE_LABEL_KEYS = {
-  start: 'start_d2bb025a',
-  ip_match: 'ip_match_43f4b6d4',
-  geo_match: 'geography_match_9acb08c4',
-  ua_check: 'ua_check_b56dac23',
-  security_check: 'security_checks_e09822e6',
-  pow: 'pow_challenge_3c043088',
-  allow: 'allow_1e9f2561',
-  block: 'block_2a366d09',
-} as const satisfies Record<WAFRuleNode['type'], string>;
+export const NODE_TYPE_LABEL_KEYS = WAF_NODE_TYPE_LABEL_KEYS;
 
 export function displayNodeTitle(
   node: Pick<WAFRuleNode, 'type' | 'label'>,
@@ -24,8 +19,7 @@ export function displayNodeTitle(
     key: (typeof NODE_TYPE_LABEL_KEYS)[WAFRuleNode['type']],
   ) => string,
 ): string {
-  const custom = node.label?.trim();
-  return custom || translate(NODE_TYPE_LABEL_KEYS[node.type]);
+  return resolveWAFNodeTitle(node, translate) ?? '';
 }
 
 export function createRuleNode(

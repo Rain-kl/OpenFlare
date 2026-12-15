@@ -61,7 +61,7 @@
     "noEvidence": "No detection records available",
     "reason": "Reason",
     "flow": "Policy flow / node",
-    "group": "Protection group ID",
+    "group": "Protection group",
     "loading": "Loading records",
     "expired": "Details expired",
     "missing": "Captured, no stored details found",

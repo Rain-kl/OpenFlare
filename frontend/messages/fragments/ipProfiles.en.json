@@ -40,6 +40,7 @@
     "requests": "View requests for this IP",
     "currentGroups": "Current IP groups",
     "groups": "Manage IP groups",
+    "quickAdd": "Add to IP group",
     "history": "The recorded address is invalid.",
     "totals": "Overview",
     "requestsCount": "Requests",

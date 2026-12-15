@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const attackEventWindowSeconds = 300
@@ -30,14 +32,16 @@ type attackLogQuery struct {
 }
 
 type attackLogEntry struct {
-	ID         uint64    `json:"id,string"`
-	NodeID     string    `json:"node_id"`
-	LoggedAt   time.Time `json:"logged_at"`
-	RemoteAddr string    `json:"remote_addr"`
-	Region     string    `json:"region"`
-	Host       string    `json:"host"`
-	Path       string    `json:"path"`
-	StatusCode int       `json:"status_code"`
+	ID           uint64    `json:"id,string"`
+	NodeID       string    `json:"node_id"`
+	LoggedAt     time.Time `json:"logged_at"`
+	RemoteAddr   string    `json:"remote_addr"`
+	Region       string    `json:"region"`
+	Host         string    `json:"host"`
+	Path         string    `json:"path"`
+	StatusCode   int       `json:"status_code"`
+	FlowNodeName string    `json:"flow_node_name,omitempty"`
+	FlowNodeType string    `json:"flow_node_type,omitempty"`
 	protocol.WAFAuditSummary
 }
 
@@ -134,17 +138,47 @@ func listAttackLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) (a
 		return attackLogPage[attackLogEntry]{}, err
 	}
 	result := attackLogPage[attackLogEntry]{Total: total, Results: make([]attackLogEntry, 0, len(rows))}
+	var flowIDs []uint
 	for _, row := range rows {
 		var audit protocol.WAFAuditSummary
 		if err := json.Unmarshal([]byte(row.WAFAudit), &audit); err != nil {
 			return attackLogPage[attackLogEntry]{}, err
+		}
+		if audit.FlowID > 0 {
+			flowIDs = append(flowIDs, audit.FlowID)
 		}
 		result.Results = append(result.Results, attackLogEntry{
 			ID: row.ID, NodeID: row.NodeID, LoggedAt: row.LoggedAt, RemoteAddr: row.RemoteAddr,
 			Region: row.Region, Host: row.Host, Path: row.Path, StatusCode: row.StatusCode, WAFAuditSummary: audit,
 		})
 	}
+	enrichAttackLogFlowMeta(ctx, result.Results, flowIDs)
 	return result, nil
+}
+
+func enrichAttackLogFlowMeta(ctx context.Context, entries []attackLogEntry, flowIDs []uint) {
+	if len(flowIDs) == 0 {
+		return
+	}
+	flowMetas, err := cpsecurity.ResolveWAFFlowMeta(ctx, flowIDs)
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] resolve WAF flow metadata: %v", err)
+		return
+	}
+	for i := range entries {
+		entry := &entries[i]
+		flow, ok := flowMetas[entry.FlowID]
+		if !ok {
+			continue
+		}
+		if entry.FlowName == "" {
+			entry.FlowName = flow.Name
+		}
+		if node, ok := flow.Nodes[entry.FlowNodeID]; ok {
+			entry.FlowNodeName = node.Label
+			entry.FlowNodeType = node.Type
+		}
+	}
 }
 
 func getAttackLogRequest(ctx context.Context, id uint64, input attackLogRequestQuery) (*attackLogRequestResult, error) {

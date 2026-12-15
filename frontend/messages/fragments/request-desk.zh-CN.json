@@ -61,7 +61,7 @@
     "noEvidence": "没有可用的检测事件记录",
     "reason": "命中依据",
     "flow": "策略流 / 节点",
-    "group": "防护组 ID",
+    "group": "防护组",
     "loading": "正在读取记录",
     "expired": "详情已过期",
     "missing": "已采集，当前未找到留存详情",

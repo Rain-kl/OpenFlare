@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import type { AttackLog } from '@/lib/services/openflare/attack-types';
 import { WafService } from '@/lib/services/openflare/waf.service';
+import { resolveWAFNodeTitle } from '@/lib/utils/waf-node';
 
 export function useAttackReason() {
   const t = useTranslations('attackLogs');
@@ -48,8 +49,13 @@ export function AttackLogDetails({
 }) {
   const t = useTranslations('attackLogs');
   const protection = useTranslations('attackProtection');
+  const rt = useTranslations('runtime');
   const format = useFormatter();
   const reason = useAttackReason();
+  const flowNodeTitle = resolveWAFNodeTitle(
+    { type: log.flow_node_type, label: log.flow_node_name },
+    rt,
+  );
   const request = useQuery({
     queryKey: [
       'openflare',
@@ -79,7 +85,13 @@ export function AttackLogDetails({
       value: nodeName ? `${nodeName} (${log.node_id})` : log.node_id,
     },
     { label: t('flow'), value: log.flow_name || String(log.flow_id) },
-    { label: t('flowNode'), value: log.flow_node_id },
+    {
+      label: t('flowNode'),
+      value:
+        flowNodeTitle && flowNodeTitle !== log.flow_node_id
+          ? `${flowNodeTitle} (${log.flow_node_id})`
+          : log.flow_node_id || t('emptyValue'),
+    },
     { label: t('group'), value: log.attack_group_name || t('emptyValue') },
     ...(hasScef
       ? [

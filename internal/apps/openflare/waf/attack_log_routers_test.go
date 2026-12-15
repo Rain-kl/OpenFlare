@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -23,6 +24,11 @@ func TestAttackLogRequestHandler(t *testing.T) {
 	t.Cleanup(setupWAFTestDB(t))
 	testhelper.SetupLogStoresForTest(t)
 	ctx := context.Background()
+	require.NoError(t, cpsecurity.CreateWAFRuleGroup(ctx, &cpsecurity.WAFRuleGroup{
+		ID:    1,
+		Name:  "Default",
+		Graph: `{"schema_version":1,"nodes":[{"id":"inspect","type":"security_check","label":"SQL Guard"}],"edges":[]}`,
+	}))
 	store, err := logstore.Active(ctx)
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
@@ -60,6 +66,8 @@ func TestAttackLogRequestHandler(t *testing.T) {
 	require.Contains(t, list.Body.String(), `"decision_branch":"scoring"`)
 	require.Contains(t, list.Body.String(), `"family_contributions":[{"family_id":"http.protocol.range","units":75}]`)
 	require.Contains(t, list.Body.String(), `"score_complete":true`)
+	require.Contains(t, list.Body.String(), `"flow_node_name":"SQL Guard"`)
+	require.Contains(t, list.Body.String(), `"flow_node_type":"security_check"`)
 	require.NotContains(t, list.Body.String(), `"request"`)
 	request := detail(id)
 	require.Equal(t, http.StatusOK, request.Code, request.Body.String())

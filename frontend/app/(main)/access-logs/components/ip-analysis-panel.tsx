@@ -1,21 +1,18 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import { Loader2, ShieldPlus, Trash2 } from 'lucide-react';
+import { ShieldPlus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { toast } from 'sonner';
 
 import {
   EmptyStateWithBorder,
   ErrorInline,
-  ListActionButton,
-  ListActions,
+  IPGroupQuickAddBody,
   LoadingStateWithBorder,
 } from '@/components/common';
 import { RankChart } from '@/components/data/rank-chart';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   ChartConfig,
@@ -31,23 +28,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   AccessLogService,
   type DistributionItem,
-  type WAFIPGroup,
-  WafService,
 } from '@/lib/services/openflare';
 import { formatBytes, formatCompactNumber } from '@/lib/utils/metrics';
 
-import { buildIPGroupPayloadFromGroup } from '@/lib/utils/ip-group';
 import {
   formatOverviewRangeHint,
   formatOverviewTrendLabel,
@@ -65,14 +52,6 @@ function useTrendChartConfig() {
 function resolveBucketMinutes(hours: number) {
   if (hours <= 24) return 30;
   return 60;
-}
-
-function groupsContainingIp(groups: WAFIPGroup[], ip: string) {
-  const target = ip.trim();
-  if (!target) return [];
-  return groups.filter((group) =>
-    (group.ip_list ?? []).some((entry) => entry.trim() === target),
-  );
 }
 
 function toRankItems(items: DistributionItem[] | undefined) {
@@ -136,94 +115,11 @@ function AddToIPGroupPanel({
   onClose: () => void;
 }) {
   const t = useTranslations('accessLogs.analysis');
-  const queryClient = useQueryClient();
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
-
-  const groupsQuery = useQuery({
-    queryKey: ['openflare', 'waf', 'ip-groups'],
-    queryFn: () => WafService.listIPGroups(),
-    enabled: open,
-  });
-
-  const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data]);
-  const matchedGroups = useMemo(
-    () => groupsContainingIp(groups, ip),
-    [groups, ip],
-  );
-  const manualGroups = useMemo(
-    () =>
-      groups.filter(
-        (group) => group.type === 'manual' && group.enabled !== false,
-      ),
-    [groups],
-  );
-  const addableGroups = useMemo(
-    () =>
-      manualGroups.filter(
-        (group) =>
-          !(group.ip_list ?? []).some((entry) => entry.trim() === ip.trim()),
-      ),
-    [manualGroups, ip],
-  );
-
-  const updateMutation = useMutation({
-    mutationFn: async ({
-      group,
-      nextList,
-    }: {
-      group: WAFIPGroup;
-      nextList: string[];
-    }) =>
-      WafService.updateIPGroup(
-        group.id,
-        buildIPGroupPayloadFromGroup(group, nextList),
-      ),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ['openflare', 'waf', 'ip-groups'],
-      });
-    },
-  });
-
-  const handleAdd = async () => {
-    const groupId = Number.parseInt(selectedGroupId, 10);
-    const group = addableGroups.find((item) => item.id === groupId);
-    if (!group) {
-      toast.error(t('selectGroup'));
-      return;
-    }
-    try {
-      await updateMutation.mutateAsync({
-        group,
-        nextList: [...(group.ip_list ?? []), ip.trim()],
-      });
-      toast.success(t('added', { ip, name: group.name }));
-      setSelectedGroupId('');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('addFailed'));
-    }
-  };
-
-  const handleRemove = async (group: WAFIPGroup) => {
-    try {
-      await updateMutation.mutateAsync({
-        group,
-        nextList: (group.ip_list ?? []).filter(
-          (entry) => entry.trim() !== ip.trim(),
-        ),
-      });
-      toast.success(t('removed', { name: group.name, ip }));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('removeFailed'));
-    }
-  };
-
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         if (!next) {
-          setSelectedGroupId('');
           onClose();
         }
       }}
@@ -237,114 +133,11 @@ function AddToIPGroupPanel({
           </DialogDescription>
         </DialogHeader>
 
-        {groupsQuery.isLoading ? (
-          <LoadingStateWithBorder title={t('loadingGroups')} />
-        ) : groupsQuery.isError ? (
-          <ErrorInline
-            message={
-              groupsQuery.error instanceof Error
-                ? groupsQuery.error.message
-                : t('loadGroupsFailed')
-            }
-            onRetry={() => void groupsQuery.refetch()}
-          />
-        ) : (
-          <div className='space-y-4'>
-            {matchedGroups.length > 0 ? (
-              <div className='space-y-2 rounded-lg border border-dashed p-3'>
-                <p className='text-sm font-medium text-foreground'>
-                  {t('alreadyIn')}
-                </p>
-                <p className='text-xs text-muted-foreground'>
-                  {t('alreadyInHint')}
-                </p>
-                <div className='space-y-2'>
-                  {matchedGroups.map((group) => (
-                    <div
-                      key={group.id}
-                      className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'
-                    >
-                      <div className='min-w-0'>
-                        <p className='truncate text-sm font-medium'>
-                          {group.name}
-                        </p>
-                        <p className='text-[11px] text-muted-foreground'>
-                          {t('entryCount', {
-                            type: group.type,
-                            count: group.ip_list?.length ?? 0,
-                          })}
-                        </p>
-                      </div>
-                      {group.type === 'manual' ? (
-                        <ListActions align='end' className='shrink-0'>
-                          <ListActionButton
-                            icon={updateMutation.isPending ? Loader2 : Trash2}
-                            label={t('delete')}
-                            tone='destructive'
-                            loading={updateMutation.isPending}
-                            onClick={() => void handleRemove(group)}
-                          />
-                        </ListActions>
-                      ) : (
-                        <Badge variant='outline' className='text-[10px]'>
-                          {t('cannotDelete')}
-                        </Badge>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <p className='text-sm text-muted-foreground'>{t('notInAny')}</p>
-            )}
-
-            <div className='space-y-2'>
-              <p className='text-sm font-medium'>{t('addToOther')}</p>
-              {addableGroups.length === 0 ? (
-                <p className='text-xs text-muted-foreground'>
-                  {t('noWritable')}
-                </p>
-              ) : (
-                <Select
-                  value={selectedGroupId}
-                  onValueChange={setSelectedGroupId}
-                >
-                  <SelectTrigger className='h-9 text-xs'>
-                    <SelectValue placeholder={t('selectManual')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {addableGroups.map((group) => (
-                      <SelectItem key={group.id} value={String(group.id)}>
-                        {group.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-          </div>
-        )}
+        <IPGroupQuickAddBody key={ip} ip={ip} enabled={open} />
 
         <DialogFooter>
           <Button variant='outline' onClick={onClose}>
             {t('close')}
-          </Button>
-          <Button
-            onClick={() => void handleAdd()}
-            disabled={
-              !selectedGroupId ||
-              updateMutation.isPending ||
-              addableGroups.length === 0
-            }
-          >
-            {updateMutation.isPending ? (
-              <>
-                <Loader2 className='mr-1 size-3.5 animate-spin' />
-                {t('processing')}
-              </>
-            ) : (
-              t('joinSelected')
-            )}
           </Button>
         </DialogFooter>
       </DialogContent>

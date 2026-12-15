@@ -4,6 +4,7 @@
 package observability
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -11,22 +12,28 @@ import (
 	"time"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
 
 type detectionView struct {
-	EventID    string  `json:"event_id"`
-	Ordinal    int16   `json:"ordinal"`
-	FlowID     int64   `json:"flow_id,string"`
-	FlowNodeID string  `json:"flow_node_id"`
-	Reason     string  `json:"reason"`
-	GroupID    *int64  `json:"attack_group_id,string,omitempty"`
-	RuleID     *uint32 `json:"rule_id,omitempty"`
-	RuleLevel  string  `json:"rule_level,omitempty"`
+	EventID         string  `json:"event_id"`
+	Ordinal         int16   `json:"ordinal"`
+	FlowID          int64   `json:"flow_id,string"`
+	FlowName        string  `json:"flow_name,omitempty"`
+	FlowNodeID      string  `json:"flow_node_id"`
+	FlowNodeName    string  `json:"flow_node_name,omitempty"`
+	FlowNodeType    string  `json:"flow_node_type,omitempty"`
+	Reason          string  `json:"reason"`
+	GroupID         *int64  `json:"attack_group_id,string,omitempty"`
+	AttackGroupName string  `json:"attack_group_name,omitempty"`
+	RuleID          *uint32 `json:"rule_id,omitempty"`
+	RuleLevel       string  `json:"rule_level,omitempty"`
 }
 
 // A bounded allowlist, not the original audit object. Never return its
@@ -73,7 +80,60 @@ type requestPage struct {
 	TotalIP       int64               `json:"total_ip"`
 }
 
-func projectRequest(r *model.OpenFlareAccessLog, names map[string]string, exact bool) requestView {
+func toUintID(v int64) (uint, bool) {
+	if v <= 0 || uint64(v) > uint64(^uint(0)) {
+		return 0, false
+	}
+	return uint(v), true
+}
+
+func loadDetectionMeta(ctx context.Context, rows []*model.OpenFlareAccessLog) (map[uint]cpsecurity.WAFFlowMeta, map[uint]string) {
+	var flowIDs []uint
+	var groupIDs []uint
+	seenGroups := make(map[uint]struct{})
+	for _, r := range rows {
+		if r == nil {
+			continue
+		}
+		for _, e := range r.SecurityEvents {
+			if id, ok := toUintID(e.FlowID); ok {
+				flowIDs = append(flowIDs, id)
+			}
+			if e.AttackGroupID != nil {
+				if id, ok := toUintID(*e.AttackGroupID); ok {
+					if _, seen := seenGroups[id]; !seen {
+						seenGroups[id] = struct{}{}
+						groupIDs = append(groupIDs, id)
+					}
+				}
+			}
+		}
+	}
+	var flowMetas map[uint]cpsecurity.WAFFlowMeta
+	if len(flowIDs) > 0 {
+		loaded, err := cpsecurity.ResolveWAFFlowMeta(ctx, flowIDs)
+		if err != nil {
+			logger.WarnF(ctx, "[Observability] resolve WAF flow metadata: %v", err)
+		} else {
+			flowMetas = loaded
+		}
+	}
+	var groupNames map[uint]string
+	if len(groupIDs) > 0 {
+		groups, err := cpsecurity.ListAttackGroups(ctx, groupIDs)
+		if err != nil {
+			logger.WarnF(ctx, "[Observability] resolve attack group names: %v", err)
+		} else {
+			groupNames = make(map[uint]string, len(groups))
+			for _, group := range groups {
+				groupNames[group.ID] = group.Name
+			}
+		}
+	}
+	return flowMetas, groupNames
+}
+
+func projectRequest(r *model.OpenFlareAccessLog, names map[string]string, flowMetas map[uint]cpsecurity.WAFFlowMeta, groupNames map[uint]string, exact bool) requestView {
 	v := requestView{AccessLogView: buildAccessLogView(r, names), RequestID: r.RequestID, HTTPMethod: r.HTTPMethod, StartedAtUnixUs: r.StartedAtUnixUs,
 		ClientIPSource: r.ClientIPSource, PeerAddr: r.PeerAddr, SiteRouteID: r.SiteRouteID, WAFAction: r.WAFAction, DetailState: r.DetailState,
 		DetectionCount: r.DetectionCount, Truncated: r.DetectionsTruncated != 0}
@@ -84,8 +144,23 @@ func projectRequest(r *model.OpenFlareAccessLog, names map[string]string, exact 
 		return v
 	}
 	for _, e := range r.SecurityEvents {
-		v.Detections = append(v.Detections, detectionView{EventID: e.EventID, Ordinal: e.Ordinal, FlowID: e.FlowID, FlowNodeID: e.FlowNodeID,
-			Reason: e.Reason, GroupID: e.AttackGroupID, RuleID: e.RuleID, RuleLevel: e.RuleLevel})
+		item := detectionView{EventID: e.EventID, Ordinal: e.Ordinal, FlowID: e.FlowID, FlowNodeID: e.FlowNodeID,
+			Reason: e.Reason, GroupID: e.AttackGroupID, RuleID: e.RuleID, RuleLevel: e.RuleLevel}
+		if id, ok := toUintID(e.FlowID); ok {
+			if flow, ok := flowMetas[id]; ok {
+				item.FlowName = flow.Name
+				if node, ok := flow.Nodes[e.FlowNodeID]; ok {
+					item.FlowNodeName = node.Label
+					item.FlowNodeType = node.Type
+				}
+			}
+		}
+		if e.AttackGroupID != nil {
+			if id, ok := toUintID(*e.AttackGroupID); ok {
+				item.AttackGroupName = groupNames[id]
+			}
+		}
+		v.Detections = append(v.Detections, item)
 	}
 	const maxAuditBytes = 64 << 10
 	if r.WAFAudit != "" && len(r.WAFAudit) <= maxAuditBytes {
@@ -272,10 +347,16 @@ func SearchRequestsHandler(c *gin.Context) {
 		response.AbortWithError(c, http.StatusServiceUnavailable, "Request search unavailable")
 		return
 	}
+	exact := q.RequestID != "" || eventID != ""
+	var flowMetas map[uint]cpsecurity.WAFFlowMeta
+	var groupNames map[uint]string
+	if exact {
+		flowMetas, groupNames = loadDetectionMeta(ctx, page.Rows)
+	}
 	result := requestPage{Trend: requestTrend(q, page), BucketSeconds: page.StepSeconds, Items: make([]requestView, 0, len(page.Rows)), Page: q.Page, PageSize: q.PageSize,
 		HasMore: int64((q.Page+1)*q.PageSize) < page.Total, TotalRecord: page.Total, TotalIP: page.IPs}
 	for _, r := range page.Rows {
-		result.Items = append(result.Items, projectRequest(r, names, q.RequestID != "" || eventID != ""))
+		result.Items = append(result.Items, projectRequest(r, names, flowMetas, groupNames, exact))
 	}
 	c.JSON(http.StatusOK, response.OK(result))
 }

@@ -138,6 +138,7 @@ function RequestRows({
                 <TableCell className='max-sm:w-full'>
                   <Button
                     variant='link'
+                    data-testid={`request-row-toggle-${key}`}
                     className='h-auto min-h-7 max-w-full justify-start gap-1.5 p-0 font-mono text-xs sm:max-w-80'
                     aria-expanded={selected}
                     aria-controls={selected ? `details-${key}` : undefined}

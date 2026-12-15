@@ -1,4 +1,5 @@
 export { TemporalEvidence } from './temporal-evidence';
+export { IPGroupQuickAddBody } from './ip-group-quick-add';
 export { BrandMark } from './brand/brand-mark';
 export {
   ConfirmDialog,

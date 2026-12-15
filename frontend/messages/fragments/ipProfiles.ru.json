@@ -40,6 +40,7 @@
     "requests": "Запросы с этого IP",
     "currentGroups": "Текущие группы IP",
     "groups": "Управление группами IP",
+    "quickAdd": "Добавить в группу IP",
     "history": "Адрес записан неверно.",
     "totals": "Обзор",
     "requestsCount": "Запросы",
