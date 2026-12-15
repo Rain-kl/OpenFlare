@@ -208,7 +208,7 @@ type Review struct {
 	LastHit         *time.Time   `json:"last_hit,omitempty"`
 }
 
-func review(r store.AssessmentRow) Review {
+func reviewAt(r store.AssessmentRow, asOfUs int64) Review {
 	const maxScore = 100
 	v := Review{
 		IP:              r.RemoteAddr,
@@ -222,9 +222,23 @@ func review(r store.AssessmentRow) Review {
 		AssessedAt:      time.UnixMicro(r.AssessedUs).UTC(),
 	}
 	if r.SignalsJSON != "" && r.SignalsJSON != "[]" {
-		var sigs []RiskSignal
+		var sigs []storedSignal
 		if err := json.Unmarshal([]byte(r.SignalsJSON), &sigs); err == nil && len(sigs) > 0 {
-			v.Signals = sigs
+			// Earlier models only saved rounded points. Preserve those snapshots.
+			project := r.ModelVersion == ThreatModelVersion && asOfUs > 0 && len(sigs) <= len(categories)
+			for _, s := range sigs {
+				if s.LastSeen == nil || s.Strength <= 0 || categories[s.Category].halfLifeHours == 0 {
+					project = false
+				}
+			}
+			if project {
+				v.Score = scoreAt(sigs, asOfUs)
+				v.MixedTraffic = v.MixedTraffic && v.Score > 0
+			}
+			v.Signals = make([]RiskSignal, len(sigs))
+			for i, s := range sigs {
+				v.Signals[i] = s.RiskSignal
+			}
 		}
 	}
 	if r.LastHitUs > 0 {
@@ -247,7 +261,7 @@ func ReadReviews(ctx context.Context, ips []netip.Addr, asOf time.Time) (map[net
 	out := make(map[netip.Addr]Review, len(rows))
 	for _, r := range rows {
 		if ip, err := netip.ParseAddr(r.RemoteAddr); err == nil {
-			out[ip] = review(r)
+			out[ip] = reviewAt(r, asOf.UnixMicro())
 		}
 	}
 	return out, nil
@@ -267,7 +281,7 @@ func ListScoredReviewsAbove(ctx context.Context, threshold int, asOf time.Time) 
 	}
 	out := make([]Review, 0, len(rows))
 	for _, r := range rows {
-		v := review(r)
+		v := reviewAt(r, cutoff.UnixMicro())
 		if v.Score > threshold {
 			out = append(out, v)
 		}
@@ -313,7 +327,9 @@ func ReadProgress(ctx context.Context) (AnalysisProgress, error) {
 		v.ReplayAt = &at
 	}
 	for _, r := range rows {
-		v.Findings = append(v.Findings, review(r))
+		if finding := reviewAt(r, nowUs); finding.Score > 0 {
+			v.Findings = append(v.Findings, finding)
+		}
 	}
 	return v, err
 }

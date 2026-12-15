@@ -364,6 +364,18 @@ func TestReconcileRefreshThreatPosture(t *testing.T) {
 			require.Len(t, high, 1)
 			require.Equal(t, want.String(), high[0].IP)
 		}
+		// No worker runs between these reads. The score at the requested
+		// cutoff must agree with a full replay, including group membership.
+		later := now.Add(72 * time.Hour)
+		future, err := ReadReviews(ctx, []netip.Addr{ip}, later)
+		require.NoError(t, err)
+		replayed := mustScoreSingle(t, rows, later.UnixMicro())
+		require.Equal(t, replayed.Score, future[ip].Score)
+		require.Equal(t, review(replayed).Signals, future[ip].Signals)
+		high, err := ListScoredReviewsAbove(ctx, 50, later)
+		require.NoError(t, err)
+		require.Empty(t, high)
+		check(time.Now(), ThreatModelVersion, 70)
 		after, err := RiskIPGroup(ctx)
 		require.NoError(t, err)
 		require.Equal(t, before, after)

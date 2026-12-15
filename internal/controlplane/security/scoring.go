@@ -18,7 +18,7 @@ import (
 )
 
 // ThreatModelVersion identifies the unified temporal semantic threat posture model.
-const ThreatModelVersion = "threat-posture/v2"
+const ThreatModelVersion = "threat-posture/v3"
 
 // Canonical behavioral threat categories aligned with MITRE ATT&CK tactics.
 const (
@@ -39,20 +39,27 @@ type RiskSignal struct {
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 }
 
+// A snapshot preserves the unrounded strength at LastSeen. Only RiskSignal
+// crosses the API boundary. Reading a snapshot never updates its timestamp.
+type storedSignal struct {
+	RiskSignal
+	Strength float64 `json:"strength"`
+	score    float64
+}
+
 type categorySpec struct {
-	name          string
 	taxonomy      string
 	halfLifeHours float64
 	cap           float64
 	recurrence    float64
 }
 
-var (
-	specAttackBlock  = categorySpec{name: CategoryAttackBlock, taxonomy: "T1190", halfLifeHours: 72, cap: 85, recurrence: 16}
-	specReconProbing = categorySpec{name: CategoryReconProbing, taxonomy: "T1595", halfLifeHours: 72, cap: 78, recurrence: 14}
-	specClientAbuse  = categorySpec{name: CategoryClientAbuse, taxonomy: "T1110", halfLifeHours: 48, cap: 74, recurrence: 12}
-	specRateAbuse    = categorySpec{name: CategoryRateAbuse, taxonomy: "T1499", halfLifeHours: 36, cap: 60, recurrence: 12}
-)
+var categories = map[string]categorySpec{
+	CategoryAttackBlock:  {taxonomy: "T1190", halfLifeHours: 72, cap: 85, recurrence: 16},
+	CategoryReconProbing: {taxonomy: "T1595", halfLifeHours: 72, cap: 78, recurrence: 14},
+	CategoryClientAbuse:  {taxonomy: "T1110", halfLifeHours: 48, cap: 74, recurrence: 12},
+	CategoryRateAbuse:    {taxonomy: "T1499", halfLifeHours: 36, cap: 60, recurrence: 12},
+}
 
 type signalScope struct {
 	site                     uint64
@@ -65,29 +72,63 @@ type timeSpan struct {
 	burst   bool
 }
 
-type scopedActivity struct {
-	requests []logstore.RequestSignal
-	spans    []timeSpan
+// The distinct-path bucket drains between long runs of the same path.
+// Require repetitions on three targets so two unrelated failures cannot
+// turn a single retry loop into a scan. Replay already sorted each scope.
+func markSustainedProbes(rows []logstore.RequestSignal, triggers map[string]int64, windowUs int64) {
+	const minRequests, minRepeatedTargets = 32, 3
+	if len(rows) < minRequests {
+		return
+	}
+	counts := make(map[string]int)
+	left, repeated := 0, 0
+	for i, s := range rows {
+		counts[s.Path]++
+		if counts[s.Path] == 2 {
+			repeated++
+		}
+		for s.StartedAtUnixUs-rows[left].StartedAtUnixUs >= windowUs {
+			path := rows[left].Path
+			counts[path]--
+			if counts[path] == 1 {
+				repeated--
+			}
+			left++
+		}
+		if i-left+1 < minRequests || repeated < minRepeatedTargets {
+			continue
+		}
+		first := rows[left].StartedAtUnixUs
+		if start := triggers[s.RequestID]; start == 0 || first < start {
+			triggers[s.RequestID] = first
+		}
+	}
 }
 
-// Assign evidence to its exact bucket without persisting authentication paths.
-func (a *scopedActivity) add(s logstore.RequestSignal, triggerStartUs, gapUs int64) {
-	a.requests = append(a.requests, s)
-	burst := triggerStartUs != 0
-	if !burst && !s.AttackRule {
-		return
+// Later rolling windows can reach behind an earlier fast probe. Merge all
+// overlapping spans before counting requests, including the cooldown tail.
+func clusterActivity(rows []logstore.RequestSignal, triggers map[string]int64, gapUs int64) []timeSpan {
+	var spans []timeSpan
+	for _, s := range rows {
+		start, burst := triggers[s.RequestID]
+		if !burst {
+			if !s.AttackRule {
+				continue
+			}
+			start = s.StartedAtUnixUs
+		}
+		for len(spans) > 0 {
+			prev := spans[len(spans)-1]
+			if start-prev.endUs >= gapUs {
+				break
+			}
+			start = min(start, prev.startUs)
+			burst = burst || prev.burst
+			spans = spans[:len(spans)-1]
+		}
+		spans = append(spans, timeSpan{startUs: start, endUs: s.StartedAtUnixUs, burst: burst})
 	}
-	start := s.StartedAtUnixUs
-	if burst {
-		start = triggerStartUs
-	}
-	if n := len(a.spans); n > 0 && start-a.spans[n-1].endUs < gapUs {
-		last := &a.spans[n-1]
-		last.endUs = s.StartedAtUnixUs
-		last.burst = last.burst || burst
-		return
-	}
-	a.spans = append(a.spans, timeSpan{startUs: start, endUs: s.StartedAtUnixUs, burst: burst})
+	return spans
 }
 
 type scoredEpisode struct {
@@ -109,50 +150,63 @@ func sliceTimeWindow(sigs []logstore.RequestSignal, startUs, untilUs int64) []lo
 	return sigs[first:last]
 }
 
-func aggregateCategory(spec categorySpec, episodes []scoredEpisode, events, targets int, cutoffUs int64) (float64, *RiskSignal) {
-	if len(episodes) == 0 {
-		return 0, nil
-	}
-	var sumDecay, peakDecayed, peakDecay, latestDecay float64
-	var lastSeenUs int64
+func (spec categorySpec) decay(ageUs int64) float64 {
+	return math.Exp2(-float64(max(0, ageUs)) / float64(time.Hour.Microseconds()) / spec.halfLifeHours)
+}
+
+func aggregateCategory(name string, episodes []scoredEpisode, events, targets int) storedSignal {
+	spec := categories[name]
+	var latest int64
 	for _, ep := range episodes {
-		ageHours := max(0.0, float64(cutoffUs-ep.lastUs)/float64(time.Hour.Microseconds()))
-		decay := math.Exp2(-ageHours / spec.halfLifeHours)
-		decayed := min(spec.cap, ep.score) * decay
-		sumDecay += decay
-		if decayed > peakDecayed {
-			peakDecayed = decayed
-			peakDecay = decay
-		}
-		if ep.lastUs > lastSeenUs {
-			lastSeenUs = ep.lastUs
-			latestDecay = decay
+		latest = max(latest, ep.lastUs)
+	}
+	var sum, peak, peakWeight float64
+	for _, ep := range episodes {
+		weight := spec.decay(latest - ep.lastUs)
+		value := min(spec.cap, ep.score) * weight
+		sum += weight
+		if value > peak || value == peak && weight > peakWeight {
+			peak, peakWeight = value, weight
 		}
 	}
-	// Scale the recurrence bonus and ceiling with the latest evidence.
-	// Advancing the cutoff by one half-life halves even a saturated category.
-	repeats := max(0.0, sumDecay-peakDecay) / latestDecay
-	catScore := min(spec.cap*latestDecay, peakDecayed+spec.recurrence*latestDecay*math.Log1p(repeats))
-	var lastSeen *time.Time
-	if lastSeenUs > 0 {
-		at := time.UnixMicro(lastSeenUs).UTC()
-		lastSeen = &at
+	at := time.UnixMicro(latest).UTC()
+	return storedSignal{
+		RiskSignal: RiskSignal{Category: name, Taxonomy: spec.taxonomy, Episodes: len(episodes), Events: events, Targets: targets, LastSeen: &at},
+		Strength:   min(spec.cap, peak+spec.recurrence*math.Log1p(max(0, sum-peakWeight))),
 	}
-	sig := &RiskSignal{
-		Category: spec.name,
-		Taxonomy: spec.taxonomy,
-		Points:   min(100, max(0, int(math.Round(catScore)))),
-		Episodes: len(episodes),
-		Events:   events,
-		Targets:  targets,
-		LastSeen: lastSeen,
+}
+
+// Re-rank at the requested instant: categories have different half-lives,
+// and the multi-category bonus can disappear before a new sweep.
+func scoreAt(signals []storedSignal, asOfUs int64) int {
+	for i := range signals {
+		s := &signals[i]
+		s.score = s.Strength * categories[s.Category].decay(asOfUs-s.LastSeen.UnixMicro())
+		s.Points = int(math.Round(s.score))
 	}
-	return catScore, sig
+	slices.SortFunc(signals, func(a, b storedSignal) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.Category, b.Category))
+	})
+	weights := [...]float64{1, 0.55, 0.35, 0.25}
+	var total float64
+	meaningful := 0
+	for i, s := range signals {
+		total += weights[i] * s.score
+		if s.score >= 15 {
+			meaningful++
+		}
+	}
+	if meaningful >= 3 {
+		total += 12
+	} else if meaningful == 2 {
+		total += 6
+	}
+	return min(100, max(0, int(math.Round(total))))
 }
 
 func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cutoffUs int64) ipEvaluation {
 	gapUs := model.IncidentGap.Microseconds()
-	byScope := make(map[signalScope]*scopedActivity)
+	byScope := make(map[signalScope][]logstore.RequestSignal)
 	benign2xx := 0
 	for _, s := range signals {
 		if !s.AttackRule && !s.PolicyBlocked && s.StatusCode >= 200 && s.StatusCode <= 299 {
@@ -166,19 +220,21 @@ func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cut
 		if scenario == behavior.ClientErrorBurst {
 			k.authPath = s.Path
 		}
-		if byScope[k] == nil {
-			byScope[k] = new(scopedActivity)
+		if scenario == behavior.UnroutedProbing {
+			s.Path = strings.ToLower(s.Path)
 		}
-		byScope[k].add(s, triggers[s.RequestID], gapUs)
+		byScope[k] = append(byScope[k], s)
 	}
 
 	var attackEpisodes, reconEpisodes, clientEpisodes, rateEpisodes []scoredEpisode
 	var attackEvents, reconEvents, clientEvents, rateEvents int
 	reconTargets := make(map[string]struct{})
 	for scope, activity := range byScope {
-		for _, span := range activity.spans {
-			// During the detector cooldown, retain only matching requests.
-			rows := sliceTimeWindow(activity.requests, span.startUs, span.endUs+gapUs)
+		if scope.scenario == behavior.UnroutedProbing {
+			markSustainedProbes(activity, triggers, gapUs)
+		}
+		for _, span := range clusterActivity(activity, triggers, gapUs) {
+			rows := sliceTimeWindow(activity, span.startUs, span.endUs+gapUs)
 			n := len(rows)
 			ep := scoredEpisode{lastUs: rows[n-1].StartedAtUnixUs}
 			logCount := math.Log(float64(n))
@@ -193,12 +249,8 @@ func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cut
 			case behavior.HTTPProbe, behavior.UnroutedProbing:
 				paths := make(map[string]struct{})
 				for _, s := range rows {
-					path := s.Path
-					if scope.scenario == behavior.UnroutedProbing {
-						path = strings.ToLower(path)
-					}
-					paths[path] = struct{}{}
-					reconTargets[path] = struct{}{}
+					paths[s.Path] = struct{}{}
+					reconTargets[s.Path] = struct{}{}
 				}
 				ep.score = max(20, 12*logCount+4*math.Log(float64(len(paths)))-6)
 				reconEvents += n
@@ -215,60 +267,31 @@ func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cut
 		}
 	}
 
-	type catEntry struct {
-		score float64
-		sig   *RiskSignal
-	}
-	candidates := []catEntry{}
+	var riskSignals []storedSignal
+	var lastHitUs int64
+	totalEpisodes := 0
 	for _, item := range []struct {
-		spec     categorySpec
-		episodes []scoredEpisode
-		events   int
-		targets  int
+		name            string
+		episodes        []scoredEpisode
+		events, targets int
 	}{
-		{specAttackBlock, attackEpisodes, attackEvents, 0},
-		{specReconProbing, reconEpisodes, reconEvents, len(reconTargets)},
-		{specClientAbuse, clientEpisodes, clientEvents, 0},
-		{specRateAbuse, rateEpisodes, rateEvents, 0},
+		{CategoryAttackBlock, attackEpisodes, attackEvents, 0},
+		{CategoryReconProbing, reconEpisodes, reconEvents, len(reconTargets)},
+		{CategoryClientAbuse, clientEpisodes, clientEvents, 0},
+		{CategoryRateAbuse, rateEpisodes, rateEvents, 0},
 	} {
-		score, sig := aggregateCategory(item.spec, item.episodes, item.events, item.targets, cutoffUs)
-		if sig != nil {
-			candidates = append(candidates, catEntry{score: score, sig: sig})
+		if len(item.episodes) == 0 {
+			continue
 		}
+		sig := aggregateCategory(item.name, item.episodes, item.events, item.targets)
+		totalEpisodes += sig.Episodes
+		lastHitUs = max(lastHitUs, sig.LastSeen.UnixMicro())
+		riskSignals = append(riskSignals, sig)
 	}
-
-	if len(candidates) == 0 {
+	if len(riskSignals) == 0 {
 		return ipEvaluation{signalsJSON: "[]"}
 	}
-
-	slices.SortFunc(candidates, func(a, b catEntry) int {
-		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.sig.Category, b.sig.Category))
-	})
-
-	weights := []float64{1.0, 0.55, 0.35, 0.25}
-	total := 0.0
-	meaningful := 0
-	totalEpisodes := 0
-	var lastHitUs int64
-	riskSignals := make([]RiskSignal, 0, len(candidates))
-	for i, c := range candidates {
-		total += weights[i] * c.score
-		if c.score >= 15.0 {
-			meaningful++
-		}
-		totalEpisodes += c.sig.Episodes
-		if c.sig.LastSeen != nil {
-			lastHitUs = max(lastHitUs, c.sig.LastSeen.UnixMicro())
-		}
-		riskSignals = append(riskSignals, *c.sig)
-	}
-	if meaningful >= 3 {
-		total += 12.0
-	} else if meaningful == 2 {
-		total += 6.0
-	}
-
-	finalScore := min(100, max(0, int(math.Round(total))))
+	finalScore := scoreAt(riskSignals, cutoffUs)
 	eligible := len(signals)
 	mixed := finalScore > 0 && benign2xx >= 20 && (benign2xx >= 100 || benign2xx*4 >= eligible)
 
