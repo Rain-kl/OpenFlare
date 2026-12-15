@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-沿用现有 Pingora CustomSession 与同一 HttpProxy，使用 crates.io 已发布的 h3 0.0.9、h3-quinn 0.0.12，不引入 h3、rustls 或 Pingora 的 vendored 完整源代码。仍只对 GET/HEAD 或声明长度不超过 64 KiB 的正文做接入前有界预读。其余请求立即进入 Pingora，由 CustomSession 持续读取与转发 DATA；未声明长度时保留 **8 MiB** 累计上限，声明长度保留既有 **32 MiB** 上限。已验证的 WAF、站点认证、限流、缓存及延迟成功响应边界保持在同一管线中。
+沿用现有 Pingora CustomSession 与同一 HttpProxy，使用 crates.io 已发布的 h3 0.0.9、h3-quinn 0.0.12，不引入 h3、rustls 或 Pingora 的 vendored 完整源代码。仍只对 GET/HEAD 或声明长度不超过 64 KiB 的正文做接入前有界预读。其余请求立即进入 Pingora，由 CustomSession 持续读取与转发 DATA；未声明长度时保留 **8 MiB** 累计上限，声明长度保留既有 **256 MiB** 上限。已验证的 WAF、站点认证、限流、缓存及延迟成功响应边界保持在同一管线中。
 
 源站协议仍由 Pingora 的 ALPN 选择器决定，不在 select_upstream 强制从 H2H1 改成 H1。只有下游是 HTTP/3、请求为允许流式上传的 POST/PUT/PATCH、未声明 Content-Length、正文仍未读取至 FIN，且 Pingora **实际选择了 HTTP/1.1 上游**，才在其 upstream_request_filter 添加 Connection: close，避免提前返回的源站响应与未结束的上传共用可回收的 H1 连接。HTTP/2 源站没有这一头部，保留复用。没有正文的 OPTIONS/DELETE 不进入该例外。
 
@@ -31,6 +31,8 @@ HTTP/3 TE: trailers 在 Edge 入口与 h3 解析器均按 ASCII 不区分大小�
 代价与边界：HTTP/1.1 的未声明长度 POST/PUT/PATCH 处于连接单次使用的狭窄场景；若未来需要携带未声明长度正文的 OPTIONS/DELETE，应单独明确应用语义并补上对应测试。非法 HTTP/3 DATA、QPACK 及其他底层帧语义由发布版 h3 处理。2026-12-15 已用真实 QUIC 连接复现其独立缺陷：携带 `Content-Length: 3` 的 POST 先发送合法的空 `DATA(0)` 再发送 `DATA(3, "abc")` 和 FIN，会得到 HTTP 400 而非完整正文。根因在 h3 0.0.9 的 `FrameStream::poll_data` / `RequestStream::poll_recv_data` 对空 DATA 的处理，与本次 Edge streaming 修改无关，已存在的上游追踪为 [hyperium/h3 #372 — zero-length DATA frames cause recv_data() to report premature EOF](https://github.com/hyperium/h3/issues/372)，不另建重复 Issue；修复应由 hyperium/h3 维护。复现日志、候选测试 diff 保存于当前工作树 `.local/review-h3/`；这个限制必须单独跟踪，不能据此声称已认证全部 RFC 状态空间。
 
 ## Verification
+
+真实的双工回归在发送超过 64 KiB 的 WAF 检查前缀后、请求 FIN 之前等待 origin 提前发送 HEADERS；若仅传一个 16 KiB DATA chunk 就暂停，WAF 预检查会按设计等待更多正文，与源站形成测试自身的死锁。
 
 在独立 Linux x86-64 Edge Debug 二进制上执行的 `cargo check --locked`、`cargo build --locked` 和 `components/edge/tests/http3_runtime.py` 已通过：与同一 Pingora 的 HTTP/1.1/HTTP/2 TCP fallback、WAF、缓存、认证、TLS 轮换和退出场景均保留；新增 POST/PUT/PATCH 未声明长度双工上传在 origin 提前发送 HEADERS 后仍完整交付正文；无正文 OPTIONS/DELETE 不强制关闭正常的 H1 回源连接。上述本地结果不代表 CI、实际公网/NAT 或 Docker 构建已经验证。
 

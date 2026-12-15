@@ -57,7 +57,7 @@ struct Options {
     before_finish_marker: Option<PathBuf>,
     #[arg(long)]
     before_finish_release_marker: Option<PathBuf>,
-    /// Pause a streamed upload after its first DATA chunk until origin HEADERS are sent.
+    /// Pause a streamed upload after the WAF inspection prefix until origin HEADERS are sent.
     #[arg(long)]
     resume_body_after_marker: Option<PathBuf>,
     /// Send request trailers only after the origin has emitted its response HEADERS.
@@ -104,8 +104,8 @@ async fn main() -> Result<()> {
             .as_ref()
             .context("--resume-body-after-marker requires a nonempty --body-file")?;
         anyhow::ensure!(
-            std::fs::metadata(path)?.len() > 0,
-            "--resume-body-after-marker requires a nonempty --body-file"
+            std::fs::metadata(path)?.len() > 64 * 1024,
+            "--resume-body-after-marker requires more than 64 KiB for the WAF inspection prefix"
         );
     }
     anyhow::ensure!(
@@ -203,7 +203,11 @@ async fn run(opt: Options) -> Result<Reply> {
             anyhow::ensure!(data.len() <= 16 * 1024 * 1024, "test body file too large");
             for (index, chunk) in data.chunks(16 * 1024).enumerate() {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
-                if index == 0 {
+                // Pingora's WAF inspects up to 64 KiB before opening the
+                // origin request. Pausing after only one 16 KiB DATA chunk
+                // waits on an origin that has intentionally not been called.
+                // Five chunks cross that boundary while keeping FIN pending.
+                if index == 4 {
                     if let Some(marker) = &opt.resume_body_after_marker {
                         wait_for_test_marker(marker, Duration::from_secs(opt.timeout_seconds))
                             .await?;

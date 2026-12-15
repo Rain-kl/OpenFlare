@@ -354,6 +354,10 @@ def main(edge_binary: str, h3_binary: str):
                     assert "/length-zero-early" not in origin.post_attempts
                     print("PASS HTTP/3 rejects excess DATA for Content-Length: 0 before request FIN", flush=True)
                     print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
+                    for spelling in ("trailers", "Trailers", "TRAILERS"):
+                        allowed = probe(path="/te-case", headers=[f"te: {spelling}"])
+                        assert allowed["status"] == 200 and allowed["body"] == "origin.test /te-case", (spelling, allowed)
+                    print("PASS HTTP/3 TE: trailers values are case-insensitive", flush=True)
                     cookies = probe(path="/cookies", headers=[
                         "cookie: first=1", "x-app-label: blue", "cookie: second=2", "x-app-label: green",
                     ])
@@ -453,9 +457,9 @@ def main(edge_binary: str, h3_binary: str):
                     large_response = probe(path="/large-h3-response")
                     assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
                     print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
-                    # Undeclared requests are eagerly staged. The native session
-                    # must replay them to Pingora in WAF-sized chunks, not one
-                    # multi-megabyte DATA item that exceeds the admission budget.
+                    # Undeclared uploads stream through H3Session. The WAF
+                    # still inspects and replays a bounded prefix; the rest
+                    # must reach Pingora without an ingress-wide eager buffer.
                     larger_body = b"abcdefghijklmnop" * (2 * 1024 * 1024 // 16)
                     larger_path = root / "undeclared-2mib.bin"
                     larger_path.write_bytes(larger_body)
@@ -463,9 +467,9 @@ def main(edge_binary: str, h3_binary: str):
                                      body_file=larger_path, timeout_seconds=18)
                     assert unstated["status"] == 200 and unstated["body"].encode() == larger_body, unstated["status"]
                     print("PASS HTTP/3 undeclared 2MiB POST replays through Pingora WAF", flush=True)
-                    # Origin response headers are flushed while only the
-                    # first upload DATA chunk has arrived. The origin still
-                    # needs the remainder: it must not be silently truncated.
+                    # Origin response headers are flushed after a bounded
+                    # inspection prefix, while request FIN remains pending.
+                    # The origin must still receive the complete remaining body.
                     early_marker = origin.early_h3_headers_marker
                     # Exercise repeated QUIC streams after the UDP workload:
                     # every response must start with HEADERS even when the origin
@@ -485,10 +489,17 @@ def main(edge_binary: str, h3_binary: str):
                         # after the rest of the upload arrives.
                         early_marker.unlink(missing_ok=True)
                         origin.early_h3_received = None
-                        early = probe(path="/early-h3-headers", method=method,
-                                      body_file=body_path,
-                                      resume_body_after_marker=early_marker,
-                                      timeout_seconds=18)
+                        try:
+                            early = probe(path="/early-h3-headers", method=method,
+                                          body_file=body_path,
+                                          resume_body_after_marker=early_marker,
+                                          timeout_seconds=18)
+                        except AssertionError as error:
+                            raise AssertionError(
+                                f"{method} open-body stall: origin marker={early_marker.is_file()}, "
+                                f"origin attempts={origin.post_attempts[-4:]}, "
+                                f"origin request headers={origin.method_headers[-3:]}"
+                            ) from error
                         assert early["status"] == 200 and early["body"] == "ok", (method, early)
                         assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), method
                         origin_headers = next(headers for m, path, headers in reversed(origin.method_headers)
