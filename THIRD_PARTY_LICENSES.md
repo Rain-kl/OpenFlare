@@ -13,7 +13,7 @@ Scope:
 
 Not covered: build toolchains, the Go standard library, software shipped by the operating system or the container base image, and dependencies used only for development or testing.
 
-1,264 third-party components in total: 258 Go modules, 700 Rust crates, 306 npm packages.
+1,263 third-party components in total: 258 Go modules, 699 Rust crates, 306 npm packages.
 
 ## License distribution
 
@@ -21,8 +21,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 
 | License | Components |
 | :--- | ---: |
-| MIT | 889 |
-| Apache-2.0 | 646 |
+| MIT | 888 |
+| Apache-2.0 | 645 |
 | BSD-3-Clause | 58 |
 | ISC | 46 |
 | Unicode-3.0 | 20 |
@@ -314,7 +314,6 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `aes` | 0.8.4 | MIT OR Apache-2.0 |
 | `aes-gcm` | 0.10.3 | Apache-2.0 OR MIT |
 | `ahash` | 0.8.14 | MIT OR Apache-2.0 |
-| `ahash` | 0.7.9 | MIT OR Apache-2.0 |
 | `aho-corasick` | 1.1.5 | Unlicense OR MIT |
 | `alloc-no-stdlib` | 2.0.4 | BSD-3-Clause |
 | `alloc-stdlib` | 0.2.4 | BSD-3-Clause |
@@ -520,8 +519,8 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `git2` | 0.16.1 | MIT OR Apache-2.0 |
 | `glob` | 0.3.4 | MIT OR Apache-2.0 |
 | `h2` | 0.4.21 | MIT |
-| `h3` | 0.0.8 | MIT |
-| `h3-quinn` | 0.0.10 | MIT |
+| `h3` | 0.0.9 | MIT |
+| `h3-quinn` | 0.0.12 | MIT |
 | `hashbrown` | 0.12.3 | MIT OR Apache-2.0 |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 |
 | `hashbrown` | 0.16.1 | MIT OR Apache-2.0 |
@@ -1353,7 +1352,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### Apache-2.0
 
-Applies to 646 components.
+Applies to 645 components.
 
 ```text
 Apache License
@@ -3055,7 +3054,7 @@ The full text of this license is not shipped with the component sources. See the
 
 ### MIT
 
-Applies to 889 components.
+Applies to 888 components.
 
 Copyright notices:
 

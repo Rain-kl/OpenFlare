@@ -89,6 +89,7 @@ class InspectOrigin(Controller):
                 self.server.early_large_received = None
             return
         if self.path == "/early-h3-headers":
+            self.server.method_headers.append((self.command, self.path, dict(self.headers)))
             # Flush 200 response HEADERS before reading the rest of the H1
             # request body. This models H2 origins that reply early but still
             # require all upload DATA to be forwarded.
@@ -97,8 +98,9 @@ class InspectOrigin(Controller):
             self.end_headers()
             self.wfile.flush()
             self.server.early_h3_headers_marker.write_text("origin response headers sent")
-            length = int(self.headers["Content-Length"])
-            self.server.early_h3_received = self.rfile.read(length)
+            # Both Content-Length and chunked H1 origins must see the complete
+            # upload after sending early HEADERS.
+            self.server.early_h3_received = self.read_request_body()
             self.wfile.write(b"ok")
             self.wfile.flush()
             return
@@ -115,6 +117,7 @@ class InspectOrigin(Controller):
         self.end_headers()
 
     def do_OPTIONS(self):
+        self.server.bodyless_headers.append(("OPTIONS", self.path, dict(self.headers)))
         self.answer(b"options")
 
     def do_PUT(self):
@@ -126,6 +129,7 @@ class InspectOrigin(Controller):
         self.do_POST()
 
     def do_DELETE(self):
+        self.server.bodyless_headers.append(("DELETE", self.path, dict(self.headers)))
         self.answer(b"deleted")
 
 
@@ -149,6 +153,7 @@ def main(edge_binary: str, h3_binary: str):
     origin.forwarded_private_header = []
     origin.waf_fixture_hits = []
     origin.method_headers = []
+    origin.bodyless_headers = []
     origin.slow_h3_entered = threading.Event()
     origin.slow_h3_release = threading.Event()
     threading.Thread(target=origin.serve_forever, daemon=True).start()
@@ -474,6 +479,30 @@ def main(edge_binary: str, h3_binary: str):
                         assert early["status"] == 200 and early["body"] == "ok", (attempt, early)
                         assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), attempt
                     print("PASS 12 consecutive early origin responses preserve H3 framing and upload DATA", flush=True)
+                    for method in ("POST", "PUT", "PATCH"):
+                        # With no Content-Length, the first DATA chunk must reach
+                        # origin before client FIN; the reply is validated only
+                        # after the rest of the upload arrives.
+                        early_marker.unlink(missing_ok=True)
+                        origin.early_h3_received = None
+                        early = probe(path="/early-h3-headers", method=method,
+                                      body_file=body_path,
+                                      resume_body_after_marker=early_marker,
+                                      timeout_seconds=18)
+                        assert early["status"] == 200 and early["body"] == "ok", (method, early)
+                        assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), method
+                        origin_headers = next(headers for m, path, headers in reversed(origin.method_headers)
+                                              if m == method and path == "/early-h3-headers")
+                        assert origin_headers.get("Transfer-Encoding", "").lower() == "chunked", (method, origin_headers)
+                        assert "Content-Length" not in origin_headers, (method, origin_headers)
+                    print("PASS undeclared H3 POST/PUT/PATCH stream before FIN to an H1 origin", flush=True)
+                    for method, expected in (("OPTIONS", "options"), ("DELETE", "deleted")):
+                        response = probe(path="/bodyless", method=method)
+                        assert response["status"] == 200 and response["body"] == expected, (method, response)
+                        origin_headers = next(headers for m, path, headers in reversed(origin.bodyless_headers)
+                                              if m == method and path == "/bodyless")
+                        assert origin_headers.get("Connection", "").lower() != "close", (method, origin_headers)
+                    print("PASS bodyless H3 OPTIONS/DELETE preserve normal H1 keepalive", flush=True)
                     # Wait for the native adapter to stage origin HEADERS, then
                     # send DATA exceeding Content-Length. The client must see
                     # an explicit framing rejection, never the origin's 200 or

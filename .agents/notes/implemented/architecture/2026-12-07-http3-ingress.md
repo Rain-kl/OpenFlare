@@ -63,3 +63,7 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 代价：自定义 session 要自己处理流式、超时、完成/中止与暂存，且必须精确理解 Pingora 的双工泵与 `finish()` 时序——早期响应的数据竞争与延迟写取消都是在这层踩出来的；`SslDigest` 是合成的，任何依赖真实密码套件信息的逻辑都不能放在这里。
 
 已知边界（不可声称已解决）：公网 UDP 防火墙/NAT、重叠 `SO_REUSEPORT` 下的 QUIC 流连续性、扩展负载与完整普通 Edge 生命周期回归仍是 staging 门槛。曾有一次完整 H3 套件在 UDP 网络试验后于 `/early-h3-headers` 失败（`H3_FRAME_UNEXPECTED: First response frame is not headers`），同二进制另两次通过，**原因未确认**；新增的不变量能防止"HEADERS 之前写 DATA"，但单次通过不证明间歇问题已消失，必须作为 staging/CI 可靠性风险保留。
+
+## 后续适用范围
+
+关于没有 `Content-Length` 的请求在进入 Pingora 前等待完整 FIN 的旧决定，已经由 [HTTP/3 未声明长度上传直达源站](../bug-fix/2026-12-15-h3-open-upload-streaming.md) 取代。其他原生 CustomSession、内存证书、策略栈与运行时边界维持现有架构。

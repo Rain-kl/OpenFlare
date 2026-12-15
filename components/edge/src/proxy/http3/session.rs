@@ -462,10 +462,15 @@ impl CustomSession for H3Session {
         match data {
             Some(mut data) => {
                 let size = data.remaining();
+                let limit = if self.content_length.is_some() {
+                    super::MAX_REQUEST_BODY
+                } else {
+                    super::MAX_UNDECLARED_BODY
+                };
                 let Some(total) = self
                     .body_read
                     .checked_add(size)
-                    .filter(|&bytes| bytes <= super::MAX_REQUEST_BODY)
+                    .filter(|&bytes| bytes <= limit)
                 else {
                     return self
                         .fail_body(

@@ -484,7 +484,11 @@ fn validate_fields(
             return Err(http::StatusCode::BAD_REQUEST);
         }
     }
-    if headers.get_all(TE).iter().any(|value| value != "trailers") {
+    if headers
+        .get_all(TE)
+        .iter()
+        .any(|value| !value.as_bytes().eq_ignore_ascii_case(b"trailers"))
+    {
         return Err(http::StatusCode::BAD_REQUEST);
     }
     let mut length = None;
@@ -617,17 +621,16 @@ async fn forward(
             .headers_mut()
             .insert(COOKIE, http::HeaderValue::from_str(&combined)?);
     }
-    // Validate small or unbounded bodies before allowing upstream side effects.
-    // This retains the existing shared 32 MiB/8 MiB ingress staging budget.
-    let eager = bodyless
-        || declared_size.is_none()
-        || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY as u64);
+    // Eager validation is safe for small declared bodies. A request without
+    // Content-Length must reach the origin before FIN for duplex responses.
+    // H3Session retains the 8 MiB limit on undeclared streaming uploads.
+    let eager = bodyless || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY as u64);
     let mut buffer = None;
     if eager {
         let limit = if bodyless {
             0
         } else {
-            declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize)
+            declared_size.unwrap_or_default() as usize
         };
         let units = limit.div_ceil(STAGING_UNIT);
         let permit = if units == 0 {
@@ -674,15 +677,6 @@ async fn forward(
                 return send_status(&mut send, http::StatusCode::BAD_REQUEST).await
             }
             Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
-        }
-        // A body with no declared size has been validated and fully staged;
-        // provide the exact length for downstream H1 origins, without HTTP/2
-        // re-encoding or an additional proxy hop.
-        if declared_size.is_none() && !bodyless {
-            request.headers_mut().insert(
-                CONTENT_LENGTH,
-                http::HeaderValue::from_str(&data.len().to_string())?,
-            );
         }
         buffer = Some(finish_staging(data, permit));
     }
