@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -115,7 +116,40 @@ func slowProgress(client *http.Client, host string, first net.Conn) error {
 	return nil
 }
 
-func run(client *http.Client, host string, wait time.Duration) error {
+func slowDownload(client *http.Client, host string, first net.Conn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/stall-download", nil)
+	if err != nil {
+		return err
+	}
+	var conn net.Conn
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { conn = info.Conn },
+	}))
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if conn != first || resp.StatusCode != 200 || resp.ContentLength != 32<<20 {
+		return fmt.Errorf("unexpected progressive download connection or response: %s", resp.Status)
+	}
+	// Keep returning credit for longer than the stalled stream's deadline.
+	for remaining := resp.ContentLength; remaining > 0; {
+		n, err := io.CopyN(io.Discard, resp.Body, 256<<10)
+		if err != nil {
+			return fmt.Errorf("progressive download interrupted: %w", err)
+		}
+		remaining -= n
+		if remaining > 0 {
+			time.Sleep(530 * time.Millisecond)
+		}
+	}
+	return nil
+}
+
+func run(client *http.Client, host string, wait time.Duration, resets <-chan time.Time) error {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+host+"/stall-download", nil)
 	if err != nil {
 		return err
@@ -133,6 +167,8 @@ func run(client *http.Client, host string, wait time.Duration) error {
 		return fmt.Errorf("expected stalled HTTP/2 response: protocol=%s status=%s", resp.Proto, resp.Status)
 	}
 	started := time.Now()
+	download := make(chan error, 1)
+	go func() { download <- slowDownload(client, host, stalled.conn) }()
 	time.Sleep(2 * time.Second)
 	sibling, err := get(client, host, "/test")
 	if err != nil {
@@ -144,15 +180,21 @@ func run(client *http.Client, host string, wait time.Duration) error {
 	if err := slowProgress(client, host, stalled.conn); err != nil {
 		return fmt.Errorf("progressive upload during response stall: %w", err)
 	}
-	if left := wait - time.Since(started); left > 0 {
-		time.Sleep(left)
+	// Reading this body would replenish its window. Observe the reset in
+	// the HTTP/2 reader instead, even while the sibling upload is running.
+	var elapsed time.Duration
+	select {
+	case reset := <-resets:
+		elapsed = reset.Sub(started)
+		if elapsed < 50*time.Second || elapsed > wait {
+			return fmt.Errorf("unexpected HTTP/2 CANCEL at %s", elapsed)
+		}
+	case <-time.After(wait - time.Since(started)):
+		return fmt.Errorf("no HTTP/2 CANCEL within %s", wait)
 	}
 	_, readErr := io.Copy(io.Discard, resp.Body)
-	if readErr == nil {
-		return fmt.Errorf("stalled response completed without stream timeout")
-	}
-	if time.Since(started) < 50*time.Second {
-		return fmt.Errorf("stalled response reset too early: %s", readErr)
+	if readErr == nil || !strings.Contains(readErr.Error(), "CANCEL") {
+		return fmt.Errorf("expected CANCEL on stalled stream, got %v", readErr)
 	}
 	after, err := get(client, host, "/test")
 	if err != nil {
@@ -161,8 +203,64 @@ func run(client *http.Client, host string, wait time.Duration) error {
 	if after.conn != stalled.conn || !after.reused {
 		return fmt.Errorf("connection not retained after stream timeout")
 	}
-	fmt.Printf("PASS HTTP/2 blocked response reset: %v; sibling, slow upload and later GET reuse the same connection\n", readErr)
+	if err := <-download; err != nil {
+		return err
+	}
+	fmt.Printf("PASS HTTP/2 CANCEL after %s, sibling GET, slow upload, slow download and later GET reused one connection\n", elapsed)
 	return nil
+}
+
+// Run these #87 acceptance checks separately when evaluating a new Pingora
+// release. A timeout in the probe is a failure, never a server reset.
+func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, cfg)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if conn.ConnectionState().NegotiatedProtocol != "h2" {
+		return fmt.Errorf("expected h2 ALPN")
+	}
+	started := time.Now()
+	if err := conn.SetReadDeadline(started.Add(wait)); err != nil {
+		return err
+	}
+	// Consume server SETTINGS without sending the client connection preface.
+	_, err = io.Copy(io.Discard, conn)
+	if err != nil || time.Since(started) < 50*time.Second {
+		return fmt.Errorf("expected server to close before %s, elapsed %s, error %v", wait, time.Since(started), err)
+	}
+	return nil
+}
+
+func checkIdleUpload(client *http.Client, host string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/progress", reader)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = 100
+	started := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || time.Since(started) < 20*time.Second {
+				err = fmt.Errorf("unexpected response %s after %s", resp.Status, time.Since(started))
+			}
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func main() {
@@ -183,7 +281,16 @@ func main() {
 		panic("invalid PEM certificate")
 	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	resets := make(chan time.Time, 1)
 	tr := &http.Transport{
+		HTTP2: &http.HTTP2Config{CountError: func(kind string) {
+			if kind == "recv_rststream_CANCEL" {
+				select {
+				case resets <- time.Now():
+				default:
+				}
+			}
+		}},
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, *addr)
@@ -197,7 +304,21 @@ func main() {
 		MaxIdleConnsPerHost: 1,
 	}
 	defer tr.CloseIdleConnections()
-	if err := run(&http.Client{Transport: tr}, *host, *wait); err != nil {
+	client := &http.Client{Transport: tr}
+	if os.Getenv("OPENFLARE_H2_READ_DEADLINES") == "1" {
+		preface := make(chan error, 1)
+		cfg := tr.TLSClientConfig.Clone()
+		go func() { preface <- checkPreface(*addr, cfg, *wait) }()
+		uploadErr := checkIdleUpload(client, *host)
+		prefaceErr := <-preface
+		if uploadErr != nil || prefaceErr != nil {
+			fmt.Fprintf(os.Stderr, "H2 preface: %v, request-body deadline: %v\n", prefaceErr, uploadErr)
+			os.Exit(1)
+		}
+		fmt.Println("PASS HTTP/2 preface and request-body deadlines")
+		return
+	}
+	if err := run(client, *host, *wait, resets); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

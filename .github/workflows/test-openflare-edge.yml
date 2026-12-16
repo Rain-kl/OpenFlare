@@ -118,6 +118,12 @@ jobs:
           python3 components/edge/tests/http3_runtime.py "$binary" \
             "components/edge/target/${TARGET}/debug/examples/http3_probe"
 
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: matrix.arch == 'amd64'
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Verify HTTP/2 stream flow-control isolation (amd64)
         if: matrix.arch == 'amd64'
         env:

@@ -3,6 +3,8 @@
 
 No deployed services or production credentials are accessed. The Go client
 trusts only the test's ephemeral SAN certificate and verifies its hostname.
+Set OPENFLARE_H2_READ_DEADLINES=1 to run the separate preface and upload
+acceptance checks, currently blocked on Pingora 0.9.1.
 """
 from __future__ import annotations
 
@@ -122,7 +124,8 @@ def main(binary: Path) -> None:
             f"HTTP/2 flow-control regression failed (exit {result.returncode}): "
             f"{result.stdout[-3000:]} {result.stderr[-3000:]}"
         )
-    print("ALL_HTTP2_FLOW_CONTROL_ISOLATION_GATES_PASS", flush=True)
+    if os.environ.get("OPENFLARE_H2_READ_DEADLINES") != "1":
+        print("ALL_HTTP2_FLOW_CONTROL_ISOLATION_GATES_PASS", flush=True)
 
 
 if __name__ == "__main__":
