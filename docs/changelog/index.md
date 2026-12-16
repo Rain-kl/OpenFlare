@@ -30,7 +30,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
-- HTTP/3 未声明 Content-Length 的 POST、PUT、PATCH 上传现在可在 FIN 前开始向源站传递 DATA，不再因源站提前响应与客户端继续上传而互相等待；保留原有 8 MiB 未声明正文上限、WAF 和缓存检查。HTTP/1.1 单次连接隔离仅适用于实际选择 H1 的开放上传，正常 HTTP/2 协商与无正文 OPTIONS/DELETE 不受影响；同时统一 TE: trailers 的大小写校验，并采用正式发布的 h3 0.0.9 与 h3-quinn 0.0.12。
+- 未声明长度的 HTTP/3 POST、PUT、PATCH 上传在通过 WAF 检查后，可在发送 FIN 前收到源站响应头。未声明长度的正文上限仍为 8 MiB。仅对实际选用 HTTP/1.1 的未完成上传关闭回源连接复用。声明长度的上传仍需校验长度后才返回成功。合法请求 trailers 在 Edge 丢弃，长度不符时以 `H3_MESSAGE_ERROR` 复位请求流。
 
 - Edge 不再因连续 48 小时无人访问就删除 HTTP 缓存索引。再次访问仍在有效期内的静态资源时，节点可直接复用本地副本，减少重复回源。
 

@@ -490,23 +490,6 @@ impl ProxyService {
         upstream_request: &mut pingora_http::RequestHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
-        // Pingora chooses H1/H2 before this callback and sets the upstream
-        // header version accordingly. Do not override ALPN (H2H1) based on
-        // an absent Content-Length: even bodyless OPTIONS/DELETE use pooling.
-        let request = session.req_header();
-        let streaming_h3_body = request.version == http::Version::HTTP_3
-            && !request.headers.contains_key(http::header::CONTENT_LENGTH)
-            && [http::Method::POST, http::Method::PUT, http::Method::PATCH]
-                .contains(&request.method);
-        if streaming_h3_body
-            && upstream_request.version == http::Version::HTTP_11
-            && !session.as_downstream_mut().is_body_done()
-        {
-            // An open upload can outlive an early origin response. Only the
-            // actually negotiated HTTP/1.1 origin connection is single-use;
-            // negotiated HTTP/2 keeps its multiplexing and reuse behavior.
-            upstream_request.insert_header(http::header::CONNECTION, "close")?;
-        }
         let Some(matched) = &ctx.matched else {
             return Ok(());
         };
@@ -567,6 +550,23 @@ impl ProxyService {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        // Pingora chooses H1/H2 before this callback and sets the upstream
+        // header version accordingly. Do not override ALPN (H2H1) based on
+        // an absent Content-Length: even bodyless OPTIONS/DELETE use pooling.
+        let request = session.req_header();
+        let streaming_h3_body = request.version == http::Version::HTTP_3
+            && !request.headers.contains_key(http::header::CONTENT_LENGTH)
+            && [http::Method::POST, http::Method::PUT, http::Method::PATCH]
+                .contains(&request.method);
+        if streaming_h3_body
+            && upstream_request.version == http::Version::HTTP_11
+            && !session.as_downstream_mut().is_body_done()
+        {
+            // An open upload can outlive an early origin response. Only the
+            // actually negotiated HTTP/1.1 origin connection is single-use;
+            // negotiated HTTP/2 keeps its multiplexing and reuse behavior.
+            upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
         if route.site_auth_ttl_hours != 0
             && !route

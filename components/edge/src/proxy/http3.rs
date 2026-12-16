@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use bytes::{Buf, Bytes};
+use h3::error::Code;
 use h3_quinn::Connection as H3Connection;
 use http::header::{CONTENT_LENGTH, COOKIE, HOST, TE};
 use pingora::apps::HttpServerApp;
@@ -571,7 +572,10 @@ async fn forward(
     }
     let declared_size = match validate_fields(request.headers(), authority) {
         Ok(size) => size,
-        Err(status) => return send_status(&mut send, status).await,
+        Err(_status) => {
+            reset_malformed_request(&mut send, &mut recv);
+            return Ok(());
+        }
     };
     if declared_size.is_some_and(|size| size > MAX_REQUEST_BODY as u64) {
         return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
@@ -651,6 +655,13 @@ async fn forward(
         loop {
             let next = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
                 Ok(Ok(chunk)) => chunk,
+                Ok(Err(h3::error::StreamError::StreamError {
+                    code: Code::H3_MESSAGE_ERROR,
+                    ..
+                })) => {
+                    reset_malformed_request(&mut send, &mut recv);
+                    return Ok(());
+                }
                 Ok(Err(_)) => return send_status(&mut send, http::StatusCode::BAD_REQUEST).await,
                 Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
             };
@@ -659,23 +670,36 @@ async fn forward(
             };
             let new_size = data.len().saturating_add(chunk.remaining());
             if new_size > limit {
-                let status = if bodyless || declared_size.is_some() {
-                    http::StatusCode::BAD_REQUEST
-                } else {
-                    http::StatusCode::PAYLOAD_TOO_LARGE
-                };
-                return send_status(&mut send, status).await;
+                if bodyless && declared_size.is_none() {
+                    // A body on GET/HEAD is rejected by policy, not by H3 framing.
+                    return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+                }
+                reset_malformed_request(&mut send, &mut recv);
+                return Ok(());
             }
             data.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
         }
         if declared_size.is_some_and(|size| size != data.len() as u64) {
-            return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+            reset_malformed_request(&mut send, &mut recv);
+            return Ok(());
         }
         match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await {
-            Ok(Ok(None)) => (),
-            Ok(Ok(Some(_))) | Ok(Err(_)) => {
-                return send_status(&mut send, http::StatusCode::BAD_REQUEST).await
+            Ok(Ok(trailers)) => {
+                // The current Pingora CustomSession API has no request-trailer
+                // sink. Valid trailers are therefore discarded at this
+                // intermediary boundary; h3 validates their wire framing.
+                if let Some(trailers) = trailers {
+                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
+                }
             }
+            Ok(Err(h3::error::StreamError::StreamError {
+                code: Code::H3_MESSAGE_ERROR,
+                ..
+            })) => {
+                reset_malformed_request(&mut send, &mut recv);
+                return Ok(());
+            }
+            Ok(Err(_)) => return send_status(&mut send, http::StatusCode::BAD_REQUEST).await,
             Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
         }
         buffer = Some(finish_staging(data, permit));
@@ -718,6 +742,19 @@ async fn forward(
         .context("HTTP/3 deferred response writer timed out")??;
     }
     Ok(())
+}
+
+// RFC 9114 §4.1.2 requires H3_MESSAGE_ERROR on the request stream when
+// HTTP message framing is malformed; an HTTP 400 response is not a substitute.
+fn reset_malformed_request<S, R>(
+    send: &mut h3::server::RequestStream<S, Bytes>,
+    recv: &mut h3::server::RequestStream<R, Bytes>,
+) where
+    S: h3::quic::SendStream<Bytes>,
+    R: h3::quic::RecvStream,
+{
+    recv.stop_sending(Code::H3_MESSAGE_ERROR);
+    send.stop_stream(Code::H3_MESSAGE_ERROR);
 }
 
 async fn send_status<S: h3::quic::SendStream<Bytes>>(

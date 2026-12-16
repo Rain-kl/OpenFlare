@@ -294,11 +294,21 @@ impl H3Session {
         status: StatusCode,
         error: pingora_error::BError,
     ) -> Result<Option<Bytes>> {
-        // Pingora cannot send an error response after it has already asked
-        // this Custom Session to stage successful origin HEADERS. Resolve
-        // the staged response here, before returning the body framing error.
-        if self.deferred.is_some() {
+        if status == StatusCode::BAD_REQUEST {
+            // A malformed message invalidates any pending success, including
+            // an open duplex response whose HEADERS have already been sent.
+            self.deferred = None;
+            super::reset_malformed_request(&mut *self.send.lock().await, self.recv.get_mut());
+            self.response_done = true;
+        } else if self.deferred.is_some() {
             self.reject_pending(status).await?;
+        } else if self.response.is_some() && !self.response_done {
+            // Never send a second status after committing a duplex response.
+            self.send
+                .lock()
+                .await
+                .stop_stream(Code::H3_REQUEST_CANCELLED);
+            self.response_done = true;
         }
         Err(error)
     }
@@ -502,13 +512,8 @@ impl CustomSession for H3Session {
                     Ok(trailers) => trailers,
                     Err((status, error)) => return self.fail_body(status, error).await,
                 };
-                if trailers.is_some() {
-                    return self
-                        .fail_body(
-                            StatusCode::BAD_REQUEST,
-                            Self::client_error(400, "unsupported HTTP/3 request trailers"),
-                        )
-                        .await;
+                if let Some(trailers) = trailers {
+                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
                 }
                 if self
                     .content_length
@@ -546,10 +551,12 @@ impl CustomSession for H3Session {
         if self.response_done || self.deferred.is_some() {
             return Err(Self::write_error("HTTP/3 response already started"));
         }
-        if !self.request_done && (header.status.is_success() || header.status.is_redirection()) {
-            // Validated request DATA/trailers are a prerequisite for committing
-            // success HEADERS. Concurrent DATA consumption must not be blocked
-            // by the origin's own H2 response receive window.
+        if !self.request_done
+            && self.content_length.is_some()
+            && (header.status.is_success() || header.status.is_redirection())
+        {
+            // A declared length must match before we commit a success. Open
+            // uploads may need the response in order to send the next DATA.
             let slot = match self.spool_slots.clone().try_acquire_owned() {
                 Ok(slot) => slot,
                 Err(_) => {
