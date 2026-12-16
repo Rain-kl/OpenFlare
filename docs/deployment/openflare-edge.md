@@ -62,6 +62,8 @@ sudo bash install-openflare-edge.sh \
 
 ## 实验性 HTTP/3（QUIC）接入
 
+从源码构建时可通过 `docker build -f docker/Dockerfile.edge --build-arg EDGE_PROTOCOL_PATCHES=1 .` 验证临时 HTTP/2、HTTP/3 和 QUIC 协议补丁。默认值为 `0`，使用未修改的发布版依赖。该参数只在构建时生效，不会开启 HTTP/3 监听。补丁清单、验证和移除步骤见源码目录 `components/edge/patches/README.md`。
+
 HTTP/3 默认关闭。通过 `openflare-edge run --http3-listen 0.0.0.0:443` 或 Linux 安装器的 `--http3-listen 0.0.0.0:443` 显式开启；同时保留独立的 HTTPS/TCP 监听器，以提供 HTTP/2/HTTP/1.1 回退。UDP 与 TCP 可以使用相同端口号，但必须单独允许 UDP 入站。QUIC 使用当前节点已授权的 TLS 证书和内存私钥进行 TLS 1.3 握手，禁止 0-RTT。不需要为 H3 请求建立新的 HTTPS/HTTP/2 回环连接，也不需要共享的本地中继令牌；因此 HTTPS/TCP 监听地址不再因 H3 而强制限定为通配或回环地址。
 
 只有启用 HTTPS 与 HTTP/2 的站点才允许 HTTP/3 接入并发布短期 `Alt-Svc` 通告。每个 H3 请求通过 Pingora 的 Custom Session 直接进入现有路由、SCEF/WAF、认证、Pages、缓存和源站代理组件；真实来源 IP 由 QUIC 握手确认，无须依赖私有 HTTP 头部。声明长度的正文上限为 256 MiB，超过 64 KiB 时按流读取。未声明长度的上传按流读取，累计上限为 8 MiB。开启正文检查时，WAF 可能需要等待超过 64 KiB 的数据或 FIN 后才回源。预读的小正文共享 32 MiB 暂存额度，最后一个切片释放时归还。合法的请求 trailers 在 Edge 处丢弃，不回传源站。当前不支持 Extended CONNECT、WebTransport 和 Datagrams；停止服务时最多排空 8 秒，旧 QUIC 会话不能保证跨 `SO_REUSEPORT` 重叠更新无损迁移。启用前需在受控 staging 环境验证真实 UDP/NAT、防火墙策略和热升级行为，勿直接在生产系统启用。

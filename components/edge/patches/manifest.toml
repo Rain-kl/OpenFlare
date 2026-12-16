@@ -1,0 +1,17 @@
+[crate.h3]
+version = "0.0.9"
+adapter = "edge.patch"
+patches = ["http3.patch", "qpack.patch", "tests.patch"]
+
+[crate.h3-quinn]
+version = "0.0.12"
+patches = ["receive.patch"]
+
+[crate.pingora-core]
+version = "0.9.1"
+adapter = "edge.patch"
+patches = ["preface.patch", "deadlines.patch"]
+
+[crate.rustls]
+version = "0.23.46"
+patches = ["quic-parameters.patch"]

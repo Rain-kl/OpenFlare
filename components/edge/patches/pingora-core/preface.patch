@@ -1,0 +1,65 @@
+--- a/src/apps/mod.rs
++++ b/src/apps/mod.rs
+@@ -32,6 +32,7 @@
+
+ // https://datatracker.ietf.org/doc/html/rfc9113#section-3.4
+ const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
++const H2_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+
+ #[async_trait]
+ /// This trait defines the interface of a transport layer (TCP or TLS) application.
+@@ -281,15 +282,20 @@
+         // try to read h2 preface
+         else if h2c && !custom {
+             let mut buf = [0u8; H2_PREFACE.len()];
+-            let peeked = stream
+-                .try_peek(&mut buf)
+-                .await
+-                .map_err(|e| {
+-                    // this error is normal when h1 reuse and close the connection
+-                    debug!("Read error while peeking h2c preface {e}");
+-                    e
+-                })
+-                .ok()?;
++            let peeked =
++                match tokio::time::timeout(H2_HANDSHAKE_TIMEOUT, stream.try_peek(&mut buf)).await {
++                    Ok(peeked) => peeked
++                        .map_err(|e| {
++                            // this error is normal when h1 reuse and close the connection
++                            debug!("Read error while peeking h2c preface {e}");
++                            e
++                        })
++                        .ok()?,
++                    Err(_) => {
++                        debug!("Timed out while reading the HTTP/2 cleartext preface");
++                        return None;
++                    }
++                };
+             // not all streams support peeking
+             if peeked {
+                 // turn off h2c (use h1) if h2 preface doesn't exist
+@@ -307,12 +313,21 @@
+             });
+
+             let h2_options = self.h2_options();
+-            let h2_conn = match server::handshake(stream, h2_options).await {
+-                Err(e) => {
++            let h2_conn = match tokio::time::timeout(
++                H2_HANDSHAKE_TIMEOUT,
++                server::handshake(stream, h2_options),
++            )
++            .await
++            {
++                Ok(Err(e)) => {
+                     error!("H2 handshake error {e}");
+                     return None;
+                 }
+-                Ok(c) => c,
++                Ok(Ok(conn)) => conn,
++                Err(_) => {
++                    error!("H2 handshake timed out after {H2_HANDSHAKE_TIMEOUT:?}");
++                    return None;
++                }
+             };
+
+             // The accept-loop body — including the graceful-shutdown state

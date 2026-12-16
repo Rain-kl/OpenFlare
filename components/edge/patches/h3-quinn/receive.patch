@@ -1,0 +1,110 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -25,7 +25,6 @@
+     error::Code,
+     quic::{self, ConnectionErrorIncoming, StreamErrorIncoming, StreamId, WriteBuf},
+ };
+-use tokio_util::sync::ReusableBoxFuture;
+
+ #[cfg(feature = "tracing")]
+ use tracing::instrument;
+@@ -376,35 +375,15 @@
+ ///
+ /// Implements a [`quic::RecvStream`] backed by a [`quinn::RecvStream`].
+ pub struct RecvStream {
+-    stream: Option<quinn::RecvStream>,
+-    read_chunk_fut: ReadChunkFuture,
+-    id: StreamId,
+-    is_0rtt: bool,
+-    pending_stop: Option<VarInt>,
+-}
+-
+-type ReadChunkFuture = ReusableBoxFuture<
+-    'static,
+-    (
+-        quinn::RecvStream,
+-        Result<Option<quinn::Chunk>, quinn::ReadError>,
+-    ),
+->;
++    // Quinn's read_chunk() is cancellation-safe. Keep ownership of the stream
++    // in the adapter at all times so STOP_SENDING and recv_id remain safe
++    // even when a read has returned Poll::Pending.
++    stream: quinn::RecvStream,
++}
+
+ impl RecvStream {
+     fn new(stream: quinn::RecvStream) -> Self {
+-        let id = u64::from(stream.id())
+-            .try_into()
+-            .expect("invalid stream id");
+-        let is_0rtt = stream.is_0rtt();
+-        Self {
+-            stream: Some(stream),
+-            // Should only allocate once the first time it's used
+-            read_chunk_fut: ReusableBoxFuture::new(async { unreachable!() }),
+-            id,
+-            is_0rtt,
+-            pending_stop: None,
+-        }
++        Self { stream }
+     }
+ }
+
+@@ -416,36 +395,30 @@
+         &mut self,
+         cx: &mut task::Context<'_>,
+     ) -> Poll<Result<Option<Self::Buf>, StreamErrorIncoming>> {
+-        if let Some(mut stream) = self.stream.take() {
+-            self.read_chunk_fut.set(async move {
+-                let chunk = stream.read_chunk(usize::MAX, true).await;
+-                (stream, chunk)
+-            })
++        // A fresh read_chunk future can be dropped on Pending without
++        // consuming the stream: Quinn registers the waker and preserves the
++        // read position. Never move RecvStream into an in-flight future.
++        let chunk = {
++            let future = self.stream.read_chunk(usize::MAX, true);
++            let mut future = std::pin::pin!(future);
++            ready!(future.as_mut().poll(cx))
+         };
+-
+-        let (mut stream, chunk) = ready!(self.read_chunk_fut.poll(cx));
+-        if let Some(error_code) = self.pending_stop.take() {
+-            let _ = stream.stop(error_code);
+-        }
+-        self.stream = Some(stream);
+         Poll::Ready(Ok(chunk
+             .map_err(convert_read_error_to_stream_error)?
+-            .map(|c| c.bytes)))
++            .map(|chunk| chunk.bytes)))
+     }
+
+     #[cfg_attr(feature = "tracing", instrument(skip_all, level = "trace"))]
+     fn stop_sending(&mut self, error_code: u64) {
+-        let error_code = VarInt::from_u64(error_code).expect("invalid error_code");
+-        if let Some(stream) = self.stream.as_mut() {
+-            let _ = stream.stop(error_code);
+-        } else {
+-            self.pending_stop = Some(error_code);
+-        }
++        let _ = self
++            .stream
++            .stop(VarInt::from_u64(error_code).expect("invalid error_code"));
+     }
+
+     #[cfg_attr(feature = "tracing", instrument(skip_all, level = "trace"))]
+     fn recv_id(&self) -> StreamId {
+-        self.id
++        let num: u64 = self.stream.id().into();
++        num.try_into().expect("invalid stream id")
+     }
+ }
+
+@@ -455,6 +428,6 @@
+     /// In which case any non-idempotent request should be considered dangerous at the application
+     /// level. Because read data is subject to replay attacks.
+     fn is_0rtt(&self) -> bool {
+-        self.is_0rtt
++        self.stream.is_0rtt()
+     }
+ }

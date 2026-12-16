@@ -8,7 +8,10 @@ from pathlib import Path
 
 
 def check(components: Path) -> int:
-    manifests = sorted(components.glob("*/Cargo.toml"))
+    manifests = sorted(
+        path for path in components.glob("*/Cargo.toml")
+        if not path.parent.name.startswith(".edge-patched-")
+    )
     if not manifests:
         sys.exit(f"No component manifests found in {components}")
 

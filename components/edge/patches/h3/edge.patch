@@ -1,0 +1,75 @@
+--- a/src/proxy/http3.rs
++++ b/src/proxy/http3.rs
+@@ -549,7 +549,9 @@
+         .await
+         .context("HTTP/3 request headers timed out")??;
+     let (mut send, mut recv) = stream.split();
+-    if request.method() == http::Method::CONNECT {
++    if request.method() == http::Method::CONNECT
++        || request.extensions().get::<h3::ext::AuthoritylessScheme>().is_some()
++    {
+         return send_status(&mut send, http::StatusCode::NOT_IMPLEMENTED).await;
+     }
+     let Some(authority) = request.uri().authority() else {
+--- a/examples/http3_probe.rs
++++ b/examples/http3_probe.rs
+@@ -34,6 +34,12 @@
+     method: String,
+     #[arg(long, default_value = "/")]
+     path: String,
++    /// Send a basic CONNECT with authority-form request target (RFC 9114 §4.4).
++    #[arg(long, conflicts_with = "authorityless_scheme")]
++    connect_authority: Option<String>,
++    /// Send a non-HTTP :scheme with no :authority (RFC 9114 §4.3.1).
++    #[arg(long, conflicts_with = "connect_authority")]
++    authorityless_scheme: Option<String>,
+     #[arg(long)]
+     body: Option<String>,
+     /// Optional file to exercise streaming bodies larger than shell argument limits.
+@@ -92,6 +98,14 @@
+ async fn main() -> Result<()> {
+     let opt = Options::parse();
+     anyhow::ensure!((1..=64).contains(&opt.repeat), "repeat must be 1..64");
++    anyhow::ensure!(
++        opt.connect_authority.is_none() || opt.method == "CONNECT",
++        "--connect-authority requires --method CONNECT"
++    );
++    anyhow::ensure!(
++        opt.authorityless_scheme.is_none() || opt.method != "CONNECT",
++        "--authorityless-scheme requires a non-CONNECT method"
++    );
+     anyhow::ensure!(
+         (1..=60).contains(&opt.timeout_seconds),
+         "timeout must be 1..60 seconds"
+@@ -190,16 +204,29 @@
+     let mut request_ms = Vec::with_capacity(opt.repeat);
+     for _ in 0..opt.repeat {
+         let started = Instant::now();
++        let uri = if let Some(authority) = opt.connect_authority.as_deref() {
++            http::Uri::builder().authority(authority).build()?
++        } else if opt.authorityless_scheme.is_some() {
++            path.parse::<http::Uri>()?
++        } else {
++            format!("https://{}{path}", opt.host).parse::<http::Uri>()?
++        };
+         let mut request = http::Request::builder()
+             .method(opt.method.as_str())
+-            .uri(format!("https://{}{path}", opt.host));
++            .uri(uri);
+         for value in &opt.header {
+             let (key, value) = value
+                 .split_once(':')
+                 .context("--header must use Name: Value")?;
+             request = request.header(key, value.trim());
+         }
+-        let mut stream = client.send_request(request.body(())?).await?;
++        let mut request = request.body(())?;
++        if let Some(scheme) = opt.authorityless_scheme.as_deref() {
++            request
++                .extensions_mut()
++                .insert(h3::ext::AuthoritylessScheme(scheme.parse()?));
++        }
++        let mut stream = client.send_request(request).await?;
+         if opt.empty_data_before_body {
+             stream.send_data(Bytes::new()).await?;
+         }

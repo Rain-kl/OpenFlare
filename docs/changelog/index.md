@@ -34,6 +34,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- Edge 新增可选的协议补丁构建，用于验证 HTTP/2 读写超时与 HTTP/3、QUIC 兼容性。默认构建仍使用发布版依赖，详见 [Edge 部署说明](../deployment/openflare-edge.md)。
+
 - 未声明长度的 HTTP/3 POST、PUT、PATCH 上传在通过 WAF 检查后，可在发送 FIN 前收到源站响应头。未声明长度的正文上限仍为 8 MiB。仅对实际选用 HTTP/1.1 的未完成上传关闭回源连接复用。声明长度的上传仍需校验长度后才返回成功。合法请求 trailers 在 Edge 丢弃，长度不符时以 `H3_MESSAGE_ERROR` 复位请求流。
 
 - Edge 不再因连续 48 小时无人访问就删除 HTTP 缓存索引。再次访问仍在有效期内的静态资源时，节点可直接复用本地副本，减少重复回源。
