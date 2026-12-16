@@ -674,8 +674,10 @@ def main(edge_binary: str, h3_binary: str):
                             for heartbeat in controller.heartbeats
                             for row in heartbeat.get("access_logs", [])
                         )
+                    # The controller receives access logs asynchronously. Allow
+                    # the same startup margin as the Pages materialization check.
                     wait_for(lambda: local_pow_status_logged(pow_static_path, 200)
-                             and local_pow_status_logged(trailer_asset_path, 200), seconds=18)
+                             and local_pow_status_logged(trailer_asset_path, 200), seconds=35)
                     print("PASS local PoW streamed H3 responses with valid request trailers", flush=True)
 
                     denied = probe("waf.edge.test", "/private",
