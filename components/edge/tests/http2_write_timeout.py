@@ -97,14 +97,20 @@ def main(binary: Path) -> None:
             .get("settings", {}).get("h2_idle_timeout") == 120,
             seconds=40,
         )
-        ready = subprocess.run(
-            ["curl", "--silent", "--show-error", "--cacert", str(edge.certificate),
-             "--http2", "--resolve", f"{HOST}:{edge.tls_port}:127.0.0.1",
-             "--write-out", "\\n%{http_version}",
-             f"https://{HOST}:{edge.tls_port}/test"],
-            capture_output=True, text=True, timeout=15, check=True,
-        )
-        assert ready.stdout.splitlines() == ["http2-fixture /test", "2"], ready.stdout
+
+        # Snapshot persistence can precede installation of the rotated TLS
+        # certificate. Require a verified request on the actual H2 listener.
+        def h2_ready():
+            probe = subprocess.run(
+                ["curl", "--silent", "--show-error", "--cacert", str(edge.certificate),
+                 "--http2", "--resolve", f"{HOST}:{edge.tls_port}:127.0.0.1",
+                 "--write-out", "\\n%{http_version}", "--max-time", "5",
+                 f"https://{HOST}:{edge.tls_port}/test"],
+                capture_output=True, text=True, timeout=8, check=True,
+            )
+            return probe.stdout.splitlines() == ["http2-fixture /test", "2"]
+
+        wait_for(h2_ready, seconds=40)
         helper = edge.path / "http2-write-timeout-probe"
         source = Path(__file__).parent / "testdata" / "http2_write_timeout.go"
         subprocess.run(
