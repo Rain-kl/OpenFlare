@@ -45,12 +45,15 @@
       "http2": "HTTP/2",
       "tls": "TLS 线程池",
       "listener": "监听器",
-      "cache": "缓存"
+      "cache": "缓存",
+      "compression": "响应压缩"
     },
     "choices": {
       "h1": "HTTP/1.1",
       "h2h1": "优先 HTTP/2",
-      "h2": "仅 HTTP/2"
+      "h2": "仅 HTTP/2",
+      "true": "开启",
+      "false": "关闭"
     },
     "fields": {
       "threads": {
@@ -264,7 +267,43 @@
       "cache_max_lock_retries": {
         "label": "缓存锁重试上限",
         "help": "等待结束后重新查询缓存的次数。"
+      },
+      "gzip_enabled": {
+        "label": "Gzip 压缩",
+        "help": "仅压缩符合条件的响应，跳过分片和已编码的响应。"
+      },
+      "gzip_level": {
+        "label": "Gzip 压缩等级",
+        "help": "范围为 1 至 9，等级越高通常越占用 CPU。"
+      },
+      "gzip_min_length": {
+        "label": "最小压缩长度（字节）",
+        "help": "响应声明的长度小于此值时跳过压缩。"
       }
-    }
+    },
+    "nodeTab": "节点策略",
+    "siteTab": "站点策略",
+    "siteDescription": "站点只覆盖指定参数，其余参数随所在节点的策略生效。",
+    "siteEditDescription": "数值留空或选择「继承节点策略」即可跟随节点。回源尝试次数、缓存对象大小和分布式缓存受节点策略限制。",
+    "sitePlaceholder": "例如 AI 接口",
+    "inherit": "继承节点策略",
+    "reset": "恢复继承",
+    "manage": "管理策略",
+    "noPolicies": "尚未创建站点策略。所有站点均继承节点策略。",
+    "overrides": "覆盖参数",
+    "sites": "已分配站点数",
+    "actions": "操作",
+    "copy": "复制策略",
+    "assignSites": "分配站点",
+    "assignedSites": "已分配站点",
+    "assignHint": "勾选站点后保存，将替换这些站点当前的策略。",
+    "clearHint": "勾选要解除分配的站点，解除后将继承节点策略。",
+    "clearCount": "解除分配（{count}）",
+    "deleteSites": "删除后，已分配的 {count} 个站点将继承节点策略。",
+    "siteSaved": "站点策略分配已保存。",
+    "searchSites": "搜索站点名称或 ID",
+    "noMatch": "没有符合筛选条件的站点。",
+    "noSites": "当前没有可选站点。",
+    "batchLimit": "每次最多选择 10000 个站点。"
   }
 }

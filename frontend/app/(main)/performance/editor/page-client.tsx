@@ -12,7 +12,13 @@ import {
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { PerformanceService } from '@/lib/services/openflare';
+import {
+  PerformanceService,
+  SitePerformanceService,
+  sitePerformanceQueryKey,
+  type PerformancePolicies,
+  type SitePerformancePolicies,
+} from '@/lib/services/openflare';
 import { getErrorMessage } from '@/lib/utils';
 import {
   PolicyEditor,
@@ -42,11 +48,11 @@ export function PolicyEditorSkeleton() {
   );
 }
 
-function BackLink() {
+function BackLink({ site }: { site: boolean }) {
   const t = useTranslations('performancePolicies');
   return (
     <Button variant='ghost' size='sm' className='-ml-2 w-fit text-xs' asChild>
-      <Link href='/performance'>
+      <Link href={site ? '/performance?scope=site' : '/performance'}>
         <ArrowLeft data-icon='inline-start' />
         {t('back')}
       </Link>
@@ -57,21 +63,24 @@ function BackLink() {
 export function PolicyEditorPageClient() {
   const t = useTranslations('performancePolicies');
   const searchParams = useSearchParams();
+  const site = searchParams.get('scope') === 'site';
+  const copy = site && searchParams.get('copy') === '1';
   const rawId = searchParams.get('id')?.trim() ?? '';
   const hasId = rawId !== '';
   const parsedId = Number(rawId);
   const validId = !hasId || (Number.isSafeInteger(parsedId) && parsedId > 0);
 
-  const query = useQuery({
-    queryKey: performancePoliciesQueryKey,
-    queryFn: () => PerformanceService.list(),
+  const query = useQuery<PerformancePolicies | SitePerformancePolicies>({
+    queryKey: site ? sitePerformanceQueryKey : performancePoliciesQueryKey,
+    queryFn: () =>
+      site ? SitePerformanceService.list() : PerformanceService.list(),
     enabled: validId,
   });
 
   if (!validId) {
     return (
       <PageContainer>
-        <BackLink />
+        <BackLink site={site} />
         <EmptyStateWithBorder icon={Gauge} description={t('invalidId')} />
       </PageContainer>
     );
@@ -84,7 +93,7 @@ export function PolicyEditorPageClient() {
   if (query.isError) {
     return (
       <PageContainer>
-        <BackLink />
+        <BackLink site={site} />
         <div className='rounded-lg border border-dashed p-6'>
           <ErrorInline
             message={getErrorMessage(query.error, t('loadFailed'))}
@@ -103,7 +112,7 @@ export function PolicyEditorPageClient() {
   if (hasId && !policy) {
     return (
       <PageContainer>
-        <BackLink />
+        <BackLink site={site} />
         <EmptyStateWithBorder icon={Gauge} description={t('notFound')} />
       </PageContainer>
     );
@@ -111,7 +120,9 @@ export function PolicyEditorPageClient() {
 
   return (
     <PolicyEditor
-      key={policy ? policy.id : 'new'}
+      key={`${site}-${copy}-${rawId}`}
+      site={site}
+      copy={copy}
       policy={policy}
       parameters={query.data.parameters}
     />

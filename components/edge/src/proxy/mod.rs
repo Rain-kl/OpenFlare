@@ -15,7 +15,10 @@ use crate::{
     config::{MatchedRoute, SnapshotStore},
     policy::{self, RateLimiter},
     protocol::config::TunnelEdgeRelayEndpoint,
-    runtime::{performance::LivePolicy, tunnel_routing::LiveTunnelRouting},
+    runtime::{
+        performance::{AppliedPolicy, LivePolicy},
+        tunnel_routing::LiveTunnelRouting,
+    },
     telemetry::{AccessLogBuffer, NodeAccessLog, SiteMatch},
 };
 use async_trait::async_trait;
@@ -46,6 +49,8 @@ pub struct RequestLogContext {
     forwarded_client_ip: bool,
     user_agent: String,
     matched: Option<MatchedRoute>,
+    // Pin one policy across cache admission, origin retries and response compression.
+    node_policy: Option<Arc<AppliedPolicy>>,
     upstream_index: usize,
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
@@ -89,6 +94,7 @@ impl Default for RequestLogContext {
             forwarded_client_ip: false,
             user_agent: String::new(),
             matched: None,
+            node_policy: None,
             upstream_index: 0,
             upstream_start: 0,
             tunnel_relays: Vec::new(),
@@ -278,6 +284,7 @@ impl ProxyHttp for ProxyService {
             }
             error.set_retry(false);
         } else if ctx.using_tunnel_attachment
+            || ctx.origin_attempts_exhausted()
             || !session.req_header().method.is_idempotent()
             || session.as_ref().retry_buffer_truncated()
         {
@@ -440,13 +447,13 @@ impl ProxyHttp for ProxyService {
         {
             return Ok(());
         }
-        let performance = self.performance.current();
-        self.cache.enable(
-            session,
-            policy,
-            route_cache,
-            performance.policy.settings.as_ref().map(|s| &s.cache),
-        );
+        let performance = ctx
+            .node_policy
+            .get_or_insert_with(|| self.performance.current());
+        let node = performance.policy.settings.as_ref().map(|s| &s.cache);
+        let tuning = route.performance.as_ref().map(|site| site.cache(node));
+        self.cache
+            .enable(session, policy, route_cache, tuning.as_ref().or(node));
         Ok(())
     }
 
@@ -478,14 +485,17 @@ impl ProxyHttp for ProxyService {
             &ctx.host,
             release_namespace.as_deref().unwrap_or(route_revision),
         );
-        let distributed_allowed = cache::allows_distributed_request(session.req_header())
-            && self
-                .performance
-                .current()
-                .policy
-                .settings
-                .as_ref()
-                .is_none_or(|s| s.cache.cache_enabled && s.cache.cache_distributed_enabled);
+        let local_only = route
+            .performance
+            .as_ref()
+            .is_some_and(|s| s.cache_distributed_enabled == Some(false));
+        if local_only {
+            // Peer GETs only address untagged objects, including Vary fallbacks.
+            key.user_tag = "local".into();
+        }
+        // Storage checks the live node switch before contacting a peer.
+        let distributed_allowed =
+            !local_only && cache::allows_distributed_request(session.req_header());
         self.cache.bind_request(
             &mut key,
             route.id,

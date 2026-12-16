@@ -6970,6 +6970,21 @@ definitions:
       settings:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_performance.Settings'
     type: object
+  apps_openflare_performance.SitePolicyList:
+    properties:
+      parameters:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_performance.Parameter'
+        type: array
+      policies:
+        items:
+          $ref: '#/definitions/apps_openflare_performance.PolicyView'
+        type: array
+      sites:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_site.PerformanceAssignment'
+        type: array
+    type: object
   apps_openflare_performance.assignmentRequest:
     properties:
       node_ids:
@@ -6988,6 +7003,20 @@ definitions:
         type: object
     required:
     - name
+    type: object
+  apps_openflare_performance.siteAssignmentRequest:
+    properties:
+      policy_id:
+        type: integer
+      site_ids:
+        items:
+          type: integer
+        maxItems: 10000
+        minItems: 1
+        type: array
+    required:
+    - policy_id
+    - site_ids
     type: object
   apps_openflare_ping.BatchUpdateTasksInput:
     properties:
@@ -11258,6 +11287,15 @@ definitions:
       targets:
         type: integer
       taxonomy:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_site.PerformanceAssignment:
+    properties:
+      id:
+        type: integer
+      policy_id:
+        type: integer
+      site_name:
         type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
@@ -31329,6 +31367,178 @@ paths:
       summary: 删除远程执行任务
       tags:
       - openflare-exec
+  /api/v1/d/site-performance-policies:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_performance.SitePolicyList'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: List site performance policies and assignments
+      tags:
+      - Performance Policies
+    post:
+      parameters:
+      - description: Name and explicit overrides
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_performance.policyRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_performance.PolicyView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: Create a site performance policy
+      tags:
+      - Performance Policies
+  /api/v1/d/site-performance-policies/{id}/delete:
+    post:
+      parameters:
+      - description: Policy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: Delete a site performance policy and clear its assignments
+      tags:
+      - Performance Policies
+  /api/v1/d/site-performance-policies/{id}/update:
+    post:
+      parameters:
+      - description: Policy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Name and explicit overrides
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_performance.policyRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_performance.PolicyView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: Replace a site performance policy
+      tags:
+      - Performance Policies
+  /api/v1/d/site-performance-policies/assign:
+    post:
+      parameters:
+      - description: Target policy and site IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_performance.siteAssignmentRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: Set a policy on selected sites or clear it with policy_id 0
+      tags:
+      - Performance Policies
   /api/v1/d/smartdns/discovery-token:
     get:
       description: 返回用于独立 openflare-dns 实例自动注册的全局令牌，需要管理员权限

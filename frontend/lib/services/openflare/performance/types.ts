@@ -29,3 +29,15 @@ export interface PerformancePolicies {
   nodes: PerformanceNode[];
   parameters: PerformanceParameter[];
 }
+
+export interface PerformanceSite {
+  id: number;
+  site_name: string;
+  policy_id: number;
+}
+
+export interface SitePerformancePolicies {
+  policies: PerformancePolicy[];
+  sites: PerformanceSite[];
+  parameters: PerformanceParameter[];
+}

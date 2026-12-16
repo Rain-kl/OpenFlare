@@ -40,6 +40,8 @@ pub(crate) struct Settings {
     pub upstream: Upstream,
     #[serde(flatten)]
     pub cache: Cache,
+    #[serde(flatten)]
+    pub compression: Compression,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -120,12 +122,184 @@ pub(crate) struct Cache {
     pub cache_max_lock_retries: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, Hash)]
 #[serde(rename_all = "lowercase")]
 enum OriginProtocol {
     H1,
     H2h1,
     H2,
+}
+
+impl OriginProtocol {
+    fn alpn(self) -> ALPN {
+        match self {
+            Self::H1 => ALPN::H1,
+            Self::H2h1 => ALPN::H2H1,
+            Self::H2 => ALPN::H2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Compression {
+    pub gzip_enabled: bool,
+    pub gzip_level: u32,
+    pub gzip_min_length: u64,
+}
+
+impl Default for Compression {
+    fn default() -> Self {
+        Self {
+            gzip_enabled: true,
+            gzip_level: 5,
+            gzip_min_length: 1024,
+        }
+    }
+}
+
+// Absent fields inherit the node's live policy, including after a hot reload.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct SitePerformance {
+    pub max_retries: Option<usize>,
+    connection_timeout: Option<u64>,
+    total_connection_timeout: Option<u64>,
+    read_timeout: Option<u64>,
+    write_timeout: Option<u64>,
+    idle_timeout: Option<u64>,
+    verify_cert: Option<bool>,
+    verify_hostname: Option<bool>,
+    upstream_alpn: Option<OriginProtocol>,
+    pub cache_distributed_enabled: Option<bool>,
+    cache_max_object_mib: Option<usize>,
+    cache_lock_wait_timeout: Option<u64>,
+    cache_max_lock_retries: Option<usize>,
+    gzip_enabled: Option<bool>,
+    gzip_level: Option<u32>,
+    gzip_min_length: Option<u64>,
+}
+
+impl SitePerformance {
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.max_retries.is_none_or(|v| (1..=16).contains(&v))
+                && [
+                    self.connection_timeout,
+                    self.total_connection_timeout,
+                    self.read_timeout,
+                    self.write_timeout,
+                    self.idle_timeout
+                ]
+                .into_iter()
+                .flatten()
+                .all(|v| v <= 86400)
+                && !matches!((self.connection_timeout,self.total_connection_timeout),(Some(c),Some(t)) if t > 0 && c > t)
+                && !(self.verify_hostname == Some(true) && self.verify_cert == Some(false))
+                && self
+                    .cache_max_object_mib
+                    .is_none_or(|v| (1..=1024).contains(&v))
+                && self
+                    .cache_lock_wait_timeout
+                    .is_none_or(|v| (1..=60).contains(&v))
+                && self.cache_max_lock_retries.is_none_or(|v| v <= 16)
+                && self.gzip_level.is_none_or(|v| (1..=9).contains(&v))
+                && self.gzip_min_length.is_none_or(|v| v <= 16777216),
+            "invalid site performance settings"
+        );
+        Ok(())
+    }
+
+    pub fn configure_peer(&self, peer: &mut HttpPeer) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if self.connection_timeout.is_none()
+            && self.total_connection_timeout.is_none()
+            && self.read_timeout.is_none()
+            && self.write_timeout.is_none()
+            && self.idle_timeout.is_none()
+            && self.verify_cert.is_none()
+            && self.verify_hostname.is_none()
+            && self.upstream_alpn.is_none()
+        {
+            return;
+        }
+        let tls = peer.is_tls();
+        let options = &mut peer.options;
+        if let Some(value) = self.connection_timeout {
+            options.connection_timeout = seconds(value);
+        }
+        if let Some(value) = self.total_connection_timeout {
+            options.total_connection_timeout = seconds(value);
+        }
+        if let Some(value) = self.read_timeout {
+            options.read_timeout = seconds(value);
+        }
+        if let Some(value) = self.write_timeout {
+            options.write_timeout = seconds(value);
+        }
+        if let Some(value) = self.idle_timeout {
+            options.idle_timeout = seconds(value);
+        }
+        if tls {
+            if let Some(protocol) = self.upstream_alpn {
+                options.alpn = protocol.alpn();
+            }
+            options.verify_hostname = self.verify_hostname.unwrap_or(options.verify_hostname);
+            // A hostname check always requires a verified certificate chain.
+            options.verify_cert =
+                options.verify_hostname || self.verify_cert.unwrap_or(options.verify_cert);
+        }
+        // Bind pool reuse to the node generation and origin overrides. Reserve bit 63 for WebSocket.
+        let mut hash = DefaultHasher::new();
+        (
+            peer.group_key,
+            self.connection_timeout,
+            self.total_connection_timeout,
+            self.read_timeout,
+            self.write_timeout,
+            self.idle_timeout,
+            self.upstream_alpn,
+            options.verify_cert,
+            options.verify_hostname,
+        )
+            .hash(&mut hash);
+        peer.group_key = hash.finish() & (u64::MAX >> 1);
+    }
+
+    pub fn compression(&self, node: Compression) -> Compression {
+        Compression {
+            gzip_enabled: self.gzip_enabled.unwrap_or(node.gzip_enabled),
+            gzip_level: self.gzip_level.unwrap_or(node.gzip_level),
+            gzip_min_length: self.gzip_min_length.unwrap_or(node.gzip_min_length),
+        }
+    }
+
+    pub fn cache(&self, node: Option<&Cache>) -> Cache {
+        let mut cache = node.cloned().unwrap_or_default();
+        if let Some(max) = self.cache_max_object_mib {
+            cache.cache_max_object_mib = cache.cache_max_object_mib.min(max);
+        }
+        if let Some(wait) = self.cache_lock_wait_timeout {
+            cache.cache_lock_wait_timeout = wait;
+        }
+        if let Some(retries) = self.cache_max_lock_retries {
+            cache.cache_max_lock_retries = retries;
+        }
+        cache.cache_distributed_enabled &= self.cache_distributed_enabled.unwrap_or(true);
+        cache
+    }
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            cache_enabled: true,
+            cache_distributed_enabled: true,
+            cache_max_object_mib: 16,
+            cache_lock_wait_timeout: 5,
+            cache_max_lock_retries: 1,
+        }
+    }
 }
 
 impl NodePolicy {
@@ -171,6 +345,8 @@ impl NodePolicy {
                 && (1..=1024).contains(&settings.cache.cache_max_object_mib)
                 && (1..=60).contains(&settings.cache.cache_lock_wait_timeout)
                 && settings.cache.cache_max_lock_retries <= 16
+                && (1..=9).contains(&settings.compression.gzip_level)
+                && settings.compression.gzip_min_length <= 16777216
                 && (1..=1024).contains(&settings.upstream.max_h2_streams)
                 && settings.upstream.h2_stream_window_size <= i32::MAX as u32
                 && settings.upstream.h2_connection_window_size <= i32::MAX as u32
@@ -329,11 +505,7 @@ impl Upstream {
         options.tcp_recv_buf = nonzero(self.upstream_tcp_recv_buf);
         // ALPN negotiation applies only to TLS connections.
         if tls {
-            options.alpn = match self.upstream_alpn {
-                OriginProtocol::H1 => ALPN::H1,
-                OriginProtocol::H2h1 => ALPN::H2H1,
-                OriginProtocol::H2 => ALPN::H2,
-            };
+            options.alpn = self.upstream_alpn.alpn();
         }
         options.max_h2_streams = self.max_h2_streams;
         options.h2_ping_interval = seconds(self.h2_ping_interval);
@@ -366,6 +538,7 @@ pub(crate) struct LivePolicy {
     reload: Arc<Notify>,
 }
 
+#[derive(Debug)]
 pub(crate) struct AppliedPolicy {
     pub policy: NodePolicy,
     pub upstream_generation: u64,
@@ -577,6 +750,75 @@ mod tests {
                 .unwrap()
                 .cache
                 .cache_distributed_enabled
+        );
+    }
+
+    #[test]
+    fn site_performance_inherits_individually_and_enforces_node_caps() {
+        let mut node_cache = Cache::default();
+        node_cache.cache_enabled = false;
+        node_cache.cache_distributed_enabled = false;
+        node_cache.cache_max_object_mib = 16;
+        let site_enable_cache: SitePerformance = serde_json::from_value(serde_json::json!({
+            "cache_distributed_enabled": true,
+            "cache_max_object_mib": 64,
+            "cache_max_lock_retries": 0
+        }))
+        .unwrap();
+        let resolved = site_enable_cache.cache(Some(&node_cache));
+        assert!(!resolved.cache_enabled);
+        assert!(!resolved.cache_distributed_enabled);
+        assert_eq!(resolved.cache_max_object_mib, 16);
+        assert_eq!(resolved.cache_lock_wait_timeout, 5);
+        assert_eq!(resolved.cache_max_lock_retries, 0);
+
+        node_cache.cache_enabled = true;
+        node_cache.cache_distributed_enabled = true;
+        let site_tighter: SitePerformance = serde_json::from_value(serde_json::json!({
+            "cache_distributed_enabled": false,
+            "cache_max_object_mib": 4,
+            "cache_lock_wait_timeout": 12
+        }))
+        .unwrap();
+        let tighter = site_tighter.cache(Some(&node_cache));
+        assert!(tighter.cache_enabled);
+        assert!(!tighter.cache_distributed_enabled);
+        assert_eq!(tighter.cache_max_object_mib, 4);
+        assert_eq!(tighter.cache_lock_wait_timeout, 12);
+        assert_eq!(tighter.cache_max_lock_retries, 1);
+
+        let node_gzip = Compression {
+            gzip_enabled: true,
+            gzip_level: 6,
+            gzip_min_length: 2048,
+        };
+        let site_gzip: SitePerformance = serde_json::from_value(serde_json::json!({
+            "gzip_enabled": false,
+            "gzip_min_length": 0
+        }))
+        .unwrap();
+        let merged_gzip = site_gzip.compression(node_gzip);
+        assert!(!merged_gzip.gzip_enabled);
+        assert_eq!(merged_gzip.gzip_level, 6);
+        assert_eq!(merged_gzip.gzip_min_length, 0);
+
+        let valid_retries: SitePerformance =
+            serde_json::from_value(serde_json::json!({ "max_retries": 16 })).unwrap();
+        assert!(valid_retries.validate().is_ok());
+
+        for bad in [
+            serde_json::json!({ "max_retries": 0 }),
+            serde_json::json!({ "max_retries": 17 }),
+            serde_json::json!({ "verify_cert": false, "verify_hostname": true }),
+            serde_json::json!({ "connection_timeout": 10, "total_connection_timeout": 5 }),
+            serde_json::json!({ "gzip_level": 10 }),
+            serde_json::json!({ "cache_max_lock_retries": 17 }),
+        ] {
+            let parsed: SitePerformance = serde_json::from_value(bad).unwrap();
+            assert!(parsed.validate().is_err());
+        }
+        assert!(
+            serde_json::from_value::<SitePerformance>(serde_json::json!({ "threads": 2 })).is_err()
         );
     }
 }

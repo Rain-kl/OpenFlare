@@ -139,8 +139,6 @@ impl SharedSnapshotEnvelope {
             max_request_body: 64 * 1024 * 1024,
             origin_error_page,
             service_worker,
-            gzip: true,
-            gzip_min_length: 1024,
             websocket: true,
             cache,
         })

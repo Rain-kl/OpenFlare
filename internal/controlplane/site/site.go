@@ -61,3 +61,25 @@ func DeleteUnlinkedDomain(ctx context.Context, zoneID, domainID uint) (bool, err
 func DomainNames(ctx context.Context, domainIDs []uint) (map[uint]string, error) {
 	return store.DomainNames(ctx, domainIDs)
 }
+
+// PerformancePolicy contains only the settings explicitly overridden by a site policy.
+type PerformancePolicy = store.PerformancePolicy
+type PerformanceAssignment = store.PerformanceAssignment
+
+var ErrInvalidSites = store.ErrInvalidSites
+
+func ListPerformancePolicies(ctx context.Context) ([]PerformancePolicy, []PerformanceAssignment, error) {
+	return store.ListPerformancePolicies(ctx)
+}
+
+func SavePerformancePolicy(ctx context.Context, policy *PerformancePolicy) error {
+	return store.SavePerformancePolicy(ctx, policy)
+}
+
+func AssignPerformancePolicy(ctx context.Context, id uint, siteIDs []uint) error {
+	return store.AssignPerformancePolicy(ctx, id, siteIDs)
+}
+
+func DeletePerformancePolicy(ctx context.Context, id uint) error {
+	return store.DeletePerformancePolicy(ctx, id)
+}

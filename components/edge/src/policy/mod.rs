@@ -214,6 +214,7 @@ mod tests {
             compute_project_id: None,
             compute_region_id: 0,
             pages: None,
+            performance: None,
         }
     }
     fn context() -> RequestContext {

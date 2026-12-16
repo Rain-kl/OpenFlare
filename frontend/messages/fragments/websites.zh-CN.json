@@ -572,7 +572,9 @@
       "auth": "认证配置",
       "authDesc": "配置基础鉴权访问，需要输入账号密码才能访问网站。",
       "pow": "PoW",
-      "powDesc": "配置当前规则的 PoW 验证参数与路径触发规则。"
+      "powDesc": "配置当前规则的 PoW 验证参数与路径触发规则。",
+      "performance": "性能策略",
+      "performanceDesc": "为此站点选择性能策略。"
     },
     "validation": {
       "enterDomain": "请输入域名",

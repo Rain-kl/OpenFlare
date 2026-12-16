@@ -9,7 +9,7 @@
 | [快速开始](./quick-start.md) | 启动 Server，接入首个 `openflare-edge` 节点 |
 | [配置反向代理](./proxy-config.md) | 配置源站、域名、证书、站点认证与缓存并验证同步 |
 | [TLS 证书与自动续期](./certificates.md) | 导入 PEM 证书或通过 ACME DNS-01 自动签发续期 |
-| [OpenFlare Edge 性能策略](./performance-policies.md) | 调整工作线程、回源连接池与缓存存储 |
+| [OpenFlare Edge 性能策略](./performance-policies.md) | 调整节点线程、连接池与缓存上限，或为站点按参数覆盖策略 |
 | [SmartDNS 智能权威解析](./smartdns.md) | 配置 NS 委派、权威实例与调度策略 |
 
 ## 安全、集成与运维

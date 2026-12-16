@@ -38,3 +38,20 @@ func TestPublishedSnapshotPreservesRawFieldsAndLimitsKeyScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[uint]string{2: CertificatePEMDigest("two")}, allowed)
 }
+
+func TestEncodeAddsSitePerformanceCapabilityForOverrides(t *testing.T) {
+	const withoutOverride = `{"routes":[{"id":1,"enabled":true}]}`
+	body, err := Encode(withoutOverride, `[]`)
+	require.NoError(t, err)
+	var env Envelope
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-performance-v1")
+
+	const withOverride = `{"routes":[{"id":1,"enabled":true,"performance":{"max_retries":2,"read_timeout":0,"gzip_enabled":false}},{"id":2,"enabled":true}]}`
+	body, err = Encode(withOverride, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v1")
+	require.Equal(t, withOverride, string(env.Snapshot))
+}

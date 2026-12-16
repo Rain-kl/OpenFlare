@@ -175,7 +175,7 @@ OpenFlare 控制面路由按功能模块进行清晰分层：
 | 源站集群 (Origins) | `/api/v1/d/origins` | 业务真实源站服务器与健康检查探针配置 |
 | 反向代理路由 | `/api/v1/d/proxy-routes` | 站点路由规则、回源负载均衡分发策略 |
 | 边缘节点 | `/api/v1/d/nodes` | OpenFlare Edge 节点列表、状态监控、重启与日志流 |
-| 性能策略 | `/api/v1/d/performance/policies` | 边缘节点运行时、回源连接池、HTTP/2 及缓存策略模板 |
+| 性能策略 | `/api/v1/d/performance-policies`、`/api/v1/d/site-performance-policies` | 节点性能策略（运行时、回源连接池、HTTP/2、Gzip 与缓存上限）及站点级稀疏覆盖策略 |
 | 多云 DNS 与指向 | `/api/v1/d/dns-accounts`、`/api/v1/d/cloudflare` | Cloudflare / 阿里云 / 腾讯云 DNS 账号及自动指向与故障切换 |
 | SmartDNS | `/api/v1/d/smartdns` | 权威委派域、实例状态与解析调度策略 |
 | 内网穿透 | `/api/v1/d/tunnels` | 逻辑隧道、连接器附着与 L4 服务 |
@@ -251,6 +251,18 @@ curl -fsSL -X POST "https://panel.example.com/api/v1/d/proxy-routes" \
     "websocket_enabled": true
   }'
 ```
+
+### 4. 站点级性能策略接口 (`/api/v1/d/site-performance-policies`)
+
+以下接口均需管理员权限；`site_id` 对应代理规则 ID，`policy_id = 0` 表示继承节点性能策略。
+
+| 接口 | 方法 | 请求载荷 | 返回与语义说明 |
+| --- | --- | --- | --- |
+| `/api/v1/d/site-performance-policies` | `GET` | — | 返回 `{ policies, sites: [{ id, site_name, policy_id }], parameters }`；`parameters` 为可覆盖的 16 项请求级参数定义 |
+| `/api/v1/d/site-performance-policies` | `POST` | `{ "name": "...", "settings": { ... } }` | 创建站点性能策略；`settings` 仅保存显式覆盖键（缺省项继承节点，显式 `false`/`0` 保留） |
+| `/api/v1/d/site-performance-policies/:id/update` | `POST` | `{ "name": "...", "settings": { ... } }` | 按同结构完整替换指定站点性能策略 |
+| `/api/v1/d/site-performance-policies/:id/delete` | `POST` | — | 删除站点性能策略并将原绑定站点统一解绑回退至 `policy_id = 0` |
+| `/api/v1/d/site-performance-policies/assign` | `POST` | `{ "policy_id": 1, "site_ids": [1, 2] }` | 仅变更所选 `site_ids` 的策略绑定；`policy_id = 0` 表示解除绑定；策略不存在或站点列表非法时整批事务回滚 |
 
 ---
 

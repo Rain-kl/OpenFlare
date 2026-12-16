@@ -4,6 +4,7 @@ export const proxyRouteFormIds: Record<ProxyRouteConfigSection, string> = {
   domains: 'proxy-route-domains-form',
   limits: 'proxy-route-limits-form',
   proxy: 'proxy-route-proxy-form',
+  performance: 'proxy-route-performance-form',
   cache: 'proxy-route-cache-form',
   waf: 'proxy-route-waf-form',
   pow: 'proxy-route-pow-form',

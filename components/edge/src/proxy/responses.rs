@@ -66,15 +66,30 @@ impl ProxyService {
                 }
             }
         }
-        if snapshot.config.gzip && should_compress(response, snapshot.config.gzip_min_length) {
+        let performance = ctx
+            .node_policy
+            .get_or_insert_with(|| self.performance.current());
+        let node = performance
+            .policy
+            .settings
+            .as_ref()
+            .map(|s| s.compression)
+            .unwrap_or_default();
+        let gzip = route
+            .performance
+            .as_ref()
+            .map_or(node, |site| site.compression(node));
+        if gzip.gzip_enabled && should_compress(response, gzip.gzip_min_length) {
             if let Some(compression) = session
                 .downstream_modules_ctx
                 .get_mut::<pingora::modules::http::compression::ResponseCompression>(
             ) {
                 compression.adjust_algorithm_level(
                     pingora::protocols::http::compression::Algorithm::Gzip,
-                    5,
+                    gzip.gzip_level,
                 );
+                // The disabled module skipped Accept-Encoding during the request phase.
+                compression.request_filter(session.downstream_session.req_header());
             }
         }
         Ok(())

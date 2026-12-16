@@ -572,7 +572,9 @@
       "auth": "Authentication",
       "authDesc": "Configure basic authentication so visitors must enter a username and password.",
       "pow": "PoW",
-      "powDesc": "Configure PoW verification and path triggers for this rule."
+      "powDesc": "Configure PoW verification and path triggers for this rule.",
+      "performance": "Performance",
+      "performanceDesc": "Select a performance policy for this site."
     },
     "validation": {
       "enterDomain": "Enter a domain",

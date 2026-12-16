@@ -25,6 +25,7 @@ import {
 import { AuthSection } from './components/auth-section';
 import { CacheSection } from './components/cache-section';
 import { DomainSection } from './components/domain-section';
+import { PerformanceSection } from './components/performance-section';
 import { LimitsSection } from './components/limits-section';
 import { ProxySection } from './components/proxy-section';
 import { PoWSection } from './components/pow-section';
@@ -135,7 +136,10 @@ export function ProxyRouteDetailPageClient() {
         }
         className='w-full'
       >
-        <TabsList variant='line' className='w-fit inline-flex gap-8 mb-6'>
+        <TabsList
+          variant='line'
+          className='mb-6 h-auto max-w-full flex-wrap justify-start gap-x-6 gap-y-2'
+        >
           {getProxyRouteConfigSections(t).map((section) => (
             <TabsTrigger
               key={section.key}
@@ -155,6 +159,9 @@ export function ProxyRouteDetailPageClient() {
         </TabsContent>
         <TabsContent value='proxy' className='focus-visible:outline-none'>
           <ProxySection {...sectionProps} />
+        </TabsContent>
+        <TabsContent value='performance' className='focus-visible:outline-none'>
+          <PerformanceSection key={route.id} siteId={route.id} />
         </TabsContent>
         <TabsContent value='cache' className='focus-visible:outline-none'>
           <CacheSection {...sectionProps} />

@@ -38,6 +38,7 @@ type snapshotRoute struct {
 	LimitConnPerIP     int                         `json:"limit_conn_per_ip,omitempty"`
 	LimitRate          string                      `json:"limit_rate,omitempty"`
 	LimitReqPerIP      string                      `json:"limit_req_per_ip,omitempty"`
+	Performance        json.RawMessage             `json:"performance,omitempty"`
 	CacheEnabled       bool                        `json:"cache_enabled"`
 	CachePolicy        string                      `json:"cache_policy,omitempty"`
 	CacheRules         []string                    `json:"cache_rules,omitempty"`
@@ -167,6 +168,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 			LimitConnPerIP:     route.LimitConnPerIP,
 			LimitRate:          route.LimitRate,
 			LimitReqPerIP:      route.LimitReqPerIP,
+			Performance:        json.RawMessage(route.PerformanceJSON),
 			CacheEnabled:       route.CacheEnabled,
 			CachePolicy:        route.CachePolicy,
 			CacheRules:         cacheRules,

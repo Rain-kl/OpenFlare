@@ -389,6 +389,7 @@ export type ProxyRouteConfigSection =
   | 'domains'
   | 'limits'
   | 'proxy'
+  | 'performance'
   | 'cache'
   | 'waf'
   | 'pow'

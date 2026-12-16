@@ -27,7 +27,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | **站点管理与代理设置**<br/>`/d/proxy-routes` | **MCP + CLI** | 6 / 6 | `site_create` 合并直连与应用站点；`site_update` 单事务局部更新域名/上游/代理设置；`site_get` 合并详情/设置/PoW 与 WAF 绑定；`site_set_pow` 归入安全防护且同步 CLI（原 11 个） |
 | **安全防护（WAF / 攻击组 / IP 组 / 白名单 / 审计）**<br/>`/d/waf`, `/d/pow` | **MCP + CLI** | 15 / 15 | 攻击事件/日志/预览合并为 `waf_attack_logs`；白名单/攻击组/IP 组各合并为 `save`；`site_set_waf` 合并单绑与替换；`site_set_pow`、`attack_group_*`、`ip_group_*`、`waf_update_meta` 全部同步 CLI；DAG 图画布留控制台（原 29 个） |
 | **节点与远程执行**<br/>`/d/nodes`, `/d/node-tags`, `/d/remote-exec` | **MCP + CLI** | 9 / 9 | `node_list` 合并单查与 `node_health`；`node_control` 合并隔离/同步/重启/升级；`node-tag list` 同步 CLI；`exec_list` 合并 `exec_get`；遵守闭环凭证原则移除 `node create`/`unquarantine` 及审计删除（原 25 个） |
-| **性能策略与延迟探测**<br/>`/d/performance-policies`, `/d/ping-tasks` | **MCP + CLI** | 6 / 6 | 性能策略保留 `list`/`update`（增量）/`assign`；Ping 任务收敛为 `ping list`/`save`/`delete`；节点 Ping 指标并入 `node_metrics`（原 11 个） |
+| **性能策略与延迟探测**<br/>`/d/performance-policies`, `/d/site-performance-policies`, `/d/ping-tasks` | **MCP + CLI** | 6 / 6 | 节点性能策略保留 `list`/`update`（增量）/`assign`；`/d/site-performance-policies`（站点级稀疏覆盖策略的查询、创建、完整替换、删除解绑与所选站点批量分配/解除）仅限管理员控制台会话访问，不开放给自动化令牌；Ping 任务收敛为 `ping list`/`save`/`delete`；节点 Ping 指标并入 `node_metrics`（原 11 个） |
 | **可观测性与日志指标**<br/>`/d/access-logs`, `/d/apply-logs` | **MCP + CLI** | 4 / 4 | `traffic_metrics` 合并全局流量、Access 概览与 Zone 统计；`node_metrics` 合并资源与 Ping；`apply_logs_list` 与 `logs_ip_stats` 均同步 CLI；清理与大盘留控制台（原 12 个）。`GET /d/access-logs/intelligence` 与 `POST /d/access-logs/intelligence/{start,pause,replay}` 涉及全局采集策略和批量调度控制，仅限管理员控制台会话访问，不开放给自动化令牌 |
 | **边缘计算与 Pages 静态托管**<br/>`/d/compute`, `/d/pages` | **MCP + CLI** | 16 / 16 | Compute `deployments` 合并列表单查、`release` 合并部署/撤销/启停；Pages `save` 合并建改、`deployment_action` 合并激活删除、`source_update` 同步 CLI；CLI 保留离线 `compute pack/verify`（原 27 个） |
 | **内网穿透与隧道**<br/>`/d/tunnels` | **MCP + CLI（脱敏受控）** | 6 / 6 | `tunnel_list` 合并详情与网格拓扑；`control` 合并隔离/吊销/升级；`service_save` 合并服务建改；移除涉令牌的 `create` 与 `unquarantine`（原 14 个） |
@@ -204,6 +204,8 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_ping_task_reorder`<br/>`POST /ping-tasks/order` | 已移除（归还控制台） | `ping:write` · write<br/>原 CLI: `openflare ping reorder` | 纯 UI 显示排序（权重）操作，不具备自动化业务价值 |
 | `openflare_ping_task_update`<br/>`PATCH /ping-tasks/{task_id}` | 已合并 → `openflare_ping_task_save` | `ping:write` · write<br/>原 CLI: `openflare ping update` | 合并至 `openflare_ping_task_save`（传 `task_id` 即更新） |
 | `openflare_ping_task_save`<br/>`POST /ping-tasks` | **MCP + CLI（新增聚合）** | `ping:write` · write<br/>`ping save` | 聚合替代 `openflare_ping_task_create` + `openflare_ping_task_update`（传 `task_id` 即更新） |
+
+> **控制台专属说明**：站点级性能策略接口 `/api/v1/d/site-performance-policies`（`GET` 返回 `{policies, sites, parameters}`、`POST` 创建、`POST /:id/update` 完整替换、`POST /:id/delete` 删除解绑与 `POST /assign` 批量分配/解除）仅限管理员控制台使用，不纳入 MCP / CLI 自动化契约。
 
 #### 可观测性（现行 4 个：MCP 4 / CLI 4；原始基线 12 个）
 

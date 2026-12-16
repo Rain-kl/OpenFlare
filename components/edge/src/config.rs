@@ -427,6 +427,7 @@ fn validate(config: &Config) -> Result<()> {
                 | PROXY_CAPABILITY
                 | MEMORY_KEYS_CAPABILITY
                 | WAF_WHITELIST_CAPABILITY
+                | "site-performance-v1"
         ) {
             bail!("unsupported required capability {capability}");
         }
@@ -448,6 +449,9 @@ fn validate(config: &Config) -> Result<()> {
     for route in &config.routes {
         if !route.enabled {
             continue;
+        }
+        if let Some(site) = &route.performance {
+            site.validate()?;
         }
         if let Some(pow) = &route.pow {
             crate::policy::validate_pow(pow)?;
@@ -1432,5 +1436,31 @@ mod tests {
         // Replay/downgrade of policy_snapshot sequence 2 must be rejected even if outer release_sequence increases.
         assert!(store.commit(dir.path(), build_config(3, 2, "ip-2")).is_err());
         assert_eq!(store.current().unwrap().release_sequence, 2);
+    }
+
+    #[test]
+    fn decode_validates_site_performance_capability_and_route_overrides() {
+        let mut body: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        body["required_capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("site-performance-v1"));
+        body["snapshot"]["routes"][0]["performance"] = serde_json::json!({
+            "max_retries": 2,
+            "read_timeout": 0,
+            "gzip_enabled": false
+        });
+        let encoded = body.to_string();
+        let digest = format!("{:x}", Sha256::digest(encoded.as_bytes()));
+        let decoded = decode("v1", "checksum", 1, &digest, &encoded).unwrap();
+        let route_perf = decoded.routes().next().unwrap().performance.as_deref().unwrap();
+        assert_eq!(route_perf.max_retries, Some(2));
+
+        body["snapshot"]["routes"][0]["performance"] = serde_json::json!({
+            "max_retries": 0
+        });
+        let invalid = body.to_string();
+        let invalid_digest = format!("{:x}", Sha256::digest(invalid.as_bytes()));
+        assert!(decode("v2", "checksum2", 2, &invalid_digest, &invalid).is_err());
     }
 }

@@ -88,6 +88,7 @@ type Route struct {
 	LimitConnPerIP     int              `json:"limit_conn_per_ip,omitempty"`
 	LimitRate          string           `json:"limit_rate,omitempty"`
 	LimitReqPerIP      string           `json:"limit_req_per_ip,omitempty"`
+	Performance        json.RawMessage  `json:"performance,omitempty"`
 	CacheEnabled       bool             `json:"cache_enabled"`
 	CachePolicy        string           `json:"cache_policy,omitempty"`
 	CacheRules         []string         `json:"cache_rules,omitempty"`

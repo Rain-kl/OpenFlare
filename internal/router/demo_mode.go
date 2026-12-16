@@ -58,6 +58,7 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	{http.MethodGet, "/api/v1/d/option"}: transformDemoOptions,
 
 	// OpenFlare console: nodes, performance & ping tasks
+	{http.MethodGet, "/api/v1/d/site-performance-policies"}:        nil,
 	{http.MethodGet, "/api/v1/d/performance-policies"}:             nil,
 	{http.MethodGet, "/api/v1/d/nodes"}:                            transformScrubFields("access_token"),
 	{http.MethodGet, "/api/v1/d/nodes/page"}:                       transformScrubFields("access_token"),

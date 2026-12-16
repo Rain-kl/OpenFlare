@@ -20,6 +20,13 @@ func registerOpenFlareNodeRoutes(apiGroup *gin.RouterGroup) {
 	policies.POST("/:id/assign", performance.AssignHandler)
 	policies.POST("/:id/delete", performance.DeleteHandler)
 
+	sites := apiGroup.Group("/site-performance-policies", openFlareAdminMiddlewares()...)
+	httpx.RegisterCollection(sites, "GET", performance.SiteListHandler)
+	httpx.RegisterCollection(sites, "POST", performance.SiteCreateHandler)
+	sites.POST("/:id/update", performance.SiteUpdateHandler)
+	sites.POST("/assign", performance.SiteAssignHandler)
+	sites.POST("/:id/delete", performance.SiteDeleteHandler)
+
 	nodeRoute := apiGroup.Group("/nodes")
 	nodeRoute.Use(openFlareAdminMiddlewares()...)
 	{

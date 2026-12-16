@@ -85,6 +85,7 @@ type SnapshotRoute struct {
 	LimitConnPerIP       int
 	LimitRate            string
 	LimitReqPerIP        string
+	PerformanceJSON      string
 	CacheEnabled         bool
 	CachePolicy          string
 	CacheRules           string
@@ -119,7 +120,9 @@ func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 	}
 	var routes []SnapshotRoute
 	if err := conn.Session(&gorm.Session{}).Model(&proxyRouteRow{}).
-		Where("enabled = ?", true).Order("id asc").Find(&routes).Error; err != nil {
+		Select("of_proxy_routes.*, NULLIF(p.settings_json, '{}') AS performance_json").
+		Joins("LEFT JOIN of_site_performance_policies p ON p.id = of_proxy_routes.performance_policy_id").
+		Where("enabled = ?", true).Order("of_proxy_routes.id asc").Find(&routes).Error; err != nil {
 		return nil, err
 	}
 	if len(routes) == 0 {

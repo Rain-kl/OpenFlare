@@ -35,8 +35,6 @@ pub struct Config {
     pub default_server_return_status: u16,
     pub origin_error_page: Option<OriginErrorPage>,
     pub service_worker: Option<ServiceWorker>,
-    pub gzip: bool,
-    pub gzip_min_length: u64,
     pub websocket: bool,
     pub cache: Option<CachePolicy>,
 }
@@ -163,6 +161,8 @@ pub struct Route {
     pub custom_headers: Vec<CustomHeader>,
     #[serde(skip)]
     pub cache: Option<RouteCache>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) performance: Option<Box<crate::runtime::performance::SitePerformance>>,
     #[serde(default, deserialize_with = "deserialize_null_default_vec")]
     pub upstreams: Vec<UpstreamUrl>,
     pub enabled: bool,

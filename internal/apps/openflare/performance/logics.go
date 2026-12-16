@@ -15,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
 )
 
@@ -138,20 +139,28 @@ func DeletePolicy(ctx context.Context, id uint) error {
 	return deletePolicy(ctx, id)
 }
 
-func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyView, error) {
+func (request policyRequest) validated(normalize func(map[string]json.RawMessage) (performance.Settings, error)) (*PolicyView, string, error) {
 	name := strings.TrimSpace(request.Name)
 	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return nil, fmt.Errorf("%w: name must contain 1 to 100 characters", errInvalidPolicy)
+		return nil, "", fmt.Errorf("%w: name must contain 1 to 100 characters", errInvalidPolicy)
 	}
-	settings, err := performance.Normalize(request.Settings)
+	settings, err := normalize(request.Settings)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errInvalidPolicy, err)
+		return nil, "", fmt.Errorf("%w: %w", errInvalidPolicy, err)
 	}
 	encoded, err := json.Marshal(settings)
 	if err != nil {
+		return nil, "", err
+	}
+	return &PolicyView{Name: name, Settings: settings}, string(encoded), nil
+}
+
+func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyView, error) {
+	view, encoded, err := request.validated(performance.Normalize)
+	if err != nil {
 		return nil, err
 	}
-	record := cpperf.Policy{ID: id, Name: name, SettingsJSON: string(encoded)}
+	record := cpperf.Policy{ID: id, Name: view.Name, SettingsJSON: encoded}
 	if id == 0 {
 		err = cpperf.CreatePolicy(ctx, &record)
 	} else {
@@ -163,7 +172,8 @@ func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyVie
 	if err != nil {
 		return nil, err
 	}
-	return &PolicyView{ID: record.ID, Name: name, IsDefault: record.IsDefault(), Settings: settings}, nil
+	view.ID, view.IsDefault = record.ID, record.IsDefault()
+	return view, nil
 }
 
 func assignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
@@ -187,4 +197,43 @@ func deletePolicy(ctx context.Context, id uint) error {
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
 	return nil
+}
+
+// SitePolicyList exposes sparse settings and bindings, including disabled sites.
+type SitePolicyList struct {
+	Policies   []PolicyView                 `json:"policies"`
+	Sites      []site.PerformanceAssignment `json:"sites"`
+	Parameters []performance.Parameter      `json:"parameters"`
+}
+
+func ListSitePolicies(ctx context.Context) (*SitePolicyList, error) {
+	records, sites, err := site.ListPerformancePolicies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	policies := make([]PolicyView, len(records))
+	for i, record := range records {
+		view := &policies[i]
+		view.ID, view.Name = record.ID, record.Name
+		if err := json.Unmarshal([]byte(record.SettingsJSON), &view.Settings); err != nil {
+			return nil, err
+		}
+	}
+	return &SitePolicyList{Policies: policies, Sites: sites, Parameters: performance.SiteParameters}, nil
+}
+
+func SaveSitePolicy(ctx context.Context, id uint, request PolicyRequest) (*PolicyView, error) {
+	if request.Settings == nil {
+		return nil, errInvalidPolicy
+	}
+	view, encoded, err := request.validated(performance.NormalizeSite)
+	if err != nil {
+		return nil, err
+	}
+	record := site.PerformancePolicy{ID: id, Name: view.Name, SettingsJSON: encoded}
+	if err := site.SavePerformancePolicy(ctx, &record); err != nil {
+		return nil, err
+	}
+	view.ID = record.ID
+	return view, nil
 }

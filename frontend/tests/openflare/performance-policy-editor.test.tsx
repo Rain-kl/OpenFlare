@@ -7,20 +7,24 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PolicyEditorPageClient } from '@/app/(main)/performance/editor/page-client';
 import PerformancePage from '@/app/(main)/performance/page';
+import { PerformanceSection } from '@/app/(main)/proxy-routes/detail/components/performance-section';
 import {
   PerformanceService,
+  SitePerformanceService,
   type PerformancePolicies,
   type PerformancePolicy,
+  type SitePerformancePolicies,
 } from '@/lib/services/openflare';
 import zhCN from '@/messages/zh-CN.json';
 
-const { pushMock, searchParamsMock } = vi.hoisted(() => ({
+const { pushMock, replaceMock, searchParamsMock } = vi.hoisted(() => ({
   pushMock: vi.fn(),
+  replaceMock: vi.fn(),
   searchParamsMock: { current: new URLSearchParams('') },
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useRouter: () => ({ push: pushMock, replace: replaceMock }),
   useSearchParams: () => searchParamsMock.current,
 }));
 
@@ -45,6 +49,12 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => {
   return {
     ...actual,
     PerformanceService: {
+      list: vi.fn(),
+      save: vi.fn(),
+      assign: vi.fn(),
+      remove: vi.fn(),
+    },
+    SitePerformanceService: {
       list: vi.fn(),
       save: vi.fn(),
       assign: vi.fn(),
@@ -93,6 +103,38 @@ const listFixture: PerformancePolicies = {
       min: 0,
       max: 4096,
     },
+  ],
+};
+
+const sitePolicyFixture: PerformancePolicy = {
+  id: 11,
+  name: 'Slow Origin',
+  is_default: false,
+  settings: {
+    max_retries: 2,
+    read_timeout: 0,
+    gzip_enabled: false,
+  },
+};
+
+const siteListFixture: SitePerformancePolicies = {
+  policies: [sitePolicyFixture],
+  sites: [
+    { id: 101, site_name: 'alpha.example.com', policy_id: 0 },
+    { id: 102, site_name: 'beta.example.com', policy_id: 0 },
+    { id: 103, site_name: 'gamma.example.com', policy_id: 11 },
+  ],
+  parameters: [
+    { key: 'max_retries', group: 'upstream', default: 3, min: 1, max: 16 },
+    { key: 'read_timeout', group: 'upstream', default: 30, min: 0, max: 86400 },
+    { key: 'verify_cert', group: 'upstream', default: false },
+    {
+      key: 'upstream_alpn',
+      group: 'upstream',
+      default: 'h1',
+      choices: ['h1', 'h2h1', 'h2'],
+    },
+    { key: 'gzip_enabled', group: 'compression', default: true },
   ],
 };
 
@@ -308,5 +350,139 @@ describe('Performance policy editor secondary page', () => {
       rules: { 'color-contrast': { enabled: false } },
     });
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('Site performance policies and route assignment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    searchParamsMock.current = new URLSearchParams('');
+    vi.mocked(PerformanceService.list).mockResolvedValue(listFixture);
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListFixture);
+    vi.mocked(SitePerformanceService.save).mockResolvedValue(sitePolicyFixture);
+    vi.mocked(SitePerformanceService.assign).mockResolvedValue(undefined);
+    vi.mocked(SitePerformanceService.remove).mockResolvedValue(undefined);
+  });
+
+  it('switches to site tab, batch-assigns selected sites, and batch-clears assigned sites', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(<PerformancePage />);
+
+    await user.click(await screen.findByTestId('performance-site-tab'));
+    expect(replaceMock).toHaveBeenCalledWith('/performance?scope=site');
+
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    rerender(
+      <NextIntlClientProvider
+        locale='zh-CN'
+        messages={zhCN}
+        timeZone='Asia/Shanghai'
+      >
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <main>
+            <PerformancePage />
+          </main>
+        </QueryClientProvider>
+      </NextIntlClientProvider>,
+    );
+
+    await user.click(await screen.findByTestId('assign-sites-11'));
+    await user.click(screen.getByTestId('select-sites'));
+    await user.click(screen.getByTestId('save-sites'));
+    await waitFor(() =>
+      expect(SitePerformanceService.assign).toHaveBeenCalledWith(
+        11,
+        [101, 102],
+      ),
+    );
+
+    await user.click(await screen.findByTestId('assign-sites-11'));
+    await user.click(screen.getByTestId('clear-sites'));
+    await user.click(screen.getByTestId('site-103'));
+    await user.click(screen.getByTestId('save-sites'));
+    await waitFor(() =>
+      expect(SitePerformanceService.assign).toHaveBeenCalledWith(0, [103]),
+    );
+  });
+
+  it('saves sparse overrides with false/0, resets fields to inherit, and supports copy mode', async () => {
+    const user = userEvent.setup();
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    const { unmount } = renderWithProviders(<PolicyEditorPageClient />);
+
+    await user.type(
+      await screen.findByTestId('performance-name'),
+      'Site Custom',
+    );
+    await user.type(screen.getByTestId('performance-max_retries'), '4');
+    await user.click(screen.getByTestId('inherit-max_retries'));
+    await user.type(screen.getByTestId('performance-read_timeout'), '0');
+
+    await user.click(screen.getByTestId('performance-group-compression'));
+    await user.click(screen.getByTestId('performance-gzip_enabled'));
+    await user.click(
+      await screen.findByTestId('performance-gzip_enabled-false'),
+    );
+
+    await user.click(screen.getByTestId('performance-save'));
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'Site Custom',
+        settings: {
+          read_timeout: 0,
+          gzip_enabled: false,
+        },
+      }),
+    );
+    expect(pushMock).toHaveBeenCalledWith('/performance?scope=site');
+    unmount();
+
+    searchParamsMock.current = new URLSearchParams('scope=site&id=11&copy=1');
+    renderWithProviders(<PolicyEditorPageClient />);
+    const copyName = await screen.findByTestId('performance-name');
+    expect(copyName).toHaveValue('');
+    await user.type(copyName, 'Slow Origin Copy');
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'Slow Origin Copy',
+        settings: sitePolicyFixture.settings,
+      }),
+    );
+  });
+
+  it('assigns or clears a site policy in proxy route details', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(
+      <PerformanceSection siteId={101} />,
+    );
+
+    await user.click(await screen.findByTestId('site-policy'));
+    await user.click(await screen.findByTestId('site-policy-11'));
+    await user.click(screen.getByTestId('site-policy-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.assign).toHaveBeenCalledWith(11, [101]),
+    );
+    unmount();
+
+    renderWithProviders(<PerformanceSection siteId={103} />);
+    await user.click(await screen.findByTestId('site-policy'));
+    await user.click(await screen.findByTestId('site-policy-0'));
+    await user.click(screen.getByTestId('site-policy-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.assign).toHaveBeenCalledWith(0, [103]),
+    );
   });
 });

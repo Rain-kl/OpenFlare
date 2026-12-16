@@ -7,14 +7,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
 
 	ofnode "github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
 )
 
@@ -144,4 +148,155 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 		apiPath(fmt.Sprintf("/performance-policies/%d/delete", policy.ID)), nil, adminHeaders)
 	require.Equal(t, http.StatusOK, deleted.Code, deleted.Body.String())
 	require.Equal(t, inherited.SHA256, heartbeat(second.AccessToken).SHA256)
+}
+
+func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
+	engine, admin, cleanup := setupCoreChainTest(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	adminHeaders := adminAuthHeaders(admin.Token)
+	node, err := ofnode.CreateNode(ctx, ofnode.Input{Name: "site-perf-edge"})
+	require.NoError(t, err)
+	nodeHeaders := map[string]string{"X-Agent-Token": node.AccessToken}
+
+	origin := fixtures.Origin{Name: "Site Perf Origin", Address: "127.0.0.1"}
+	require.NoError(t, db.DB(ctx).Create(&origin).Error)
+	zone := fixtures.Zone{Domain: "perf.example.com"}
+	require.NoError(t, db.DB(ctx).Create(&zone).Error)
+	var domainIDs []uint
+	for _, host := range []string{"a.perf.example.com", "b.perf.example.com"} {
+		d := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: host}
+		require.NoError(t, db.DB(ctx).Create(&d).Error)
+		domainIDs = append(domainIDs, d.ID)
+	}
+
+	createSite := func(name string, domainID uint) uint {
+		t.Helper()
+		rec := performJSONRequest(t, engine, http.MethodPost, apiPath("/proxy-routes/"), map[string]any{
+			"site_name":       name,
+			"zone_domain_ids": []uint{domainID},
+			"origin_id":       origin.ID,
+			"origin_scheme":   "http",
+			"origin_port":     "8080",
+			"enabled":         true,
+		}, adminHeaders)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		data := unmarshalAPIMap(t, requireAPIOK(t, rec).Data)
+		return uint(data["id"].(float64))
+	}
+	siteA := createSite("site-a", domainIDs[0])
+	siteB := createSite("site-b", domainIDs[1])
+
+	pullSitesSnapshot := func() edgeconfig.Envelope {
+		t.Helper()
+		hb := performJSONRequest(t, engine, http.MethodPost, "/api/v1/agent/nodes/heartbeat", protocol.NodePayload{
+			SchemaVersion: protocol.EdgeSchemaVersion, AccessLogBatches: []protocol.AccessLogBatch{},
+			Engine: "pingora", ContractVersion: edgeconfig.ContractVersion,
+			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.10", Version: "test",
+		}, nodeHeaders)
+		require.Equal(t, http.StatusOK, hb.Code, hb.Body.String())
+		var manifest struct{ Config protocol.ConfigManifest }
+		unmarshalAPIData(t, requireAPIOK(t, hb).Data, &manifest)
+		res := manifest.Config.Resources["sites.v1"]
+		pullURL := "/api/v1/agent/config/pull?" + url.Values{"key": {"sites.v1"}, "sha256": {res.SHA256}}.Encode()
+		pulled := performJSONRequest(t, engine, http.MethodGet, pullURL, nil, nodeHeaders)
+		require.Equal(t, http.StatusOK, pulled.Code, pulled.Body.String())
+		var env edgeconfig.Envelope
+		require.NoError(t, json.Unmarshal(pulled.Body.Bytes(), &env))
+		return env
+	}
+
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	env := pullSitesSnapshot()
+	var doc edgeconfig.Document
+	require.NoError(t, json.Unmarshal(env.Snapshot, &doc))
+	require.Len(t, doc.Routes, 2)
+
+	created := performJSONRequest(t, engine, http.MethodPost, apiPath("/site-performance-policies/"), map[string]any{
+		"name": "Site Override",
+		"settings": map[string]any{
+			"max_retries":               2,
+			"read_timeout":              0,
+			"cache_distributed_enabled": false,
+			"gzip_enabled":              false,
+		},
+	}, adminHeaders)
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	var policy struct {
+		ID       uint           `json:"id"`
+		Settings map[string]any `json:"settings"`
+	}
+	unmarshalAPIData(t, requireAPIOK(t, created).Data, &policy)
+	require.NotZero(t, policy.ID)
+	require.Equal(t, map[string]any{
+		"max_retries":               float64(2),
+		"read_timeout":              float64(0),
+		"cache_distributed_enabled": false,
+		"gzip_enabled":              false,
+	}, policy.Settings)
+
+	// Invalid batch must roll back completely without modifying siteA or siteB.
+	badAssign := performJSONRequest(t, engine, http.MethodPost, apiPath("/site-performance-policies/assign"), map[string]any{
+		"policy_id": policy.ID,
+		"site_ids":  []uint{siteA, 999999},
+	}, adminHeaders)
+	require.Equal(t, http.StatusBadRequest, badAssign.Code, badAssign.Body.String())
+
+	// Assign only siteA; siteB must continue inheriting node policy.
+	assignA := performJSONRequest(t, engine, http.MethodPost, apiPath("/site-performance-policies/assign"), map[string]any{
+		"policy_id": policy.ID,
+		"site_ids":  []uint{siteA},
+	}, adminHeaders)
+	require.Equal(t, http.StatusOK, assignA.Code, assignA.Body.String())
+
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	env = pullSitesSnapshot()
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v1")
+
+	doc = edgeconfig.Document{}
+	require.NoError(t, json.Unmarshal(env.Snapshot, &doc))
+	require.Len(t, doc.Routes, 2)
+	for _, r := range doc.Routes {
+		if r.ID == siteA {
+			require.JSONEq(t, `{"cache_distributed_enabled":false,"gzip_enabled":false,"max_retries":2,"read_timeout":0}`, string(r.Performance))
+		} else {
+			require.Equal(t, siteB, r.ID)
+			require.Empty(t, r.Performance)
+		}
+	}
+
+	// Updating the policy triggers publication refresh and replaces sparse overrides in sites.v1.
+	updated := performJSONRequest(t, engine, http.MethodPost, apiPath(fmt.Sprintf("/site-performance-policies/%d/update", policy.ID)), map[string]any{
+		"name": "Site Override Updated",
+		"settings": map[string]any{
+			"upstream_alpn": "h2h1",
+		},
+	}, adminHeaders)
+	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
+
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	env = pullSitesSnapshot()
+	var latest edgeconfig.Document
+	require.NoError(t, json.Unmarshal(env.Snapshot, &latest))
+	require.Len(t, latest.Routes, 2)
+	for _, r := range latest.Routes {
+		if r.ID == siteA {
+			require.JSONEq(t, `{"upstream_alpn":"h2h1"}`, string(r.Performance))
+		} else {
+			require.Equal(t, siteB, r.ID)
+			require.Empty(t, r.Performance)
+		}
+	}
+
+	// Unbinding siteA with policy_id 0 removes site-performance-v1 capability from sites.v1.
+	unbindA := performJSONRequest(t, engine, http.MethodPost, apiPath("/site-performance-policies/assign"), map[string]any{
+		"policy_id": 0,
+		"site_ids":  []uint{siteA},
+	}, adminHeaders)
+	require.Equal(t, http.StatusOK, unbindA.Code, unbindA.Body.String())
+
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	env = pullSitesSnapshot()
+	require.NotContains(t, env.RequiredCapabilities, "site-performance-v1")
 }

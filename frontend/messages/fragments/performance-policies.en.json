@@ -45,12 +45,15 @@
       "http2": "HTTP/2",
       "tls": "TLS thread pools",
       "listener": "Listeners",
-      "cache": "Cache"
+      "cache": "Cache",
+      "compression": "Response compression"
     },
     "choices": {
       "h1": "HTTP/1.1",
       "h2h1": "Prefer HTTP/2",
-      "h2": "HTTP/2 only"
+      "h2": "HTTP/2 only",
+      "true": "Enabled",
+      "false": "Disabled"
     },
     "fields": {
       "threads": {
@@ -264,7 +267,43 @@
       "cache_max_lock_retries": {
         "label": "Cache lock retry limit",
         "help": "Number of cache lookup retries after waiting."
+      },
+      "gzip_enabled": {
+        "label": "Gzip compression",
+        "help": "Compress eligible responses, excluding partial and encoded responses."
+      },
+      "gzip_level": {
+        "label": "Gzip level",
+        "help": "Levels range from 1 to 9. Higher levels typically use more CPU."
+      },
+      "gzip_min_length": {
+        "label": "Minimum response size (bytes)",
+        "help": "Skip compression when the declared response size is below this value."
       }
-    }
+    },
+    "nodeTab": "Node policies",
+    "siteTab": "Site policies",
+    "siteDescription": "Sites override selected settings and inherit the rest from each node.",
+    "siteEditDescription": "Leave numbers blank or select Inherit from node. Node limits apply to origin attempts, object size and distributed caching.",
+    "sitePlaceholder": "For example, AI API",
+    "inherit": "Inherit from node",
+    "reset": "Reset to inherited",
+    "manage": "Manage policies",
+    "noPolicies": "No site policies yet. All sites inherit their node settings.",
+    "overrides": "Overrides",
+    "sites": "Assigned sites",
+    "actions": "Actions",
+    "copy": "Duplicate policy",
+    "assignSites": "Assign sites",
+    "assignedSites": "Assigned sites",
+    "assignHint": "Saving replaces the current policy of the selected sites.",
+    "clearHint": "Selected sites will return to their node settings.",
+    "clearCount": "Unassign ({count})",
+    "deleteSites": "After deletion, assigned sites ({count}) will inherit their node settings.",
+    "siteSaved": "Site assignments saved.",
+    "searchSites": "Search by site name or ID",
+    "noMatch": "No matching sites.",
+    "noSites": "No sites available.",
+    "batchLimit": "Select up to 10,000 sites at a time."
   }
 }
