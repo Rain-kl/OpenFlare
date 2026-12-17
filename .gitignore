@@ -83,6 +83,9 @@ profile.cov
 
 /.superpowers/
 /.worktrees/
+/.local/
+/.serena/
+/components/.edge-patched-*/
 /.pi-subagents/
 
 # i18n 生成物（由 frontend/scripts/merge-i18n-fragments.mjs 从 fragments 生成）

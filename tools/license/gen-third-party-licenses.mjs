@@ -225,6 +225,8 @@ function findCargoManifests() {
   return fs
     .readdirSync(componentsDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name !== 'target' && entry.name !== 'shared')
+    // Disposable Edge builds duplicate the shipping manifest and use local overrides.
+    .filter((entry) => !entry.name.startsWith('.edge-patched-'))
     .map((entry) => path.join(componentsDir, entry.name, 'Cargo.toml'))
     .filter((manifest) => fs.existsSync(manifest))
     .sort();

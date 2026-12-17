@@ -3,6 +3,9 @@
 .vscode
 .github
 .agents
+.local/
+.serena/
+components/.edge-patched-*/
 ref
 .ci-build/
 .ci-cache/

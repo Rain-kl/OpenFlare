@@ -1,0 +1,136 @@
+--- a/src/protocols/http/server.rs
++++ b/src/protocols/http/server.rs
+@@ -375,11 +375,11 @@
+     /// Sets the downstream read timeout. This will trigger if we're unable
+     /// to read from the stream after `timeout`.
+     ///
+-    /// This is a noop for h2.
++    /// For h2, the timeout applies independently to each request-body read.
+     pub fn set_read_timeout(&mut self, timeout: Option<Duration>) {
+         match self {
+             Self::H1(s) => s.set_read_timeout(timeout),
+-            Self::H2(_) => {}
++            Self::H2(s) => s.set_read_timeout(timeout),
+             Self::Subrequest(s) => s.set_read_timeout(timeout),
+             Self::Custom(c) => c.set_read_timeout(timeout),
+         }
+@@ -389,7 +389,7 @@
+     pub fn get_read_timeout(&self) -> Option<Duration> {
+         match self {
+             Self::H1(s) => s.get_read_timeout(),
+-            Self::H2(_) => None,
++            Self::H2(s) => s.get_read_timeout(),
+             Self::Subrequest(s) => s.get_read_timeout(),
+             Self::Custom(s) => s.get_read_timeout(),
+         }
+--- a/src/protocols/http/v2/server.rs
++++ b/src/protocols/http/v2/server.rs
+@@ -289,6 +289,9 @@
+     /// The timeout is reset on every write. This is not a timeout on the overall duration of the
+     /// response.
+     pub write_timeout: Option<Duration>,
++    /// Maximum idle time for each read from the downstream request body.
++    read_timeout: Option<Duration>,
++    read_deadline: Option<tokio::time::Instant>,
+     // How long to wait when draining (discarding) request body
+     total_drain_timeout: Option<Duration>,
+ }
+@@ -498,6 +501,8 @@
+             retry_buffer: None,
+             digest,
+             write_timeout: None,
++            read_timeout: None,
++            read_deadline: None,
+             total_drain_timeout: None,
+         })))
+     }
+@@ -520,11 +525,34 @@
+
+     /// Read request body bytes. `None` when there is no more body to read.
+     pub async fn read_body_bytes(&mut self) -> Result<Option<Bytes>> {
+-        // TODO: timeout
+-        let data = self.request_body_reader.data().await.transpose().or_err(
++        let read = self.request_body_reader.data();
++        let data = match self.read_timeout {
++            Some(t) => {
++                // The proxy may cancel this future to process a sibling task.
++                // Keep the original deadline until request bytes arrive.
++                let deadline = *self
++                    .read_deadline
++                    .get_or_insert_with(|| tokio::time::Instant::now() + t);
++                match tokio::time::timeout_at(deadline, read).await {
++                    Ok(data) => data,
++                    Err(_) => {
++                        return Err(Error::explain(
++                            ErrorType::ReadTimedout,
++                            format!("reading body, timeout: {t:?}"),
++                        )
++                        .into_down())
++                    }
++                }
++            }
++            None => read.await,
++        };
++        let data = data.transpose().or_err(
+             ErrorType::ReadError,
+             "while reading downstream request body",
+         )?;
++        if data.as_ref().is_none_or(|chunk| !chunk.is_empty()) {
++            self.read_deadline = None;
++        }
+         if let Some(data) = data.as_ref() {
+             self.body_read += data.len();
+             if let Some(buffer) = self.retry_buffer.as_mut() {
+@@ -585,6 +613,20 @@
+             },
+             None => self.do_drain_request_body().await,
+         }
++    }
++
++    /// Sets the downstream read timeout. This will trigger if a request-body
++    /// read waits for data longer than `timeout`.
++    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) {
++        if self.read_timeout != timeout {
++            self.read_deadline = None;
++            self.read_timeout = timeout;
++        }
++    }
++
++    /// Get the downstream read timeout.
++    pub fn get_read_timeout(&self) -> Option<Duration> {
++        self.read_timeout
+     }
+
+     /// Sets the downstream write timeout. This will trigger if we're unable
+@@ -664,16 +706,14 @@
+
+     /// Write response body to the client. See [Self::write_response_header] for how to use `end`.
+     pub async fn write_body(&mut self, data: Bytes, end: bool) -> Result<()> {
+-        match self.write_timeout {
+-            Some(t) => match timeout(t, self.do_write_body(data, end)).await {
+-                Ok(res) => res,
+-                Err(_) => Error::e_explain(
+-                    ErrorType::WriteTimedout,
+-                    format!("writing body, timeout: {t:?}"),
+-                ),
+-            },
+-            None => self.do_write_body(data, end).await,
+-        }
++        // `do_write_body` applies the configured deadline while waiting for H2
++        // flow-control capacity. Reset this stream when that per-write deadline
++        // expires; the multiplexed connection remains available to siblings.
++        let result = self.do_write_body(data, end).await;
++        if matches!(&result, Err(error) if error.etype() == &ErrorType::WriteTimedout) {
++            self.shutdown_with_reason(h2::Reason::CANCEL);
++        }
++        result
+     }
+
+     async fn do_write_body(&mut self, data: Bytes, end: bool) -> Result<()> {
+@@ -842,5 +882,6 @@
+     pub fn shutdown_with_reason(&mut self, reason: h2::Reason) {
+         if !self.ended {
+             self.send_response.send_reset(reason);
++            self.ended = true;
+         }
+     }

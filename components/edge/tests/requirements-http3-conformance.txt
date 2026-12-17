@@ -1,0 +1,4 @@
+# Independent byte-level QUIC, QPACK and HTTP/3 conformance client.
+# Install into the worktree-local venv; not a runtime dependency of Edge.
+aioquic==1.9.3
+pylsqpack==1.1.3

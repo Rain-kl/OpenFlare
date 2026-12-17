@@ -5,6 +5,8 @@ WORKDIR /build/edge
 RUN apk add --no-cache build-base ca-certificates cmake git perl pkgconf
 COPY components/edge/Cargo.toml components/edge/Cargo.lock ./
 COPY components/edge/src/ src/
+COPY components/edge/examples/ examples/
+COPY components/edge/patches/ patches/
 COPY components/shared/probe/ /build/shared/probe/
 COPY components/shared/mesh/ /build/shared/mesh/
 COPY components/shared/ofc/ /build/shared/ofc/
@@ -17,9 +19,16 @@ COPY components/shared/edgeassets/pow_templates/ /build/shared/edgeassets/pow_te
 COPY components/shared/edgeassets/site_auth.html /build/shared/edgeassets/
 ARG VERSION=dev
 ARG TARGETARCH
+ARG EDGE_PROTOCOL_PATCHES=0
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,id=edge-musl-cargo-target-${TARGETARCH},target=/target \
+    set -eu; \
+    case "$EDGE_PROTOCOL_PATCHES" in \
+        0) ;; \
+        1) apk add --no-cache python3; staged="$(python3 patches/prepare.py)"; cd "$staged" ;; \
+        *) echo "EDGE_PROTOCOL_PATCHES must be 0 or 1" >&2; exit 2 ;; \
+    esac; \
     OPENFLARE_EDGE_VERSION="${VERSION#edge-v}" CARGO_PROFILE_RELEASE_STRIP=symbols \
     CARGO_TARGET_DIR=/target cargo build --locked --release \
     && install -D -m 0755 /target/release/openflare-edge /out/openflare-edge \
