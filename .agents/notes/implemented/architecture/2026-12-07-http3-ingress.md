@@ -32,11 +32,11 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 
 ### 请求正文暂存
 
-声明长度不超过 64 KiB 或未声明长度的请求，会在进入 Pingora 前校验完整正文和 FIN。每份非空暂存正文用 `Bytes::from_owner` 持有对应的信号量许可。会话读完正文后，转发队列仍可能持有切片；最后一份切片释放时才归还额度。空正文校验完成后直接归还。请求并发许可仍覆盖响应写入和排空。
+GET、HEAD 及声明长度不超过 64 KiB 的请求，会在进入 Pingora 前校验完整正文和 FIN。每份非空暂存正文用 `Bytes::from_owner` 持有对应的信号量许可。会话读完正文后，转发队列仍可能持有切片；最后一份切片释放时才归还额度。空正文校验完成后直接归还。请求并发许可仍覆盖响应写入和排空。
 
 ### 早期响应的暂存
 
-直接 session 最初有 origin body 数据竞争：`finish()` 自己排空了待处理的 H3 上传，把 DATA 从 Pingora 的正常双工泵里偷走，导致"32 MiB 早期响应成功但 8 MiB 上传不完整"。修正为**只让 Pingora 的 body pump 读 DATA**；自定义 session 在请求 FIN/trailers 验证前，把早期成功的 origin 响应暂存到匿名临时文件（每流上限 64 MiB，最多 4 个并发 spool），超过上限返回 503，迟到的 trailers 不能产生成功的 H3 响应。
+直接 session 最初有 origin body 数据竞争：`finish()` 自己排空了待处理的 H3 上传，把 DATA 从 Pingora 的正常双工泵里偷走，导致"32 MiB 早期响应成功但 8 MiB 上传不完整"。修正为**只让 Pingora 的 body pump 读 DATA**；对于声明长度的上传，自定义 session 在请求 FIN/trailers 验证前，把早期成功的 origin 响应暂存到匿名临时文件（每流上限 64 MiB，最多 4 个并发 spool），超过上限返回 503，长度不一致时复位请求流。合法的请求 trailers 由 h3 解析后丢弃。未声明长度时，允许在 FIN 前回传响应。
 
 延迟响应的写路径还修过一处取消安全问题：`flush_deferred()` 在 await 文件 IO 前就移除了 `self.deferred`，被 Pingora `custom_bidirection_down_to_up()` 的双工 `tokio::select!` 取消后，下一个 body 任务找不到暂存的头。现在只把**延迟响应发送端**放进一个 owned Tokio 任务，文件与 QUIC sender 由该任务持有，`JoinHandle` 是取消安全的，响应任务在共享发送流上继续前 await 它；一个 completion watch 让父 `forward()` 与请求准入许可在写完成期间保持存活（60 秒有界观察），SIGTERM 仍沿用全局 8 秒 QUIC 排空期限。
 
@@ -54,7 +54,7 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 
 **为 H3 另建一条请求策略栈**。会让 WAF / PoW / 缓存 / 审计都要实现两遍，且两边必然漂移。
 
-**早期响应直接透传不等 FIN**。延迟最低，但会在上传未验证时就把成功响应发给客户端，非法上传也能拿到 200。
+**所有早期响应都直接透传**。声明长度的上传需校验长度，仍要暂存成功响应。未声明长度的上传允许提前返回响应头，若随后超限，已发送的状态无法更改，只能中止仍打开的响应流。
 
 ## Consequences
 
@@ -63,3 +63,7 @@ H3 入口校验请求并合并 Cookie 后，清除只属于传输层的扩展，
 代价：自定义 session 要自己处理流式、超时、完成/中止与暂存，且必须精确理解 Pingora 的双工泵与 `finish()` 时序——早期响应的数据竞争与延迟写取消都是在这层踩出来的；`SslDigest` 是合成的，任何依赖真实密码套件信息的逻辑都不能放在这里。
 
 已知边界（不可声称已解决）：公网 UDP 防火墙/NAT、重叠 `SO_REUSEPORT` 下的 QUIC 流连续性、扩展负载与完整普通 Edge 生命周期回归仍是 staging 门槛。曾有一次完整 H3 套件在 UDP 网络试验后于 `/early-h3-headers` 失败（`H3_FRAME_UNEXPECTED: First response frame is not headers`），同二进制另两次通过，**原因未确认**；新增的不变量能防止"HEADERS 之前写 DATA"，但单次通过不证明间歇问题已消失，必须作为 staging/CI 可靠性风险保留。
+
+## 后续适用范围
+
+关于没有 `Content-Length` 的请求在进入 Pingora 前等待完整 FIN 的旧决定，已经由 [HTTP/3 未声明长度上传直达源站](../bug-fix/2026-12-15-h3-open-upload-streaming.md) 取代。其他原生 CustomSession、内存证书、策略栈与运行时边界维持现有架构。

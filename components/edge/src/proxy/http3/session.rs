@@ -37,6 +37,12 @@ use tokio::{
 type SendH3 = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
 type RecvH3 = RequestStream<h3_quinn::RecvStream, Bytes>;
 
+// A stream cancellation or a transport failure is not malformed HTTP.
+enum BodyFailure {
+    Malformed,
+    Reject(StatusCode),
+}
+
 /// Response DATA can precede request FIN and flow-control-block the origin.
 /// Keep only that early portion on disk until request framing is validated.
 struct DeferredResponse {
@@ -167,19 +173,28 @@ impl H3Session {
         operation: impl Future<Output = std::result::Result<T, StreamError>>,
         framing_error: pingora_error::BError,
         timeout_message: &'static str,
-    ) -> std::result::Result<T, (StatusCode, pingora_error::BError)> {
+    ) -> std::result::Result<T, (BodyFailure, pingora_error::BError)> {
         let result = match timeout {
             Some(duration) => tokio::time::timeout(duration, operation)
                 .await
                 .map_err(|_| {
                     (
-                        StatusCode::REQUEST_TIMEOUT,
+                        BodyFailure::Reject(StatusCode::REQUEST_TIMEOUT),
                         Self::read_error(timeout_message),
                     )
                 })?,
             None => operation.await,
         };
-        result.map_err(|_| (StatusCode::BAD_REQUEST, framing_error))
+        result.map_err(|error| {
+            let failure = match error {
+                StreamError::StreamError {
+                    code: Code::H3_MESSAGE_ERROR,
+                    ..
+                } => BodyFailure::Malformed,
+                _ => BodyFailure::Reject(StatusCode::BAD_REQUEST),
+            };
+            (failure, framing_error)
+        })
     }
 
     async fn send_with_timeout<T>(
@@ -291,14 +306,26 @@ impl H3Session {
 
     async fn fail_body(
         &mut self,
-        status: StatusCode,
+        failure: BodyFailure,
         error: pingora_error::BError,
     ) -> Result<Option<Bytes>> {
-        // Pingora cannot send an error response after it has already asked
-        // this Custom Session to stage successful origin HEADERS. Resolve
-        // the staged response here, before returning the body framing error.
+        let BodyFailure::Reject(status) = failure else {
+            // A malformed message invalidates any pending success, including
+            // an open duplex response whose HEADERS have already been sent.
+            self.deferred = None;
+            super::reset_malformed_request(&mut *self.send.lock().await, self.recv.get_mut());
+            self.response_done = true;
+            return Err(error);
+        };
         if self.deferred.is_some() {
             self.reject_pending(status).await?;
+        } else if self.response.is_some() && !self.response_done {
+            // Never send a second status after committing a duplex response.
+            self.send
+                .lock()
+                .await
+                .stop_stream(Code::H3_REQUEST_CANCELLED);
+            self.response_done = true;
         }
         Err(error)
     }
@@ -457,19 +484,24 @@ impl CustomSession for H3Session {
         .await;
         let data = match data {
             Ok(data) => data,
-            Err((status, error)) => return self.fail_body(status, error).await,
+            Err((failure, error)) => return self.fail_body(failure, error).await,
         };
         match data {
             Some(mut data) => {
                 let size = data.remaining();
+                let limit = if self.content_length.is_some() {
+                    super::MAX_REQUEST_BODY
+                } else {
+                    super::MAX_UNDECLARED_BODY
+                };
                 let Some(total) = self
                     .body_read
                     .checked_add(size)
-                    .filter(|&bytes| bytes <= super::MAX_REQUEST_BODY)
+                    .filter(|&bytes| bytes <= limit)
                 else {
                     return self
                         .fail_body(
-                            StatusCode::PAYLOAD_TOO_LARGE,
+                            BodyFailure::Reject(StatusCode::PAYLOAD_TOO_LARGE),
                             Self::client_error(413, "HTTP/3 request body exceeds limit"),
                         )
                         .await;
@@ -477,7 +509,7 @@ impl CustomSession for H3Session {
                 if self.content_length.is_some_and(|expected| total > expected) {
                     return self
                         .fail_body(
-                            StatusCode::BAD_REQUEST,
+                            BodyFailure::Malformed,
                             Self::client_error(400, "HTTP/3 Content-Length mismatch"),
                         )
                         .await;
@@ -495,15 +527,10 @@ impl CustomSession for H3Session {
                 .await;
                 let trailers = match trailers {
                     Ok(trailers) => trailers,
-                    Err((status, error)) => return self.fail_body(status, error).await,
+                    Err((failure, error)) => return self.fail_body(failure, error).await,
                 };
-                if trailers.is_some() {
-                    return self
-                        .fail_body(
-                            StatusCode::BAD_REQUEST,
-                            Self::client_error(400, "unsupported HTTP/3 request trailers"),
-                        )
-                        .await;
+                if let Some(trailers) = trailers {
+                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
                 }
                 if self
                     .content_length
@@ -511,7 +538,7 @@ impl CustomSession for H3Session {
                 {
                     return self
                         .fail_body(
-                            StatusCode::BAD_REQUEST,
+                            BodyFailure::Malformed,
                             Self::client_error(400, "HTTP/3 Content-Length mismatch"),
                         )
                         .await;
@@ -541,10 +568,12 @@ impl CustomSession for H3Session {
         if self.response_done || self.deferred.is_some() {
             return Err(Self::write_error("HTTP/3 response already started"));
         }
-        if !self.request_done && (header.status.is_success() || header.status.is_redirection()) {
-            // Validated request DATA/trailers are a prerequisite for committing
-            // success HEADERS. Concurrent DATA consumption must not be blocked
-            // by the origin's own H2 response receive window.
+        if !self.request_done
+            && self.content_length.is_some()
+            && (header.status.is_success() || header.status.is_redirection())
+        {
+            // A declared length must match before we commit a success. Open
+            // uploads may need the response in order to send the next DATA.
             let slot = match self.spool_slots.clone().try_acquire_owned() {
                 Ok(slot) => slot,
                 Err(_) => {

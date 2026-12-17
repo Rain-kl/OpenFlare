@@ -89,6 +89,7 @@ class InspectOrigin(Controller):
                 self.server.early_large_received = None
             return
         if self.path == "/early-h3-headers":
+            self.server.method_headers.append((self.command, self.path, dict(self.headers)))
             # Flush 200 response HEADERS before reading the rest of the H1
             # request body. This models H2 origins that reply early but still
             # require all upload DATA to be forwarded.
@@ -97,8 +98,9 @@ class InspectOrigin(Controller):
             self.end_headers()
             self.wfile.flush()
             self.server.early_h3_headers_marker.write_text("origin response headers sent")
-            length = int(self.headers["Content-Length"])
-            self.server.early_h3_received = self.rfile.read(length)
+            # Both Content-Length and chunked H1 origins must see the complete
+            # upload after sending early HEADERS.
+            self.server.early_h3_received = self.read_request_body()
             self.wfile.write(b"ok")
             self.wfile.flush()
             return
@@ -115,6 +117,7 @@ class InspectOrigin(Controller):
         self.end_headers()
 
     def do_OPTIONS(self):
+        self.server.bodyless_headers.append(("OPTIONS", self.path, dict(self.headers)))
         self.answer(b"options")
 
     def do_PUT(self):
@@ -126,6 +129,7 @@ class InspectOrigin(Controller):
         self.do_POST()
 
     def do_DELETE(self):
+        self.server.bodyless_headers.append(("DELETE", self.path, dict(self.headers)))
         self.answer(b"deleted")
 
 
@@ -149,6 +153,7 @@ def main(edge_binary: str, h3_binary: str):
     origin.forwarded_private_header = []
     origin.waf_fixture_hits = []
     origin.method_headers = []
+    origin.bodyless_headers = []
     origin.slow_h3_entered = threading.Event()
     origin.slow_h3_release = threading.Event()
     threading.Thread(target=origin.serve_forever, daemon=True).start()
@@ -223,6 +228,7 @@ def main(edge_binary: str, h3_binary: str):
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
                       listen=None, timeout_seconds=8, trailers=(), response_before_finish=False,
                       resume_body_after_marker=None, trailers_after_marker=None,
+                      resume_body_after_headers=False, empty_data_before_body=False,
                       before_response_read_marker=None, before_response_read_release_marker=None):
                 target_port = udp_port if listen is None else listen
                 command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
@@ -230,6 +236,10 @@ def main(edge_binary: str, h3_binary: str):
                            "--method", method]
                 if repeat != 1:
                     command.extend(["--repeat", str(repeat)])
+                if empty_data_before_body:
+                    command.append("--empty-data-before-body")
+                if resume_body_after_headers:
+                    command.append("--resume-body-after-headers")
                 if response_before_finish:
                     command.append("--response-before-finish")
                 if timeout_seconds != 8:
@@ -326,29 +336,51 @@ def main(edge_binary: str, h3_binary: str):
                         ["host: wrong.example"],
                     ):
                         try:
-                            rejected = probe(path="/invalid-h3-field", headers=invalid_headers)
+                            probe(path="/invalid-h3-field", headers=invalid_headers)
                         except AssertionError as error:
-                            # h3 client itself rejects some invalid H3 fields
-                            # before transmission, which is also fail closed.
-                            assert "Failed to build request headers" in str(error), (invalid_headers, error)
+                            # The client may reject a malformed field before
+                            # transmission; otherwise the Edge resets the stream.
+                            assert (
+                                "Failed to build request headers" in str(error)
+                                or "Remote reset: H3_MESSAGE_ERROR" in str(error)
+                            ), (invalid_headers, error)
                         else:
-                            assert rejected["status"] == 400, (invalid_headers, rejected)
+                            raise AssertionError(f"malformed HTTP/3 fields accepted: {invalid_headers}")
                     assert "/invalid-h3-field" not in origin.origins
                     for expected, payload in (("3", "ab"), ("1", "ab"), ("0", "z")):
-                        mismatch = probe(path="/invalid-length", method="POST",
-                                         body=payload, headers=[f"content-length: {expected}"])
-                        assert mismatch["status"] == 400, (expected, mismatch)
+                        try:
+                            probe(path="/invalid-length", method="POST",
+                                  body=payload, headers=[f"content-length: {expected}"])
+                        except AssertionError as error:
+                            assert "Remote reset: H3_MESSAGE_ERROR" in str(error), (expected, error)
+                        else:
+                            raise AssertionError(f"invalid Content-Length={expected} accepted")
                     assert "/invalid-length" not in origin.post_attempts
                     valid = probe(path="/waf-body-fixture", method="POST", body="data",
                                   headers=["content-length: 4", "content-length: 4"])
                     assert valid["status"] == 200 and valid["body"] == "data", valid
-                    early_mismatch = probe(path="/length-zero-early", method="POST",
-                                           headers=["content-length: 0"], body="x",
-                                           response_before_finish=True)
-                    assert early_mismatch["status"] == 400, early_mismatch
+                    try:
+                        probe(path="/length-zero-early", method="POST",
+                              headers=["content-length: 0"], body="x",
+                              response_before_finish=True)
+                    except AssertionError as error:
+                        assert "Remote reset: H3_MESSAGE_ERROR" in str(error), error
+                    else:
+                        raise AssertionError("excess DATA with Content-Length: 0 was accepted")
                     assert "/length-zero-early" not in origin.post_attempts
                     print("PASS HTTP/3 rejects excess DATA for Content-Length: 0 before request FIN", flush=True)
                     print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
+                    if os.environ.get("OPENFLARE_H3_EMPTY_DATA") == "1":
+                        # Re-run hyperium/h3#372 when evaluating a published h3 update.
+                        empty = probe(path="/waf-body-fixture", method="POST",
+                                      body="abc", headers=["content-length: 3"],
+                                      empty_data_before_body=True)
+                        assert empty["status"] == 200 and empty["body"] == "abc", empty
+                        print("PASS empty DATA before nonempty DATA", flush=True)
+                    for spelling in ("trailers", "Trailers", "TRAILERS"):
+                        allowed = probe(path="/te-case", headers=[f"te: {spelling}"])
+                        assert allowed["status"] == 200 and allowed["body"] == "origin.test /te-case", (spelling, allowed)
+                    print("PASS HTTP/3 TE: trailers values are case-insensitive", flush=True)
                     cookies = probe(path="/cookies", headers=[
                         "cookie: first=1", "x-app-label: blue", "cookie: second=2", "x-app-label: green",
                     ])
@@ -448,9 +480,9 @@ def main(edge_binary: str, h3_binary: str):
                     large_response = probe(path="/large-h3-response")
                     assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
                     print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
-                    # Undeclared requests are eagerly staged. The native session
-                    # must replay them to Pingora in WAF-sized chunks, not one
-                    # multi-megabyte DATA item that exceeds the admission budget.
+                    # Undeclared uploads stream through H3Session. The WAF
+                    # still inspects and replays a bounded prefix; the rest
+                    # must reach Pingora without an ingress-wide eager buffer.
                     larger_body = b"abcdefghijklmnop" * (2 * 1024 * 1024 // 16)
                     larger_path = root / "undeclared-2mib.bin"
                     larger_path.write_bytes(larger_body)
@@ -458,9 +490,15 @@ def main(edge_binary: str, h3_binary: str):
                                      body_file=larger_path, timeout_seconds=18)
                     assert unstated["status"] == 200 and unstated["body"].encode() == larger_body, unstated["status"]
                     print("PASS HTTP/3 undeclared 2MiB POST replays through Pingora WAF", flush=True)
-                    # Origin response headers are flushed while only the
-                    # first upload DATA chunk has arrived. The origin still
-                    # needs the remainder: it must not be silently truncated.
+                    over_limit = root / "undeclared-over-limit.bin"
+                    over_limit.write_bytes(b"A" * (8 * 1024 * 1024 + 1))
+                    rejected = probe(path="/waf-body-fixture", method="POST",
+                                     body_file=over_limit, timeout_seconds=26)
+                    assert rejected["status"] == 413, rejected["status"]
+                    print("PASS HTTP/3 undeclared upload limit of 8 MiB", flush=True)
+                    # Origin response headers are flushed after a bounded
+                    # inspection prefix, while request FIN remains pending.
+                    # The origin must still receive the complete remaining body.
                     early_marker = origin.early_h3_headers_marker
                     # Exercise repeated QUIC streams after the UDP workload:
                     # every response must start with HEADERS even when the origin
@@ -474,6 +512,36 @@ def main(edge_binary: str, h3_binary: str):
                         assert early["status"] == 200 and early["body"] == "ok", (attempt, early)
                         assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), attempt
                     print("PASS 12 consecutive early origin responses preserve H3 framing and upload DATA", flush=True)
+                    for method in ("POST", "PUT", "PATCH"):
+                        # The client must receive final HEADERS before it
+                        # resumes DATA. An origin-side marker alone is insufficient.
+                        early_marker.unlink(missing_ok=True)
+                        origin.early_h3_received = None
+                        try:
+                            early = probe(path="/early-h3-headers", method=method,
+                                          body_file=body_path,
+                                          resume_body_after_headers=True,
+                                          timeout_seconds=18)
+                        except AssertionError as error:
+                            raise AssertionError(
+                                f"{method} open-body stall: origin marker={early_marker.is_file()}, "
+                                f"origin attempts={origin.post_attempts[-4:]}, "
+                                f"origin request headers={origin.method_headers[-3:]}"
+                            ) from error
+                        assert early["status"] == 200 and early["body"] == "ok", (method, early)
+                        assert early_marker.is_file() and origin.early_h3_received == large_body.encode(), method
+                        origin_headers = next(headers for m, path, headers in reversed(origin.method_headers)
+                                              if m == method and path == "/early-h3-headers")
+                        assert origin_headers.get("Transfer-Encoding", "").lower() == "chunked", (method, origin_headers)
+                        assert "Content-Length" not in origin_headers, (method, origin_headers)
+                    print("PASS H3 client receives HEADERS before resuming undeclared POST/PUT/PATCH", flush=True)
+                    for method, expected in (("OPTIONS", "options"), ("DELETE", "deleted")):
+                        response = probe(path="/bodyless", method=method)
+                        assert response["status"] == 200 and response["body"] == expected, (method, response)
+                        origin_headers = next(headers for m, path, headers in reversed(origin.bodyless_headers)
+                                              if m == method and path == "/bodyless")
+                        assert origin_headers.get("Connection", "").lower() != "close", (method, origin_headers)
+                    print("PASS bodyless H3 OPTIONS/DELETE preserve normal H1 keepalive", flush=True)
                     # Wait for the native adapter to stage origin HEADERS, then
                     # send DATA exceeding Content-Length. The client must see
                     # an explicit framing rejection, never the origin's 200 or
@@ -492,10 +560,14 @@ def main(edge_binary: str, h3_binary: str):
                                     logfile.read_bytes()[log_offset:]) or pending.done(), seconds=12)
                             assert not pending.done(), pending.result()
                             mismatch_release.write_text("resume upload after native HEADERS")
-                            length_mismatch = pending.result(timeout=12)
+                            try:
+                                pending.result(timeout=12)
+                            except AssertionError as error:
+                                assert "Remote reset: H3_MESSAGE_ERROR" in str(error), error
+                            else:
+                                raise AssertionError("streamed Content-Length overflow was accepted")
                         finally:
                             mismatch_release.write_text("release paused client on exit")
-                    assert length_mismatch["status"] == 400, length_mismatch
                     print("PASS early origin success cannot conceal streamed Content-Length overflow", flush=True)
                     # The origin sends its 32 MiB response before it consumes
                     # the remainder of an 8 MiB H3 upload. This exercises native
@@ -546,20 +618,19 @@ def main(edge_binary: str, h3_binary: str):
                             # Keep test failure cleanup bounded if the relay
                             # stalls; the probe will still report its failure.
                             response_marker.write_text("release test probe")
-                    assert early_with_trailers["status"] == 400, early_with_trailers
-                    print("PASS late H3 trailers after upstream early HEADERS do not become success", flush=True)
-                    # Even if the origin answers as soon as Content-Length DATA
-                    # arrives, reject unsupported trailing fields before
-                    # committing a successful H3 response to the client.
+                    assert early_with_trailers["status"] == 200 and early_with_trailers["body"] == "ok", early_with_trailers
+                    print("PASS valid late H3 trailers after upstream early HEADERS", flush=True)
+                    # A valid request trailer is accepted by HTTP/3 and discarded
+                    # by the intermediary because Pingora has no trailer sink.
                     for declared in (True, False):
-                        bad_trailer = probe(path="/waf-body-fixture", method="POST",
+                        valid_trailer = probe(path="/waf-body-fixture", method="POST",
                             body_file=body_path, trailers=["x-unexpected: trailer"],
                             headers=[f"content-length: {len(large_body)}"] if declared else [])
-                        assert bad_trailer["status"] == 400, (declared, bad_trailer)
+                        assert valid_trailer["status"] == 200, (declared, valid_trailer)
                     tiny_trailer = probe(path="/waf-body-fixture", method="POST",
-                        body="tiny", trailers=["x-unexpected: trailer"])
-                    assert tiny_trailer["status"] == 400, tiny_trailer
-                    print("PASS HTTP/3 rejects unsupported trailers for eager and streamed uploads", flush=True)
+                        body="tiny", headers=["content-length: 4"], trailers=["x-unexpected: trailer"])
+                    assert tiny_trailer["status"] == 200, tiny_trailer
+                    print("PASS valid HTTP/3 request trailers for eager and streamed uploads", flush=True)
                     methods = [
                         ("OPTIONS", None, "/options", "options"),
                         ("PUT", "put-body", "/waf-body-fixture", "put-body"),
@@ -588,11 +659,11 @@ def main(edge_binary: str, h3_binary: str):
                                         body_file=pow_payload, headers=["content-length: 65537"], timeout_seconds=18)
                     assert local_asset["status"] == 200 and "svg" in local_asset["body"].lower(), local_asset
                     assert pow_static_path not in origin.post_attempts
-                    invalid_asset_path = "/.within.website/x/cmd/anubis/static/css/xess.css"
-                    invalid_asset = probe("pow.edge.test", invalid_asset_path, method="POST",
+                    trailer_asset_path = "/.within.website/x/cmd/anubis/static/css/xess.css"
+                    trailer_asset = probe("pow.edge.test", trailer_asset_path, method="POST",
                                           body_file=pow_payload, headers=["content-length: 65537"],
-                                          trailers=["x-late: unsupported"], timeout_seconds=18)
-                    assert invalid_asset["status"] == 400, invalid_asset
+                                          trailers=["x-late: valid"], timeout_seconds=18)
+                    assert trailer_asset["status"] == 200, trailer_asset
                     # The local Pingora path logs before invoking finish().
                     # Confirm the Controller receives the final status, not 0.
                     def local_pow_status_logged(path, expected):
@@ -603,9 +674,11 @@ def main(edge_binary: str, h3_binary: str):
                             for heartbeat in controller.heartbeats
                             for row in heartbeat.get("access_logs", [])
                         )
+                    # The controller receives access logs asynchronously. Allow
+                    # the same startup margin as the Pages materialization check.
                     wait_for(lambda: local_pow_status_logged(pow_static_path, 200)
-                             and local_pow_status_logged(invalid_asset_path, 400), seconds=18)
-                    print("PASS local PoW streamed H3 responses and Controller status logs (200/400)", flush=True)
+                             and local_pow_status_logged(trailer_asset_path, 200), seconds=35)
+                    print("PASS local PoW streamed H3 responses with valid request trailers", flush=True)
 
                     denied = probe("waf.edge.test", "/private",
                                    headers=["cf-connecting-ip: 8.8.8.8", "x-forwarded-for: 8.8.8.8",

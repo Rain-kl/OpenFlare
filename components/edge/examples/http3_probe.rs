@@ -47,17 +47,23 @@ struct Options {
     timeout_seconds: u64,
     #[arg(long)]
     header: Vec<String>,
-    /// Inject request trailers to exercise rejection of unsupported H3 framing.
+    /// Send request trailers after the final DATA chunk.
     #[arg(long)]
     trailer: Vec<String>,
     /// Wait for the server response while the request send-side is still open.
     #[arg(long)]
     response_before_finish: bool,
+    /// Exercise a legal zero-length DATA frame before a nonempty payload.
+    #[arg(long)]
+    empty_data_before_body: bool,
+    /// Wait for final response HEADERS on the client before resuming the upload.
+    #[arg(long, conflicts_with_all = ["response_before_finish", "resume_body_after_marker"])]
+    resume_body_after_headers: bool,
     #[arg(long)]
     before_finish_marker: Option<PathBuf>,
     #[arg(long)]
     before_finish_release_marker: Option<PathBuf>,
-    /// Pause a streamed upload after its first DATA chunk until origin HEADERS are sent.
+    /// Pause a streamed upload after the WAF inspection prefix until origin HEADERS are sent.
     #[arg(long)]
     resume_body_after_marker: Option<PathBuf>,
     /// Send request trailers only after the origin has emitted its response HEADERS.
@@ -98,14 +104,14 @@ async fn main() -> Result<()> {
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
     );
-    if opt.resume_body_after_marker.is_some() {
+    if opt.resume_body_after_marker.is_some() || opt.resume_body_after_headers {
         let path = opt
             .body_file
             .as_ref()
-            .context("--resume-body-after-marker requires a nonempty --body-file")?;
+            .context("pausing an upload requires a nonempty --body-file")?;
         anyhow::ensure!(
-            std::fs::metadata(path)?.len() > 0,
-            "--resume-body-after-marker requires a nonempty --body-file"
+            std::fs::metadata(path)?.len() > 64 * 1024,
+            "pausing an upload requires more than 64 KiB for the WAF inspection prefix"
         );
     }
     anyhow::ensure!(
@@ -194,6 +200,10 @@ async fn run(opt: Options) -> Result<Reply> {
             request = request.header(key, value.trim());
         }
         let mut stream = client.send_request(request.body(())?).await?;
+        if opt.empty_data_before_body {
+            stream.send_data(Bytes::new()).await?;
+        }
+        let mut early_response = None;
         if let Some(body) = &opt.body {
             stream
                 .send_data(Bytes::copy_from_slice(body.as_bytes()))
@@ -203,7 +213,20 @@ async fn run(opt: Options) -> Result<Reply> {
             anyhow::ensure!(data.len() <= 16 * 1024 * 1024, "test body file too large");
             for (index, chunk) in data.chunks(16 * 1024).enumerate() {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
-                if index == 0 {
+                // Pingora's WAF inspects up to 64 KiB before opening the
+                // origin request. Pausing after only one 16 KiB DATA chunk
+                // waits on an origin that has intentionally not been called.
+                // Five chunks cross that boundary while keeping FIN pending.
+                if index == 4 {
+                    if opt.resume_body_after_headers {
+                        loop {
+                            let response = stream.recv_response().await?;
+                            if !response.status().is_informational() {
+                                early_response = Some(response);
+                                break;
+                            }
+                        }
+                    }
                     if let Some(marker) = &opt.resume_body_after_marker {
                         wait_for_test_marker(marker, Duration::from_secs(opt.timeout_seconds))
                             .await?;
@@ -251,7 +274,9 @@ async fn run(opt: Options) -> Result<Reply> {
             wait_for_test_marker(release, Duration::from_secs(opt.timeout_seconds)).await?;
         }
         let response = loop {
-            let response = if opt.response_before_finish {
+            let response = if let Some(response) = early_response.take() {
+                response
+            } else if opt.response_before_finish {
                 tokio::time::timeout(Duration::from_secs(3), stream.recv_response())
                     .await
                     .context("HTTP/3 error response did not arrive before request FIN")??

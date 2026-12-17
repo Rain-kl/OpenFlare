@@ -23,8 +23,8 @@ sha2 = "0.10"
 hex = "0.4"
 lru = "0.18"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
-h3 = "0.0.8"
-h3-quinn = "0.0.10"
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 socket2 = { version = "0.6", features = ["all"] }
 rustix = { version = "1.1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
