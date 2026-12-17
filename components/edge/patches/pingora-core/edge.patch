@@ -3,7 +3,7 @@
 @@ -100,9 +100,9 @@
              session.set_keepalive(Some(self.performance.h1_idle_timeout()));
          }
-         if session.req_header().version == http::Version::HTTP_2 {
+         if session.as_downstream().is_http2() {
 -            session
 -                .as_downstream_mut()
 -                .set_write_timeout(Some(H2_RESPONSE_WRITE_TIMEOUT));
@@ -32,35 +32,67 @@
                      WriteTimedout if session.req_header().version == http::Version::HTTP_2 => 0,
                      WriteError | ReadError | ConnectionClosed => 0,
                      _ => 400,
-@@ -175,7 +176,7 @@
-             // A stalled response's H2 stream can be abandoned without tearing
-             // down its TCP connection or disrupting multiplexed siblings.
-             can_reuse_downstream: session.req_header().version == http::Version::HTTP_2
--                && error.etype() == &WriteTimedout
-+                && matches!(error.etype(), ReadTimedout | WriteTimedout)
-                 && error.esource() == &pingora::ErrorSource::Downstream,
+--- a/src/proxy/mod.rs
++++ b/src/proxy/mod.rs
+@@ -247,17 +247,25 @@
+         ctx: &mut Self::CTX,
+     ) -> Result<Box<HttpPeer>> {
+         let mut peer = self.select_upstream(session, ctx).await?;
++        let mut header_timeout = None;
+         if !session.is_upgrade_req() && !session.as_downstream().is_subrequest() {
+             if let Some((header, body)) = ctx
+                 .request_policy
+                 .as_ref()
+                 .and_then(|site| site.transfer_timeouts(&mut peer, session.req_header()))
+             {
++                header_timeout = Some(header);
+                 if ctx.transfer.is_none() {
+                     ctx.transfer = Some(prebuffer::Transfer::new(header, body));
+                 }
+             }
          }
++        if session.as_downstream().is_http2() {
++            let deadline = crate::runtime::performance::h2_body_deadline(
++                header_timeout.unwrap_or(peer.options.read_timeout),
++            );
++            session.as_downstream_mut().set_read_timeout(Some(deadline));
++        }
+         Ok(peer)
      }
+
 --- a/src/runtime/performance.rs
 +++ b/src/runtime/performance.rs
-@@ -573,6 +573,22 @@
+@@ -549,6 +549,17 @@
+ pub(crate) fn seconds(value: u64) -> Option<Duration> {
+     (value != 0).then(|| Duration::from_secs(value))
+ }
+
++/// Give a stalled downstream upload time to report its timeout before
++/// the selected origin's response-header timeout can mask it.
++pub(crate) fn h2_body_deadline(origin_read: Option<Duration>) -> Duration {
++    origin_read.map_or(Duration::from_secs(60), |timeout| {
++        (timeout.saturating_mul(4) / 5).clamp(
++            Duration::from_millis(250),
++            Duration::from_secs(60),
++        )
++    })
++}
++
+ fn nonzero(value: usize) -> Option<usize> {
+     (value != 0).then_some(value)
+@@ -623,6 +635,17 @@
              .map_or(default_h1_idle_timeout(), |s| s.startup.h1_idle_timeout)
      }
 
-+    /// Bound an incomplete H2 upload before the upstream response reader reaches
-+    /// its own inactivity timeout and reports a misleading 502. Keep a 20% margin
-+    /// under the configured upstream read timeout; when disabled, use 60 seconds.
++    /// Before origin selection (e.g. WAF prebuffering), use the node default.
 +    pub fn h2_request_body_timeout(&self) -> Duration {
-+        let upstream_read_timeout = self
++        let node_read = self
 +            .current()
 +            .policy
 +            .settings
 +            .as_ref()
 +            .map_or(30, |settings| settings.upstream.read_timeout);
-+        if upstream_read_timeout == 0 {
-+            return Duration::from_secs(60);
-+        }
-+        Duration::from_millis(upstream_read_timeout.saturating_mul(800).clamp(250, 60_000))
++        h2_body_deadline(seconds(node_read))
 +    }
 +
      pub fn reconcile(

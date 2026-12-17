@@ -141,3 +141,7 @@ jobs:
           source "$RUNNER_TEMP/edge-rfc/bin/activate"
           python3 -m pip install -r components/edge/tests/requirements-http3-conformance.txt
           sh components/edge/patches/check.sh
+
+      - name: Verify temporary Edge protocol patches (arm64)
+        if: matrix.arch == 'arm64'
+        run: sh components/edge/patches/check.sh --runtime-only

@@ -64,7 +64,9 @@ class InspectOrigin(Controller):
         self.server.forwarded_private_header.append(
             self.headers.get("x-openflare-internal-h3-auth") is not None
             or self.headers.get("x-openflare-internal-h3-ip") is not None
-            or self.headers.get("x-openflare-internal-h3-raw-target") is not None)
+            or self.headers.get("x-openflare-internal-h3-raw-target") is not None
+            or self.headers.get("trailer") is not None
+            or self.headers.get("te") is not None)
         super().do_GET()
 
     def do_POST(self):
@@ -107,7 +109,9 @@ class InspectOrigin(Controller):
         self.server.forwarded_private_header.append(
             self.headers.get("x-openflare-internal-h3-auth") is not None
             or self.headers.get("x-openflare-internal-h3-ip") is not None
-            or self.headers.get("x-openflare-internal-h3-raw-target") is not None)
+            or self.headers.get("x-openflare-internal-h3-raw-target") is not None
+            or self.headers.get("trailer") is not None
+            or self.headers.get("te") is not None)
         super().do_POST()
 
     def do_HEAD(self):
@@ -628,8 +632,10 @@ def main(edge_binary: str, h3_binary: str):
                             headers=[f"content-length: {len(large_body)}"] if declared else [])
                         assert valid_trailer["status"] == 200, (declared, valid_trailer)
                     tiny_trailer = probe(path="/waf-body-fixture", method="POST",
-                        body="tiny", headers=["content-length: 4"], trailers=["x-unexpected: trailer"])
+                        body="tiny", headers=["content-length: 4", "te: trailers", "trailer: x-unexpected"],
+                        trailers=["x-unexpected: trailer"])
                     assert tiny_trailer["status"] == 200, tiny_trailer
+                    assert not any(origin.forwarded_private_header), origin.forwarded_private_header
                     print("PASS valid HTTP/3 request trailers for eager and streamed uploads", flush=True)
                     methods = [
                         ("OPTIONS", None, "/options", "options"),

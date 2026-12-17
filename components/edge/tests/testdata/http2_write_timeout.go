@@ -166,6 +166,23 @@ func run(client *http.Client, host string, wait time.Duration, resets <-chan tim
 	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || stalled.conn == nil {
 		return fmt.Errorf("expected stalled HTTP/2 response: protocol=%s status=%s", resp.Proto, resp.Status)
 	}
+	localReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+host+"/local-waf-stall", nil)
+	if err != nil {
+		return err
+	}
+	localReq.Header.Set("User-Agent", "local-waf-stall")
+	var localSeen observation
+	localReq = localReq.WithContext(httptrace.WithClientTrace(localReq.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { localSeen = observation{info.Conn, info.Reused} },
+	}))
+	localResp, err := client.Do(localReq)
+	if err != nil {
+		return fmt.Errorf("local WAF response header: %w", err)
+	}
+	defer localResp.Body.Close()
+	if localResp.StatusCode != 403 || localResp.ProtoMajor != 2 || localSeen.conn != stalled.conn || !localSeen.reused {
+		return fmt.Errorf("expected stalled local HTTP/2 WAF response on same conn: protocol=%s status=%s reused=%v", localResp.Proto, localResp.Status, localSeen.reused)
+	}
 	started := time.Now()
 	download := make(chan error, 1)
 	go func() { download <- slowDownload(client, host, stalled.conn) }()
@@ -180,21 +197,27 @@ func run(client *http.Client, host string, wait time.Duration, resets <-chan tim
 	if err := slowProgress(client, host, stalled.conn); err != nil {
 		return fmt.Errorf("progressive upload during response stall: %w", err)
 	}
-	// Reading this body would replenish its window. Observe the reset in
-	// the HTTP/2 reader instead, even while the sibling upload is running.
+	// Reading either body would replenish its window. Observe both resets in
+	// the HTTP/2 reader instead, even while sibling traffic runs.
 	var elapsed time.Duration
-	select {
-	case reset := <-resets:
-		elapsed = reset.Sub(started)
-		if elapsed < 50*time.Second || elapsed > wait {
-			return fmt.Errorf("unexpected HTTP/2 CANCEL at %s", elapsed)
+	for i := 0; i < 2; i++ {
+		select {
+		case reset := <-resets:
+			elapsed = reset.Sub(started)
+			if elapsed < 50*time.Second || elapsed > wait {
+				return fmt.Errorf("unexpected HTTP/2 CANCEL #%d at %s", i+1, elapsed)
+			}
+		case <-time.After(wait - time.Since(started)):
+			return fmt.Errorf("expected 2 HTTP/2 CANCELs within %s, got %d", wait, i)
 		}
-	case <-time.After(wait - time.Since(started)):
-		return fmt.Errorf("no HTTP/2 CANCEL within %s", wait)
 	}
 	_, readErr := io.Copy(io.Discard, resp.Body)
 	if readErr == nil || !strings.Contains(readErr.Error(), "CANCEL") {
-		return fmt.Errorf("expected CANCEL on stalled stream, got %v", readErr)
+		return fmt.Errorf("expected CANCEL on stalled proxied stream, got %v", readErr)
+	}
+	_, localReadErr := io.Copy(io.Discard, localResp.Body)
+	if localReadErr == nil || !strings.Contains(localReadErr.Error(), "CANCEL") {
+		return fmt.Errorf("expected CANCEL on stalled local WAF stream, got %v", localReadErr)
 	}
 	after, err := get(client, host, "/test")
 	if err != nil {
@@ -234,7 +257,7 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 }
 
 func checkIdleUpload(client *http.Client, host string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer writer.Close()
@@ -249,7 +272,9 @@ func checkIdleUpload(client *http.Client, host string) error {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || time.Since(started) < 20*time.Second {
+			elapsed := time.Since(started)
+			// A five-second site read timeout should leave four seconds to receive upload data.
+			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || elapsed < 3*time.Second {
 				err = fmt.Errorf("unexpected response %s after %s", resp.Status, time.Since(started))
 			}
 		}
@@ -281,7 +306,7 @@ func main() {
 		panic("invalid PEM certificate")
 	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	resets := make(chan time.Time, 1)
+	resets := make(chan time.Time, 4)
 	tr := &http.Transport{
 		HTTP2: &http.HTTP2Config{CountError: func(kind string) {
 			if kind == "recv_rststream_CANCEL" {

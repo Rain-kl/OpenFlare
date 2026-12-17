@@ -8,7 +8,9 @@ Pingora Core 0.9.1 的下游 HTTP/2 响应写入已经支持超时，但 Edge �
 
 ## Decision
 
-继续使用 crates.io 的 Pingora Core 0.9.1，不在本贡献里维护源码副本。只对 HTTP/2 下游请求设置 60 秒的 `ServerSession::set_write_timeout`，该超时覆盖整个写调用，获得部分窗口额度不会重置外层计时。Edge 把本地策略响应分成最多 16 KiB 的块，每次写入单独计时。单块耗时超过 60 秒仍会中止，按每次流控进展重置计时需要 Pingora 支持。将 WriteTimedout 分类为当前下游流的中断，不额外写第二条 HTTP 错误响应，并通过 FailToProxy 允许现有 H2 连接承载其他请求；HTTP/1.1 路径和正常进行中的上传不设置该写入超时。
+继续使用 crates.io 的 Pingora Core 0.9.1，不在本贡献里维护源码副本。只对 HTTP/2 下游请求设置 60 秒的 `ServerSession::set_write_timeout`，该超时覆盖整个写调用，获得部分窗口额度不会重置外层计时。Edge 把本地策略响应和 Pages 静态文件分成最多 16 KiB 的块，每次写入单独计时。单块耗时超过 60 秒仍会中止，按每次流控进展重置计时需要 Pingora 支持。Pages 的 OFPD 数据块仍保留独立的 15 秒外层时限。HTTP/1.1 写入和上传读取不受本次调整影响。
+
+直接写本地响应时，Pingora 外层超时返回的 `WriteTimedout` 未标明来源。Edge 将它归为下游错误，WAF 拦截页也向上传递写入失败。`FailToProxy.can_reuse_downstream` 保持为 `false`。在请求过滤阶段出错时，设为 `true` 会让 Pingora 调用 `finish()`，给未写完的响应发送正常的 `END_STREAM`。丢弃未完成的 H2 会话会取消当前流，底层连接由独立的接收循环管理。
 
 测试以真实 Edge、TLS 和 HTTP/2 客户端复现：大型响应阻塞客户端 flow-control 窗口时，同一个 TCP 连接上的 GET 请求仍完成；缓慢上传每隔 13 秒继续发送 DATA 并完成；过期的响应 stream 收到 CANCEL，随后新的 GET 仍复用原连接。独立测试客户端只信任临时签发的 SAN 证书，没有跳过 TLS 证书校验。
 
@@ -29,6 +31,8 @@ Pingora Core 0.9.1 的下游 HTTP/2 响应写入已经支持超时，但 Edge �
 ## Verification
 
 使用 Linux x86-64 本地 Edge Debug 编译与独立 Go `net/http` HTTP/2 wire 客户端验证，输出 `ALL_HTTP2_FLOW_CONTROL_ISOLATION_GATES_PASS`。使用 Go HTTP2Config.CountError 记录接收 CANCEL 的实际时刻，约 60 秒。并发 GET、渐进 POST、耗时超过 60 秒的 32 MiB 下载和复位后的 GET 都在同一连接完成。测试不代表 Docker、ARM64 发布包或公网/NAT 测试完成。
+
+以上验证记录来自原 PR。合并后对本地写入和错误收尾路径的调整仅做了静态审查。
 
 ## 参与模型及分工
 

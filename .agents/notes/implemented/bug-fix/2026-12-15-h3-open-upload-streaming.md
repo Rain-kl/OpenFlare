@@ -14,6 +14,10 @@ Status: implemented
 
 HTTP/3 TE: trailers 在 Edge 入口与 h3 解析器均按 ASCII 不区分大小写判断，避免两个校验层产生不一致的拒绝。Pingora 没有接收请求 trailers 的接口，合法的尾部字段在 Edge 丢弃。请求头格式错误或 Content-Length 与 DATA 不符时，使用 H3_MESSAGE_ERROR 复位请求流。
 
+预读和流式上传共用 `read_body_chunk`。h3 负责帧解析，Edge 在丢弃尾部字段前检查连接控制字段、TE、Host 和 Content-Length。发现报文错误后直接复位流，向 Pingora 返回下游读取错误，避免再写 400。传输中断保留原错误。读取超时在响应头发出前返回 408，发出后只中止未结束的响应。
+
+WAF 完整读到 FIN 后，回放队列里仍可能有数据，单看 `is_body_done()` 会把已结束的上传当成双工上传。此时用完整字节数补齐长度，部分预读保持长度未知。站点自定义头不能覆盖 HTTP/3 回源报文的长度或传输编码，否则 Pingora 可能跳过必要的分块编码。
+
 原生 HTTP/3 ingress 的总体边界与同一策略栈的设计见 [HTTP/3 原生接入](../architecture/2026-12-07-http3-ingress.md)，本篇仅替代其中“未声明长度正文必须先等待 FIN”的旧决定。
 
 ## Alternatives considered
@@ -35,6 +39,8 @@ HTTP/3 TE: trailers 在 Edge 入口与 h3 解析器均按 ASCII 不区分大小�
 双工回归要求客户端在发送超过 64 KiB 的 WAF 检查前缀后、请求 FIN 之前实际收到响应头，随后继续上传。若启用正文检查，真实客户端发送 16 KiB 后暂停也可能与源站互相等待。WAF 要等到正文超过 64 KiB 或 FIN 才会放行。
 
 在独立 Linux x86-64 Edge Debug 二进制上执行的 `cargo check --locked`、`cargo build --locked` 和 `components/edge/tests/http3_runtime.py` 已通过：与同一 Pingora 的 HTTP/1.1/HTTP/2 TCP fallback、WAF、缓存、认证、TLS 轮换和退出场景均保留；新增 POST/PUT/PATCH 未声明长度双工上传在客户端收到 HEADERS 后仍完整交付正文，并验证未声明长度超过 8 MiB 时返回 413；无正文 OPTIONS/DELETE 不强制关闭正常的 H1 回源连接。上述本地结果不代表 CI、实际公网/NAT 或 Docker 构建已经验证。
+
+以上验证记录来自原 PR。合并后的错误处理、尾部字段校验和 WAF 回放调整仅做了静态审查。
 
 ## 参与模型及分工
 

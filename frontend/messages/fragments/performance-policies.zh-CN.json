@@ -279,6 +279,34 @@
       "gzip_min_length": {
         "label": "最小压缩长度（字节）",
         "help": "响应声明的长度小于此值时跳过压缩。"
+      },
+      "response_header_timeout": {
+        "label": "响应头等待超时（秒）",
+        "help": "等待源站响应头的时间。未设置时沿用回源读取超时。"
+      },
+      "response_body_timeout": {
+        "label": "响应体空闲超时（秒）",
+        "help": "限制相邻响应数据块之间的等待时间。未设置时沿用回源读取超时。"
+      },
+      "downstream_write_timeout": {
+        "label": "向客户端写入超时（秒）",
+        "help": "限制向客户端写入响应时的等待时间。"
+      },
+      "upstream_identity": {
+        "label": "请求源站返回未压缩内容",
+        "help": "向源站发送 Accept-Encoding: identity。仅在请求阶段生效。"
+      },
+      "cache_bypass": {
+        "label": "绕过缓存",
+        "help": "直接回源，本次请求跳过缓存读写。"
+      },
+      "cache_no_store": {
+        "label": "禁止写入缓存",
+        "help": "阻止本次响应写入节点缓存，已有缓存仍可读取。"
+      },
+      "flush_immediately": {
+        "label": "即时转发",
+        "help": "分块写出响应，避免合并待发送的数据块。源站和压缩器仍可能缓冲数据。"
       }
     },
     "nodeTab": "节点策略",
@@ -304,6 +332,31 @@
     "searchSites": "搜索站点名称或 ID",
     "noMatch": "没有符合筛选条件的站点。",
     "noSites": "当前没有可选站点。",
-    "batchLimit": "每次最多选择 10000 个站点。"
+    "batchLimit": "每次最多选择 10000 个站点。",
+    "conditions": {
+      "title": "条件覆盖",
+      "count": "{count} 条条件规则",
+      "hint": "同一阶段按列表顺序逐项取首个匹配值。响应规则可覆盖请求规则，其余参数沿用站点与节点设置。请先将节点升级至支持 site-performance-v2 的版本。",
+      "request": "请求阶段",
+      "response": "响应阶段",
+      "add_request": "添加请求规则",
+      "add_response": "添加响应规则",
+      "preset": "从预设开始",
+      "stream": "通用流式传输",
+      "llm": "大模型 API 优化",
+      "up": "提高优先级",
+      "down": "降低优先级",
+      "invalid": "请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。",
+      "method": "请求方法",
+      "path": "精确路径",
+      "path_prefix": "路径前缀",
+      "header_name": "请求头名称",
+      "header_value": "请求头值",
+      "content_type": "响应类型（MIME）",
+      "status": "响应状态码",
+      "matchHint": "填写的条件须全部匹配。路径以 / 开头，不含查询参数。请求头名称和值须成对填写。响应类型支持 text/* 等通配形式。",
+      "remove": "移除覆盖",
+      "addField": "添加覆盖参数"
+    }
   }
 }

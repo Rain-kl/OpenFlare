@@ -60,13 +60,23 @@ sudo bash install-openflare-edge.sh \
 | `--offline-tls-lease-secs SEC` | 离线信任期限（1–604800 秒），需与密钥文件配合使用 | `3600` |
 | `--no-service` | 仅安装文件，不创建 systemd 服务 | `false` |
 
+## HTTP/2 响应写入超时
+
+HTTP/2 单次响应写入的时限为 60 秒。超时后 Edge 取消当前流，同一连接上的其他请求仍可继续。下载总时长可以超过 60 秒。Edge 将本地策略响应和 Pages 静态文件拆成最多 16 KiB 的块，每次写完一块后重新计时。单次写入期间，即使客户端释放了部分流控窗口，计时也不会重置。Pages 的 OFPD 数据块仍受原有的 15 秒写入时限约束。
+
 ## 实验性 HTTP/3（QUIC）接入
 
 从源码构建时可通过 `docker build -f docker/Dockerfile.edge --build-arg EDGE_PROTOCOL_PATCHES=1 .` 验证临时 HTTP/2、HTTP/3 和 QUIC 协议补丁。默认值为 `0`，使用未修改的发布版依赖。该参数只在构建时生效，不会开启 HTTP/3 监听。补丁清单、验证和移除步骤见源码目录 `components/edge/patches/README.md`。
 
 HTTP/3 默认关闭。通过 `openflare-edge run --http3-listen 0.0.0.0:443` 或 Linux 安装器的 `--http3-listen 0.0.0.0:443` 显式开启；同时保留独立的 HTTPS/TCP 监听器，以提供 HTTP/2/HTTP/1.1 回退。UDP 与 TCP 可以使用相同端口号，但必须单独允许 UDP 入站。QUIC 使用当前节点已授权的 TLS 证书和内存私钥进行 TLS 1.3 握手，禁止 0-RTT。不需要为 H3 请求建立新的 HTTPS/HTTP/2 回环连接，也不需要共享的本地中继令牌；因此 HTTPS/TCP 监听地址不再因 H3 而强制限定为通配或回环地址。
 
-只有启用 HTTPS 与 HTTP/2 的站点才允许 HTTP/3 接入并发布短期 `Alt-Svc` 通告。每个 H3 请求通过 Pingora 的 Custom Session 直接进入现有路由、SCEF/WAF、认证、Pages、缓存和源站代理组件；真实来源 IP 由 QUIC 握手确认，无须依赖私有 HTTP 头部。声明长度的正文上限为 256 MiB，超过 64 KiB 时按流读取。未声明长度的上传按流读取，累计上限为 8 MiB。开启正文检查时，WAF 可能需要等待超过 64 KiB 的数据或 FIN 后才回源。预读的小正文共享 32 MiB 暂存额度，最后一个切片释放时归还。合法的请求 trailers 在 Edge 处丢弃，不回传源站。当前不支持 Extended CONNECT、WebTransport 和 Datagrams；停止服务时最多排空 8 秒，旧 QUIC 会话不能保证跨 `SO_REUSEPORT` 重叠更新无损迁移。启用前需在受控 staging 环境验证真实 UDP/NAT、防火墙策略和热升级行为，勿直接在生产系统启用。
+只有启用 HTTPS 与 HTTP/2 的站点才允许 HTTP/3 接入并发布短期 `Alt-Svc` 通告。每个 H3 请求通过 Pingora 的 Custom Session 直接进入现有路由、SCEF/WAF、认证、Pages、缓存和源站代理组件；真实来源 IP 由 QUIC 握手确认，无须依赖私有 HTTP 头部。
+
+声明长度的正文上限为 256 MiB，超过 64 KiB 时按流读取。Edge 校验长度后才发送成功响应。未声明长度的上传上限为 8 MiB，源站可以提前返回响应头。开启正文检查时，WAF 可能要等到收到超过 64 KiB 的数据或上传结束才放行。预读的小正文共享 32 MiB 暂存额度，最后一个切片释放时归还。
+
+Edge 根据实际上传情况设置回源报文长度，忽略站点自定义请求头中的 `Content-Length` 和 `Transfer-Encoding`。合法的请求尾部字段会在 Edge 丢弃。长度不符或尾部含连接控制、长度、主机字段时，Edge 以 `H3_MESSAGE_ERROR` 复位请求流。读取正文超时且尚未发出响应时返回 408，超过正文上限时返回 413。若响应头已经发出，Edge 只能中止仍在传输的响应。
+
+当前不支持 Extended CONNECT、WebTransport 和 Datagrams；停止服务时最多排空 8 秒，旧 QUIC 会话不能保证跨 `SO_REUSEPORT` 重叠更新无损迁移。启用前需在受控 staging 环境验证真实 UDP/NAT、防火墙策略和热升级行为，勿直接在生产系统启用。
 
 Docker 容器需额外映射 `-p 443:8443/udp`，并设置 `OPENFLARE_EDGE_HTTP3_LISTEN=0.0.0.0:8443`、`OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT=443`；默认部署模板**不会**自动开放 UDP 443。先在测试节点使用支持 QUIC 的客户端执行 `curl --http3-only https://<站点域名>/`，核对实际返回码、证书与访问策略；确保不支持 QUIC 时 TCP 仍能正常访问。
 

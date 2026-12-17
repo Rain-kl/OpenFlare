@@ -36,6 +36,9 @@ impl ProxyService {
             session.as_downstream_mut().set_read_timeout(None);
             return Ok(());
         }
+        if response.status.is_informational() {
+            return Ok(());
+        }
         if route.site_auth_ttl_hours != 0 {
             response.insert_header("cache-control", "private, no-store")?;
         }
@@ -75,9 +78,23 @@ impl ProxyService {
             .as_ref()
             .map(|s| s.compression)
             .unwrap_or_default();
-        let gzip = route
-            .performance
+        let effective = ctx
+            .request_policy
             .as_ref()
+            .map(|site| site.response_settings(session.req_header(), response));
+        if let Some(policy) = &effective {
+            if let Some(transfer) = &ctx.transfer {
+                transfer.received_header(policy);
+            }
+            if let Some(timeout) = policy.downstream_write_timeout {
+                session
+                    .as_downstream_mut()
+                    .set_write_timeout(crate::runtime::performance::seconds(timeout));
+            }
+        }
+        let gzip = effective
+            .as_ref()
+            .or(route.performance.as_deref())
             .map_or(node, |site| site.compression(node));
         if gzip.gzip_enabled && should_compress(response, gzip.gzip_min_length) {
             if let Some(compression) = session
@@ -172,11 +189,9 @@ impl ProxyService {
         }
         pingora::proxy::FailToProxy {
             error_code: status,
-            // A stalled response's H2 stream can be abandoned without tearing
-            // down its TCP connection or disrupting multiplexed siblings.
-            can_reuse_downstream: session.req_header().version == http::Version::HTTP_2
-                && error.etype() == &WriteTimedout
-                && error.esource() == &pingora::ErrorSource::Downstream,
+            // On a local error Pingora would call finish() and send END_STREAM
+            // on a truncated response. Dropping the H2 stream keeps siblings alive.
+            can_reuse_downstream: false,
         }
     }
 }
@@ -198,29 +213,108 @@ fn origin_error_body(
 }
 
 fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
-    if response.status != http::StatusCode::OK {
-        return false;
-    }
+    use http::{header, StatusCode};
+
+    let status = response.status;
     let headers = &response.headers;
-    if headers.contains_key(http::header::CONTENT_RANGE)
-        || headers.contains_key(http::header::CONTENT_ENCODING)
+
+    // 排除无响应体及部分内容响应
+    if status.is_informational()
+        || matches!(
+            status,
+            StatusCode::NO_CONTENT
+                | StatusCode::RESET_CONTENT
+                | StatusCode::NOT_MODIFIED
+                | StatusCode::PARTIAL_CONTENT
+        )
     {
         return false;
     }
-    let size = headers
-        .get("content-length")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
+
+    // 排除范围响应及已编码响应
+    if headers.contains_key(header::CONTENT_RANGE)
+        || headers.contains_key(header::CONTENT_ENCODING)
+    {
+        return false;
+    }
+
+    // 遵循 Cache-Control: no-transform
+    if headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.trim().eq_ignore_ascii_case("no-transform"))
+    {
+        return false;
+    }
+
+    // 检查最小压缩体积，允许未知长度
+    if let Some(size) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        if size == 0 || size < minimum {
+            return false;
+        }
+    }
+
+    // 标准化 MIME 类型
     let content = headers
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    size.is_none_or(|size| size >= minimum)
-        && (content.starts_with("text/")
-            || content.starts_with("application/json")
-            || content.starts_with("application/javascript")
-            || content.starts_with("application/xml")
-            || content.starts_with("image/svg+xml"))
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+
+    // 排除实时流式响应及 gRPC
+    if matches!(
+        content.as_str(),
+        "text/event-stream"
+            | "application/x-ndjson"
+            | "application/ndjson"
+            | "application/json-seq"
+            | "application/stream+json"
+    ) || content.starts_with("application/grpc")
+    {
+        return false;
+    }
+
+    // 可压缩 MIME 类型
+    content.starts_with("text/")
+        || (content.starts_with("application/")
+            && (content.ends_with("+json")
+                || content.ends_with("+xml")))
+        || matches!(
+            content.as_str(),
+            "application/json"
+                | "application/javascript"
+                | "application/x-javascript"
+                | "application/ecmascript"
+                | "application/x-ecmascript"
+                | "application/xml"
+                | "application/wasm"
+                | "application/graphql"
+                | "application/sql"
+                | "application/yaml"
+                | "application/x-yaml"
+                | "application/toml"
+                | "application/rtf"
+                | "application/x-tar"
+                | "application/postscript"
+                | "application/x-font-ttf"
+                | "application/x-font-otf"
+                | "application/vnd.ms-fontobject"
+                | "image/svg+xml"
+                | "font/ttf"
+                | "font/otf"
+                | "font/sfnt"
+                | "font/collection"
+        )
 }
 
 pub(super) async fn respond_waf_block(
@@ -242,7 +336,7 @@ pub(super) async fn respond_waf_block(
         .write_response_header(Box::new(response), end_of_stream)
         .await?;
     if !end_of_stream {
-        write_local_body(session, body.into_bytes().into()).await?;
+        write_local_body(session, body.into_bytes().into(), true).await?;
     }
     Ok(())
 }
@@ -250,16 +344,29 @@ pub(super) async fn respond_waf_block(
 // Pingora bounds an entire write_body call, including successive waits for
 // flow-control credit. Give large local H2 responses a fresh deadline for
 // each frame-sized chunk without copying or changing H1/H3 write boundaries.
-async fn write_local_body(session: &mut Session, mut data: bytes::Bytes) -> Result<()> {
+pub(crate) async fn write_local_body(
+    session: &mut Session,
+    mut data: bytes::Bytes,
+    end: bool,
+) -> Result<()> {
     const CHUNK: usize = 16 * 1024;
-    if session.req_header().version == http::Version::HTTP_2 {
-        while data.len() > CHUNK {
-            session
-                .write_response_body(Some(data.split_to(CHUNK)), false)
-                .await?;
+    if session.req_header().version != http::Version::HTTP_2 {
+        return session.write_response_body(Some(data), end).await;
+    }
+    loop {
+        let chunk = data.split_to(data.len().min(CHUNK));
+        // Pingora's outer H2 write timeout has no source on direct writes.
+        session
+            .write_response_body(Some(chunk), end && data.is_empty())
+            .await
+            .map_err(|error| match error.etype() {
+                WriteTimedout => error.into_down(),
+                _ => error,
+            })?;
+        if data.is_empty() {
+            return Ok(());
         }
     }
-    session.write_response_body(Some(data), true).await
 }
 
 pub(super) async fn respond_policy_decision(
@@ -289,7 +396,7 @@ pub(super) async fn respond_policy_decision(
             )
             .await?;
         if !body.is_empty() && session.req_header().method != http::Method::HEAD {
-            write_local_body(session, body.into_bytes().into()).await?;
+            write_local_body(session, body.into_bytes().into(), true).await?;
         }
         return Ok(true);
     }
@@ -319,7 +426,7 @@ pub(super) async fn serve_pow_static(session: &mut Session, path: &str) -> Resul
         .write_response_header(Box::new(response), end_of_stream)
         .await?;
     if !end_of_stream {
-        write_local_body(session, contents.to_vec().into()).await?;
+        write_local_body(session, contents.to_vec().into(), true).await?;
     }
     Ok(true)
 }
@@ -363,7 +470,7 @@ impl ProxyService {
             .write_response_header(Box::new(response), end_of_stream)
             .await?;
         if !end_of_stream {
-            write_local_body(session, body.into_bytes().into()).await?;
+            write_local_body(session, body.into_bytes().into(), true).await?;
         }
         Ok(true)
     }

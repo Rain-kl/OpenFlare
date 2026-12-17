@@ -36,8 +36,9 @@ build. No registry checkout, shared Cargo configuration or release lock is edite
 
 The patches modify the listed releases under their [upstream licenses](../../../THIRD_PARTY_LICENSES.md).
 Archive license files stay with the staged sources. The other rustls line is
-unchanged. The Edge H2 adapter uses 80% of the node upstream read timeout
-(capped at 60 seconds, also 60 seconds when disabled). The 8 MiB limit for
+unchanged. The Edge H2 adapter uses 80% of the selected origin's response-header timeout
+(capped at 60 seconds, also 60 seconds when disabled). Before selecting an
+origin, the node default applies, including while buffering for WAF. The 8 MiB limit for
 undeclared H3 uploads and the policy disabling 0-RTT remain in effect.
 
 ## Verify and retire
@@ -50,6 +51,12 @@ python3 -m venv .local/edge-rfc
 python3 -m pip install -r components/edge/tests/requirements-http3-conformance.txt
 sh components/edge/patches/check.sh
 ```
+
+On native Linux ARM64, run `sh components/edge/patches/check.sh --runtime-only`.
+This covers the patched locked Edge build and tests plus loopback HTTP/3,
+including empty DATA. The dedicated HTTP/2 deadline checks, UDP translation and
+loss, and the full conformance suite still run on amd64; h3spec has no Linux
+ARM64 binary for the pinned release.
 
 The runner removes its own staging directory. It uses a separate Cargo target
 by default. The localhost suite downloads and verifies the pinned h3spec binary

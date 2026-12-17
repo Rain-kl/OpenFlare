@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use bytes::{Buf, Bytes};
-use h3::error::Code;
+use h3::error::{Code, StreamError};
 use h3_quinn::Connection as H3Connection;
 use http::header::{CONTENT_LENGTH, COOKIE, HOST, TE};
 use pingora::apps::HttpServerApp;
@@ -18,6 +18,7 @@ use rustls::{
 };
 use std::{
     fmt,
+    future::Future,
     net::SocketAddr,
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -458,22 +459,26 @@ fn hop_by_hop(name: &http::header::HeaderName) -> bool {
     )
 }
 
+fn has_connection_fields(fields: &http::HeaderMap) -> bool {
+    [
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "transfer-encoding",
+        "upgrade",
+    ]
+    .iter()
+    .any(|&name| fields.contains_key(name))
+}
+
 // HTTP/3 forbids HTTP/1.x connection controls; do not silently drop malformed
 // fields. A Host field, if present, must equal the :authority pseudo-header.
 fn validate_fields(
     headers: &http::HeaderMap,
     authority: &http::uri::Authority,
 ) -> std::result::Result<Option<u64>, http::StatusCode> {
-    for forbidden in [
-        "connection",
-        "keep-alive",
-        "proxy-connection",
-        "transfer-encoding",
-        "upgrade",
-    ] {
-        if headers.contains_key(forbidden) {
-            return Err(http::StatusCode::BAD_REQUEST);
-        }
+    if has_connection_fields(headers) {
+        return Err(http::StatusCode::BAD_REQUEST);
     }
     let mut hosts = headers.get_all(HOST).iter();
     if let Some(host) = hosts.next() {
@@ -510,6 +515,73 @@ fn validate_fields(
         }
     }
     Ok(length)
+}
+
+enum BodyFailure {
+    Malformed(&'static str),
+    Reject(http::StatusCode),
+    Transport(StreamError),
+}
+
+async fn read_frame<T>(
+    timeout: Option<Duration>,
+    operation: impl Future<Output = Result<T, StreamError>>,
+) -> Result<T, BodyFailure> {
+    let result = match timeout {
+        Some(duration) => tokio::time::timeout(duration, operation)
+            .await
+            .map_err(|_| BodyFailure::Reject(http::StatusCode::REQUEST_TIMEOUT))?,
+        None => operation.await,
+    };
+    result.map_err(|error| match error {
+        StreamError::StreamError {
+            code: Code::H3_MESSAGE_ERROR,
+            ..
+        } => BodyFailure::Malformed("malformed HTTP/3 request"),
+        StreamError::HeaderTooBig { .. } => {
+            BodyFailure::Reject(http::StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE)
+        }
+        _ => BodyFailure::Transport(error),
+    })
+}
+
+// Both staged and streamed requests must validate the same DATA and trailer
+// sequence. A declared length is already bounded at header admission.
+async fn read_body_chunk(
+    recv: &mut h3::server::RequestStream<h3_quinn::RecvStream, Bytes>,
+    timeout: Option<Duration>,
+    received: usize,
+    declared: Option<usize>,
+) -> Result<Option<Bytes>, BodyFailure> {
+    const MISMATCH: &str = "HTTP/3 Content-Length mismatch";
+    if let Some(mut data) = read_frame(timeout, recv.recv_data()).await? {
+        let size = data.remaining();
+        let total = received.saturating_add(size);
+        if let Some(length) = declared {
+            if total > length {
+                return Err(BodyFailure::Malformed(MISMATCH));
+            }
+        } else if total > MAX_UNDECLARED_BODY {
+            return Err(BodyFailure::Reject(http::StatusCode::PAYLOAD_TOO_LARGE));
+        }
+        return Ok(Some(data.copy_to_bytes(size)));
+    }
+    if declared.is_some_and(|length| received != length) {
+        return Err(BodyFailure::Malformed(MISMATCH));
+    }
+    if let Some(fields) = read_frame(timeout, recv.recv_trailers()).await? {
+        // TE is permitted only in request headers. Trailers cannot redefine
+        // framing or routing, even though Pingora has no sink for them.
+        if has_connection_fields(&fields)
+            || fields.contains_key(TE)
+            || fields.contains_key(CONTENT_LENGTH)
+            || fields.contains_key(HOST)
+        {
+            return Err(BodyFailure::Malformed("invalid HTTP/3 request trailers"));
+        }
+        tracing::debug!(fields = fields.len(), "HTTP/3 request trailers discarded");
+    }
+    Ok(None)
 }
 
 // Pingora can retain a slice after H3Session hands off its last chunk. Tie
@@ -553,14 +625,16 @@ async fn forward(
         return send_status(&mut send, http::StatusCode::NOT_IMPLEMENTED).await;
     }
     let Some(authority) = request.uri().authority() else {
-        return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+        reset_malformed_request(&mut send, &mut recv);
+        return Ok(());
     };
     if request.uri().scheme_str() != Some("https") {
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
     let host = authority.host();
     if host.is_empty() || host.bytes().any(|b| b.is_ascii_control() || b == b'/') {
-        return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+        reset_malformed_request(&mut send, &mut recv);
+        return Ok(());
     }
     if !host.eq_ignore_ascii_case(&sni)
         || !context
@@ -572,7 +646,7 @@ async fn forward(
     }
     let declared_size = match validate_fields(request.headers(), authority) {
         Ok(size) => size,
-        Err(_status) => {
+        Err(_) => {
             reset_malformed_request(&mut send, &mut recv);
             return Ok(());
         }
@@ -596,12 +670,16 @@ async fn forward(
     }
     // The QUIC peer is carried by the session. The shared request filter uses
     // that peer, not a header, to decide whether to accept a client IP claim.
+    // Also strip hop-by-hop TE and Trailer declarations: valid H3 trailers are
+    // discarded at this boundary rather than forwarded to origins.
     for private in [
         "x-forwarded-for",
         "x-real-ip",
         "x-openflare-internal-h3-auth",
         "x-openflare-internal-h3-ip",
         "x-openflare-internal-h3-raw-target",
+        "te",
+        "trailer",
     ] {
         request.headers_mut().remove(private);
     }
@@ -627,15 +705,10 @@ async fn forward(
     }
     // Eager validation is safe for small declared bodies. A request without
     // Content-Length must reach the origin before FIN for duplex responses.
-    // H3Session retains the 8 MiB limit on undeclared streaming uploads.
-    let eager = bodyless || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY as u64);
+    let declared_size = declared_size.map(|size| size as usize);
     let mut buffer = None;
-    if eager {
-        let limit = if bodyless {
-            0
-        } else {
-            declared_size.unwrap_or_default() as usize
-        };
+    if bodyless || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY) {
+        let limit = declared_size.unwrap_or_default();
         let units = limit.div_ceil(STAGING_UNIT);
         let permit = if units == 0 {
             None
@@ -651,66 +724,38 @@ async fn forward(
                 }
             }
         };
-        let mut data = Vec::new();
+        let mut data = Vec::with_capacity(limit);
         loop {
-            let next = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(h3::error::StreamError::StreamError {
-                    code: Code::H3_MESSAGE_ERROR,
-                    ..
-                })) => {
+            match read_body_chunk(
+                &mut recv,
+                Some(BODY_IDLE_TIMEOUT),
+                data.len(),
+                declared_size,
+            )
+            .await
+            {
+                Ok(Some(chunk)) if bodyless && !chunk.is_empty() => {
+                    // A body on GET/HEAD without a declared length violates local policy.
+                    return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+                }
+                Ok(Some(chunk)) => data.extend_from_slice(&chunk),
+                Ok(None) => break,
+                Err(BodyFailure::Malformed(_)) => {
                     reset_malformed_request(&mut send, &mut recv);
                     return Ok(());
                 }
-                Ok(Err(_)) => return send_status(&mut send, http::StatusCode::BAD_REQUEST).await,
-                Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
-            };
-            let Some(mut chunk) = next else {
-                break;
-            };
-            let new_size = data.len().saturating_add(chunk.remaining());
-            if new_size > limit {
-                if bodyless && declared_size.is_none() {
-                    // A body on GET/HEAD is rejected by policy, not by H3 framing.
-                    return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
-                }
-                reset_malformed_request(&mut send, &mut recv);
-                return Ok(());
+                Err(BodyFailure::Reject(status)) => return send_status(&mut send, status).await,
+                Err(BodyFailure::Transport(error)) => return Err(error.into()),
             }
-            data.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
-        }
-        if declared_size.is_some_and(|size| size != data.len() as u64) {
-            reset_malformed_request(&mut send, &mut recv);
-            return Ok(());
-        }
-        match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await {
-            Ok(Ok(trailers)) => {
-                // The current Pingora CustomSession API has no request-trailer
-                // sink. Valid trailers are therefore discarded at this
-                // intermediary boundary; h3 validates their wire framing.
-                if let Some(trailers) = trailers {
-                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
-                }
-            }
-            Ok(Err(h3::error::StreamError::StreamError {
-                code: Code::H3_MESSAGE_ERROR,
-                ..
-            })) => {
-                reset_malformed_request(&mut send, &mut recv);
-                return Ok(());
-            }
-            Ok(Err(_)) => return send_status(&mut send, http::StatusCode::BAD_REQUEST).await,
-            Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
         }
         buffer = Some(finish_staging(data, permit));
     }
-    let effective_size = declared_size.or_else(|| buffer.as_ref().map(|bytes| bytes.len() as u64));
     let session = session::H3Session::new(
         request,
         (send, recv),
         peer,
         local,
-        effective_size.map(|size| size as usize),
+        declared_size,
         buffer,
         Arc::clone(&context.spool_slots),
     );

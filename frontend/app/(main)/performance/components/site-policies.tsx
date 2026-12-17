@@ -106,18 +106,22 @@ export function SitePolicies() {
           <TableBody>
             {policies.map((policy) => {
               const edit = '/performance/editor?scope=site&id=' + policy.id;
-              const overrides = Object.keys(policy.settings);
+              const overrides = Object.keys(policy.settings)
+                .filter((key) => key !== 'rules')
+                .map((key) => t('fields.' + key + '.label'));
+              if (policy.settings.rules?.length)
+                overrides.push(
+                  t('conditions.count', {
+                    count: policy.settings.rules.length,
+                  }),
+                );
               return (
                 <TableRow key={policy.id}>
                   <TableCell className='max-w-60 whitespace-normal break-all font-medium'>
                     {policy.name}
                   </TableCell>
                   <TableCell className='max-w-md whitespace-normal text-muted-foreground'>
-                    {overrides.length
-                      ? overrides
-                          .map((key) => t('fields.' + key + '.label'))
-                          .join(' · ')
-                      : t('inherit')}
+                    {overrides.length ? overrides.join(' · ') : t('inherit')}
                   </TableCell>
                   <TableCell className='tabular-nums'>
                     {counts.get(policy.id) ?? 0}

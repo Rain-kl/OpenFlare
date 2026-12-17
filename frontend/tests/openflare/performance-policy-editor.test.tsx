@@ -11,8 +11,10 @@ import { PerformanceSection } from '@/app/(main)/proxy-routes/detail/components/
 import {
   PerformanceService,
   SitePerformanceService,
+  type PerformanceParameter,
   type PerformancePolicies,
   type PerformancePolicy,
+  type PerformanceRule,
   type SitePerformancePolicies,
 } from '@/lib/services/openflare';
 import zhCN from '@/messages/zh-CN.json';
@@ -136,6 +138,110 @@ const siteListFixture: SitePerformancePolicies = {
     },
     { key: 'gzip_enabled', group: 'compression', default: true },
   ],
+};
+
+const siteV2Parameters: PerformanceParameter[] = [
+  ...siteListFixture.parameters,
+  { key: 'write_timeout', group: 'upstream', default: 30, min: 0, max: 86400 },
+  { key: 'gzip_level', group: 'compression', default: 5, min: 1, max: 9 },
+  {
+    key: 'gzip_min_length',
+    group: 'compression',
+    default: 1024,
+    min: 0,
+    max: 16777216,
+  },
+];
+
+const responseParameters: PerformanceParameter[] = [
+  {
+    key: 'response_body_timeout',
+    group: 'upstream',
+    default: 30,
+    min: 0,
+    max: 86400,
+  },
+  {
+    key: 'downstream_write_timeout',
+    group: 'upstream',
+    default: 60,
+    min: 0,
+    max: 86400,
+  },
+  { key: 'cache_no_store', group: 'cache', default: false },
+  { key: 'flush_immediately', group: 'upstream', default: false },
+  { key: 'gzip_enabled', group: 'compression', default: true },
+  { key: 'gzip_level', group: 'compression', default: 5, min: 1, max: 9 },
+  {
+    key: 'gzip_min_length',
+    group: 'compression',
+    default: 1024,
+    min: 0,
+    max: 16777216,
+  },
+];
+
+const ruleParameters: PerformanceParameter[] = [
+  {
+    key: 'response_header_timeout',
+    group: 'upstream',
+    default: 30,
+    min: 0,
+    max: 86400,
+  },
+  {
+    key: 'response_body_timeout',
+    group: 'upstream',
+    default: 30,
+    min: 0,
+    max: 86400,
+  },
+  {
+    key: 'downstream_write_timeout',
+    group: 'upstream',
+    default: 60,
+    min: 0,
+    max: 86400,
+  },
+  { key: 'upstream_identity', group: 'upstream', default: false },
+  { key: 'cache_bypass', group: 'cache', default: false },
+  { key: 'cache_no_store', group: 'cache', default: false },
+  { key: 'flush_immediately', group: 'upstream', default: false },
+  ...siteV2Parameters,
+];
+
+const siteRulePolicyFixture: PerformancePolicy = {
+  id: 12,
+  name: 'LLM Gateway',
+  is_default: false,
+  settings: {
+    read_timeout: 60,
+    rules: [
+      {
+        phase: 'request',
+        match: { method: 'POST', path_prefix: '/v1/' },
+        settings: { response_header_timeout: 180, write_timeout: 60 },
+      },
+      {
+        phase: 'response',
+        match: { content_type: 'text/event-stream' },
+        settings: {
+          gzip_enabled: false,
+          cache_no_store: true,
+          flush_immediately: true,
+          response_body_timeout: 90,
+        },
+      },
+    ],
+  },
+};
+
+const siteListV2Fixture: SitePerformancePolicies = {
+  ...siteListFixture,
+  policies: [sitePolicyFixture, siteRulePolicyFixture],
+  parameters: siteV2Parameters,
+  rule_parameters: ruleParameters,
+  response_parameters: responseParameters,
 };
 
 function renderWithProviders(ui: ReactNode) {
@@ -483,6 +589,364 @@ describe('Site performance policies and route assignment', () => {
 
     await waitFor(() =>
       expect(SitePerformanceService.assign).toHaveBeenCalledWith(0, [103]),
+    );
+  });
+
+  it('applies streaming and LLM presets and saves sparse conditional rules', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    renderWithProviders(<PolicyEditorPageClient />);
+
+    const streamPreset = await screen.findByTestId('preset-stream');
+    expect(screen.getByTestId('preset-llm')).toBeInTheDocument();
+    await user.click(streamPreset);
+
+    expect(screen.queryByTestId('preset-stream')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('preset-llm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rule-0-content_type')).toHaveValue(
+      'text/event-stream',
+    );
+    expect(screen.getByTestId('rule-0-response_body_timeout')).toHaveValue(90);
+    expect(screen.queryByTestId('rule-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('rule-0-delete'));
+    expect(screen.getByTestId('preset-stream')).toBeInTheDocument();
+    await user.click(screen.getByTestId('preset-llm'));
+
+    expect(screen.getByTestId('rule-0-method')).toHaveValue('POST');
+    expect(screen.getByTestId('rule-0-path_prefix')).toHaveValue('/v1/');
+    expect(screen.getByTestId('rule-0-path')).toBeDisabled();
+    expect(screen.getByTestId('rule-0-response_header_timeout')).toHaveValue(
+      180,
+    );
+    expect(screen.getByTestId('rule-0-write_timeout')).toHaveValue(60);
+
+    expect(screen.queryByTestId('rule-1-content_type')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('rule-1-toggle'));
+    expect(screen.getByTestId('rule-1-content_type')).toHaveValue(
+      'text/event-stream',
+    );
+    expect(screen.getByTestId('rule-1-response_body_timeout')).toHaveValue(90);
+
+    await user.type(screen.getByTestId('performance-name'), 'LLM Stream');
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'LLM Stream',
+        settings: {
+          rules: [
+            {
+              phase: 'request',
+              match: { method: 'POST', path_prefix: '/v1/' },
+              settings: { response_header_timeout: 180, write_timeout: 60 },
+            },
+            {
+              phase: 'response',
+              match: { content_type: 'text/event-stream' },
+              settings: {
+                gzip_enabled: false,
+                cache_no_store: true,
+                flush_immediately: true,
+                response_body_timeout: 90,
+              },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('edits, filters phase parameters, reorders, and removes conditional rules sparsely', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    renderWithProviders(<PolicyEditorPageClient />);
+
+    await user.click(await screen.findByTestId('add-request'));
+    expect(screen.queryByTestId('rule-0-content_type')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rule-0-status')).not.toBeInTheDocument();
+
+    await user.type(screen.getByTestId('rule-0-method'), 'get');
+    expect(screen.getByTestId('rule-0-method')).toHaveValue('GET');
+
+    await user.type(screen.getByTestId('rule-0-path'), '/api/chat');
+    expect(screen.getByTestId('rule-0-path_prefix')).toBeDisabled();
+    await user.clear(screen.getByTestId('rule-0-path'));
+    await user.type(screen.getByTestId('rule-0-path_prefix'), '/api/');
+    expect(screen.getByTestId('rule-0-path')).toBeDisabled();
+
+    await user.type(screen.getByTestId('rule-0-header_name'), 'X-Stream');
+    await user.type(screen.getByTestId('rule-0-header_value'), '1');
+
+    await user.click(screen.getByTestId('rule-0-add-field'));
+    expect(
+      await screen.findByTestId('rule-0-add-upstream_identity'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId('rule-0-add-cache_bypass'));
+    await user.click(screen.getByTestId('rule-0-cache_bypass'));
+    await user.click(await screen.findByTestId('rule-0-cache_bypass-true'));
+
+    await user.click(screen.getByTestId('rule-0-add-field'));
+    await user.click(
+      await screen.findByTestId('rule-0-add-response_header_timeout'),
+    );
+    expect(
+      screen.getByTestId('rule-0-response_header_timeout'),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByTestId('rule-0-remove-response_header_timeout'),
+    );
+    expect(
+      screen.queryByTestId('rule-0-response_header_timeout'),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('add-response'));
+    expect(screen.getByTestId('rule-1-content_type')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-1-status')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('rule-1-add-field'));
+    const addFlush = await screen.findByTestId('rule-1-add-flush_immediately');
+    expect(
+      screen.queryByTestId('rule-1-add-cache_bypass'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('rule-1-add-upstream_identity'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('rule-1-add-response_header_timeout'),
+    ).not.toBeInTheDocument();
+    await user.click(addFlush);
+    await user.click(screen.getByTestId('rule-1-flush_immediately'));
+    await user.click(
+      await screen.findByTestId('rule-1-flush_immediately-true'),
+    );
+
+    await user.type(screen.getByTestId('rule-1-content_type'), 'text/*');
+    await user.type(screen.getByTestId('rule-1-status'), '200');
+
+    expect(screen.getByTestId('rule-0-up')).toBeDisabled();
+    expect(screen.getByTestId('rule-1-down')).toBeDisabled();
+    await user.click(screen.getByTestId('rule-1-up'));
+
+    expect(screen.getByTestId('rule-0-content_type')).toHaveValue('text/*');
+    await user.click(screen.getByTestId('rule-1-toggle'));
+    expect(screen.getByTestId('rule-1-method')).toHaveValue('GET');
+
+    await user.type(screen.getByTestId('performance-name'), 'Ordered Rules');
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'Ordered Rules',
+        settings: {
+          rules: [
+            {
+              phase: 'response',
+              match: { content_type: 'text/*', status: 200 },
+              settings: { flush_immediately: true },
+            },
+            {
+              phase: 'request',
+              match: {
+                method: 'GET',
+                path_prefix: '/api/',
+                header_name: 'X-Stream',
+                header_value: '1',
+              },
+              settings: { cache_bypass: true },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('preserves rules when copying, omits empty rules on save, and shows rule count on site list', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    const { unmount: unmountList } = renderWithProviders(<PerformancePage />);
+
+    expect(
+      await screen.findByText('回源读取超时 · 2 条条件规则'),
+    ).toBeInTheDocument();
+    unmountList();
+
+    searchParamsMock.current = new URLSearchParams('scope=site&id=12&copy=1');
+    const { unmount: unmountCopy } = renderWithProviders(
+      <PolicyEditorPageClient />,
+    );
+
+    const copyName = await screen.findByTestId('performance-name');
+    expect(copyName).toHaveValue('');
+    expect(screen.getByTestId('performance-read_timeout')).toHaveValue(60);
+    expect(screen.getByTestId('rule-0')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-1')).toBeInTheDocument();
+
+    await user.type(copyName, 'Copied LLM');
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'Copied LLM',
+        settings: siteRulePolicyFixture.settings,
+      }),
+    );
+    unmountCopy();
+
+    searchParamsMock.current = new URLSearchParams('scope=site&id=12');
+    renderWithProviders(<PolicyEditorPageClient />);
+    await screen.findByTestId('rule-0');
+    await user.click(screen.getByTestId('rule-0-delete'));
+    await user.click(screen.getByTestId('rule-0-delete'));
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(12, {
+        name: 'LLM Gateway',
+        settings: { read_timeout: 60 },
+      }),
+    );
+    const savedCall = vi.mocked(SitePerformanceService.save).mock.calls[1]?.[1];
+    expect(savedCall?.settings).not.toHaveProperty('rules');
+  });
+
+  it('keeps node editor and v1 site schema compatible and enforces the 32-rule limit', async () => {
+    const { unmount: unmountNode } = renderWithProviders(
+      <PolicyEditorPageClient />,
+    );
+    await screen.findByTestId('performance-name');
+    expect(screen.queryByTestId('add-request')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('add-response')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('preset-stream')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('preset-llm')).not.toBeInTheDocument();
+    unmountNode();
+
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    const { unmount: unmountV1 } = renderWithProviders(
+      <PolicyEditorPageClient />,
+    );
+    await screen.findByTestId('performance-name');
+    expect(screen.queryByTestId('add-request')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('preset-stream')).not.toBeInTheDocument();
+    unmountV1();
+
+    const maxRules: PerformanceRule[] = Array.from({ length: 32 }, (_, i) => ({
+      phase: 'request',
+      match: { path: `/p/${i}` },
+      settings: { cache_bypass: true },
+    }));
+    vi.mocked(SitePerformanceService.list).mockResolvedValue({
+      ...siteListV2Fixture,
+      policies: [
+        {
+          id: 13,
+          name: 'Max Rules',
+          is_default: false,
+          settings: { rules: maxRules },
+        },
+      ],
+    });
+    searchParamsMock.current = new URLSearchParams('scope=site&id=13');
+    renderWithProviders(<PolicyEditorPageClient />);
+
+    expect(await screen.findByTestId('add-request')).toBeDisabled();
+    expect(screen.getByTestId('add-response')).toBeDisabled();
+  });
+
+  it('blocks invalid rules on submit and clears errors once fixed', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
+    searchParamsMock.current = new URLSearchParams('scope=site');
+    renderWithProviders(<PolicyEditorPageClient />);
+
+    await user.type(
+      await screen.findByTestId('performance-name'),
+      'Validation Test',
+    );
+    await user.click(screen.getByTestId('add-request'));
+    await user.click(screen.getByTestId('performance-save'));
+
+    expect(SitePerformanceService.save).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
+      ),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByTestId('rule-0-path'), 'api/v1?x=1');
+    await user.type(screen.getByTestId('rule-0-header_name'), 'X-Api');
+    await user.click(screen.getByTestId('rule-0-add-field'));
+    await user.click(await screen.findByTestId('rule-0-add-cache_bypass'));
+    await user.click(screen.getByTestId('performance-save'));
+
+    expect(SitePerformanceService.save).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
+      ),
+    ).toBeInTheDocument();
+
+    await user.clear(screen.getByTestId('rule-0-path'));
+    await user.type(screen.getByTestId('rule-0-path'), '/api/v1');
+    await user.type(screen.getByTestId('rule-0-header_value'), 'secret');
+
+    await user.click(screen.getByTestId('add-response'));
+    await user.type(
+      screen.getByTestId('rule-1-content_type'),
+      'text/event-stream',
+    );
+    await user.type(screen.getByTestId('rule-1-status'), '600');
+    await user.click(screen.getByTestId('rule-1-add-field'));
+    await user.click(
+      await screen.findByTestId('rule-1-add-response_body_timeout'),
+    );
+    const timeoutInput = screen.getByTestId('rule-1-response_body_timeout');
+    await user.clear(timeoutInput);
+    await user.type(timeoutInput, '86401');
+
+    await user.click(screen.getByTestId('rule-1-toggle'));
+    expect(screen.queryByTestId('rule-1-status')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('performance-save'));
+
+    expect(SitePerformanceService.save).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rule-1-status')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
+      ),
+    ).toBeInTheDocument();
+
+    await user.clear(screen.getByTestId('rule-1-status'));
+    await user.type(screen.getByTestId('rule-1-status'), '200');
+    await user.clear(screen.getByTestId('rule-1-response_body_timeout'));
+    await user.type(screen.getByTestId('rule-1-response_body_timeout'), '90');
+    await user.click(screen.getByTestId('performance-save'));
+
+    await waitFor(() =>
+      expect(SitePerformanceService.save).toHaveBeenCalledWith(undefined, {
+        name: 'Validation Test',
+        settings: {
+          rules: [
+            {
+              phase: 'request',
+              match: {
+                path: '/api/v1',
+                header_name: 'X-Api',
+                header_value: 'secret',
+              },
+              settings: { cache_bypass: false },
+            },
+            {
+              phase: 'response',
+              match: { content_type: 'text/event-stream', status: 200 },
+              settings: { response_body_timeout: 90 },
+            },
+          ],
+        },
+      }),
     );
   });
 });

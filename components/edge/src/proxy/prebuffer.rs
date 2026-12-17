@@ -193,6 +193,41 @@ fn clone_digest(digest: &Digest) -> Digest {
     }
 }
 
+// Pingora polls read_body_or_idle alongside upstream tasks on H1 and H2.
+// Keep the phase deadline across cancelled polls, resetting after a completed
+// downstream write so flow control does not count as an idle origin.
+#[derive(Debug)]
+pub(super) struct Transfer {
+    header: Option<Duration>,
+    body: Option<Duration>,
+    response: std::sync::OnceLock<(Option<Duration>, bool)>,
+}
+
+impl Transfer {
+    pub(super) fn new(header: Option<Duration>, body: Option<Duration>) -> Arc<Self> {
+        Arc::new(Self {
+            header,
+            body,
+            response: Default::default(),
+        })
+    }
+
+    pub fn received_header(&self, settings: &crate::runtime::performance::SitePerformance) {
+        self.response.get_or_init(|| {
+            (
+                settings
+                    .response_body_timeout
+                    .map_or(self.body, crate::runtime::performance::seconds),
+                settings.flush_immediately == Some(true),
+            )
+        });
+    }
+
+    fn idle(&self) -> Option<Duration> {
+        self.response.get().map_or(self.header, |(body, _)| *body)
+    }
+}
+
 /// Custom server session adapter holding prebuffered body chunks (>64 KiB) read in `request_filter`
 /// BEFORE upstream peer selection, replaying them verbatim and then streaming any unread tail (§10.3).
 pub(super) struct PrebufferedCustomSession {
@@ -202,6 +237,8 @@ pub(super) struct PrebufferedCustomSession {
     buffered_bytes: usize,
     reservation: Option<BufferReservation>,
     finished_cleanly: bool,
+    transfer: Option<Arc<Transfer>>,
+    deadline: Option<tokio::time::Instant>,
 }
 
 impl PrebufferedCustomSession {
@@ -211,6 +248,19 @@ impl PrebufferedCustomSession {
         session: &mut Session,
         buffered_chunks: VecDeque<Bytes>,
         reservation: Option<BufferReservation>,
+    ) {
+        Self::wrap(session, buffered_chunks, reservation, None);
+    }
+
+    pub(super) fn with_transfer(session: &mut Session, transfer: Arc<Transfer>) {
+        Self::wrap(session, VecDeque::new(), None, Some(transfer));
+    }
+
+    fn wrap(
+        session: &mut Session,
+        buffered_chunks: VecDeque<Bytes>,
+        reservation: Option<BufferReservation>,
+        transfer: Option<Arc<Transfer>>,
     ) {
         let placeholder = Box::new(ServerSession::new_custom(Box::new(())));
         let inner = std::mem::replace(&mut session.downstream_session, placeholder);
@@ -222,6 +272,8 @@ impl PrebufferedCustomSession {
             buffered_bytes,
             reservation,
             finished_cleanly: false,
+            transfer,
+            deadline: None,
         };
         *session.downstream_session = ServerSession::new_custom(Box::new(wrapper));
     }
@@ -341,7 +393,23 @@ impl CustomServerSession for PrebufferedCustomSession {
                 "PrebufferedCustomSession cannot duplex response after finish",
             ));
         };
-        inner.response_duplex_vec(tasks).await
+        let Some(transfer) = &self.transfer else {
+            return inner.response_duplex_vec(tasks).await;
+        };
+        let immediate = transfer.response.get().is_some_and(|(_, flush)| *flush);
+        let done = if immediate && tasks.len() > 1 {
+            let mut done = false;
+            for task in tasks {
+                done |= inner.response_duplex_vec(vec![task]).await?;
+            }
+            done
+        } else {
+            inner.response_duplex_vec(tasks).await?
+        };
+        if transfer.response.get().is_some() {
+            self.deadline = None;
+        }
+        Ok(done)
     }
 
     fn proxy_tasks_enabled(&self) -> bool {
@@ -481,6 +549,21 @@ impl CustomServerSession for PrebufferedCustomSession {
         let Some(inner) = self.inner.as_deref_mut() else {
             return Ok(None);
         };
+        if no_body_expected {
+            if let Some(idle) = self.transfer.as_ref().and_then(|t| t.idle()) {
+                let deadline = *self
+                    .deadline
+                    .get_or_insert_with(|| tokio::time::Instant::now() + idle);
+                return tokio::time::timeout_at(deadline, inner.read_body_or_idle(true))
+                    .await
+                    .map_err(|_| {
+                        pingora::Error::explain(
+                            pingora_error::ErrorType::HTTPStatus(504),
+                            "upstream response idle timeout",
+                        )
+                    })?;
+            }
+        }
         inner.read_body_or_idle(no_body_expected).await
     }
 
@@ -546,14 +629,25 @@ impl CustomServerSession for PrebufferedCustomSession {
             .map_or_else(Bytes::new, ServerSession::to_h1_raw)
     }
 
-    fn enable_retry_buffering(&mut self) {}
+    fn enable_retry_buffering(&mut self) {
+        if self.transfer.is_some() {
+            if let Some(inner) = self.inner.as_mut() {
+                inner.enable_retry_buffering();
+            }
+        }
+    }
 
     fn retry_buffer_truncated(&self) -> bool {
-        true
+        self.transfer.is_none()
+            || self
+                .inner
+                .as_ref()
+                .is_none_or(|inner| inner.retry_buffer_truncated())
     }
 
     fn get_retry_buffer(&self) -> Option<Bytes> {
-        None
+        self.transfer.as_ref()?;
+        self.inner.as_ref()?.get_retry_buffer()
     }
 
     async fn finish_custom(&mut self) -> Result<()> {

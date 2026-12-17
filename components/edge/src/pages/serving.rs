@@ -1,5 +1,6 @@
 use super::{PagesReleases, ofpd};
 use crate::protocol::config::{PagesDeployment, Route};
+use crate::proxy::write_local_body;
 use bytes::Bytes;
 use http::{Method, header};
 use pingora::{Error, Result, proxy::Session};
@@ -432,9 +433,7 @@ pub async fn serve_pages(
                 .map_err(|error| Error::because(InternalError, "read Pages file", error))?;
             length -= count as u64;
             pace_response_chunk(&mut next_write, count, response_rate).await;
-            session
-                .write_response_body(Some(Bytes::copy_from_slice(&buffer[..count])), length == 0)
-                .await?;
+            write_local_body(session, Bytes::copy_from_slice(&buffer[..count]), length == 0).await?;
         }
     }
     *cache_status = Some("PAGES_HIT");
@@ -785,12 +784,16 @@ async fn write_ofpd_block(
     response_rate: u64,
 ) -> Result<()> {
     pace_response_chunk(next_write, bytes.len(), response_rate).await;
-    timeout(
-        CLIENT_WRITE_TIMEOUT,
-        session.write_response_body(Some(bytes), end),
-    )
-    .await
-    .map_err(|error| Error::because(InternalError, "Pages client write timed out", error))?
+    timeout(CLIENT_WRITE_TIMEOUT, write_local_body(session, bytes, end))
+        .await
+        .map_err(|error| {
+            Error::because(
+                pingora_error::ErrorType::WriteTimedout,
+                "Pages client write timed out",
+                error,
+            )
+            .into_down()
+        })?
 }
 
 async fn missing_file(session: &mut Session, root: &Path, error: std::io::Error) -> Result<bool> {

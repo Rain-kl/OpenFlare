@@ -77,9 +77,23 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 	if len(snapshot.WAF.RequestWhitelist) > 0 {
 		capabilities = append(capabilities, pingoraWAFWhitelistCapability)
 	}
+	hasPerformance := false
 	for _, route := range snapshot.Routes {
-		if len(route.Performance) > 0 {
+		if len(route.Performance) == 0 {
+			continue
+		}
+		if !hasPerformance {
 			capabilities = append(capabilities, "site-performance-v1")
+			hasPerformance = true
+		}
+		var policy struct {
+			Rules []json.RawMessage `json:"rules"`
+		}
+		if err := json.Unmarshal(route.Performance, &policy); err != nil {
+			return "", err
+		}
+		if len(policy.Rules) > 0 {
+			capabilities = append(capabilities, "site-performance-v2")
 			break
 		}
 	}

@@ -4,6 +4,7 @@ export {
   sitePerformanceQueryKey,
 } from './performance.service';
 export type {
+  PerformanceRule,
   PerformanceNode,
   PerformanceSite,
   SitePerformancePolicies,

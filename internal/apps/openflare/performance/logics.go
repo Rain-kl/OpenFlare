@@ -201,9 +201,11 @@ func deletePolicy(ctx context.Context, id uint) error {
 
 // SitePolicyList exposes sparse settings and bindings, including disabled sites.
 type SitePolicyList struct {
-	Policies   []PolicyView                 `json:"policies"`
-	Sites      []site.PerformanceAssignment `json:"sites"`
-	Parameters []performance.Parameter      `json:"parameters"`
+	RuleParameters     []performance.Parameter      `json:"rule_parameters"`
+	ResponseParameters []performance.Parameter      `json:"response_parameters"`
+	Policies           []PolicyView                 `json:"policies"`
+	Sites              []site.PerformanceAssignment `json:"sites"`
+	Parameters         []performance.Parameter      `json:"parameters"`
 }
 
 func ListSitePolicies(ctx context.Context) (*SitePolicyList, error) {
@@ -219,7 +221,8 @@ func ListSitePolicies(ctx context.Context) (*SitePolicyList, error) {
 			return nil, err
 		}
 	}
-	return &SitePolicyList{Policies: policies, Sites: sites, Parameters: performance.SiteParameters}, nil
+	return &SitePolicyList{Policies: policies, Sites: sites, Parameters: performance.SiteParameters,
+		RuleParameters: performance.RuleParameters, ResponseParameters: performance.ResponseParameters}, nil
 }
 
 func SaveSitePolicy(ctx context.Context, id uint, request PolicyRequest) (*PolicyView, error) {

@@ -76,9 +76,42 @@ def main(binary: Path) -> None:
         key = edge.key.read_text()
         fingerprint = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
         edge.server.cert_keys = {"1": (fingerprint, key)}
+        local_stall_group = {
+            "id": 90,
+            "name": "local-waf-stall",
+            "enabled": True,
+            "is_global": False,
+            "graph": {
+                "entry": "ua",
+                "nodes": {
+                    "ua": {
+                        "type": "ua_check",
+                        "config": {
+                            "block_custom_ua": True,
+                            "custom_ua_patterns": ["^local-waf-stall$"],
+                        },
+                        "next": {"true": "allow", "false": "block"},
+                    },
+                    "block": {
+                        "type": "block",
+                        "config": {
+                            "status_code": 403,
+                            # Exceeds Go's 4 MiB H2 stream window so write_local_body stalls.
+                            "response_body": "B" * (6 * 1024 * 1024),
+                        },
+                    },
+                    "allow": {"type": "allow"},
+                },
+            },
+        }
+        options = {}
+        if os.environ.get("OPENFLARE_H2_READ_DEADLINES") == "1":
+            options["performance"] = {"read_timeout": 5}
         edge.server.active = release(
             2, edge.origin, edge.tls_origin, cert, key,
-            extra_routes=(route(edge.origin, 90, HOST),),
+            extra_routes=(route(edge.origin, 90, HOST, **options),),
+            extra_groups=(local_stall_group,),
+            extra_bindings=({"route_id": 90, "rule_group_ids": [90]},),
         )
         # The connection-level idle timeout must exceed the per-stream
         # writer deadline, otherwise the test cannot prove sibling reuse.

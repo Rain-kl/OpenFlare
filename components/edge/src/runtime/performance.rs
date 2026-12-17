@@ -158,10 +158,21 @@ impl Default for Compression {
     }
 }
 
+mod rules;
+
 // Absent fields inherit the node's live policy, including after a hot reload.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct SitePerformance {
+    #[serde(skip_serializing_if = "rules_empty")]
+    rules: Arc<[rules::Rule]>,
+    pub response_header_timeout: Option<u64>,
+    pub response_body_timeout: Option<u64>,
+    pub downstream_write_timeout: Option<u64>,
+    pub cache_bypass: Option<bool>,
+    pub cache_no_store: Option<bool>,
+    pub upstream_identity: Option<bool>,
+    pub flush_immediately: Option<bool>,
     pub max_retries: Option<usize>,
     connection_timeout: Option<u64>,
     total_connection_timeout: Option<u64>,
@@ -180,11 +191,33 @@ pub(crate) struct SitePerformance {
     gzip_min_length: Option<u64>,
 }
 
+fn rules_empty(value: &[rules::Rule]) -> bool {
+    value.is_empty()
+}
+
 impl SitePerformance {
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(
+            self.response_header_timeout.is_none()
+                && self.response_body_timeout.is_none()
+                && self.downstream_write_timeout.is_none()
+                && self.cache_bypass.is_none()
+                && self.cache_no_store.is_none()
+                && self.upstream_identity.is_none()
+                && self.flush_immediately.is_none(),
+            "conditional performance fields require a rule"
+        );
+        self.validate_values()?;
+        self.validate_rules()
+    }
+
+    fn validate_values(&self) -> Result<()> {
+        anyhow::ensure!(
             self.max_retries.is_none_or(|v| (1..=16).contains(&v))
                 && [
+                    self.response_header_timeout,
+                    self.response_body_timeout,
+                    self.downstream_write_timeout,
                     self.connection_timeout,
                     self.total_connection_timeout,
                     self.read_timeout,

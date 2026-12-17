@@ -159,18 +159,42 @@ func TestSitePerformanceHandlersLifecycleAndAssignRollback(t *testing.T) {
 	require.Equal(t, false, policy.Settings["gzip_enabled"])
 	require.Equal(t, float64(0), policy.Settings["gzip_min_length"])
 
-	// Node-only settings are rejected.
+	// Node-only settings and invalid rules are rejected.
 	rec, _ = doPerfJSON(t, router, http.MethodPost, "/d/site-performance-policies", map[string]any{
 		"name":     "Bad Node Key",
 		"settings": map[string]any{"threads": 2},
 	})
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Update performs a full replacement of sparse overrides.
+	rec, _ = doPerfJSON(t, router, http.MethodPost, "/d/site-performance-policies", map[string]any{
+		"name": "Bad Response Setting",
+		"settings": map[string]any{
+			"rules": []map[string]any{{
+				"phase":    "response",
+				"match":    map[string]any{"content_type": "text/event-stream"},
+				"settings": map[string]any{"response_header_timeout": 180},
+			}},
+		},
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Update performs a full replacement of sparse overrides and rules.
 	rec, msg = doPerfJSON(t, router, http.MethodPost, fmt.Sprintf("/d/site-performance-policies/%d/update", policy.ID), map[string]any{
-		"name": "ALPN H2H1",
+		"name": "LLM Streaming",
 		"settings": map[string]any{
 			"upstream_alpn": "h2h1",
+			"rules": []map[string]any{
+				{
+					"phase":    "request",
+					"match":    map[string]any{"method": "POST", "path_prefix": "/v1/"},
+					"settings": map[string]any{"response_header_timeout": 180, "write_timeout": 60},
+				},
+				{
+					"phase":    "response",
+					"match":    map[string]any{"content_type": "TEXT/EVENT-STREAM"},
+					"settings": map[string]any{"gzip_enabled": false, "cache_no_store": true, "flush_immediately": true, "response_body_timeout": 90},
+				},
+			},
 		},
 	})
 	require.Equal(t, http.StatusOK, rec.Code, msg)
@@ -178,7 +202,15 @@ func TestSitePerformanceHandlersLifecycleAndAssignRollback(t *testing.T) {
 		Data PolicyView `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &updatedEnvelope))
-	require.Equal(t, map[string]any{"upstream_alpn": "h2h1"}, map[string]any(updatedEnvelope.Data.Settings))
+	encodedUpdated, err := json.Marshal(updatedEnvelope.Data.Settings)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"upstream_alpn": "h2h1",
+		"rules": [
+			{"phase":"request","match":{"method":"POST","path_prefix":"/v1/"},"settings":{"response_header_timeout":180,"write_timeout":60}},
+			{"phase":"response","match":{"content_type":"text/event-stream"},"settings":{"gzip_enabled":false,"cache_no_store":true,"flush_immediately":true,"response_body_timeout":90}}
+		]
+	}`, string(encodedUpdated))
 
 	// Batch assign modifies only the selected sites.
 	rec, msg = doPerfJSON(t, router, http.MethodPost, "/d/site-performance-policies/assign", map[string]any{
@@ -209,6 +241,8 @@ func TestSitePerformanceHandlersLifecycleAndAssignRollback(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listEnv))
 		require.Len(t, listEnv.Data.Parameters, 16)
+		require.Len(t, listEnv.Data.RuleParameters, 23)
+		require.Len(t, listEnv.Data.ResponseParameters, 7)
 		require.Len(t, listEnv.Data.Sites, 3)
 		out := make(map[uint]uint, len(listEnv.Data.Sites))
 		for _, item := range listEnv.Data.Sites {

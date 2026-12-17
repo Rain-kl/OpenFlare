@@ -428,6 +428,7 @@ fn validate(config: &Config) -> Result<()> {
                 | MEMORY_KEYS_CAPABILITY
                 | WAF_WHITELIST_CAPABILITY
                 | "site-performance-v1"
+                | "site-performance-v2"
         ) {
             bail!("unsupported required capability {capability}");
         }
@@ -452,6 +453,14 @@ fn validate(config: &Config) -> Result<()> {
         }
         if let Some(site) = &route.performance {
             site.validate()?;
+            if site.has_rules()
+                && !config
+                    .required_capabilities
+                    .iter()
+                    .any(|c| c == "site-performance-v2")
+            {
+                bail!("missing site-performance-v2 capability");
+            }
         }
         if let Some(pow) = &route.pow {
             crate::policy::validate_pow(pow)?;

@@ -107,6 +107,14 @@ export function PerformanceSection({ siteId }: { siteId: number }) {
           {t('save')}
         </Button>
       </form>
+      {policy && !!policy.settings.rules?.length && (
+        <Link
+          href={'/performance/editor?scope=site&id=' + policy.id}
+          className='mt-4 inline-flex text-sm text-primary underline-offset-4 hover:underline'
+        >
+          {t('conditions.count', { count: policy.settings.rules.length })}
+        </Link>
+      )}
       {policy && (
         <dl className='mt-4 grid gap-x-8 sm:grid-cols-2'>
           {query.data.parameters.map(({ key, choices }) => {
