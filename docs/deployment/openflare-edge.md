@@ -60,6 +60,10 @@ sudo bash install-openflare-edge.sh \
 | `--offline-tls-lease-secs SEC` | 离线信任期限（1–604800 秒），需与密钥文件配合使用 | `3600` |
 | `--no-service` | 仅安装文件，不创建 systemd 服务 | `false` |
 
+## HTTP/2 响应写入超时
+
+HTTP/2 单次响应写入的时限为 60 秒。超时后 Edge 取消当前流，同一连接上的其他请求仍可继续。下载总时长可以超过 60 秒。Edge 将本地策略响应和 Pages 静态文件拆成最多 16 KiB 的块，每次写完一块后重新计时。单次写入期间，即使客户端释放了部分流控窗口，计时也不会重置。Pages 的 OFPD 数据块仍受原有的 15 秒写入时限约束。
+
 ## 实验性 HTTP/3（QUIC）接入
 
 HTTP/3 默认关闭。通过 `openflare-edge run --http3-listen 0.0.0.0:443` 或 Linux 安装器的 `--http3-listen 0.0.0.0:443` 显式开启；同时保留独立的 HTTPS/TCP 监听器，以提供 HTTP/2/HTTP/1.1 回退。UDP 与 TCP 可以使用相同端口号，但必须单独允许 UDP 入站。QUIC 使用当前节点已授权的 TLS 证书和内存私钥进行 TLS 1.3 握手，禁止 0-RTT。不需要为 H3 请求建立新的 HTTPS/HTTP/2 回环连接，也不需要共享的本地中继令牌；因此 HTTPS/TCP 监听地址不再因 H3 而强制限定为通配或回环地址。

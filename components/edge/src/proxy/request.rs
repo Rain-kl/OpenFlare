@@ -99,7 +99,7 @@ impl ProxyService {
         if session.get_keepalive().is_some() {
             session.set_keepalive(Some(self.performance.h1_idle_timeout()));
         }
-        if session.req_header().version == http::Version::HTTP_2 {
+        if session.as_downstream().is_http2() {
             session
                 .as_downstream_mut()
                 .set_write_timeout(Some(H2_RESPONSE_WRITE_TIMEOUT));
@@ -358,7 +358,7 @@ impl ProxyService {
                 }
             }
             policy::WafDecision::Block { status, body } => {
-                let _ = respond_waf_block(session, status, body).await;
+                respond_waf_block(session, status, body).await?;
                 return Ok(true);
             }
             policy::WafDecision::Takeover(pow) => {

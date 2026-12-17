@@ -10,6 +10,7 @@ mod upstream;
 
 pub use listener::run_server;
 pub(crate) use prebuffer::PrebufferedHttpProxy;
+pub(crate) use responses::write_local_body;
 
 use crate::{
     config::{MatchedRoute, SnapshotStore},

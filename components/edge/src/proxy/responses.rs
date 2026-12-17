@@ -172,11 +172,9 @@ impl ProxyService {
         }
         pingora::proxy::FailToProxy {
             error_code: status,
-            // A stalled response's H2 stream can be abandoned without tearing
-            // down its TCP connection or disrupting multiplexed siblings.
-            can_reuse_downstream: session.req_header().version == http::Version::HTTP_2
-                && error.etype() == &WriteTimedout
-                && error.esource() == &pingora::ErrorSource::Downstream,
+            // On a local error Pingora would call finish() and send END_STREAM
+            // on a truncated response. Dropping the H2 stream keeps siblings alive.
+            can_reuse_downstream: false,
         }
     }
 }
@@ -242,7 +240,7 @@ pub(super) async fn respond_waf_block(
         .write_response_header(Box::new(response), end_of_stream)
         .await?;
     if !end_of_stream {
-        write_local_body(session, body.into_bytes().into()).await?;
+        write_local_body(session, body.into_bytes().into(), true).await?;
     }
     Ok(())
 }
@@ -250,16 +248,29 @@ pub(super) async fn respond_waf_block(
 // Pingora bounds an entire write_body call, including successive waits for
 // flow-control credit. Give large local H2 responses a fresh deadline for
 // each frame-sized chunk without copying or changing H1/H3 write boundaries.
-async fn write_local_body(session: &mut Session, mut data: bytes::Bytes) -> Result<()> {
+pub(crate) async fn write_local_body(
+    session: &mut Session,
+    mut data: bytes::Bytes,
+    end: bool,
+) -> Result<()> {
     const CHUNK: usize = 16 * 1024;
-    if session.req_header().version == http::Version::HTTP_2 {
-        while data.len() > CHUNK {
-            session
-                .write_response_body(Some(data.split_to(CHUNK)), false)
-                .await?;
+    if session.req_header().version != http::Version::HTTP_2 {
+        return session.write_response_body(Some(data), end).await;
+    }
+    loop {
+        let chunk = data.split_to(data.len().min(CHUNK));
+        // Pingora's outer H2 write timeout has no source on direct writes.
+        session
+            .write_response_body(Some(chunk), end && data.is_empty())
+            .await
+            .map_err(|error| match error.etype() {
+                WriteTimedout => error.into_down(),
+                _ => error,
+            })?;
+        if data.is_empty() {
+            return Ok(());
         }
     }
-    session.write_response_body(Some(data), true).await
 }
 
 pub(super) async fn respond_policy_decision(
@@ -289,7 +300,7 @@ pub(super) async fn respond_policy_decision(
             )
             .await?;
         if !body.is_empty() && session.req_header().method != http::Method::HEAD {
-            write_local_body(session, body.into_bytes().into()).await?;
+            write_local_body(session, body.into_bytes().into(), true).await?;
         }
         return Ok(true);
     }
@@ -319,7 +330,7 @@ pub(super) async fn serve_pow_static(session: &mut Session, path: &str) -> Resul
         .write_response_header(Box::new(response), end_of_stream)
         .await?;
     if !end_of_stream {
-        write_local_body(session, contents.to_vec().into()).await?;
+        write_local_body(session, contents.to_vec().into(), true).await?;
     }
     Ok(true)
 }
@@ -363,7 +374,7 @@ impl ProxyService {
             .write_response_header(Box::new(response), end_of_stream)
             .await?;
         if !end_of_stream {
-            write_local_body(session, body.into_bytes().into()).await?;
+            write_local_body(session, body.into_bytes().into(), true).await?;
         }
         Ok(true)
     }
