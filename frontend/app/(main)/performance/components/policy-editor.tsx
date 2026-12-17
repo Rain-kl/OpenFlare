@@ -34,11 +34,14 @@ import {
   PerformanceService,
   SitePerformanceService,
   sitePerformanceQueryKey,
+  type PerformanceRule,
+  type SitePerformancePolicies,
   type PerformanceSettings,
   type PerformanceParameter,
   type PerformancePolicy,
   type PerformanceValue,
 } from '@/lib/services/openflare';
+import { ConditionalRules, invalidRule } from './conditional-rules';
 import { cn } from '@/lib/utils';
 
 export const performancePoliciesQueryKey = [
@@ -52,12 +55,14 @@ interface Props {
   site?: boolean;
   copy?: boolean;
   policy?: PerformancePolicy;
+  schema?: SitePerformancePolicies;
   parameters: PerformanceParameter[];
 }
 
 export function PolicyEditor({
   policy,
   parameters,
+  schema,
   site = false,
   copy = false,
 }: Props) {
@@ -69,16 +74,19 @@ export function PolicyEditor({
   const back = site ? '/performance?scope=site' : '/performance';
   const [name, setName] = useState(copy ? '' : (policy?.name ?? ''));
   const [nameInvalid, setNameInvalid] = useState(false);
-  const [values, setValues] = useState<PerformanceSettings>(() =>
-    site
-      ? { ...policy?.settings }
-      : Object.fromEntries(
-          parameters.map(({ key, default: value }) => [
-            key,
-            policy?.settings[key] ?? value,
-          ]),
-        ),
+  const [rules, setRules] = useState<PerformanceRule[]>(
+    () => policy?.settings.rules ?? [],
   );
+  const [ruleError, setRuleError] = useState<number>();
+  const [values, setValues] = useState<PerformanceSettings>(() => {
+    const entries: PerformanceSettings = {};
+    for (const p of parameters) {
+      const value = policy?.settings[p.key];
+      if (value !== undefined && !Array.isArray(value)) entries[p.key] = value;
+      else if (!site) entries[p.key] = p.default;
+    }
+    return entries;
+  });
   const groups = [...new Set(parameters.map(({ group }) => group))];
   const [group, setGroup] = useState(() => groups[0] ?? '');
   const [saving, setSaving] = useState(false);
@@ -129,12 +137,20 @@ export function PolicyEditor({
       focusElement(`${id}-${key}`);
       return;
     }
+    if (schema) {
+      const index = rules.findIndex((rule) => invalidRule(rule, schema));
+      if (index !== -1) {
+        setRuleError(index);
+        focusElement(`${id}-rule-${index}`);
+        return;
+      }
+    }
     setSaving(true);
     try {
       const service = site ? SitePerformanceService : PerformanceService;
       await service.save(copy ? undefined : policy?.id, {
         name: trimmedName,
-        settings,
+        settings: site && rules.length ? { ...settings, rules } : settings,
       });
       toast.success(t('saved'));
       await client.invalidateQueries({
@@ -237,6 +253,18 @@ export function PolicyEditor({
           </CardContent>
         </Card>
 
+        {site && schema?.rule_parameters && schema.response_parameters && (
+          <ConditionalRules
+            id={id}
+            schema={schema}
+            rules={rules}
+            error={ruleError}
+            onChange={(next) => {
+              setRules(next);
+              setRuleError(undefined);
+            }}
+          />
+        )}
         {groups.length > 0 && (
           <Tabs value={group} onValueChange={setGroup} className='w-full'>
             <TabsList

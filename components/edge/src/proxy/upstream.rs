@@ -50,9 +50,13 @@ fn apply_peer_policy(
 
 impl RequestLogContext {
     pub(super) fn origin_attempts_exhausted(&self) -> bool {
-        self.matched
-            .as_ref()
-            .and_then(|matched| matched.route().performance.as_deref())
+        self.request_policy
+            .as_deref()
+            .or_else(|| {
+                self.matched
+                    .as_ref()
+                    .and_then(|m| m.route().performance.as_deref())
+            })
             .and_then(|site| site.max_retries)
             .is_some_and(|limit| self.upstream_index >= limit)
     }
@@ -72,7 +76,10 @@ impl ProxyService {
         if route.is_compute() {
             return self.select_compute_upstream(session, ctx).await;
         }
-        let site = route.performance.as_deref();
+        let site = ctx
+            .request_policy
+            .as_deref()
+            .or(route.performance.as_deref());
         let pages_target = ctx.pages_api.as_deref();
         let websocket_upgrade = (matched.snapshot().config.websocket || pages_target.is_some())
             && is_websocket_upgrade_header(session.req_header());
@@ -355,10 +362,11 @@ impl ProxyService {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let site = ctx
-            .matched
-            .as_ref()
-            .and_then(|matched| matched.route().performance.as_deref());
+        let site = ctx.request_policy.as_deref().or_else(|| {
+            ctx.matched
+                .as_ref()
+                .and_then(|m| m.route().performance.as_deref())
+        });
         let performance = ctx
             .node_policy
             .get_or_insert_with(|| self.performance.current());

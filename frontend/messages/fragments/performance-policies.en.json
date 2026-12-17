@@ -279,6 +279,34 @@
       "gzip_min_length": {
         "label": "Minimum response size (bytes)",
         "help": "Skip compression when the declared response size is below this value."
+      },
+      "response_header_timeout": {
+        "label": "Response header timeout (s)",
+        "help": "Time to wait for origin headers. Inherits the upstream read timeout."
+      },
+      "response_body_timeout": {
+        "label": "Response body idle timeout (s)",
+        "help": "Maximum wait between response chunks. Inherits the upstream read timeout."
+      },
+      "downstream_write_timeout": {
+        "label": "Client write timeout (s)",
+        "help": "Limit the time spent waiting for a write to the client."
+      },
+      "upstream_identity": {
+        "label": "Request uncompressed content",
+        "help": "Send Accept-Encoding: identity to the origin during the request phase."
+      },
+      "cache_bypass": {
+        "label": "Bypass cache",
+        "help": "Go directly to the origin and skip cache reads and writes."
+      },
+      "cache_no_store": {
+        "label": "Skip cache storage",
+        "help": "Prevent storing this response. Existing cached entries remain readable."
+      },
+      "flush_immediately": {
+        "label": "Forward immediately",
+        "help": "Write response chunks separately. Origins and compressors may still buffer data."
       }
     },
     "nodeTab": "Node policies",
@@ -304,6 +332,31 @@
     "searchSites": "Search by site name or ID",
     "noMatch": "No matching sites.",
     "noSites": "No sites available.",
-    "batchLimit": "Select up to 10,000 sites at a time."
+    "batchLimit": "Select up to 10,000 sites at a time.",
+    "conditions": {
+      "title": "Conditional overrides",
+      "count": "Conditional rules ({count})",
+      "hint": "Within each phase, the first match wins per field. Response rules take precedence over request rules. Other fields inherit site and node settings. Upgrade nodes to support site-performance-v2 before assigning rules.",
+      "request": "Request",
+      "response": "Response",
+      "add_request": "Add request rule",
+      "add_response": "Add response rule",
+      "preset": "Start with a preset",
+      "stream": "General streaming",
+      "llm": "LLM API optimization",
+      "up": "Move up",
+      "down": "Move down",
+      "invalid": "Set at least one condition and one override. Check paths, header pairs and numeric ranges.",
+      "method": "Request method",
+      "path": "Exact path",
+      "path_prefix": "Path prefix",
+      "header_name": "Request header name",
+      "header_value": "Request header value",
+      "content_type": "Response MIME type",
+      "status": "Response status",
+      "matchHint": "All specified conditions must match. Paths start with / and exclude queries. Provide both header name and value. MIME types support wildcards such as text/*.",
+      "remove": "Remove override",
+      "addField": "Add override"
+    }
   }
 }

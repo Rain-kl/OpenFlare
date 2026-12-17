@@ -166,6 +166,11 @@ impl ProxyService {
         }
         let matched = ctx.matched.insert(matched);
         let route = matched.route();
+        if !route.is_compute() {
+            if let Some(site) = route.performance.as_deref().filter(|site| site.has_rules()) {
+                ctx.request_policy = Some(Box::new(site.request_settings(session.req_header())));
+            }
+        }
         if route.is_compute() {
             ctx.compute_release = route.compute_project_id.and_then(|project| {
                 self.compute_routes

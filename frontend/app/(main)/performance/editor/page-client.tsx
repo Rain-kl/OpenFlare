@@ -125,6 +125,7 @@ export function PolicyEditorPageClient() {
       copy={copy}
       policy={policy}
       parameters={query.data.parameters}
+      schema={'sites' in query.data ? query.data : undefined}
     />
   );
 }

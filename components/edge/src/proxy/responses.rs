@@ -36,6 +36,9 @@ impl ProxyService {
             session.as_downstream_mut().set_read_timeout(None);
             return Ok(());
         }
+        if response.status.is_informational() {
+            return Ok(());
+        }
         if route.site_auth_ttl_hours != 0 {
             response.insert_header("cache-control", "private, no-store")?;
         }
@@ -75,9 +78,23 @@ impl ProxyService {
             .as_ref()
             .map(|s| s.compression)
             .unwrap_or_default();
-        let gzip = route
-            .performance
+        let effective = ctx
+            .request_policy
             .as_ref()
+            .map(|site| site.response_settings(session.req_header(), response));
+        if let Some(policy) = &effective {
+            if let Some(transfer) = &ctx.transfer {
+                transfer.received_header(policy);
+            }
+            if let Some(timeout) = policy.downstream_write_timeout {
+                session
+                    .as_downstream_mut()
+                    .set_write_timeout(crate::runtime::performance::seconds(timeout));
+            }
+        }
+        let gzip = effective
+            .as_ref()
+            .or(route.performance.as_deref())
             .map_or(node, |site| site.compression(node));
         if gzip.gzip_enabled && should_compress(response, gzip.gzip_min_length) {
             if let Some(compression) = session
@@ -196,29 +213,108 @@ fn origin_error_body(
 }
 
 fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
-    if response.status != http::StatusCode::OK {
-        return false;
-    }
+    use http::{header, StatusCode};
+
+    let status = response.status;
     let headers = &response.headers;
-    if headers.contains_key(http::header::CONTENT_RANGE)
-        || headers.contains_key(http::header::CONTENT_ENCODING)
+
+    // 排除无响应体及部分内容响应
+    if status.is_informational()
+        || matches!(
+            status,
+            StatusCode::NO_CONTENT
+                | StatusCode::RESET_CONTENT
+                | StatusCode::NOT_MODIFIED
+                | StatusCode::PARTIAL_CONTENT
+        )
     {
         return false;
     }
-    let size = headers
-        .get("content-length")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
+
+    // 排除范围响应及已编码响应
+    if headers.contains_key(header::CONTENT_RANGE)
+        || headers.contains_key(header::CONTENT_ENCODING)
+    {
+        return false;
+    }
+
+    // 遵循 Cache-Control: no-transform
+    if headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.trim().eq_ignore_ascii_case("no-transform"))
+    {
+        return false;
+    }
+
+    // 检查最小压缩体积，允许未知长度
+    if let Some(size) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        if size == 0 || size < minimum {
+            return false;
+        }
+    }
+
+    // 标准化 MIME 类型
     let content = headers
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    size.is_none_or(|size| size >= minimum)
-        && (content.starts_with("text/")
-            || content.starts_with("application/json")
-            || content.starts_with("application/javascript")
-            || content.starts_with("application/xml")
-            || content.starts_with("image/svg+xml"))
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+
+    // 排除实时流式响应及 gRPC
+    if matches!(
+        content.as_str(),
+        "text/event-stream"
+            | "application/x-ndjson"
+            | "application/ndjson"
+            | "application/json-seq"
+            | "application/stream+json"
+    ) || content.starts_with("application/grpc")
+    {
+        return false;
+    }
+
+    // 可压缩 MIME 类型
+    content.starts_with("text/")
+        || (content.starts_with("application/")
+            && (content.ends_with("+json")
+                || content.ends_with("+xml")))
+        || matches!(
+            content.as_str(),
+            "application/json"
+                | "application/javascript"
+                | "application/x-javascript"
+                | "application/ecmascript"
+                | "application/x-ecmascript"
+                | "application/xml"
+                | "application/wasm"
+                | "application/graphql"
+                | "application/sql"
+                | "application/yaml"
+                | "application/x-yaml"
+                | "application/toml"
+                | "application/rtf"
+                | "application/x-tar"
+                | "application/postscript"
+                | "application/x-font-ttf"
+                | "application/x-font-otf"
+                | "application/vnd.ms-fontobject"
+                | "image/svg+xml"
+                | "font/ttf"
+                | "font/otf"
+                | "font/sfnt"
+                | "font/collection"
+        )
 }
 
 pub(super) async fn respond_waf_block(

@@ -17,7 +17,7 @@
 
 当同一节点上不同站点的源站响应速度、证书规范或压缩与缓存需求存在差异时，可为站点绑定站点性能策略，而不必改动整台节点的默认参数。
 
-> **升级前置条件**：包含站点覆盖项的快照会在 `sites.v1` 中声明 `site-performance-v1` 能力标记。请先将边缘节点升级至支持 `site-performance-v1` 的 `openflare-edge` 版本，再为站点绑定站点性能策略。
+> **升级前置条件**：包含基础站点覆盖项的快照会在 `sites.v1` 中声明 `site-performance-v1` 能力标记；当启用路由的站点策略包含条件规则（`rules`）时，快照会同时声明 `site-performance-v2`。启用对应能力前，请先将边缘节点升级至支持相应能力标记的 `openflare-edge` 版本。
 
 ### 创建、复制与分配站点策略
 
@@ -56,9 +56,68 @@
 | Gzip 压缩 | `gzip_level` | 整数，`1–9`（节点默认 `5`），Gzip 压缩级别 |
 | Gzip 压缩 | `gzip_min_length` | 整数，`0–16777216` 字节（节点默认 `1024`），触发 Gzip 的最小响应体长度 |
 
+### 两阶段条件覆盖与预设
+
+当同一站点内不同接口需要差异化超时、缓存或流式透传行为（例如普通接口启用压缩与缓存，而 `/v1/` 模型接口或 SSE 响应需放宽首包等待并立即输出）时，可在站点策略的 `settings.rules` 中按优先级由高到低配置最多 **32 条** 条件规则，分别在 **请求阶段（`request`）** 与 **响应阶段（`response`）** 覆盖指定参数。
+
+#### 规则结构与匹配条件
+
+每条规则由 `phase`（`request` 或 `response`）、非空 `match` 条件对象与非空 `settings` 参数对象组成：
+
+```json
+{
+  "phase": "response",
+  "match": {
+    "content_type": "text/event-stream"
+  },
+  "settings": {
+    "gzip_enabled": false,
+    "cache_no_store": true,
+    "flush_immediately": true,
+    "response_body_timeout": 90
+  }
+}
+```
+
+同一条规则内的多个 `match` 条件采用 **AND** 逻辑，全部满足才命中：
+
+| 条件字段 | 适用阶段 | 匹配语义与约束 |
+| --- | --- | --- |
+| `method` | 请求 / 响应 | 须为全大写的 HTTP 请求方法（如 `GET`、`POST`） |
+| `path` | 请求 / 响应 | 以 `/` 开头的精确路径，不含查询参数（`?`）与片段（`#`）；与 `path_prefix` 互斥 |
+| `path_prefix` | 请求 / 响应 | 以 `/` 开头的前缀路径，不含查询参数（`?`）与片段（`#`）；与 `path` 互斥 |
+| `header_name` / `header_value` | 请求 / 响应 | 请求头精确匹配，必须成对配置 |
+| `content_type` | 仅响应 | 匹配响应 `Content-Type`，忽略分号参数（如 `; charset=utf-8`）及大小写，支持 `type/*` 通配（如 `text/*`） |
+| `status` | 仅响应 | 精确匹配 `200–599` 整数响应状态码 |
+
+#### 合并优先级与生效范围
+
+- **同阶段逐字段最先命中优先**：按规则列表自上而下的顺序逐条匹配。不同规则命中的不同字段可叠加生效；同一字段只取最先命中规则的取值，未命中的字段继续向后续匹配规则回退。
+- **响应覆盖请求，基础继承节点**：响应阶段命中的参数会覆盖请求阶段的同名参数，未在规则中命中的参数继续沿用站点基础覆盖与节点有效策略，即生效顺序为 `响应阶段最先命中 > 请求阶段最先命中 > 站点基础设置 > 节点性能策略`。
+- **请求阶段可覆盖参数（23 项）**：除上述站点基础 16 个参数外，请求阶段还支持以下 7 个流控、缓存与回源控制参数：
+
+| 分组 | 参数键 | 取值说明与默认基线 |
+| --- | --- | --- |
+| 回源与流控 | `response_header_timeout` | 整数，`0–86400` 秒（参数基线 `30`），`0` 表示不限制；等待上游返回响应头的超时，**未显式设置时沿用当前有效的 `read_timeout`** |
+| 回源与流控 | `response_body_timeout` | 整数，`0–86400` 秒（参数基线 `30`），`0` 表示不限制；读取上游响应体的超时，**未显式设置时沿用当前有效的 `read_timeout`** |
+| 回源与流控 | `downstream_write_timeout` | 整数，`0–86400` 秒（参数基线 `60`），`0` 表示不限制；向下游写入响应数据的超时，**未覆盖时沿用客户端协议默认** |
+| 回源与流控 | `upstream_identity` | 布尔（默认 `false`），开启后向源站发送 `identity` 编码偏好，避免上游压缩导致流式缓冲 |
+| 回源与流控 | `flush_immediately` | 布尔（默认 `false`），开启后将响应拆开批次逐块写出至下游，降低流式缓冲延迟；**不保证源站压缩器刷新，也不保证每个 Token 独立发包** |
+| 缓存行为 | `cache_bypass` | 布尔（默认 `false`），开启后**完全跳过缓存读写**（既不读取缓存，也不写入本次响应） |
+| 缓存行为 | `cache_no_store` | 布尔（默认 `false`），开启后**仅禁止写入缓存**（已命中缓存时仍可返回，仅不将回源响应落盘） |
+
+- **响应阶段可覆盖参数（7 项）**：由于上游响应头已经返回，响应阶段仅允许覆盖尚未固化的响应体与下游输出参数：`gzip_enabled`、`gzip_level`、`gzip_min_length`、`response_body_timeout`、`downstream_write_timeout`、`cache_no_store` 与 `flush_immediately`。
+
+#### 流式传输与大模型 API 预设
+
+控制台提供两个预设入口，**仅在规则列表为空时可用**，用于在新建或编辑策略时一键填入标准条件规则。预设仅在表单生成普通规则，控制面与 Edge 运行时不保留专用预设开关或代码特判，生成后可自由修改条件、参数、顺序或增删条目：
+
+- **通用流式传输预设**：生成 1 条 `response` 阶段规则，匹配 `content_type = text/event-stream`，设置 `gzip_enabled: false`、`cache_no_store: true`、`flush_immediately: true` 与 `response_body_timeout: 90`。
+- **大模型 API 优化预设**：按**先请求、后响应**的顺序生成 2 条规则——第 1 条为 `request` 阶段规则（匹配 `method = POST` 且 `path_prefix = /v1/`，设置 `response_header_timeout: 180` 与 `write_timeout: 60`），第 2 条为上述 `response` 阶段流式规则（`content_type = text/event-stream`）。因此 `POST /v1/` 前缀内的非流式请求也会应用该请求阶段的超时覆盖，仅当响应为 `text/event-stream` 时才会叠加命中流式响应规则。
+
 ### 节点上限、作用域与 WebSocket 特殊行为
 
-- **节点缓存总开关与容量上限**：节点策略中的 **节点缓存**（`cache_enabled`）、**分布式节点缓存**（`cache_distributed_enabled`）、**最大缓存对象**（`cache_max_object_mib`）、**最大重试次数**（`max_retries`）及 **OFC 缓存/内存容量** 为节点级硬上限。节点关闭缓存或关闭分布式缓存时，站点策略无法反向开启；站点设定的 `cache_max_object_mib` 或 `max_retries` 高于节点上限时，仍以节点上限和 OFC 容量为准。
+- **节点缓存总开关与容量上限**：节点策略中的 **节点缓存**（`cache_enabled`）、**分布式节点缓存**（`cache_distributed_enabled`）、**最大缓存对象**（`cache_max_object_mib`）、**最大重试次数**（`max_retries`）及 **OFC 缓存/内存容量** 为节点级硬上限。节点关闭缓存或关闭分布式缓存时，站点策略与条件规则均无法反向开启；条件规则中的 `cache_bypass`（完全跳过缓存读写）与 `cache_no_store`（仅禁止写入）仅可在允许缓存的节点上单向收紧缓存行为；站点设定的 `cache_max_object_mib` 或 `max_retries` 高于节点上限时，仍以节点上限和 OFC 容量为准。
 - **TLS 联动与双超时生效规则**：站点开启 `verify_hostname` 时运行期必校验证书链（即强制校验 `verify_cert`）。`connection_timeout` 与 `total_connection_timeout` 各自独立继承节点策略，实际建连时任一超时先到达即触发超时。
 - **适用路径边界**：站点性能策略仅覆盖普通反代（含隧道反代与 Pages API 回源）路径；Compute 内部执行超时与重试、Pages 静态块缓存仍保持各自独立策略，不受站点性能策略覆盖。
 - **WebSocket 升级行为保持不变**：当客户端发起 HTTP/1.1 `Upgrade: websocket` 请求时，无论节点或站点将 `upstream_alpn` 或 `read_timeout` 设为多少，边缘节点仍强制按 HTTP/1.1 回源、隔离 WebSocket 连接池并取消回源读取超时；收到上游 `101 Switching Protocols` 后取消下游读取超时，并跳过 Gzip 压缩与 HTTP 缓存，其余 TLS 校验与写超时参数照常生效。

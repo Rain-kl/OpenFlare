@@ -253,6 +253,7 @@ func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
 	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
 	env = pullSitesSnapshot()
 	require.Contains(t, env.RequiredCapabilities, "site-performance-v1")
+	require.NotContains(t, env.RequiredCapabilities, "site-performance-v2")
 
 	doc = edgeconfig.Document{}
 	require.NoError(t, json.Unmarshal(env.Snapshot, &doc))
@@ -266,7 +267,32 @@ func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
 		}
 	}
 
-	// Updating the policy triggers publication refresh and replaces sparse overrides in sites.v1.
+	// Updating the policy with rules requires both site-performance-v1 and site-performance-v2.
+	withRules := performJSONRequest(t, engine, http.MethodPost, apiPath(fmt.Sprintf("/site-performance-policies/%d/update", policy.ID)), map[string]any{
+		"name": "Site Override Streaming",
+		"settings": map[string]any{
+			"rules": []map[string]any{
+				{
+					"phase":    "request",
+					"match":    map[string]any{"method": "POST", "path_prefix": "/v1/"},
+					"settings": map[string]any{"response_header_timeout": 180, "write_timeout": 60},
+				},
+				{
+					"phase":    "response",
+					"match":    map[string]any{"content_type": "text/event-stream"},
+					"settings": map[string]any{"gzip_enabled": false, "cache_no_store": true, "flush_immediately": true, "response_body_timeout": 90},
+				},
+			},
+		},
+	}, adminHeaders)
+	require.Equal(t, http.StatusOK, withRules.Code, withRules.Body.String())
+
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	env = pullSitesSnapshot()
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v1")
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v2")
+
+	// Updating the policy back to rule-less overrides drops site-performance-v2 while keeping site-performance-v1.
 	updated := performJSONRequest(t, engine, http.MethodPost, apiPath(fmt.Sprintf("/site-performance-policies/%d/update", policy.ID)), map[string]any{
 		"name": "Site Override Updated",
 		"settings": map[string]any{
@@ -277,6 +303,8 @@ func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
 
 	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
 	env = pullSitesSnapshot()
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v1")
+	require.NotContains(t, env.RequiredCapabilities, "site-performance-v2")
 	var latest edgeconfig.Document
 	require.NoError(t, json.Unmarshal(env.Snapshot, &latest))
 	require.Len(t, latest.Routes, 2)
@@ -289,7 +317,7 @@ func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
 		}
 	}
 
-	// Unbinding siteA with policy_id 0 removes site-performance-v1 capability from sites.v1.
+	// Unbinding siteA with policy_id 0 removes site-performance capabilities from sites.v1.
 	unbindA := performJSONRequest(t, engine, http.MethodPost, apiPath("/site-performance-policies/assign"), map[string]any{
 		"policy_id": 0,
 		"site_ids":  []uint{siteA},
@@ -299,4 +327,5 @@ func TestSitePerformancePolicySnapshotDeliveryAndRollback(t *testing.T) {
 	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
 	env = pullSitesSnapshot()
 	require.NotContains(t, env.RequiredCapabilities, "site-performance-v1")
+	require.NotContains(t, env.RequiredCapabilities, "site-performance-v2")
 }

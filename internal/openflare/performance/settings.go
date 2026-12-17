@@ -129,11 +129,6 @@ func Normalize(input map[string]json.RawMessage) (Settings, error) {
 	return normalize(input, Parameters, true)
 }
 
-// NormalizeSite validates only explicit overrides. False and zero are meaningful.
-func NormalizeSite(input map[string]json.RawMessage) (Settings, error) {
-	return normalize(input, SiteParameters, false)
-}
-
 func normalize(input map[string]json.RawMessage, fields []Parameter, node bool) (Settings, error) {
 	settings := make(Settings, len(fields))
 	unrecognized := maps.Clone(input)
