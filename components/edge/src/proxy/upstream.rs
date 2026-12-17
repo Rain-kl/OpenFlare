@@ -544,18 +544,25 @@ impl ProxyService {
             "x-forwarded-proto",
             if ctx.https { "https" } else { "http" },
         )?;
+        let request = session.req_header();
+        let from_h3 = request.version == http::Version::HTTP_3;
         for header in &route.custom_headers {
             let name =
                 http::header::HeaderName::from_bytes(header.key.as_bytes()).map_err(|error| {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
+            // Keep the validated length, or let Pingora frame the open upload.
+            if from_h3
+                && (name == http::header::CONTENT_LENGTH || name == http::header::TRANSFER_ENCODING)
+            {
+                continue;
+            }
             upstream_request.insert_header(name, header.value.as_str())?;
         }
         // Pingora chooses H1/H2 before this callback and sets the upstream
         // header version accordingly. Do not override ALPN (H2H1) based on
         // an absent Content-Length: even bodyless OPTIONS/DELETE use pooling.
-        let request = session.req_header();
-        let streaming_h3_body = request.version == http::Version::HTTP_3
+        let streaming_h3_body = from_h3
             && !request.headers.contains_key(http::header::CONTENT_LENGTH)
             && [http::Method::POST, http::Method::PUT, http::Method::PATCH]
                 .contains(&request.method);

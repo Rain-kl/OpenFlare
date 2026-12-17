@@ -338,6 +338,17 @@ impl ProxyService {
                         || session.as_ref().retry_buffer_truncated()
                         || !session.as_downstream_mut().is_body_done();
                     if needs_replay {
+                        // A complete WAF replay is no longer an open upload. The
+                        // wrapper reports pending data until every byte is replayed.
+                        if !prebuffered.truncated
+                            && content_length.is_none()
+                            && session.req_header().version == http::Version::HTTP_3
+                        {
+                            session.req_header_mut().insert_header(
+                                http::header::CONTENT_LENGTH,
+                                prebuffered.total_read,
+                            )?;
+                        }
                         PrebufferedCustomSession::install(
                             session,
                             prebuffered.chunks,

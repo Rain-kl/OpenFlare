@@ -1,8 +1,9 @@
 //! Adapt one authenticated HTTP/3 request stream into Pingora's native HTTP
 //! session API. Protocol conversion and local TLS proxying are not needed:
 //! Pingora owns request policy, upstream selection, caching, and responses.
+use super::BodyFailure;
 use async_trait::async_trait;
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use h3::{
     error::{Code, StreamError},
     server::RequestStream,
@@ -36,12 +37,6 @@ use tokio::{
 // owns its task and shares only the QUIC sender to survive a canceled read.
 type SendH3 = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
 type RecvH3 = RequestStream<h3_quinn::RecvStream, Bytes>;
-
-// A stream cancellation or a transport failure is not malformed HTTP.
-enum BodyFailure {
-    Malformed,
-    Reject(StatusCode),
-}
 
 /// Response DATA can precede request FIN and flow-control-block the origin.
 /// Keep only that early portion on disk until request framing is validated.
@@ -139,7 +134,7 @@ impl H3Session {
             spool_slots,
             request_done: buffered.is_some(),
             buffered,
-            read_timeout: Some(Duration::from_secs(30)),
+            read_timeout: Some(super::BODY_IDLE_TIMEOUT),
             write_timeout: Some(Duration::from_secs(60)),
             drain_timeout: Some(Duration::from_secs(30)),
             body_read: 0,
@@ -166,35 +161,6 @@ impl H3Session {
 
     fn write_error(message: &'static str) -> pingora_error::BError {
         Error::explain(ErrorType::WriteError, message).into_down()
-    }
-
-    async fn read_with_timeout<T>(
-        timeout: Option<Duration>,
-        operation: impl Future<Output = std::result::Result<T, StreamError>>,
-        framing_error: pingora_error::BError,
-        timeout_message: &'static str,
-    ) -> std::result::Result<T, (BodyFailure, pingora_error::BError)> {
-        let result = match timeout {
-            Some(duration) => tokio::time::timeout(duration, operation)
-                .await
-                .map_err(|_| {
-                    (
-                        BodyFailure::Reject(StatusCode::REQUEST_TIMEOUT),
-                        Self::read_error(timeout_message),
-                    )
-                })?,
-            None => operation.await,
-        };
-        result.map_err(|error| {
-            let failure = match error {
-                StreamError::StreamError {
-                    code: Code::H3_MESSAGE_ERROR,
-                    ..
-                } => BodyFailure::Malformed,
-                _ => BodyFailure::Reject(StatusCode::BAD_REQUEST),
-            };
-            (failure, framing_error)
-        })
     }
 
     async fn send_with_timeout<T>(
@@ -304,30 +270,36 @@ impl H3Session {
         Ok(())
     }
 
-    async fn fail_body(
-        &mut self,
-        failure: BodyFailure,
-        error: pingora_error::BError,
-    ) -> Result<Option<Bytes>> {
-        let BodyFailure::Reject(status) = failure else {
-            // A malformed message invalidates any pending success, including
-            // an open duplex response whose HEADERS have already been sent.
-            self.deferred = None;
-            super::reset_malformed_request(&mut *self.send.lock().await, self.recv.get_mut());
-            self.response_done = true;
-            return Err(error);
-        };
-        if self.deferred.is_some() {
-            self.reject_pending(status).await?;
-        } else if self.response.is_some() && !self.response_done {
-            // Never send a second status after committing a duplex response.
-            self.send
-                .lock()
-                .await
-                .stop_stream(Code::H3_REQUEST_CANCELLED);
-            self.response_done = true;
+    async fn fail_body(&mut self, failure: BodyFailure) -> Result<Option<Bytes>> {
+        match failure {
+            BodyFailure::Malformed(message) => {
+                self.deferred = None;
+                super::reset_malformed_request(&mut *self.send.lock().await, self.recv.get_mut());
+                self.response_done = true;
+                // ReadError prevents Pingora from replying on a reset stream.
+                Err(Self::read_error(message))
+            }
+            BodyFailure::Transport(error) => {
+                self.deferred = None;
+                self.shutdown(0, "HTTP/3 request interrupted").await;
+                Err(
+                    Error::because(ErrorType::ReadError, "HTTP/3 request interrupted", error)
+                        .into_down(),
+                )
+            }
+            BodyFailure::Reject(status) => {
+                if self.deferred.is_some() {
+                    self.reject_pending(status).await?;
+                } else if self.response.is_some() && !self.response_done {
+                    // Never send another status after committing duplex HEADERS.
+                    self.shutdown(0, "HTTP/3 request rejected").await;
+                }
+                Err(Self::client_error(
+                    status.as_u16(),
+                    "HTTP/3 request body rejected",
+                ))
+            }
         }
-        Err(error)
     }
 
     fn schedule_deferred_flush(&mut self) {
@@ -475,74 +447,20 @@ impl CustomSession for H3Session {
         if self.request_done {
             return Ok(None);
         }
-        let data = Self::read_with_timeout(
+        match super::read_body_chunk(
+            self.recv.get_mut(),
             self.read_timeout,
-            self.recv.get_mut().recv_data(),
-            Self::read_error("HTTP/3 request DATA framing failed"),
-            "HTTP/3 request body timed out",
+            self.body_read,
+            self.content_length,
         )
-        .await;
-        let data = match data {
-            Ok(data) => data,
-            Err((failure, error)) => return self.fail_body(failure, error).await,
-        };
-        match data {
-            Some(mut data) => {
-                let size = data.remaining();
-                let limit = if self.content_length.is_some() {
-                    super::MAX_REQUEST_BODY
-                } else {
-                    super::MAX_UNDECLARED_BODY
-                };
-                let Some(total) = self
-                    .body_read
-                    .checked_add(size)
-                    .filter(|&bytes| bytes <= limit)
-                else {
-                    return self
-                        .fail_body(
-                            BodyFailure::Reject(StatusCode::PAYLOAD_TOO_LARGE),
-                            Self::client_error(413, "HTTP/3 request body exceeds limit"),
-                        )
-                        .await;
-                };
-                if self.content_length.is_some_and(|expected| total > expected) {
-                    return self
-                        .fail_body(
-                            BodyFailure::Malformed,
-                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
-                        )
-                        .await;
-                }
-                self.body_read = total;
-                Ok(Some(data.copy_to_bytes(size)))
+        .await
+        {
+            Err(failure) => self.fail_body(failure).await,
+            Ok(Some(data)) => {
+                self.body_read += data.len();
+                Ok(Some(data))
             }
-            None => {
-                let trailers = Self::read_with_timeout(
-                    self.read_timeout,
-                    self.recv.get_mut().recv_trailers(),
-                    Self::client_error(400, "HTTP/3 trailers malformed"),
-                    "HTTP/3 request trailers timed out",
-                )
-                .await;
-                let trailers = match trailers {
-                    Ok(trailers) => trailers,
-                    Err((failure, error)) => return self.fail_body(failure, error).await,
-                };
-                if let Some(trailers) = trailers {
-                    tracing::debug!(fields = trailers.len(), "HTTP/3 request trailers discarded");
-                }
-                if self
-                    .content_length
-                    .is_some_and(|expected| self.body_read != expected)
-                {
-                    return self
-                        .fail_body(
-                            BodyFailure::Malformed,
-                            Self::client_error(400, "HTTP/3 Content-Length mismatch"),
-                        )
-                        .await;
-                }
+            Ok(None) => {
                 self.request_done = true;
                 tracing::debug!(
                     body_bytes = self.body_read,
@@ -754,6 +672,7 @@ impl CustomSession for H3Session {
                 .lock()
                 .await
                 .stop_stream(Code::H3_REQUEST_CANCELLED);
+            self.response_done = true;
         }
         self.recv.get_mut().stop_sending(Code::H3_REQUEST_CANCELLED);
     }
