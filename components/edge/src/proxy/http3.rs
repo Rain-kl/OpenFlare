@@ -625,14 +625,16 @@ async fn forward(
         return send_status(&mut send, http::StatusCode::NOT_IMPLEMENTED).await;
     }
     let Some(authority) = request.uri().authority() else {
-        return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+        reset_malformed_request(&mut send, &mut recv);
+        return Ok(());
     };
     if request.uri().scheme_str() != Some("https") {
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
     let host = authority.host();
     if host.is_empty() || host.bytes().any(|b| b.is_ascii_control() || b == b'/') {
-        return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+        reset_malformed_request(&mut send, &mut recv);
+        return Ok(());
     }
     if !host.eq_ignore_ascii_case(&sni)
         || !context
@@ -668,12 +670,16 @@ async fn forward(
     }
     // The QUIC peer is carried by the session. The shared request filter uses
     // that peer, not a header, to decide whether to accept a client IP claim.
+    // Also strip hop-by-hop TE and Trailer declarations: valid H3 trailers are
+    // discarded at this boundary rather than forwarded to origins.
     for private in [
         "x-forwarded-for",
         "x-real-ip",
         "x-openflare-internal-h3-auth",
         "x-openflare-internal-h3-ip",
         "x-openflare-internal-h3-raw-target",
+        "te",
+        "trailer",
     ] {
         request.headers_mut().remove(private);
     }

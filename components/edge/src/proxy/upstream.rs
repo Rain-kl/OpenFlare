@@ -551,9 +551,13 @@ impl ProxyService {
                 http::header::HeaderName::from_bytes(header.key.as_bytes()).map_err(|error| {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
-            // Keep the validated length, or let Pingora frame the open upload.
+            // Keep the validated length/framing, and avoid advertising trailers
+            // that the HTTP/3 boundary already discarded.
             if from_h3
-                && (name == http::header::CONTENT_LENGTH || name == http::header::TRANSFER_ENCODING)
+                && (name == http::header::CONTENT_LENGTH
+                    || name == http::header::TRANSFER_ENCODING
+                    || name == http::header::TRAILER
+                    || name == http::header::TE)
             {
                 continue;
             }

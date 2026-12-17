@@ -786,7 +786,14 @@ async fn write_ofpd_block(
     pace_response_chunk(next_write, bytes.len(), response_rate).await;
     timeout(CLIENT_WRITE_TIMEOUT, write_local_body(session, bytes, end))
         .await
-        .map_err(|error| Error::because(InternalError, "Pages client write timed out", error))?
+        .map_err(|error| {
+            Error::because(
+                pingora_error::ErrorType::WriteTimedout,
+                "Pages client write timed out",
+                error,
+            )
+            .into_down()
+        })?
 }
 
 async fn missing_file(session: &mut Session, root: &Path, error: std::io::Error) -> Result<bool> {
