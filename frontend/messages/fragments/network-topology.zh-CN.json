@@ -7,13 +7,6 @@
     "filterStatus": "链路状态",
     "allLinks": "全部链路状态",
     "onlineCount": "{count} 个节点在线",
-    "connectedCount": "{count} 条链路连通",
-    "pendingCount": "{count} 条待验证或已过期",
-    "allLatency": "显示全部延迟",
-    "focusLatency": "聚焦选中链路",
-    "selectToInspect": "选择节点或链路以查看详情。",
-    "untagged": "未分组",
-    "endpoints": "计算实例与隧道连接器",
     "publicAddress": "公网地址",
     "lastHeartbeat": "最近心跳",
     "secondsAgo": "{seconds} 秒前",
@@ -134,6 +127,25 @@
     "protocol": "协议或传输方式",
     "linkStatus": "链路状态",
     "rtt": "往返延迟",
-    "observedAt": "最近观测"
+    "observedAt": "最近观测",
+    "filters": "筛选",
+    "mode": "链路视图",
+    "modes": {
+      "layered": "分层视图",
+      "all": "全部链路",
+      "mesh": "边缘互联",
+      "access": "终端接入"
+    },
+    "latency": "延迟",
+    "autoLayout": "自动布局",
+    "undo": "撤销布局调整",
+    "dragNode": "拖动节点",
+    "pan": "拖动画布",
+    "wheel": "滚轮缩放",
+    "fullscreen": "全屏",
+    "exitFullscreen": "退出全屏",
+    "focusNodes": "仅看关联节点",
+    "showNodes": "显示全部节点",
+    "displayed": "显示 {count} / {total} 条链路"
   }
 }

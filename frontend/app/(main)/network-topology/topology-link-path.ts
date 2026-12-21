@@ -3,7 +3,7 @@ import {
   type GetBezierPathParams,
   type XYPosition,
 } from '@xyflow/react';
-import type { TopologyLink } from '@/lib/services/openflare';
+import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
 
 // Face across columns for peers, or connect the lower/upper faces across rows.
 export function linkPorts(
@@ -13,7 +13,7 @@ export function linkPorts(
 ) {
   const dx = target.x - source.x;
   const dy = target.y - source.y;
-  if (!vertical && Math.abs(dx) >= 190 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+  if (!vertical && Math.abs(dx) > Math.abs(dy) * 1.25) {
     return dx > 0
       ? ([Position.Right, Position.Left] as const)
       : ([Position.Left, Position.Right] as const);
@@ -23,17 +23,54 @@ export function linkPorts(
     : ([Position.Top, Position.Bottom] as const);
 }
 
-export function linkAnchor(box: Box, port: Position) {
+const width = 156;
+export const desktopSize = { width, height: 144, radius: 48 };
+export const mobileSize = { width, height: 106, radius: 30 };
+type Device = { position: XYPosition; data: { item: TopologyNode } };
+export function linkGeometry(a: Device, b: Device, mobile: boolean) {
+  const { height, radius } = mobile ? mobileSize : desktopSize;
+  const controller = a.data.item.kind === 'controller';
+  const peer = a.data.item.kind === 'edge' && b.data.item.kind === 'edge';
+  const [from, to] = linkPorts(
+    a.position,
+    b.position,
+    (mobile ? peer : !peer) && Math.abs(b.position.y - a.position.y) > height,
+  );
+  const side = Math.sign(b.position.x - a.position.x);
+  const fan =
+    controller &&
+    b.position.y > a.position.y &&
+    Math.abs(b.position.x - a.position.x) > 100;
+  const start = fan ? (side > 0 ? Position.Right : Position.Left) : from;
+  const end = fan && mobile ? start : to;
+  const source = anchor(a.position, start, height, radius),
+    target = anchor(b.position, end, height, radius);
+
   return {
-    x:
-      box.x +
-      box.width *
-        (port === Position.Left ? 0 : port === Position.Right ? 1 : 0.5),
-    y:
-      box.y +
-      box.height *
-        (port === Position.Top ? 0 : port === Position.Bottom ? 1 : 0.5),
+    start,
+    end,
+    curve: {
+      sourcePosition: start,
+      targetPosition: end,
+      sourceX: source.x,
+      sourceY: source.y,
+      targetX: target.x,
+      targetY: target.y,
+    },
   };
+}
+function anchor(
+  { x, y }: XYPosition,
+  side: Position,
+  height: number,
+  radius: number,
+) {
+  if (side === Position.Left || side === Position.Right)
+    return {
+      x: x + width / 2 + (side === Position.Left ? -radius : radius),
+      y: y + radius,
+    };
+  return { x: x + width / 2, y: side === Position.Top ? y : y + height };
 }
 
 // A pair can carry a heartbeat, a mesh link or multiple observations at once.
@@ -69,7 +106,11 @@ export function topologyCurve(
     sourcePosition === Position.Top || sourcePosition === Position.Bottom;
   const length = Math.abs(vertical ? ty - sy : tx - sx);
   const reach = Math.max(20, Math.min(140, length * 0.42));
-  const bend = lane * 50;
+  const arch =
+    !vertical && Math.abs(ty - sy) < 100 && length > 300
+      ? -Math.min(156, length * 0.25)
+      : 0;
+  const bend = lane * 50 + arch;
   const control = (x: number, y: number, port: Position | undefined) => {
     if (port === Position.Top || port === Position.Bottom) {
       return { x: x + bend, y: y + (port === Position.Top ? -reach : reach) };
@@ -78,6 +119,14 @@ export function topologyCurve(
   };
   const c1 = control(sx, sy, sourcePosition);
   const c2 = control(tx, ty, targetPosition);
+  // Fold same-side heartbeat paths around the outside of the mobile column.
+  if (!vertical && sourcePosition === targetPosition) {
+    const sign = sourcePosition === Position.Left ? -1 : 1;
+    const side =
+      (sign < 0 ? Math.min(sx, tx) : Math.max(sx, tx)) +
+      sign * (76 + Math.min(64, Math.abs(ty - sy) * 0.1));
+    c1.x = c2.x = side;
+  }
   const back = 1 - along;
   const point = (start: number, first: number, second: number, end: number) =>
     back ** 3 * start +
@@ -114,8 +163,10 @@ export function topologyLabelAnchors(
   const anchors = new Map<string, number>();
   const occupied = [...nodeBoxes];
   for (const { id, curve, lane, text } of labels) {
-    // Same graph units as the SVG's 11px RTT font, with room for its background.
-    const width = text.length * 7 + 16;
+    const width = Array.from(text).reduce(
+      (w, c) => w + (c.charCodeAt(0) > 255 ? 13 : 7.5),
+      18,
+    );
     const height = 24;
     for (const along of labelSamples) {
       const [, x, y] = topologyCurve(curve, lane, along);

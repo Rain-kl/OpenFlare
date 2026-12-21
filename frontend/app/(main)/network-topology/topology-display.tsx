@@ -1,8 +1,7 @@
-import { Binary, Cpu, Server, Workflow } from 'lucide-react';
-
+import Image from 'next/image';
 import { useTranslations } from 'next-intl';
 
-import { StatusBadge } from '@/components/common';
+import { BrandMark, StatusBadge } from '@/components/common';
 import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
 
 type Translate = ReturnType<typeof useTranslations<'networkTopology'>>;
@@ -13,13 +12,6 @@ export const nodeKinds = [
   'connector',
   'compute',
 ] as const;
-
-export const nodeIcons = {
-  controller: Workflow,
-  edge: Server,
-  connector: Binary,
-  compute: Cpu,
-};
 
 export function statusTone(status: string) {
   if (status === 'online' || status === 'connected') return 'success';
@@ -110,4 +102,24 @@ export function nodeDetailHref(node: TopologyNode) {
     connector: '/tunnels/detail',
   }[node.kind];
   return `${base}?id=${node.ref_id}`;
+}
+
+export function TopologyDevice({ kind }: { kind: TopologyNode['kind'] }) {
+  return (
+    <span className='relative block size-full' aria-hidden='true'>
+      <Image
+        loading='eager'
+        unoptimized
+        src={`/topology/${kind}.svg`}
+        width={96}
+        height={96}
+        alt=''
+        draggable={false}
+        className='size-full'
+      />
+      {kind === 'controller' && (
+        <BrandMark className='absolute top-[14%] left-[32%] h-[36%] bg-white! [transform:scaleY(.55)_rotate(-26deg)]' />
+      )}
+    </span>
+  );
 }

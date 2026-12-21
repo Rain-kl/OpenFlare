@@ -22,6 +22,8 @@ import {
 } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
+
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -93,12 +95,9 @@ describe('compute topology display and diagnostics', () => {
         }),
       );
     });
-    fireEvent.mouseDown(
-      screen.getByRole('tab', { name: t.nodeTabCount.replace('{count}', '3') }),
-      {
-        button: 0,
-      },
-    );
+    fireEvent.mouseDown(screen.getByTestId('topology-nodes'), {
+      button: 0,
+    });
     const table = within(await screen.findByRole('table', { name: t.list }));
     expect(table.getAllByRole('button', { name: 'Lab tunnel' })).toHaveLength(
       2,
@@ -107,7 +106,7 @@ describe('compute topology display and diagnostics', () => {
       table.getByRole('button', { name: t.kind.connector }),
     ).toBeInTheDocument();
     expect(table.queryByRole('button', { name: 'gamma' })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: t.search }), {
+    fireEvent.change(screen.getByTestId('topology-search'), {
       target: { value: 'host-alpha' },
     });
     expect(table.getAllByRole('button', { name: 'Lab tunnel' })).toHaveLength(
@@ -168,15 +167,12 @@ describe('compute topology display and diagnostics', () => {
         }),
       );
     });
-    fireEvent.change(screen.getByRole('textbox', { name: t.search }), {
+    fireEvent.change(screen.getByTestId('topology-search'), {
       target: { value: 'Tokyo' },
     });
-    fireEvent.mouseDown(
-      screen.getByRole('tab', { name: t.linkTabCount.replace('{count}', '2') }),
-      {
-        button: 0,
-      },
-    );
+    fireEvent.mouseDown(screen.getByTestId('topology-links'), {
+      button: 0,
+    });
     const list = within(await screen.findByRole('table', { name: t.links }));
     const linkName = 'Edge Tokyo → Edge Seoul';
     expect(list.getByRole('button', { name: linkName })).toBeInTheDocument();

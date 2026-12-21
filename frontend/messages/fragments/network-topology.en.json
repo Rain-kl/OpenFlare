@@ -7,13 +7,6 @@
     "filterStatus": "Link status",
     "allLinks": "All link statuses",
     "onlineCount": "{count} nodes online",
-    "connectedCount": "{count} connected",
-    "pendingCount": "{count} pending or expired",
-    "allLatency": "Show all latency",
-    "focusLatency": "Focus selected links",
-    "selectToInspect": "Select a node or link to inspect it.",
-    "untagged": "Untagged",
-    "endpoints": "Compute and tunnel connectors",
     "publicAddress": "Public address",
     "lastHeartbeat": "Last heartbeat",
     "secondsAgo": "{seconds} s ago",
@@ -134,6 +127,25 @@
     "protocol": "Protocol or transport",
     "linkStatus": "Link status",
     "rtt": "Round-trip latency",
-    "observedAt": "Last observed"
+    "observedAt": "Last observed",
+    "filters": "Filters",
+    "mode": "Link view",
+    "modes": {
+      "layered": "Layers",
+      "all": "All links",
+      "mesh": "Edge mesh",
+      "access": "Endpoint access"
+    },
+    "latency": "Latency",
+    "autoLayout": "Auto layout",
+    "undo": "Undo layout change",
+    "dragNode": "Drag nodes",
+    "pan": "Pan canvas",
+    "wheel": "Scroll to zoom",
+    "fullscreen": "Full screen",
+    "exitFullscreen": "Exit full screen",
+    "focusNodes": "Show related nodes only",
+    "showNodes": "Show all nodes",
+    "displayed": "Showing {count} of {total} links"
   }
 }

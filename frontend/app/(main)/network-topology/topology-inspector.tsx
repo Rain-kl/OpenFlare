@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Focus, X } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
@@ -21,6 +21,7 @@ import { cn, formatDateTime } from '@/lib/utils';
 
 import { TopologyDiagnostics } from './topology-diagnostics';
 import {
+  TopologyDevice,
   nodeDetailHref,
   TopologyAccess,
   topologyPath,
@@ -32,6 +33,8 @@ import {
 } from './topology-display';
 
 export function TopologyInspector({
+  focusOnly,
+  onToggleFocus,
   node,
   link,
   names,
@@ -43,6 +46,8 @@ export function TopologyInspector({
   onMeasured,
   onClose,
 }: {
+  focusOnly: boolean;
+  onToggleFocus?: () => void;
   node?: TopologyNode;
   link?: TopologyLink;
   names: ReadonlyMap<string, string>;
@@ -93,7 +98,12 @@ export function TopologyInspector({
   return (
     <>
       <div className='flex items-start justify-between gap-2 border-b border-dashed px-4 py-3'>
-        <div className='min-w-0 space-y-1.5'>
+        {node && (
+          <div className='size-14 shrink-0'>
+            <TopologyDevice kind={node.kind} />
+          </div>
+        )}
+        <div className='min-w-0 flex-1 space-y-1.5'>
           <p className='text-xs text-muted-foreground'>{subtitle}</p>
           <h2 className='text-base font-semibold wrap-anywhere'>{name}</h2>
           <div className='flex flex-wrap items-center gap-1.5'>
@@ -232,6 +242,18 @@ export function TopologyInspector({
                   },
                 ]}
               />
+              {onToggleFocus && (
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  aria-pressed={focusOnly}
+                  className='w-full text-primary'
+                  onClick={onToggleFocus}
+                >
+                  <Focus />
+                  {t(focusOnly ? 'showNodes' : 'focusNodes')}
+                </Button>
+              )}
               {related.length > 0 && (
                 <section>
                   <h3 className='mb-2 text-sm font-semibold'>

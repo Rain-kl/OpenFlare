@@ -7,13 +7,6 @@
     "filterStatus": "Статус связи",
     "allLinks": "Все статусы связей",
     "onlineCount": "Узлов в сети: {count}",
-    "connectedCount": "Связей установлено: {count}",
-    "pendingCount": "Требуют проверки или устарели: {count}",
-    "allLatency": "Все задержки",
-    "focusLatency": "Выбранные связи",
-    "selectToInspect": "Выберите узел или связь для просмотра подробностей.",
-    "untagged": "Без меток",
-    "endpoints": "Вычислительные экземпляры и коннекторы",
     "publicAddress": "Публичный адрес",
     "lastHeartbeat": "Последний сигнал",
     "secondsAgo": "{seconds} с назад",
@@ -134,6 +127,25 @@
     "protocol": "Протокол или транспорт",
     "linkStatus": "Состояние связи",
     "rtt": "Задержка RTT",
-    "observedAt": "Последнее измерение"
+    "observedAt": "Последнее измерение",
+    "filters": "Фильтры",
+    "mode": "Вид связей",
+    "modes": {
+      "layered": "По уровням",
+      "all": "Все связи",
+      "mesh": "Сеть Edge",
+      "access": "Доступ к сервисам"
+    },
+    "latency": "Задержка",
+    "autoLayout": "Авторазмещение",
+    "undo": "Отменить перемещение",
+    "dragNode": "Перетащите узел",
+    "pan": "Сдвиг холста",
+    "wheel": "Масштаб колёсиком",
+    "fullscreen": "Во весь экран",
+    "exitFullscreen": "Выйти из полноэкранного режима",
+    "focusNodes": "Только связанные узлы",
+    "showNodes": "Показать все узлы",
+    "displayed": "Показано связей {count} из {total}"
   }
 }

@@ -6,7 +6,10 @@ import {
   topologyCurve,
   topologyLabelAnchors,
 } from '@/app/(main)/network-topology/topology-link-path';
-import { topologyLayout } from '@/app/(main)/network-topology/topology-layout';
+import {
+  graphLinks,
+  topologyLayout,
+} from '@/app/(main)/network-topology/topology-layout';
 import type { TopologyNode, TopologyLink } from '@/lib/services/openflare';
 const observed = (
   id: string,
@@ -98,7 +101,7 @@ describe('topology link geometry', () => {
   });
 });
 
-describe('topology tag groups', () => {
+describe('topology layers', () => {
   it('places every physical node once from its real assigned labels, not its reported region', () => {
     const apac = { tag_id: 7, kind: 'region', name: 'Asia Pacific' } as const;
     const service = { tag_id: 2, kind: 'ordinary', name: 'Premium' } as const;
@@ -152,28 +155,50 @@ describe('topology tag groups', () => {
         tags: [apac],
       },
     ];
-    const { positions, bounds } = topologyLayout(nodes, {
-      untagged: 'Untagged',
-      endpoints: 'Compute and tunnels',
-    });
+
+    const positions = topologyLayout(nodes);
     expect(positions.size).toBe(nodes.length);
-    const inside = (id: string, group: string) => {
-      const pos = positions.get(id)!;
-      const rect = bounds.find(({ id }) => id === group)!;
-      return (
-        pos.x >= rect.x &&
-        pos.y >= rect.y &&
-        pos.x + pos.width <= rect.x + rect.width &&
-        pos.y + pos.height <= rect.y + rect.height
-      );
-    };
-    expect(inside('edge:a', 'tag:7')).toBe(true);
-    expect(inside('edge:b', 'tag:7')).toBe(true);
-    expect(inside('edge:c', 'tag:0')).toBe(true);
-    expect(inside('edge:d', 'tag:2')).toBe(true);
-    expect(inside('compute:1', 'endpoints')).toBe(true);
+    expect(positions.get('edge:b')!.x - positions.get('edge:a')!.x).toBe(260);
+    expect(positions.get('edge:d')!.x).toBeLessThan(positions.get('edge:a')!.x);
+    expect(positions.get('edge:c')!.x).toBeGreaterThan(
+      positions.get('edge:b')!.x,
+    );
     expect(positions.get('controller')!.y).toBeLessThan(
       positions.get('edge:a')!.y,
     );
+    expect(positions.get('compute:1')!.y).toBeGreaterThan(
+      positions.get('edge:b')!.y,
+    );
+    const links = [
+      observed('near', 'edge:a', 'edge:b'),
+      observed('far', 'edge:d', 'edge:c'),
+      observed('access', 'edge:b', 'compute:1'),
+      { ...observed('failed', 'edge:d', 'edge:c'), status: 'failed' as const },
+      observed('west', 'edge:d', 'edge:a'),
+      observed('east', 'edge:b', 'edge:c'),
+    ];
+    for (const mobile of [false, true]) {
+      const points = topologyLayout(nodes, mobile);
+      expect(
+        graphLinks(links, nodes, points, 'layered').map((l) => l.id),
+      ).toEqual(['near', 'access', 'failed', 'west', 'east']);
+      expect(graphLinks(links, nodes, points, 'mesh')).toEqual([
+        links[0],
+        links[1],
+        links[3],
+        links[4],
+        links[5],
+      ]);
+      expect(graphLinks(links, nodes, points, 'access')).toEqual([links[2]]);
+      expect(graphLinks(links, nodes, points, 'all')).toEqual(links);
+      const sparse = [
+        links[1],
+        {
+          ...observed('beat', 'controller', 'compute:1'),
+          protocol: 'heartbeat',
+        },
+      ];
+      expect(graphLinks(sparse, nodes, points, 'layered')).toEqual(sparse);
+    }
   });
 });

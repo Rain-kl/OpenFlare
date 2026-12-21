@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Network, Workflow } from 'lucide-react';
+import {
+  Cable,
+  Maximize,
+  Minimize,
+  Network,
+  Server,
+  Workflow,
+} from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -11,16 +18,10 @@ import {
   LoadingStateWithBorder,
   PageContainer,
   PageHeader,
-  SearchInput,
   StatusBadge,
 } from '@/components/common';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { topologyLayout, graphLinks, type GraphMode } from './topology-layout';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -32,11 +33,19 @@ import {
 } from '@/lib/services/openflare';
 import { cn, formatDateTime } from '@/lib/utils';
 
-import { nodeKinds, topologyLinkNodes } from './topology-display';
+import { TopologyToolbar } from './topology-toolbar';
+import { topologyLinkNodes } from './topology-display';
 import { TopologyGraph } from './topology-graph';
 import { TopologyInspector } from './topology-inspector';
 import { TopologyLinkTable, TopologyNodeTable } from './topology-tables';
 
+function category(link: TopologyLink) {
+  if (link.protocol === 'heartbeat' && link.status === 'connected')
+    return 'heartbeat';
+  return link.status === 'candidate' || link.status === 'stale'
+    ? 'unverifiedLinks'
+    : link.status;
+}
 export function TopologyWorkspace() {
   const t = useTranslations('networkTopology');
   const selectedId = useSearchParams().get('node') ?? undefined;
@@ -45,7 +54,11 @@ export function TopologyWorkspace() {
   const [kind, setKind] = useState('all');
   const [view, setView] = useState('graph');
   const [linkStatus, setLinkStatus] = useState('all');
-  const [showAllLatency, setShowAllLatency] = useState(false);
+  const [showLatency, setShowLatency] = useState(true);
+  const [mode, setMode] = useState<GraphMode>('layered');
+  const [expanded, setExpanded] = useState(false);
+  const [focusOnly, setFocusOnly] = useState(false);
+  const mobile = useIsMobile();
   const inspector = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const inspectionTrigger = useRef<HTMLElement | SVGElement>(null);
@@ -125,18 +138,21 @@ export function TopologyWorkspace() {
         ].some((value) => value?.toLocaleLowerCase().includes(filter)),
     );
     const matchedIds = new Set(matches.map((node) => node.id));
+    const all = links.filter((link) =>
+      topologyLinkNodes(link).some((id) => matchedIds.has(id)),
+    );
+    const scopedLinks = all.filter(
+      (link) =>
+        linkStatus === 'all' ||
+        category(link) === linkStatus ||
+        ((linkStatus === 'candidate' || linkStatus === 'stale') &&
+          link.status === linkStatus),
+    );
     const graphIds = new Set(matchedIds);
-    const scopedLinks = links.filter((link) => {
-      if (linkStatus !== 'all' && link.status !== linkStatus) return false;
-      const related = topologyLinkNodes(link);
-      if (!related.some((id) => matchedIds.has(id))) return false;
-      for (const id of related) {
-        if (names.has(id)) graphIds.add(id);
-      }
-      return true;
-    });
-    return { matches, graphIds, links: scopedLinks };
-  }, [inventory, links, names, filter, kind, linkStatus, snapshot]);
+    for (const link of scopedLinks)
+      for (const id of topologyLinkNodes(link)) graphIds.add(id);
+    return { matches, graphIds, all, links: scopedLinks };
+  }, [inventory, links, filter, kind, linkStatus, snapshot]);
 
   const setNodeInUrl = (id?: string) => {
     const url = new URL(window.location.href);
@@ -156,6 +172,7 @@ export function TopologyWorkspace() {
     }
   };
   const selectNode = (id: string) => {
+    setFocusOnly(false);
     rememberInspectionTrigger();
     setSelectedLinkId(undefined);
     setNodeInUrl(id);
@@ -166,6 +183,7 @@ export function TopologyWorkspace() {
     setSelectedLinkId(id);
   };
   const clearSelection = () => {
+    setFocusOnly(false);
     setNodeInUrl();
     setSelectedLinkId(undefined);
   };
@@ -225,6 +243,7 @@ export function TopologyWorkspace() {
   };
 
   const resetFilters = () => {
+    clearSelection();
     setSearch('');
     setKind('all');
     setLinkStatus('all');
@@ -251,11 +270,15 @@ export function TopologyWorkspace() {
       className={cn(
         'min-w-0 rounded-lg border bg-card text-card-foreground focus-visible:outline-2 focus-visible:outline-ring',
         view === 'graph'
-          ? 'min-h-0 overflow-y-auto overscroll-contain border-dashed'
+          ? 'min-h-0 overflow-y-auto overscroll-contain border-dashed max-lg:absolute max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-20 max-lg:max-h-[52%]'
           : 'scroll-mt-5 border-dashed',
       )}
     >
       <TopologyInspector
+        focusOnly={focusOnly}
+        onToggleFocus={
+          view === 'graph' ? () => setFocusOnly(!focusOnly) : undefined
+        }
         node={selected}
         link={selectedLink}
         names={names}
@@ -269,19 +292,108 @@ export function TopologyWorkspace() {
       />
     </aside>
   );
-  const observed = scope.links.filter((link) => link.protocol !== 'heartbeat');
-  const pending = observed.filter(
-    ({ status }) => status === 'candidate' || status === 'stale',
-  ).length;
-  const legend = [
-    ['border-t-2 border-success', t('status.connected')],
-    ['border-t-2 border-dotted border-warning', t('unverifiedLinks')],
-    ['border-t border-dashed border-muted-foreground', t('heartbeat')],
-    ['border-t-2 border-dashed border-destructive', t('status.failed')],
-  ];
 
+  const positions = useMemo(
+    () => topologyLayout(inventory, mobile),
+    [inventory, mobile],
+  );
+  useEffect(() => {
+    if (!expanded || inspectionId) return;
+    const exit = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setExpanded(false);
+    };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [expanded, inspectionId]);
+  const filtered = !!filter || kind !== 'all' || linkStatus !== 'all';
+  const drawn = useMemo(() => {
+    if (selectedLink) return [selectedLink];
+    if (selected)
+      return links.filter((l) => topologyLinkNodes(l).includes(selected.id));
+    return filtered
+      ? scope.links
+      : graphLinks(scope.links, inventory, positions, mode);
+  }, [
+    selected,
+    selectedLink,
+    links,
+    scope,
+    inventory,
+    positions,
+    mode,
+    filtered,
+  ]);
+  const relatedIds = useMemo(() => {
+    if (!inspectionId && !filtered && (mode === 'layered' || mode === 'all'))
+      return;
+    const ids = new Set(drawn.flatMap(topologyLinkNodes));
+    if (selected) ids.add(selected.id);
+    if (!inspectionId && linkStatus === 'all' && filtered)
+      for (const n of scope.matches) ids.add(n.id);
+    return ids;
+  }, [inspectionId, filtered, mode, drawn, selected, linkStatus, scope]);
+  const visibleIds =
+    inspectionId && relatedIds
+      ? focusOnly && selected
+        ? relatedIds
+        : new Set(inventory.map((n) => n.id))
+      : scope.graphIds;
+  const legend = [
+    ['connected', 'border-t-2 border-success', t('status.connected')],
+    [
+      'unverifiedLinks',
+      'border-t-2 border-dashed border-warning',
+      t('unverifiedLinks'),
+    ],
+    [
+      'heartbeat',
+      'border-t border-dashed border-muted-foreground',
+      t('heartbeat'),
+    ],
+    [
+      'failed',
+      'border-t-2 border-dashed border-destructive',
+      t('status.failed'),
+    ],
+  ];
+  const changeStatus = (value: string) => {
+    clearSelection();
+    setLinkStatus(value);
+  };
+  const toolbar = (
+    <TopologyToolbar
+      graph={view === 'graph'}
+      search={search}
+      kind={kind}
+      linkStatus={linkStatus}
+      mode={mode}
+      showLatency={showLatency}
+      onSearch={(value) => {
+        clearSelection();
+        setSearch(value);
+      }}
+      onKind={(value) => {
+        clearSelection();
+        setKind(value);
+      }}
+      onStatus={changeStatus}
+      onReset={resetFilters}
+      onMode={(value) => {
+        resetFilters();
+        setMode(value);
+      }}
+      onToggleLatency={() => setShowLatency(!showLatency)}
+    />
+  );
   return (
-    <PageContainer compact fillViewport={view === 'graph'} className='gap-2'>
+    <PageContainer
+      compact
+      fillViewport={view === 'graph'}
+      className={cn(
+        'gap-2',
+        expanded && 'fixed inset-0 z-40 overflow-auto bg-background p-3',
+      )}
+    >
       {!snapshot && (
         <>
           <PageHeader
@@ -306,171 +418,126 @@ export function TopologyWorkspace() {
           onValueChange={setView}
           className='min-h-0 min-w-0 flex-1 gap-3'
         >
-          <PageHeader
-            title={t('title')}
-            description={t('description')}
-            icon={Workflow}
-            actions={
-              <>
-                <StatusBadge dot tone={disconnected ? 'warning' : 'success'}>
-                  {!disconnected && t('live')}{' '}
-                  <time
-                    className='tabular-nums'
-                    dateTime={snapshot.captured_at}
-                  >
-                    {formatDateTime(snapshot.captured_at)}
-                  </time>
-                </StatusBadge>
-                <TabsList
-                  ref={tabs}
-                  aria-label={t('views')}
-                  className='max-w-full justify-start'
+          <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
+            <PageHeader icon={Workflow} title={t('title')} />
+            <TabsList
+              ref={tabs}
+              aria-label={t('views')}
+              className='max-w-full justify-start overflow-x-auto max-md:order-last max-md:w-full [&_svg]:hidden md:[&_svg]:block'
+            >
+              <TabsTrigger value='graph' data-testid='topology-graph'>
+                <Workflow />
+                {t('graph')}
+              </TabsTrigger>
+              <TabsTrigger value='nodes' data-testid='topology-nodes'>
+                <Server />
+                {t('nodeTabCount', { count: scope.matches.length })}
+              </TabsTrigger>
+              <TabsTrigger value='links' data-testid='topology-links'>
+                <Cable />
+                {t('linkTabCount', { count: scope.links.length })}
+              </TabsTrigger>
+            </TabsList>
+            <div className='flex items-center gap-1'>
+              <StatusBadge dot tone={disconnected ? 'warning' : 'success'}>
+                {!disconnected && t('live')}{' '}
+                <time
+                  className='hidden tabular-nums xl:inline'
+                  dateTime={snapshot.captured_at}
                 >
-                  <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
-                  <TabsTrigger value='nodes'>
-                    {t('nodeTabCount', { count: scope.matches.length })}
-                  </TabsTrigger>
-                  <TabsTrigger value='links'>
-                    {t('linkTabCount', { count: scope.links.length })}
-                  </TabsTrigger>
-                </TabsList>
-              </>
-            }
-          />
-          <div className='flex min-w-0 shrink-0 flex-wrap items-center gap-2 rounded-lg border border-dashed px-2 py-2'>
-            <SearchInput
-              value={search}
-              onValueChange={setSearch}
-              aria-label={t('search')}
-              placeholder={t('search')}
-              containerClassName='min-w-0'
-            />
-            <Select value={kind} onValueChange={setKind}>
-              <SelectTrigger
-                aria-label={t('filterKind')}
-                className='w-fit min-w-0 max-w-full'
+                  {formatDateTime(snapshot.captured_at)}
+                </time>
+              </StatusBadge>
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                title={t(expanded ? 'exitFullscreen' : 'fullscreen')}
+                aria-label={t(expanded ? 'exitFullscreen' : 'fullscreen')}
+                data-testid='topology-expand'
+                onClick={() => setExpanded(!expanded)}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='all'>{t('allNodes')}</SelectItem>
-                {nodeKinds.map((kind) => (
-                  <SelectItem key={kind} value={kind}>
-                    {t(`kind.${kind}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={linkStatus} onValueChange={setLinkStatus}>
-              <SelectTrigger
-                aria-label={t('filterStatus')}
-                className='w-fit min-w-0 max-w-full'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='all'>{t('allLinks')}</SelectItem>
-                {(['connected', 'candidate', 'stale', 'failed'] as const).map(
-                  (status) => (
-                    <SelectItem key={status} value={status}>
-                      {t(`status.${status}`)}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
-            <div className='flex flex-wrap gap-1.5'>
-              <StatusBadge dot tone='success'>
-                {t('onlineCount', {
-                  count: scope.matches.filter(
-                    ({ status }) => status === 'online',
-                  ).length,
-                })}
-              </StatusBadge>
-              <StatusBadge tone='neutral'>
-                {t('connectedCount', {
-                  count: observed.filter(({ status }) => status === 'connected')
-                    .length,
-                })}
-              </StatusBadge>
-              <StatusBadge dot tone='warning'>
-                {t('pendingCount', { count: pending })}
-              </StatusBadge>
+                {expanded ? <Minimize /> : <Maximize />}
+              </Button>
             </div>
-            {view === 'graph' && (
-              <div
-                className='ml-auto flex items-center gap-0.5 rounded-md bg-muted p-0.5'
-                role='group'
-                aria-label={t('rtt')}
-              >
-                {[false, true].map((showAll) => (
-                  <Button
-                    key={String(showAll)}
-                    variant={showAllLatency === showAll ? 'outline' : 'ghost'}
-                    size='sm'
-                    className='h-7 px-2 text-xs'
-                    onClick={() => setShowAllLatency(showAll)}
-                    aria-pressed={showAllLatency === showAll}
-                  >
-                    {t(showAll ? 'allLatency' : 'focusLatency')}
-                  </Button>
-                ))}
-              </div>
-            )}
           </div>
           <TabsContent
             value='graph'
             className='min-h-0 data-[state=active]:flex data-[state=active]:flex-col'
           >
-            <div className='grid min-h-0 flex-1 content-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)] lg:grid-rows-[minmax(0,1fr)]'>
+            <div
+              className={cn(
+                'relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2',
+                inspectionId &&
+                  'lg:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)]',
+              )}
+            >
               <section
                 aria-label={t('graph')}
                 className='flex min-h-80 min-w-0 flex-col overflow-hidden rounded-lg border border-dashed bg-card'
               >
-                {scope.matches.length ? (
-                  <>
-                    <div className='relative min-h-0 flex-1'>
-                      <TopologyGraph
-                        inventory={inventory}
-                        visibleIds={scope.graphIds}
-                        links={scope.links}
-                        names={names}
-                        selectedId={selected?.id}
-                        selectedLinkId={selectedLink?.id}
-                        showAllLatency={showAllLatency}
-                        onClearSelection={clearSelection}
-                        onSelectNode={selectNode}
-                        onSelectLink={selectLink}
-                      />
+                <div className='relative min-h-0 flex-1'>
+                  {toolbar}
+                  {scope.matches.length || inspectionId ? (
+                    <TopologyGraph
+                      inventory={inventory}
+                      visibleIds={visibleIds}
+                      relatedIds={relatedIds}
+                      positions={positions}
+                      mobile={mobile}
+                      links={drawn}
+                      names={names}
+                      selectedId={selected?.id}
+                      selectedLinkId={selectedLink?.id}
+                      showLatency={showLatency}
+                      onClearSelection={clearSelection}
+                      onSelectNode={selectNode}
+                      onSelectLink={selectLink}
+                    />
+                  ) : (
+                    <div className='grid h-full place-items-center p-3'>
+                      {empty}
                     </div>
-                    <div className='flex shrink-0 flex-wrap justify-end gap-x-3 gap-y-1 border-t border-dashed px-3 py-2 text-xs text-muted-foreground'>
-                      {legend.map(([style, label]) => (
-                        <span
-                          key={label}
-                          className='inline-flex items-center gap-1.5'
-                        >
-                          <span
-                            className={cn('w-4', style)}
-                            aria-hidden='true'
-                          />
-                          {label}
-                        </span>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div className='grid flex-1 place-items-center p-3'>
-                    {empty}
-                  </div>
-                )}
+                  )}
+                </div>
+                <div className='flex shrink-0 flex-wrap items-center gap-x-1 border-t border-dashed p-1 text-xs text-muted-foreground'>
+                  {legend.map(([value, style, label]) => {
+                    const count = scope.all.filter(
+                      (l) => category(l) === value,
+                    ).length;
+                    if (!count && linkStatus !== value) return null;
+                    return (
+                      <Button
+                        key={value}
+                        variant='ghost'
+                        size='xs'
+                        className='aria-pressed:bg-muted aria-pressed:text-foreground'
+                        aria-pressed={linkStatus === value}
+                        onClick={() =>
+                          changeStatus(linkStatus === value ? 'all' : value)
+                        }
+                      >
+                        <span className={cn('w-5', style)} aria-hidden='true' />
+                        {label} {count}
+                      </Button>
+                    );
+                  })}
+                  <span className='ml-auto px-2 py-1 tabular-nums'>
+                    {t('onlineCount', {
+                      count: scope.matches.filter((n) => n.status === 'online')
+                        .length,
+                    })}{' '}
+                    ·{' '}
+                    {t('displayed', {
+                      count: drawn.length,
+                      total: links.length,
+                    })}
+                  </span>
+                </div>
               </section>
-              {inspection || (
-                <aside className='hidden rounded-lg border border-dashed p-4 text-sm text-muted-foreground lg:block'>
-                  {t('selectToInspect')}
-                </aside>
-              )}
+              {inspection}
             </div>
           </TabsContent>
+          {view !== 'graph' && <div className='flex'>{toolbar}</div>}
           {view !== 'graph' && (
             <div
               className={cn(
