@@ -398,7 +398,7 @@
       "lockIp": "Lock IP",
       "lockIpDesc": "When enabled, the control plane will not overwrite the IP",
       "autoUpdate": "Automatic node updates",
-      "autoUpdateDesc": "Automatically check for and install newer stable releases.",
+      "autoUpdateDesc": "When the server version changes, the node checks for and installs newer releases from the same channel (stable or preview).",
       "bindPort": "Bind port",
       "vhostPort": "VHost port",
       "manualGeo": "Manual map point",

@@ -905,6 +905,10 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest'
       schema_version:
         type: integer
+      server_build_time:
+        type: string
+      server_version:
+        type: string
     type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:

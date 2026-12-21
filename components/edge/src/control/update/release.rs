@@ -81,7 +81,7 @@ pub(super) async fn download(
             .context("Edge release package is unavailable for this architecture")?;
         Some((version, asset.clone()))
     } else {
-        find_stable_update(client, url).await?
+        find_update(client, url, plan.preview()).await?
     };
     let Some((
         version,
@@ -138,7 +138,11 @@ pub(super) async fn download(
     Ok(Some(candidate))
 }
 
-async fn find_stable_update(client: &Client, mut base: Url) -> Result<Option<(Version, Asset)>> {
+async fn find_update(
+    client: &Client,
+    mut base: Url,
+    preview: bool,
+) -> Result<Option<(Version, Asset)>> {
     base.query_pairs_mut()
         .append_pair("per_page", &RELEASE_PAGE_SIZE.to_string());
     for page in 1_u64.. {
@@ -147,7 +151,7 @@ async fn find_stable_update(client: &Client, mut base: Url) -> Result<Option<(Ve
             url.query_pairs_mut().append_pair("page", &page.to_string());
         }
         let releases: Vec<Release> = metadata(client, url).await?;
-        if let Some((version, asset)) = latest_stable(&releases) {
+        if let Some((version, asset)) = latest_release(&releases, preview) {
             return Ok(is_newer(&version, EDGE_VERSION).then(|| (version, asset.clone())));
         }
         if releases.len() < RELEASE_PAGE_SIZE {
@@ -220,13 +224,13 @@ fn asset_for(release: &Release) -> Option<&Asset> {
     release.assets.iter().find(|asset| asset.name == expected)
 }
 
-fn latest_stable(releases: &[Release]) -> Option<(Version, &Asset)> {
+fn latest_release(releases: &[Release], preview: bool) -> Option<(Version, &Asset)> {
     releases
         .iter()
-        .filter(|release| !release.draft && !release.prerelease)
+        .filter(|release| !release.draft && release.prerelease == preview)
         .filter_map(|release| {
             let version = parse_tag(&release.tag_name)?;
-            if !version.pre.is_empty() {
+            if version.pre.is_empty() == preview {
                 return None;
             }
             Some((version, asset_for(release)?))
@@ -345,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn selects_a_stable_edge_release_for_this_architecture() {
+    fn selects_the_latest_edge_release_for_the_channel_and_architecture() {
         let mut draft = release("edge-v3.1.0", false);
         draft.draft = true;
         let mut missing_asset = release("edge-v3.0.0", false);
@@ -353,17 +357,24 @@ mod tests {
         let releases = [
             release("edge-v1.8.9", false),
             release("v99.0.0", false),
-            release("edge-v2.0.0-rc.1", true),
+            release("edge-v2.0.0-canary.9", true),
+            release("edge-v2.0.0-canary.10", true),
+            release("edge-v4.0.0", true),
+            release("v99.0.0-canary.1", true),
             release("edge-v2.0.0-rc.2", false),
             missing_asset,
             draft,
             release("edge-v1.10.0", false),
         ];
-        let (version, _) = latest_stable(&releases).unwrap();
+        let (version, _) = latest_release(&releases, false).unwrap();
         assert_eq!(version.to_string(), "1.10.0");
         assert!(is_newer(&version, "1.10.0-rc.1"));
         assert!(!is_newer(&version, "1.11.0"));
         assert!(!is_newer(&version, "1.10.0"));
+        let (preview, _) = latest_release(&releases, true).unwrap();
+        assert_eq!(preview.to_string(), "2.0.0-canary.10");
+        assert!(is_newer(&preview, "2.0.0-canary.9"));
+        assert!(!is_newer(&preview, "2.0.0"));
     }
 
     #[test]

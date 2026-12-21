@@ -22,6 +22,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/require"
@@ -334,6 +335,15 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 		IP: "192.0.2.100", Version: "0.1.0", EdgeUpdateSupported: true,
 	}
 	stale := *record
+	result, err := HeartbeatNode(ctx, &stale, payload)
+	require.NoError(t, err)
+	require.Equal(t, buildinfo.Version, result.ServerVersion)
+	if buildinfo.Version == "canary" || buildinfo.Version == "dev" {
+		require.Equal(t, buildinfo.BuildTime, result.ServerBuildTime)
+	} else {
+		require.Empty(t, result.ServerBuildTime)
+	}
+	require.Nil(t, result.AgentSettings.EdgeUpdate)
 	if err := cpnode.UpdateNodeColumns(ctx, record, map[string]any{
 		"auto_update_enabled": true, "update_requested": true, "update_tag": "edge-v0.2.0",
 	}); err != nil {
@@ -355,6 +365,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		require.Equal(t, buildinfo.Version, result.ServerVersion)
 		settings := result.AgentSettings.EdgeUpdate
 		if settings == nil || !settings.AutoUpdate || settings.Tag != step.tag {
 			t.Fatalf("version %s, ready %t: unexpected settings %+v", step.version, step.ready, settings)

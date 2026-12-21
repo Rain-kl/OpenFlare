@@ -398,7 +398,7 @@
       "lockIp": "锁定 IP",
       "lockIpDesc": "启用后管理端不再自动覆盖 IP",
       "autoUpdate": "自动更新节点",
-      "autoUpdateDesc": "自动检查并安装较新的正式版。",
+      "autoUpdateDesc": "主控版本变化时，节点自动检查并安装同渠道的新版（正式版或开发版）。",
       "bindPort": "绑定端口",
       "vhostPort": "VHost 端口",
       "manualGeo": "手动地图点位",

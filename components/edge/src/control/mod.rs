@@ -205,6 +205,8 @@ struct PersistedIdentity {
 
 #[derive(Deserialize)]
 struct Heartbeat {
+    server_version: Option<String>,
+    server_build_time: Option<String>,
     #[serde(default)]
     schema_version: u8,
     config: Manifest,
@@ -637,7 +639,9 @@ impl Runtime {
                     crate::runtime::request_restart();
                     return;
                 }
-                settings.edge_update.and_then(update::Settings::plan)
+                settings.edge_update.and_then(|update| {
+                    update.plan(response.server_version, response.server_build_time)
+                })
             } else {
                 None
             };

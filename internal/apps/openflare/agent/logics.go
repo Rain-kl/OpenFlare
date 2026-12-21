@@ -27,6 +27,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -279,11 +280,17 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 	}
 	receipts, detailScope := submitAccessBatches(ctx, authNode, payload, reportedAt)
 	result := &HeartbeatResponse{
+		ServerVersion:     buildinfo.Version,
 		AccessDetailScope: detailScope,
 		AccessLogReceipts: receipts,
 		Config:            configManifest(ctx, authNode, payload.LatestConfigVersion),
 		SchemaVersion:     protocol.EdgeSchemaVersion,
 		AgentSettings:     settings,
+	}
+	// Rolling builds reuse the same version label across deployments.
+	switch buildinfo.Version {
+	case "canary", "dev":
+		result.ServerBuildTime = buildinfo.BuildTime
 	}
 	if payload.ComputeRoutingSupported {
 		populateEdgeComputeRouting(ctx, authNode, result)

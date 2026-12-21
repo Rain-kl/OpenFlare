@@ -17,6 +17,8 @@ const (
 
 // HeartbeatResponse is the heartbeat handler result.
 type HeartbeatResponse struct {
+	ServerBuildTime   string                               `json:"server_build_time,omitempty"`
+	ServerVersion     string                               `json:"server_version"`
 	SchemaVersion     int                                  `json:"schema_version"`
 	AccessDetailScope string                               `json:"access_detail_scope,omitempty"` // security_v1 permits filtered security attachments for at most 30 seconds; absent revokes.
 	AccessLogReceipts []string                             `json:"access_log_receipts,omitempty"`

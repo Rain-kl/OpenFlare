@@ -37789,6 +37789,12 @@ const docTemplate = `{
                 },
                 "schema_version": {
                     "type": "integer"
+                },
+                "server_build_time": {
+                    "type": "string"
+                },
+                "server_version": {
+                    "type": "string"
                 }
             }
         },

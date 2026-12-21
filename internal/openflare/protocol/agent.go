@@ -26,7 +26,7 @@ type AgentSettings struct {
 	EdgeUpdate        *EdgeUpdateSettings `json:"edge_update,omitempty"`
 }
 
-// EdgeUpdateSettings specifies a pinned manual update or periodic stable updates.
+// EdgeUpdateSettings specifies a pinned manual update or automatic updates following the server channel.
 type EdgeUpdateSettings struct {
 	Repo       string `json:"repo"`
 	AutoUpdate bool   `json:"auto_update"`
