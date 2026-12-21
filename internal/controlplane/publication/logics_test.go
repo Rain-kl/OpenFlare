@@ -38,6 +38,7 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&fixtures.ProxyRoute{},
+		&fixtures.OpenFlareSitePerformancePolicy{},
 		&fixtures.OpenFlarePoWPolicy{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},

@@ -43,6 +43,7 @@ type ProxyRoute struct {
 	PagesProjectID       *uint        `json:"pages_project_id" gorm:"index"`
 	ComputeRegionID      uint         `json:"compute_region_id" gorm:"not null;default:0"`
 	ComputeProjectID     *uint        `json:"compute_project_id" gorm:"index"`
+	PerformancePolicyID  uint         `json:"-" gorm:"column:performance_policy_id;not null;default:0;index"`
 	CreatedAt            time.Time    `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt            time.Time    `json:"updated_at" gorm:"autoUpdateTime"`
 	ZoneDomains          []ZoneDomain `json:"zone_domains,omitempty" gorm:"foreignKey:ProxyRouteID"`
