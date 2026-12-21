@@ -90,8 +90,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] Directly mutating props instead of emitting events
 - [ ] `watchEffect` with unclear dependencies causing over-triggering
 
-**Full guide:** [Vue 3 Review Guide](vue.md)
-
 ## Python
 
 - [ ] Mutable default arguments (`def f(x=[])`)
@@ -103,8 +101,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] String concatenation in loops (use `"".join()`)
 - [ ] Not closing files (use `with` statement)
 - [ ] Missing type annotations on public functions
-
-**Full guide:** [Python Review Guide](python.md)
 
 ## Rust
 
@@ -136,8 +132,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] String concatenation in loops without `with_capacity`
 - [ ] `Box<dyn Trait>` when `impl Trait` would work
 
-**Full guide:** [Rust Review Guide](rust.md)
-
 ## Go
 
 - [ ] Ignoring errors (`result, _ := SomeFunction()`)
@@ -161,8 +155,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] `Optional.get()` without `isPresent()` check
 - [ ] Stream operations with side effects
 
-**Full guide:** [Java Review Guide](java.md) (17/21 + Boot 3)
-
 ## Java 8 / Spring Boot 2 (Legacy)
 
 - [ ] Shared `SimpleDateFormat` / legacy `Date` instead of `java.time`
@@ -173,8 +165,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] `@Transactional` on private method or same-class self-invocation
 - [ ] `parallelStream` with shared mutable state
 - [ ] Mixing `javax.*` and `jakarta.*` on Boot 2
-
-**Full guide:** [Java 8 Review Guide](java8.md)
 
 ## PHP
 
@@ -188,8 +178,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] PHP 8.2+ dynamic properties used instead of declared properties
 - [ ] Errors hidden with `@` or swallowed in empty `catch` blocks
 - [ ] File uploads using client-provided names or missing MIME/size validation
-
-**Full guide:** [PHP Review Guide](php.md)
 
 ## Ruby / Rails
 
@@ -214,8 +202,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] Transaction contains external side effects that cannot roll back
 - [ ] Retried create/payment request can duplicate committed work without an idempotency key
 
-**Full guide:** [Ruby and Rails Review Guide](ruby.md)
-
 ## Swift
 
 - [ ] Force-unwrap (`!`) or `try!` where safe unwrapping is possible
@@ -227,8 +213,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] `@ObservedObject` used where `@StateObject` is required for ownership
 - [ ] Implicitly unwrapped optional (`var x: T!`) outside IBOutlets
 - [ ] Over-broad access control (`public` / `open` where `internal` suffices)
-
-**Full guide:** [Swift Review Guide](swift.md)
 
 ## Dart / Flutter
 
@@ -244,8 +228,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] List children holding `State` missing a stable `ValueKey` (or using `UniqueKey()` in `build`)
 - [ ] `TextEditingController` / `AnimationController` / `StreamSubscription` not disposed
 
-**Full guide:** [Dart / Flutter Review Guide](dart.md)
-
 ## C
 
 - [ ] Pointer/buffer overflow or underflow
@@ -255,8 +237,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] Resource leaks (missing `free`, `fclose`, etc.)
 - [ ] Missing `static` on file-local functions/variables
 
-**Full guide:** [C Review Guide](c.md)
-
 ## C++
 
 - [ ] Missing RAII wrapper for resources
@@ -264,8 +244,6 @@ Quick-reference bug patterns organized by category. For detailed code examples, 
 - [ ] Exception safety issues (no `noexcept` where applicable)
 - [ ] Dangling references from returned iterators or references
 - [ ] Unnecessary copies (missing `std::move` or pass-by-reference)
-
-**Full guide:** [C++ Review Guide](cpp.md)
 
 ## SQL
 

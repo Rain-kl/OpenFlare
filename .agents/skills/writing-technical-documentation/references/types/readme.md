@@ -59,8 +59,8 @@ Expected output:
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [API reference](docs/api.md)
+- `docs/architecture.md`
+- `docs/api.md`
 
 ## Development
 
@@ -69,7 +69,7 @@ Expected output:
 <lint command>
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See `CONTRIBUTING.md`.
 
 ## Status and support
 

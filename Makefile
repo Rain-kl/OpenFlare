@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check third-party-licenses third-party-licenses-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns check-rust-locks test-components build-all
+.PHONY: swagger license license-check third-party-licenses third-party-licenses-check format build-embedded build-test cross-build code-check ai-guidance-check build-backend build-frontend build-edge test-edge test-security build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns check-rust-locks test-components build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -45,7 +45,12 @@ build-embedded:
 		-o bin/openflare-server \
 		cmd/server/main.go
 
-code-check:
+ai-guidance-check:
+	@echo "==> Auditing AI-facing guidance and executable policy..."
+	python3 tools/lint/check_ai_guidance.py --json .codex-artifacts/ai-guidance.json
+	python3 -m unittest tools/lint/test_check_ai_guidance.py
+
+code-check: ai-guidance-check
 	@echo "==> Architecture guards..."
 	@command -v rg >/dev/null 2>&1 || { echo 'error: rg (ripgrep) is required for architecture guards' >&2; exit 1; }
 	@if [ -d internal/model ] && rg -n 'db\.DB\(|db\.Redis' internal/model --glob '*.go' -g '!*_test.go' ; then \

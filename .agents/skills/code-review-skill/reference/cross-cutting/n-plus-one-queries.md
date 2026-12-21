@@ -163,8 +163,6 @@ SELECT u.name, p.avatar_url FROM users u JOIN profiles p ON ...
 
 ### Python / Django
 
-> 详见 [Django Guide](../django.md#n1-查询优化)
-
 ```python
 # ForeignKey / OneToOne → select_related (SQL JOIN)
 books = Book.objects.select_related("publisher")
@@ -184,8 +182,6 @@ authors = Author.objects.prefetch_related(
 
 ### Python / SQLAlchemy (FastAPI)
 
-> 详见 [FastAPI Guide](../fastapi.md#database-sessions--n1)
-
 ```python
 from sqlalchemy.orm import selectinload
 
@@ -197,8 +193,6 @@ stmt = select(Order).options(joinedload(Order.customer))
 ```
 
 ### Java / JPA (Spring Boot)
-
-> 详见 [Java Guide](../java.md)
 
 ```java
 // ❌ FetchType.EAGER 或循环中触发懒加载
@@ -220,8 +214,6 @@ private List<Order> orders;
 
 ### C# / EF Core
 
-> 详见 [C# Guide](../csharp.md)
-
 ```csharp
 // ❌ N+1: foreach 触发懒加载
 foreach (var blog in await context.Blogs.ToListAsync())
@@ -239,8 +231,6 @@ var data = await context.Blogs
 ```
 
 ### PHP / Laravel / Doctrine
-
-> 详见 [PHP Guide](../php.md)
 
 ```php
 // ❌ 循环内查询

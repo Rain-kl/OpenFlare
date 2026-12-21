@@ -143,10 +143,3 @@ go test -bench=. -benchmem -count=10 ./...
 | 循环构建字符串 | 重复 `+=` | `strings.Builder` | O(n) vs O(n²) |
 
 ---
-
-## 相关技能
-
-- **数据结构**：在 slice、map 和数组之间选择或理解分配语义时，参见 [go-data-structures](../go-data-structures/SKILL.md)
-- **声明模式**：在使用 `make` 配合容量提示或初始化 map 和 slice 时，参见 [go-declarations](../go-declarations/SKILL.md)
-- **并发**：在跨 goroutine 并行化工作或使用 sync.Pool 复用缓冲区时，参见 [go-concurrency](../go-concurrency/SKILL.md)
-- **风格原则**：在判断优化是否值得牺牲可读性时，参见 [go-style-core](../go-style-core/SKILL.md)

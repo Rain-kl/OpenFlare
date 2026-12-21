@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "description": "Executable policy registry for AI-facing repository guidance.",
+  "checks": [
+    {
+      "id": "guidance-frontmatter",
+      "type": "skill-frontmatter",
+      "scope": ".agents/skills/*/SKILL.md",
+      "enforcedBy": "tools/lint/check_ai_guidance.py",
+      "contextRequired": false
+    },
+    {
+      "id": "guidance-links",
+      "type": "relative-markdown-links",
+      "scope": ".agents/**/*.md",
+      "enforcedBy": "tools/lint/check_ai_guidance.py",
+      "contextRequired": false
+    },
+    {
+      "id": "contract-role-names",
+      "type": "forbidden-active-contract-identifiers",
+      "scope": ["internal/apps", "internal/controlplane", "frontend/lib/services", "api"],
+      "forbidden": ["openresty_*", "pingora_*"],
+      "enforcedBy": "tools/lint/check_ai_guidance.py",
+      "contextRequired": false
+    },
+    {
+      "id": "config-example-parity",
+      "type": "changed-config-example-pair",
+      "scope": ["config.yaml", ".env", "frontend/.env"],
+      "enforcedBy": "tools/lint/check_ai_guidance.py",
+      "contextRequired": false
+    },
+    {
+      "id": "architecture-boundaries",
+      "type": "repository-test",
+      "scope": ["internal/controlplane/architecture_test.go", "internal/repository/logstore/imports_test.go"],
+      "command": "go test -count=1 ./internal/controlplane -run TestArchitecture && go test -count=1 ./internal/repository/logstore -run TestAppsMustNotImportLogBackendDirectly",
+      "contextRequired": false
+    },
+    {
+      "id": "frontend-locators",
+      "type": "repository-lint",
+      "scope": "frontend/scripts/check-test-locators.mjs",
+      "command": "cd frontend && pnpm check:test-locators",
+      "contextRequired": false
+    },
+    {
+      "id": "frontend-i18n",
+      "type": "repository-lint",
+      "scope": "frontend/scripts/check-i18n-keys.mjs",
+      "command": "cd frontend && pnpm check:i18n",
+      "contextRequired": false
+    }
+  ],
+  "contextOnly": [
+    {
+      "id": "product-and-architecture-judgment",
+      "scope": ["AGENTS.md", ".agents/skills/product-design/SKILL.md", ".agents/skills/ui-design/SKILL.md"],
+      "reason": "Trade-offs involving user goals, reversibility, visual hierarchy and system boundaries cannot be proven by a lexical lint."
+    },
+    {
+      "id": "workflow-and-evidence",
+      "scope": ["AGENTS.md", ".agents/skills/diagnosing-bugs/SKILL.md", ".agents/skills/of-write-notes/SKILL.md"],
+      "reason": "These documents explain investigation choices and evidence quality. The repository can check outputs, but not replace the reasoning."
+    },
+    {
+      "id": "domain-reference",
+      "scope": ".agents/skills/**/references/**/*.md",
+      "reason": "Examples and domain vocabulary are retrieval context until a narrow static rule is justified by repeated defects."
+    }
+  ]
+}
