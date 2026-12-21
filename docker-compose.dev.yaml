@@ -51,6 +51,8 @@ services:
       OPENFLARE_VALKEY_MODE: ${OPENFLARE_VALKEY_MODE:-AOF}
       OPENFLARE_VALKEY_MAXMEMORY_MIB: ${OPENFLARE_VALKEY_MAXMEMORY_MIB:-2048}
     command: ["/bin/sh", "/usr/local/bin/openflare-valkey-storage"]
+    ports:
+      - "6379:6379"
     volumes:
       - ./data/valkey:/data
       - ./docker/entrypoints/valkey-storage.sh:/usr/local/bin/openflare-valkey-storage:ro
