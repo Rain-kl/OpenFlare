@@ -238,6 +238,11 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     expect(screen.getByTestId('fleet-anomaly-banner')).toBeTruthy();
     expect(screen.getByTestId('fleet-node-row-2')).toBeTruthy();
     expect(screen.getByTestId('fleet-node-row-5')).toBeTruthy();
+    expect(screen.getByTestId('fleet-node-row-2').textContent).not.toContain(
+      'edge-hkg-02',
+    );
+    expect(screen.queryByTestId('stream-freshness')).toBeNull();
+    expect(screen.getByTestId('stream-status-dot')).toBeTruthy();
 
     // Clicking resource alert KPI shortcut filters to only hk-edge-02
     fireEvent.click(screen.getByTestId('kpi-resource-shortcut'));

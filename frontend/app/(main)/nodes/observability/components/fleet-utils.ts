@@ -48,13 +48,6 @@ export function formatLatencyMs(value: number | null | undefined): string {
   return `${value.toFixed(1)} ms`;
 }
 
-export function formatClockTime(iso: string | Date): string {
-  const date = typeof iso === 'string' ? new Date(iso) : iso;
-  if (Number.isNaN(date.getTime())) return '—';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
 export function formatBucketTick(iso: string, range: NodeFleetRange): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;

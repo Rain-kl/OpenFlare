@@ -37,7 +37,6 @@ import {
   FLEET_RANGES,
   type FleetFilterKey,
   type FleetSortKey,
-  formatClockTime,
   isAnomalyNode,
 } from './components/fleet-utils';
 import { NodeObserveSheet } from './components/node-observe-sheet';
@@ -192,14 +191,11 @@ export function NodeObservabilityPageClient() {
     );
   })();
 
-  const freshnessLabel = (() => {
+  const streamStatusTitle = (() => {
     if (streamStatus === 'paused') return t('streamPaused');
     if (streamStatus === 'reconnecting') return t('streamReconnecting');
     if (streamStatus === 'connecting' && !data) return t('streamConnecting');
-    if (data?.generated_at) {
-      return t('streamUpdatedAt', { time: formatClockTime(data.generated_at) });
-    }
-    return t('streamConnecting');
+    return t('liveStream');
   })();
 
   return (
@@ -211,24 +207,6 @@ export function NodeObservabilityPageClient() {
         badge={headerBadge}
         actions={
           <div className='flex flex-wrap items-center gap-2'>
-            <span
-              data-testid='stream-freshness'
-              className='inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground tabular-nums'
-            >
-              <span
-                aria-hidden='true'
-                className={cn(
-                  'size-1.5 rounded-full',
-                  streamStatus === 'connected' && 'animate-pulse bg-success',
-                  streamStatus === 'connecting' && 'bg-info',
-                  streamStatus === 'reconnecting' && 'bg-warning',
-                  streamStatus === 'error' && 'bg-destructive',
-                  streamStatus === 'paused' && 'bg-muted-foreground',
-                )}
-              />
-              {freshnessLabel}
-            </span>
-
             <Tabs
               value={range}
               onValueChange={(value) => setRange(value as NodeFleetRange)}
@@ -255,7 +233,7 @@ export function NodeObservabilityPageClient() {
             >
               <SelectTrigger
                 data-testid='fleet-geo-select'
-                className='h-8 w-auto min-w-[132px] border-dashed text-xs'
+                className='h-8 w-auto min-w-[120px] border-dashed text-xs'
               >
                 <SelectValue />
               </SelectTrigger>
@@ -273,14 +251,29 @@ export function NodeObservabilityPageClient() {
               </SelectContent>
             </Select>
 
-            <label className='inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed bg-card px-2.5 text-xs'>
+            <label
+              title={streamStatusTitle}
+              className='inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-dashed bg-card px-2 text-xs'
+            >
+              <span
+                data-testid='stream-status-dot'
+                aria-hidden='true'
+                className={cn(
+                  'size-1.5 rounded-full',
+                  streamStatus === 'connected' && 'animate-pulse bg-success',
+                  streamStatus === 'connecting' && 'bg-info',
+                  streamStatus === 'reconnecting' && 'bg-warning',
+                  streamStatus === 'error' && 'bg-destructive',
+                  streamStatus === 'paused' && 'bg-muted-foreground',
+                )}
+              />
+              <span className='whitespace-nowrap'>{t('liveStream')}</span>
               <Switch
                 data-testid='fleet-live-switch'
                 checked={live}
                 onCheckedChange={setLive}
                 className='scale-75'
               />
-              <span className='whitespace-nowrap'>{t('liveStream')}</span>
             </label>
 
             <Button

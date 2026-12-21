@@ -336,7 +336,7 @@ export function NodeObserveSheet({
                 </StatusBadge>
               </div>
               <SheetDescription className='font-mono text-xs'>
-                {node.node_id} · {node.ip}
+                {node.ip}
                 {node.geo_name ? ` · ${node.geo_name}` : ''}
                 {node.current_version ? ` · ${node.current_version}` : ''}
               </SheetDescription>

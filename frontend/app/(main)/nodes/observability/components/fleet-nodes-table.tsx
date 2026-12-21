@@ -403,9 +403,8 @@ export function FleetNodesTable({
                             </StatusBadge>
                           ) : null}
                         </div>
-                        <span className='font-mono text-xs text-muted-foreground'>
-                          {node.node_id}
-                          {node.geo_name ? ` · ${node.geo_name}` : ''}
+                        <span className='text-xs text-muted-foreground'>
+                          {node.geo_name || '—'}
                         </span>
                       </div>
                     </TableCell>
