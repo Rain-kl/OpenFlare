@@ -614,9 +614,8 @@ describe('Site performance policies and route assignment', () => {
     expect(screen.getByTestId('preset-stream')).toBeInTheDocument();
     await user.click(screen.getByTestId('preset-llm'));
 
-    expect(screen.getByTestId('rule-0-method')).toHaveValue('POST');
     expect(screen.getByTestId('rule-0-path_prefix')).toHaveValue('/v1/');
-    expect(screen.getByTestId('rule-0-path')).toBeDisabled();
+    expect(screen.queryByTestId('rule-0-path')).not.toBeInTheDocument();
     expect(screen.getByTestId('rule-0-response_header_timeout')).toHaveValue(
       180,
     );
@@ -658,7 +657,7 @@ describe('Site performance policies and route assignment', () => {
     );
   });
 
-  it('edits, filters phase parameters, reorders, and removes conditional rules sparsely', async () => {
+  it('edits, filters phase parameters, reorders within phase only, and removes rules sparsely', async () => {
     const user = userEvent.setup();
     vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
     searchParamsMock.current = new URLSearchParams('scope=site');
@@ -668,14 +667,17 @@ describe('Site performance policies and route assignment', () => {
     expect(screen.queryByTestId('rule-0-content_type')).not.toBeInTheDocument();
     expect(screen.queryByTestId('rule-0-status')).not.toBeInTheDocument();
 
-    await user.type(screen.getByTestId('rule-0-method'), 'get');
-    expect(screen.getByTestId('rule-0-method')).toHaveValue('GET');
+    await user.click(screen.getByTestId('rule-0-method'));
+    await user.click(await screen.findByTestId('rule-0-method-GET'));
 
+    await user.click(screen.getByTestId('rule-0-path-mode-path'));
     await user.type(screen.getByTestId('rule-0-path'), '/api/chat');
-    expect(screen.getByTestId('rule-0-path_prefix')).toBeDisabled();
-    await user.clear(screen.getByTestId('rule-0-path'));
+    expect(screen.queryByTestId('rule-0-path_prefix')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('rule-0-path-mode-path_prefix'));
+    expect(screen.getByTestId('rule-0-path_prefix')).toHaveValue('/api/chat');
+    await user.clear(screen.getByTestId('rule-0-path_prefix'));
     await user.type(screen.getByTestId('rule-0-path_prefix'), '/api/');
-    expect(screen.getByTestId('rule-0-path')).toBeDisabled();
+    expect(screen.queryByTestId('rule-0-path')).not.toBeInTheDocument();
 
     await user.type(screen.getByTestId('rule-0-header_name'), 'X-Stream');
     await user.type(screen.getByTestId('rule-0-header_value'), '1');
@@ -685,8 +687,7 @@ describe('Site performance policies and route assignment', () => {
       await screen.findByTestId('rule-0-add-upstream_identity'),
     ).toBeInTheDocument();
     await user.click(screen.getByTestId('rule-0-add-cache_bypass'));
-    await user.click(screen.getByTestId('rule-0-cache_bypass'));
-    await user.click(await screen.findByTestId('rule-0-cache_bypass-true'));
+    await user.click(screen.getByTestId('rule-0-cache_bypass-true'));
 
     await user.click(screen.getByTestId('rule-0-add-field'));
     await user.click(
@@ -718,21 +719,40 @@ describe('Site performance policies and route assignment', () => {
       screen.queryByTestId('rule-1-add-response_header_timeout'),
     ).not.toBeInTheDocument();
     await user.click(addFlush);
-    await user.click(screen.getByTestId('rule-1-flush_immediately'));
-    await user.click(
-      await screen.findByTestId('rule-1-flush_immediately-true'),
-    );
+    await user.click(screen.getByTestId('rule-1-flush_immediately-true'));
 
     await user.type(screen.getByTestId('rule-1-content_type'), 'text/*');
     await user.type(screen.getByTestId('rule-1-status'), '200');
 
+    // Single rule in each phase cannot reorder across phases.
     expect(screen.getByTestId('rule-0-up')).toBeDisabled();
+    expect(screen.getByTestId('rule-0-down')).toBeDisabled();
+    expect(screen.getByTestId('rule-1-up')).toBeDisabled();
     expect(screen.getByTestId('rule-1-down')).toBeDisabled();
-    await user.click(screen.getByTestId('rule-1-up'));
 
-    expect(screen.getByTestId('rule-0-content_type')).toHaveValue('text/*');
+    // Collapsed request summary retains header_value.
+    await user.click(screen.getByTestId('rule-0-toggle'));
+    expect(screen.getByTestId('rule-0')).toHaveTextContent('X-Stream = 1');
+
+    // Adding a second request rule enables phase-local sorting only.
+    await user.click(screen.getByTestId('add-request'));
+    await user.click(screen.getByTestId('rule-2-path-mode-path_prefix'));
+    await user.type(screen.getByTestId('rule-2-path_prefix'), '/priority/');
+    await user.click(screen.getByTestId('rule-2-add-field'));
+    await user.click(await screen.findByTestId('rule-2-add-cache_no_store'));
+    await user.click(screen.getByTestId('rule-2-cache_no_store-true'));
+
+    expect(screen.getByTestId('rule-0-down')).toBeEnabled();
+    expect(screen.getByTestId('rule-2-up')).toBeEnabled();
+    await user.click(screen.getByTestId('rule-2-up'));
+
+    expect(screen.getByTestId('rule-0-path_prefix')).toHaveValue('/priority/');
+    expect(screen.getByTestId('rule-1-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
     await user.click(screen.getByTestId('rule-1-toggle'));
-    expect(screen.getByTestId('rule-1-method')).toHaveValue('GET');
+    expect(screen.getByTestId('rule-1-content_type')).toHaveValue('text/*');
 
     await user.type(screen.getByTestId('performance-name'), 'Ordered Rules');
     await user.click(screen.getByTestId('performance-save'));
@@ -742,6 +762,11 @@ describe('Site performance policies and route assignment', () => {
         name: 'Ordered Rules',
         settings: {
           rules: [
+            {
+              phase: 'request',
+              match: { path_prefix: '/priority/' },
+              settings: { cache_no_store: true },
+            },
             {
               phase: 'response',
               match: { content_type: 'text/*', status: 200 },
@@ -761,6 +786,33 @@ describe('Site performance policies and route assignment', () => {
         },
       }),
     );
+  });
+
+  it('opens the simulator popup, preserves input, and computes source precedence', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SitePerformanceService.list).mockResolvedValue(siteListV2Fixture);
+    searchParamsMock.current = new URLSearchParams('scope=site&id=12');
+    renderWithProviders(<PolicyEditorPageClient />);
+
+    await user.click(await screen.findByTestId('open-simulator'));
+    const dialog = await screen.findByTestId('simulator-dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('response_header_timeout'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getAllByText('请求 #1').length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText('响应 #1').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('站点基础')).toBeInTheDocument();
+
+    const pathInput = screen.getByTestId('sim-path');
+    await user.clear(pathInput);
+    await user.type(pathInput, '/health');
+    await user.click(screen.getByTestId('sim-close'));
+    expect(screen.queryByTestId('simulator-dialog')).not.toBeInTheDocument();
+
+    // Reopening preserves entered path.
+    await user.click(screen.getByTestId('open-simulator'));
+    expect(screen.getByTestId('sim-path')).toHaveValue('/health');
   });
 
   it('preserves rules when copying, omits empty rules on save, and shows rule count on site list', async () => {
@@ -854,6 +906,7 @@ describe('Site performance policies and route assignment', () => {
 
     expect(await screen.findByTestId('add-request')).toBeDisabled();
     expect(screen.getByTestId('add-response')).toBeDisabled();
+    expect(screen.getByTestId('preset-menu')).toBeDisabled();
   });
 
   it('blocks invalid rules on submit and clears errors once fixed', async () => {
@@ -871,11 +924,10 @@ describe('Site performance policies and route assignment', () => {
 
     expect(SitePerformanceService.save).not.toHaveBeenCalled();
     expect(
-      screen.getByText(
-        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
-      ),
+      screen.getByText('请至少设置一个匹配条件。 请至少添加一个覆盖参数。'),
     ).toBeInTheDocument();
 
+    await user.click(screen.getByTestId('rule-0-path-mode-path'));
     await user.type(screen.getByTestId('rule-0-path'), 'api/v1?x=1');
     await user.type(screen.getByTestId('rule-0-header_name'), 'X-Api');
     await user.click(screen.getByTestId('rule-0-add-field'));
@@ -884,9 +936,10 @@ describe('Site performance policies and route assignment', () => {
 
     expect(SitePerformanceService.save).not.toHaveBeenCalled();
     expect(
-      screen.getByText(
-        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
-      ),
+      screen.getByText('路径须以 / 开头，且不含 ?、# 或空格。'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('请求头名称与值必须成对填写。'),
     ).toBeInTheDocument();
 
     await user.clear(screen.getByTestId('rule-0-path'));
@@ -894,6 +947,11 @@ describe('Site performance policies and route assignment', () => {
     await user.type(screen.getByTestId('rule-0-header_value'), 'secret');
 
     await user.click(screen.getByTestId('add-response'));
+    await user.type(screen.getByTestId('rule-1-content_type'), '*/*');
+    expect(
+      screen.getByText('须为 type/subtype 或 type/*，禁止 */* 或局部通配。'),
+    ).toBeInTheDocument();
+    await user.clear(screen.getByTestId('rule-1-content_type'));
     await user.type(
       screen.getByTestId('rule-1-content_type'),
       'text/event-stream',
@@ -914,9 +972,7 @@ describe('Site performance policies and route assignment', () => {
     expect(SitePerformanceService.save).not.toHaveBeenCalled();
     expect(screen.getByTestId('rule-1-status')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        '请至少设置一个匹配条件和一个覆盖参数，并检查路径、请求头和数值范围。',
-      ),
+      screen.getByText('响应状态码须为 200 至 599 的整数。'),
     ).toBeInTheDocument();
 
     await user.clear(screen.getByTestId('rule-1-status'));
