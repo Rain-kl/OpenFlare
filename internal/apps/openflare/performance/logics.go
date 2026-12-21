@@ -208,6 +208,7 @@ type SitePolicyList struct {
 	Parameters         []performance.Parameter      `json:"parameters"`
 }
 
+// ListSitePolicies returns saved site performance policies, site assignments, and parameter schemas.
 func ListSitePolicies(ctx context.Context) (*SitePolicyList, error) {
 	records, sites, err := site.ListPerformancePolicies(ctx)
 	if err != nil {
@@ -225,6 +226,7 @@ func ListSitePolicies(ctx context.Context) (*SitePolicyList, error) {
 		RuleParameters: performance.RuleParameters, ResponseParameters: performance.ResponseParameters}, nil
 }
 
+// SaveSitePolicy validates and creates or updates a site performance policy.
 func SaveSitePolicy(ctx context.Context, id uint, request PolicyRequest) (*PolicyView, error) {
 	if request.Settings == nil {
 		return nil, errInvalidPolicy

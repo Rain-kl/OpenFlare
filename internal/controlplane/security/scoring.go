@@ -26,6 +26,19 @@ const (
 	CategoryReconProbing = "recon_probing"
 	CategoryClientAbuse  = "client_abuse"
 	CategoryRateAbuse    = "rate_abuse"
+
+	repeatedPathThreshold   = 2
+	meaningfulSignalScore   = 15
+	multiCategoryTwoCount   = 2
+	multiCategoryThreeCount = 3
+	maxThreatScore          = 100
+	reconMinScore           = 20
+	reconScoreOffset        = 6
+	clientAbuseMinScore     = 20
+	clientAbuseMaxScore     = 65
+	clientAbuseScoreOffset  = 4
+	rateAbuseMinScore       = 18
+	rateAbuseScoreOffset    = 2
 )
 
 // RiskSignal explains one semantic category's contribution to an IP's threat score.
@@ -84,7 +97,7 @@ func markSustainedProbes(rows []logstore.RequestSignal, triggers map[string]int6
 	left, repeated := 0, 0
 	for i, s := range rows {
 		counts[s.Path]++
-		if counts[s.Path] == 2 {
+		if counts[s.Path] == repeatedPathThreshold {
 			repeated++
 		}
 		for s.StartedAtUnixUs-rows[left].StartedAtUnixUs >= windowUs {
@@ -192,20 +205,19 @@ func scoreAt(signals []storedSignal, asOfUs int64) int {
 	meaningful := 0
 	for i, s := range signals {
 		total += weights[i] * s.score
-		if s.score >= 15 {
+		if s.score >= meaningfulSignalScore {
 			meaningful++
 		}
 	}
-	if meaningful >= 3 {
+	if meaningful >= multiCategoryThreeCount {
 		total += 12
-	} else if meaningful == 2 {
+	} else if meaningful == multiCategoryTwoCount {
 		total += 6
 	}
-	return min(100, max(0, int(math.Round(total))))
+	return min(maxThreatScore, max(0, int(math.Round(total))))
 }
 
-func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cutoffUs int64) ipEvaluation {
-	gapUs := model.IncidentGap.Microseconds()
+func groupSignalsByScope(signals []logstore.RequestSignal) (map[signalScope][]logstore.RequestSignal, int) {
 	byScope := make(map[signalScope][]logstore.RequestSignal)
 	benign2xx := 0
 	for _, s := range signals {
@@ -225,6 +237,12 @@ func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cut
 		}
 		byScope[k] = append(byScope[k], s)
 	}
+	return byScope, benign2xx
+}
+
+func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cutoffUs int64) ipEvaluation {
+	gapUs := model.IncidentGap.Microseconds()
+	byScope, benign2xx := groupSignalsByScope(signals)
 
 	var attackEpisodes, reconEpisodes, clientEpisodes, rateEpisodes []scoredEpisode
 	var attackEvents, reconEvents, clientEvents, rateEvents int
@@ -252,15 +270,15 @@ func evaluateIP(signals []logstore.RequestSignal, triggers map[string]int64, cut
 					paths[s.Path] = struct{}{}
 					reconTargets[s.Path] = struct{}{}
 				}
-				ep.score = max(20, 12*logCount+4*math.Log(float64(len(paths)))-6)
+				ep.score = max(reconMinScore, 12*logCount+4*math.Log(float64(len(paths)))-reconScoreOffset)
 				reconEvents += n
 				reconEpisodes = append(reconEpisodes, ep)
 			case behavior.ClientErrorBurst:
-				ep.score = min(65, max(20, 11*logCount-4))
+				ep.score = min(clientAbuseMaxScore, max(clientAbuseMinScore, 11*logCount-clientAbuseScoreOffset))
 				clientEvents += n
 				clientEpisodes = append(clientEpisodes, ep)
 			case behavior.RateLimitBurst:
-				ep.score = max(18, 9*logCount+2)
+				ep.score = max(rateAbuseMinScore, 9*logCount+rateAbuseScoreOffset)
 				rateEvents += n
 				rateEpisodes = append(rateEpisodes, ep)
 			}

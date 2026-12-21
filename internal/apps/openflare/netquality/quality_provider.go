@@ -258,41 +258,11 @@ func (p *QualityProvider) refreshCacheLocked(
 		return &refreshed, nil
 	}
 
-	var (
-		measuredRows      []*networkquality.OpenFlareNetworkQualityMatrix
-		allEntries        []qualityapi.CompactQualityEntry
-		medianExtraByNode map[string]float64
-	)
-	if matrixChanged {
-		var err error
-		measuredRows, err = networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
-		if err != nil {
-			return nil, err
-		}
-		allEntries, medianExtraByNode = precomputeCompactMatrix(measuredRows)
-	} else {
-		measuredRows = prev.measuredRows
-		allEntries = prev.allEntries
-		medianExtraByNode = prev.medianExtraByNode
+	measuredRows, allEntries, medianExtraByNode, err := loadMeasuredCacheSlice(ctx, prev, matrixChanged)
+	if err != nil {
+		return nil, err
 	}
-
-	var observedAdj map[uint32][]uint32
-	if topologyChanged {
-		edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
-		if err != nil {
-			logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
-		}
-		observedAdj = buildObservedAdjacency(edges)
-	} else {
-		observedAdj = prev.observedAdj
-	}
-
-	var predictor *Predictor
-	if matrixChanged || topologyChanged || nodesChanged || netIntelChanged || prev == nil || prev.predictor == nil {
-		predictor = newLivePredictorWithAdj(enrichedNodes, measuredRows, observedAdj)
-	} else {
-		predictor = prev.predictor
-	}
+	observedAdj := loadObservedTopologyAdj(ctx, prev, topologyChanged)
 
 	var (
 		exportSnap *qualityapi.CompactQualitySnapshot
@@ -304,7 +274,7 @@ func (p *QualityProvider) refreshCacheLocked(
 	}
 
 	return &providerCache{
-		predictor:         predictor,
+		predictor:         newLivePredictorWithAdj(enrichedNodes, measuredRows, observedAdj),
 		generation:        curRollup,
 		rollupGen:         curRollup,
 		matrixToken:       tokens.Matrix,
@@ -320,6 +290,33 @@ func (p *QualityProvider) refreshCacheLocked(
 		exportFilterKey:   filterKey,
 		exportSnapshot:    exportSnap,
 	}, nil
+}
+
+func loadMeasuredCacheSlice(
+	ctx context.Context,
+	prev *providerCache,
+	matrixChanged bool,
+) ([]*networkquality.OpenFlareNetworkQualityMatrix, []qualityapi.CompactQualityEntry, map[string]float64, error) {
+	if !matrixChanged {
+		return prev.measuredRows, prev.allEntries, prev.medianExtraByNode, nil
+	}
+	measuredRows, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	allEntries, medianExtraByNode := precomputeCompactMatrix(measuredRows)
+	return measuredRows, allEntries, medianExtraByNode, nil
+}
+
+func loadObservedTopologyAdj(ctx context.Context, prev *providerCache, topologyChanged bool) map[uint32][]uint32 {
+	if !topologyChanged {
+		return prev.observedAdj
+	}
+	edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
+	if err != nil {
+		logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
+	}
+	return buildObservedAdjacency(edges)
 }
 
 func precomputeCompactMatrix(

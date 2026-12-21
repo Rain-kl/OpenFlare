@@ -64,22 +64,29 @@ func DomainNames(ctx context.Context, domainIDs []uint) (map[uint]string, error)
 
 // PerformancePolicy contains only the settings explicitly overridden by a site policy.
 type PerformancePolicy = store.PerformancePolicy
+
+// PerformanceAssignment pairs a site route with its assigned performance policy ID.
 type PerformanceAssignment = store.PerformanceAssignment
 
+// ErrInvalidSites indicates missing, invalid, or duplicate site identifiers in a policy assignment.
 var ErrInvalidSites = store.ErrInvalidSites
 
+// ListPerformancePolicies reads all site performance policies and route assignments.
 func ListPerformancePolicies(ctx context.Context) ([]PerformancePolicy, []PerformanceAssignment, error) {
 	return store.ListPerformancePolicies(ctx)
 }
 
+// SavePerformancePolicy creates or updates a site performance policy.
 func SavePerformancePolicy(ctx context.Context, policy *PerformancePolicy) error {
 	return store.SavePerformancePolicy(ctx, policy)
 }
 
+// AssignPerformancePolicy binds the specified site routes to a performance policy (or clears them when id is 0).
 func AssignPerformancePolicy(ctx context.Context, id uint, siteIDs []uint) error {
 	return store.AssignPerformancePolicy(ctx, id, siteIDs)
 }
 
+// DeletePerformancePolicy removes a performance policy and resets all routes referencing it.
 func DeletePerformancePolicy(ctx context.Context, id uint) error {
 	return store.DeletePerformancePolicy(ctx, id)
 }

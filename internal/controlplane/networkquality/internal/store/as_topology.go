@@ -28,64 +28,13 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 	err := conn.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		for _, edge := range edges {
-			if edge.SrcASN == 0 || edge.DstASN == 0 || edge.SrcASN == edge.DstASN {
-				continue
+			changed, edgeErr := upsertASTopologyEdge(tx, edge, now)
+			if edgeErr != nil {
+				return edgeErr
 			}
-			edgeType := strings.TrimSpace(edge.EdgeType)
-			if edgeType == "" {
-				edgeType = "observed"
-			}
-			seenAt := edge.SeenAt.UTC()
-			if seenAt.IsZero() {
-				seenAt = now
-			}
-			rtt := max(edge.HopRTTMs, 0)
-
-			var existing openFlareASTopologyEdgeRow
-			err := tx.Where("src_asn = ? AND dst_asn = ?", edge.SrcASN, edge.DstASN).First(&existing).Error
-			if err != nil {
-				if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return err
-				}
-				row := openFlareASTopologyEdgeRow{
-					SrcASN:      edge.SrcASN,
-					DstASN:      edge.DstASN,
-					EdgeType:    edgeType,
-					AvgHopRTTMs: rtt,
-					MinHopRTTMs: rtt,
-					SampleCount: 1,
-					LastSeenAt:  &seenAt,
-				}
-				if createErr := tx.Create(&row).Error; createErr != nil {
-					return createErr
-				}
+			if changed {
 				mutated = true
-				continue
 			}
-
-			totalSamples := existing.SampleCount + 1
-			avgRTT := existing.AvgHopRTTMs
-			if rtt > 0 {
-				if existing.SampleCount <= 0 || existing.AvgHopRTTMs <= 0 {
-					avgRTT = rtt
-				} else {
-					avgRTT = (existing.AvgHopRTTMs*float64(existing.SampleCount) + rtt) / float64(totalSamples)
-				}
-			}
-			minRTT := existing.MinHopRTTMs
-			if rtt > 0 && (minRTT <= 0 || rtt < minRTT) {
-				minRTT = rtt
-			}
-			if err := tx.Model(&existing).Updates(map[string]any{
-				"edge_type":      edgeType,
-				"avg_hop_rtt_ms": avgRTT,
-				"min_hop_rtt_ms": minRTT,
-				"sample_count":   totalSamples,
-				colLastSeenAt:    seenAt,
-			}).Error; err != nil {
-				return err
-			}
-			mutated = true
 		}
 		return nil
 	})
@@ -93,6 +42,66 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 		BumpTopologyVersion(ctx)
 	}
 	return err
+}
+
+func upsertASTopologyEdge(tx *gorm.DB, edge types.ObservedASEdge, now time.Time) (bool, error) {
+	if edge.SrcASN == 0 || edge.DstASN == 0 || edge.SrcASN == edge.DstASN {
+		return false, nil
+	}
+	edgeType := strings.TrimSpace(edge.EdgeType)
+	if edgeType == "" {
+		edgeType = "observed"
+	}
+	seenAt := edge.SeenAt.UTC()
+	if seenAt.IsZero() {
+		seenAt = now
+	}
+	rtt := max(edge.HopRTTMs, 0)
+
+	var existing openFlareASTopologyEdgeRow
+	err := tx.Where("src_asn = ? AND dst_asn = ?", edge.SrcASN, edge.DstASN).First(&existing).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, err
+		}
+		row := openFlareASTopologyEdgeRow{
+			SrcASN:      edge.SrcASN,
+			DstASN:      edge.DstASN,
+			EdgeType:    edgeType,
+			AvgHopRTTMs: rtt,
+			MinHopRTTMs: rtt,
+			SampleCount: 1,
+			LastSeenAt:  &seenAt,
+		}
+		if createErr := tx.Create(&row).Error; createErr != nil {
+			return false, createErr
+		}
+		return true, nil
+	}
+
+	totalSamples := existing.SampleCount + 1
+	avgRTT := existing.AvgHopRTTMs
+	if rtt > 0 {
+		if existing.SampleCount <= 0 || existing.AvgHopRTTMs <= 0 {
+			avgRTT = rtt
+		} else {
+			avgRTT = (existing.AvgHopRTTMs*float64(existing.SampleCount) + rtt) / float64(totalSamples)
+		}
+	}
+	minRTT := existing.MinHopRTTMs
+	if rtt > 0 && (minRTT <= 0 || rtt < minRTT) {
+		minRTT = rtt
+	}
+	if err := tx.Model(&existing).Updates(map[string]any{
+		"edge_type":      edgeType,
+		"avg_hop_rtt_ms": avgRTT,
+		"min_hop_rtt_ms": minRTT,
+		"sample_count":   totalSamples,
+		colLastSeenAt:    seenAt,
+	}).Error; err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ListOpenFlareASTopologyEdges lists observed AS topology edges ordered by sample count desc.

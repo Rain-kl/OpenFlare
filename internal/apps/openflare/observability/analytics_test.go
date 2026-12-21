@@ -119,7 +119,7 @@ func TestAccessLogTrendsAlignEmptyBuckets(t *testing.T) {
 	testdb.OpenMigratedSQLite(t)
 
 	now := time.Date(2026, 7, 10, 9, 30, 0, 0, time.UTC)
-	traffic, network := buildAccessLogTrends(t.Context(), now, "missing", now.Add(-24*time.Hour))
+	traffic, network := buildAccessLogTrendsForHours(t.Context(), now, "missing", now.Add(-24*time.Hour), observabilityTrendBuckets)
 	if len(traffic) != 24 || len(network) != 24 {
 		t.Fatalf("got %d traffic and %d network buckets, want 24 each", len(traffic), len(network))
 	}

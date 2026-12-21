@@ -123,6 +123,7 @@ const (
 	defaultDashboardHours = 24
 	dashboardHours3Days   = 72
 	dashboardHours7Days   = 168
+	secondsPerHour        = 3600
 )
 
 func isSupportedDashboardHours(hours int) bool {
@@ -157,10 +158,6 @@ func GetOverviewForHours(ctx context.Context, hours int) (*OverviewPayload, erro
 	payload := compressOverview(view)
 	setCachedOverview(normalizedHours, payload)
 	return payload, nil
-}
-
-func buildOverviewView(ctx context.Context) (*OverviewView, error) {
-	return buildOverviewViewForHours(ctx, defaultDashboardHours)
 }
 
 func buildOverviewViewForHours(ctx context.Context, hours int) (*OverviewView, error) {
@@ -216,7 +213,7 @@ func buildOverviewViewForHours(ctx context.Context, hours int) (*OverviewView, e
 		view.Traffic.ReportedNodes = int(summary.NodeCount)
 		if summary.RequestCount > 0 {
 			// Average QPS over the active dashboard window.
-			view.Traffic.EstimatedQPS = float64(summary.RequestCount) / float64(normalizedHours*3600)
+			view.Traffic.EstimatedQPS = float64(summary.RequestCount) / float64(normalizedHours*secondsPerHour)
 		}
 	} else {
 		// Fallback: sum hourly request/error/byte buckets only (UV left from summary path).

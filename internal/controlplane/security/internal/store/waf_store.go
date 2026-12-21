@@ -21,6 +21,8 @@ const (
 	colType    = "type"
 	colGroupID = "rule_group_id"
 	colRouteID = "proxy_route_id"
+	colIPList  = "ip_list"
+	colExtIPs  = "ext_ips"
 
 	wafSiteBatchSize = 500
 )
@@ -298,9 +300,9 @@ func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 		colName:                     group.Name,
 		colType:                     group.Type,
 		colEnabled:                  group.Enabled,
-		"ip_list":                   group.IPList,
+		colIPList:                   group.IPList,
 		"auto_config":               group.AutoConfig,
-		"ext_ips":                   group.ExtIPs,
+		colExtIPs:                   group.ExtIPs,
 		"subscription_url":          group.SubscriptionURL,
 		"subscription_format":       group.SubscriptionFormat,
 		"subscription_mapping_rule": group.SubscriptionMappingRule,
@@ -360,8 +362,8 @@ func UpdateWAFIPGroupMembers(ctx context.Context, group *WAFIPGroup) (bool, erro
 	}
 	query := withCustomGroupOptimisticLock(conn, conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID), group.UpdatedAt)
 	result := query.Updates(map[string]any{
-		"ip_list": group.IPList,
-		"ext_ips": group.ExtIPs,
+		colIPList: group.IPList,
+		colExtIPs: group.ExtIPs,
 	})
 	return result.RowsAffected != 0, result.Error
 }
@@ -381,11 +383,11 @@ func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) (bool, e
 		query = withCustomGroupOptimisticLock(conn, query, group.UpdatedAt)
 	}
 	if group.LastSyncStatus == "failed" {
-		query = query.Omit("ip_list", "ext_ips")
+		query = query.Omit(colIPList, colExtIPs)
 	}
 	result := query.Updates(map[string]any{
-		"ip_list":           group.IPList,
-		"ext_ips":           group.ExtIPs,
+		colIPList:           group.IPList,
+		colExtIPs:           group.ExtIPs,
 		"last_synced_at":    group.LastSyncedAt,
 		"next_sync_at":      group.NextSyncAt,
 		"last_sync_status":  group.LastSyncStatus,

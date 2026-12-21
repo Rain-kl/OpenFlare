@@ -29,6 +29,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func clearOverviewCache() {
+	overviewCache.mu.Lock()
+	defer overviewCache.mu.Unlock()
+	overviewCache.entries = nil
+}
+
 func setupDashboardTestDB(t *testing.T) func() {
 	t.Helper()
 	testdb.OpenMigratedSQLite(t)
@@ -246,7 +252,7 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 	if err := testhelper.SeedAccessLogs(ctx, logs); err != nil {
 		t.Fatalf("SeedAccessLogs() error = %v", err)
 	}
-	view, err := buildOverviewView(ctx)
+	view, err := buildOverviewViewForHours(ctx, defaultDashboardHours)
 	if err != nil {
 		t.Fatalf("buildOverviewView() error = %v", err)
 	}
@@ -282,7 +288,7 @@ func TestTrafficDistributionsRespectNodeScope(t *testing.T) {
 	assert.Empty(t, newView.Analytics.Distributions.StatusCodes)
 	assert.Empty(t, newView.Analytics.Distributions.TopDomains)
 
-	overview, err := buildOverviewView(ctx)
+	overview, err := buildOverviewViewForHours(ctx, defaultDashboardHours)
 	require.NoError(t, err)
 	assert.Equal(t, []observability.DistributionItem{{Key: "200", Value: 2}, {Key: "404", Value: 1}}, overview.Distributions.StatusCodes)
 	assert.Equal(t, []observability.DistributionItem{{Key: "app.example.com", Value: 2}, {Key: "other.example.com", Value: 1}}, overview.Distributions.TopDomains)
@@ -301,7 +307,7 @@ func TestOverviewCountryLatencies(t *testing.T) {
 		{NodeID: "n1", LoggedAt: now.Add(-time.Minute), Region: "Portugal", StatusCode: 200, RequestTimeMs: 0, TCPRTTUs: 0},
 	}))
 
-	view, err := buildOverviewView(ctx)
+	view, err := buildOverviewViewForHours(ctx, defaultDashboardHours)
 	require.NoError(t, err)
 	require.Len(t, view.CountryLatencies, 2)
 	assert.Equal(t, CountryLatency{

@@ -12,8 +12,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// ErrInvalidSites indicates missing, invalid, or duplicate site identifiers in a policy assignment.
 var ErrInvalidSites = errors.New("invalid or duplicate site identifiers")
 
+// PerformancePolicy stores sparse site-level performance overrides serialized as JSON.
 type PerformancePolicy struct {
 	ID           uint
 	Name         string
@@ -24,12 +26,14 @@ type performancePolicyRow PerformancePolicy
 
 func (performancePolicyRow) TableName() string { return "of_site_performance_policies" }
 
+// PerformanceAssignment pairs a site route with its assigned performance policy ID.
 type PerformanceAssignment struct {
 	ID       uint   `json:"id"`
 	SiteName string `json:"site_name"`
 	PolicyID uint   `json:"policy_id"`
 }
 
+// ListPerformancePolicies reads all site performance policies and route assignments in one snapshot.
 func ListPerformancePolicies(ctx context.Context) ([]PerformancePolicy, []PerformanceAssignment, error) {
 	var policies []PerformancePolicy
 	var sites []PerformanceAssignment
@@ -42,6 +46,7 @@ func ListPerformancePolicies(ctx context.Context) ([]PerformancePolicy, []Perfor
 	return policies, sites, err
 }
 
+// SavePerformancePolicy creates a new site performance policy or updates an existing one.
 func SavePerformancePolicy(ctx context.Context, policy *PerformancePolicy) error {
 	row := (*performancePolicyRow)(policy)
 	if row.ID == 0 {
@@ -54,6 +59,7 @@ func SavePerformancePolicy(ctx context.Context, policy *PerformancePolicy) error
 	return result.Error
 }
 
+// AssignPerformancePolicy binds the specified site routes to a performance policy (or clears them when id is 0).
 func AssignPerformancePolicy(ctx context.Context, id uint, siteIDs []uint) error {
 	if len(siteIDs) == 0 {
 		return ErrInvalidSites
@@ -77,6 +83,7 @@ func AssignPerformancePolicy(ctx context.Context, id uint, siteIDs []uint) error
 	})
 }
 
+// DeletePerformancePolicy removes a performance policy and resets all routes referencing it.
 func DeletePerformancePolicy(ctx context.Context, id uint) error {
 	return db.WithinTx(ctx, func(ctx context.Context) error {
 		tx := db.DB(ctx)

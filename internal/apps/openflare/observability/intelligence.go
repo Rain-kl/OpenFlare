@@ -21,6 +21,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const intelligenceRequestTimeout = 5 * time.Second
+
 type intelligenceStatus struct {
 	security.AnalysisProgress
 	Enabled         bool     `json:"enabled"`
@@ -53,11 +55,11 @@ func readIntelligence(ctx context.Context, detectorRunning func() bool, workerOn
 		v.DetectorRunning = detectorRunning()
 	}
 	workerUp := workerOnline != nil && workerOnline(ctx)
-	v.ScorerRunning = v.AnalysisProgress.Active || workerUp
+	v.ScorerRunning = v.Active || workerUp
 	v.Failed = v.AnalysisProgress.Failed
-	v.Processing = (v.Processing || v.AnalysisProgress.Active) && v.Enabled && !v.Paused && v.ScorerRunning && !v.Failed
-	if v.Processing && v.Processed > 0 && v.AnalysisProgress.ElapsedUs > 0 {
-		elapsedSec := float64(v.AnalysisProgress.ElapsedUs) / float64(time.Second/time.Microsecond)
+	v.Processing = (v.Processing || v.Active) && v.Enabled && !v.Paused && v.ScorerRunning && !v.Failed
+	if v.Processing && v.Processed > 0 && v.ElapsedUs > 0 {
+		elapsedSec := float64(v.ElapsedUs) / float64(time.Second/time.Microsecond)
 		avgRate := float64(v.Processed) / elapsedSec
 		v.Rate = avgRate
 		remaining := max(int64(0), v.Total-v.Processed)
@@ -95,8 +97,7 @@ func IntelligenceHandler(detectorRunning func() bool, workerOnline func(context.
 		if _, ok := requestAdmin(c); !ok {
 			return
 		}
-		const timeout = 5 * time.Second
-		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), intelligenceRequestTimeout)
 		defer cancel()
 		v, err := readIntelligence(ctx, detectorRunning, workerOnline)
 		if err != nil {
@@ -113,8 +114,7 @@ func controlIntelligenceAction(c *gin.Context, opName, conflictMsg, trigger stri
 	if _, ok := requestAdmin(c); !ok {
 		return
 	}
-	const timeout = 5 * time.Second
-	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), intelligenceRequestTimeout)
 	defer cancel()
 	accepted, err := fn(ctx)
 	if err != nil {
@@ -201,7 +201,7 @@ func AssessmentTrendHandler(c *gin.Context) {
 		response.AbortWithError(c, http.StatusBadRequest, "hours must be 1, 6 or 24")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), intelligenceRequestTimeout)
 	defer cancel()
 	points, err := security.AssessmentTrend(ctx, hours, time.Now())
 	if err != nil {

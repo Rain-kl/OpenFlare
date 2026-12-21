@@ -12,8 +12,12 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+const phaseResponse = "response"
+
 // RuleParameters is also the editor schema. Request rules may set any field;
 // response rules may only change work that has not yet happened.
+//
+//nolint:mnd // These numbers are the parameter defaults and bounds.
 var RuleParameters = append([]Parameter{
 	integer("upstream", "response_header_timeout", 30, 0, 86400),
 	integer("upstream", "response_body_timeout", 30, 0, 86400),
@@ -24,6 +28,7 @@ var RuleParameters = append([]Parameter{
 	toggle("upstream", "flush_immediately", false),
 }, SiteParameters...)
 
+// ResponseParameters lists settings that may still be overridden in the response phase.
 var ResponseParameters = func() []Parameter {
 	var fields []Parameter
 	for _, p := range RuleParameters {
@@ -52,46 +57,18 @@ func normalizeRule(raw map[string]json.RawMessage) (rule, error) {
 	fields := RuleParameters
 	switch r.Phase {
 	case "request":
-	case "response":
+	case phaseResponse:
 		fields = ResponseParameters
 	default:
 		return r, fmt.Errorf("invalid phase")
 	}
 	r.Match = make(map[string]any, len(conditions))
 	for key, value := range conditions {
-		if key == "status" && r.Phase == "response" {
-			var status int
-			if json.Unmarshal(value, &status) != nil || status < 200 || status > 599 {
-				return r, fmt.Errorf("invalid status")
-			}
-			r.Match[key] = status
-			continue
+		normalized, err := normalizeRuleCondition(r.Phase, key, value)
+		if err != nil {
+			return r, err
 		}
-		var s string
-		if json.Unmarshal(value, &s) != nil || strings.TrimSpace(s) == "" || len(s) > 1024 || !httpguts.ValidHeaderFieldValue(s) {
-			return r, fmt.Errorf("invalid condition %q", key)
-		}
-		valid := true
-		switch key {
-		case "path", "path_prefix":
-			valid = strings.HasPrefix(s, "/") && !strings.ContainsAny(s, "?# \t")
-		case "method":
-			valid = httpguts.ValidHeaderFieldName(s) && s == strings.ToUpper(s)
-		case "header_name":
-			valid = httpguts.ValidHeaderFieldName(s)
-		case "header_value":
-		case "content_type":
-			major, minor, _ := strings.Cut(s, "/")
-			valid = r.Phase == "response" && httpguts.ValidHeaderFieldName(major) && httpguts.ValidHeaderFieldName(minor) &&
-				!strings.Contains(major, "*") && (minor == "*" || !strings.Contains(minor, "*"))
-			s = strings.ToLower(s)
-		default:
-			valid = false
-		}
-		if !valid {
-			return r, fmt.Errorf("invalid %s condition %q", r.Phase, key)
-		}
-		r.Match[key] = s
+		r.Match[key] = normalized
 	}
 	if (r.Match["header_name"] == nil) != (r.Match["header_value"] == nil) || (r.Match["path"] != nil && r.Match["path_prefix"] != nil) {
 		return r, fmt.Errorf("expected a header name/value pair and at most one path condition")
@@ -99,6 +76,45 @@ func normalizeRule(raw map[string]json.RawMessage) (rule, error) {
 	var err error
 	r.Settings, err = normalize(input, fields, false)
 	return r, err
+}
+
+func normalizeRuleCondition(phase, key string, value json.RawMessage) (any, error) {
+	if key == "status" && phase == phaseResponse {
+		var status int
+		if json.Unmarshal(value, &status) != nil || status < 200 || status > 599 {
+			return nil, fmt.Errorf("invalid status")
+		}
+		return status, nil
+	}
+	var s string
+	if json.Unmarshal(value, &s) != nil || strings.TrimSpace(s) == "" || len(s) > 1024 || !httpguts.ValidHeaderFieldValue(s) {
+		return nil, fmt.Errorf("invalid condition %q", key)
+	}
+	normalized, valid := validateRuleStringCondition(phase, key, s)
+	if !valid {
+		return nil, fmt.Errorf("invalid %s condition %q", phase, key)
+	}
+	return normalized, nil
+}
+
+func validateRuleStringCondition(phase, key, s string) (string, bool) {
+	switch key {
+	case "path", "path_prefix":
+		return s, strings.HasPrefix(s, "/") && !strings.ContainsAny(s, "?# \t")
+	case "method":
+		return s, httpguts.ValidHeaderFieldName(s) && s == strings.ToUpper(s)
+	case "header_name":
+		return s, httpguts.ValidHeaderFieldName(s)
+	case "header_value":
+		return s, true
+	case "content_type":
+		major, minor, _ := strings.Cut(s, "/")
+		valid := phase == phaseResponse && httpguts.ValidHeaderFieldName(major) && httpguts.ValidHeaderFieldName(minor) &&
+			!strings.Contains(major, "*") && (minor == "*" || !strings.Contains(minor, "*"))
+		return strings.ToLower(s), valid
+	default:
+		return "", false
+	}
 }
 
 // NormalizeSite validates sparse base fields and ordered conditional overrides.

@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	ofcGraphKey     = "ofc-graph.v1"
-	ofcLSDBRevision = "spf.v1"
-	ofcLSDBTTLSecs  = 45
+	ofcGraphKey              = "ofc-graph.v1"
+	ofcLSDBRevision          = "spf.v1"
+	ofcLSDBTTLSecs           = 45
+	expectedEdgesPerMeshNode = 2
 )
 
 func describeOFCGraph(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
@@ -39,7 +40,7 @@ type ofcGraphMember struct {
 func buildQuantizedLSDBEdges(nodes []cpnode.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
 	since := now.Add(-ofcPeerLifetime)
 	members := collectObservedOFCMembers(nodes, now, false)
-	edges := make([]protocol.OFCGraphEdge, 0, len(nodes)*2)
+	edges := make([]protocol.OFCGraphEdge, 0, len(nodes)*expectedEdgesPerMeshNode)
 	for _, member := range members {
 		fromID := member.node.NodeID
 		if member.node.OFCPeerLinksAt == nil || member.node.OFCPeerLinksAt.Before(since) {

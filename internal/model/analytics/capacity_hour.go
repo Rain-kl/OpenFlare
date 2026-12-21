@@ -101,27 +101,14 @@ func ReduceCapacityHour(node string, hour time.Time, predecessor *NodeMetricSnap
 		if err := fact.validateSample(s, last, hour); err != nil {
 			return nil, err
 		}
-		if s.CapturedAt.Equal(last.CapturedAt) && s.ID == last.ID {
-			if sameCapacitySample(last, s) {
-				continue
-			}
-			if s.ID != 0 {
-				return nil, fmt.Errorf("capacity sample %d has conflicting values", s.ID)
-			}
-			endpoint.MergeCapacityCounters(s)
-		} else {
-			if err := finish(); err != nil {
-				return nil, err
-			}
-			prior, endpoint = endpoint, s
+		skip, err := advanceCapacitySample(s, &last, &prior, &endpoint, finish)
+		if err != nil {
+			return nil, err
 		}
-		last = s
-		fact.CPUUsageSum += s.CPUUsagePercent
-		fact.CPUUsageCount++
-		if s.MemoryTotalBytes > 0 {
-			fact.MemoryUsageSum += 100 * float64(s.MemoryUsedBytes) / float64(s.MemoryTotalBytes)
-			fact.MemoryUsageCount++
+		if skip {
+			continue
 		}
+		fact.addGaugeSample(s)
 	}
 	if fact.CPUUsageCount == 0 {
 		return nil, nil
@@ -133,6 +120,38 @@ func ReduceCapacityHour(node string, hour time.Time, predecessor *NodeMetricSnap
 		return nil, errors.New("capacity percentage sum overflow")
 	}
 	return &fact, nil
+}
+
+func advanceCapacitySample(
+	s NodeMetricSnapshot,
+	last, prior, endpoint *NodeMetricSnapshot,
+	finish func() error,
+) (bool, error) {
+	if s.CapturedAt.Equal(last.CapturedAt) && s.ID == last.ID {
+		if sameCapacitySample(*last, s) {
+			return true, nil
+		}
+		if s.ID != 0 {
+			return false, fmt.Errorf("capacity sample %d has conflicting values", s.ID)
+		}
+		endpoint.MergeCapacityCounters(s)
+	} else {
+		if err := finish(); err != nil {
+			return false, err
+		}
+		*prior, *endpoint = *endpoint, s
+	}
+	*last = s
+	return false, nil
+}
+
+func (f *CapacityHour) addGaugeSample(s NodeMetricSnapshot) {
+	f.CPUUsageSum += s.CPUUsagePercent
+	f.CPUUsageCount++
+	if s.MemoryTotalBytes > 0 {
+		f.MemoryUsageSum += 100 * float64(s.MemoryUsedBytes) / float64(s.MemoryTotalBytes)
+		f.MemoryUsageCount++
+	}
 }
 
 // MergeCapacityCounters combines unordered, same-tick observations into

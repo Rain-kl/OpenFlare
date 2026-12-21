@@ -174,82 +174,86 @@ func pruneExpiredAutomaticWAFIPGroups(ctx context.Context, now time.Time, synced
 	}
 	var pruneErrs []error
 	for _, group := range groups {
-		if group == nil {
-			continue
-		}
-		if _, alreadySynced := syncedIDs[group.ID]; alreadySynced {
-			continue
-		}
-		config, err := parseIPGroupAutoConfig(json.RawMessage(group.AutoConfig))
-		if err != nil {
-			logger.WarnF(ctx, "[OpenFlareWAF] parse auto_config for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
-			continue
-		}
-		if config.TTL <= 0 {
-			continue
-		}
-		existingExtIPs, err := decodeIPGroupExtIPs(group.ExtIPs)
-		if err != nil {
-			logger.WarnF(ctx, "[OpenFlareWAF] decode ext_ips for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
-			continue
-		}
-		activeExtIPs := make([]ipGroupExtIP, 0, len(existingExtIPs))
-		activeSet := make(map[string]struct{}, len(existingExtIPs))
-		expiredSet := make(map[string]struct{})
-		for _, extIP := range existingExtIPs {
-			if !iputil.IsPublicString(extIP.IP) || isExtIPExpired(extIP.CapturedAt, config.TTL, now) {
-				expiredSet[extIP.IP] = struct{}{}
-				continue
-			}
-			activeExtIPs = append(activeExtIPs, extIP)
-			activeSet[extIP.IP] = struct{}{}
-		}
-		if len(activeExtIPs) == len(existingExtIPs) {
-			continue
-		}
-		currentIPs, err := cpsecurity.DecodeWAFIPList(group.IPList)
-		if err != nil {
-			logger.WarnF(ctx, "[OpenFlareWAF] decode ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
-			continue
-		}
-		remainingIPs := make([]string, 0, len(currentIPs))
-		for _, ip := range currentIPs {
-			if _, expired := expiredSet[ip]; expired {
-				if _, stillActive := activeSet[ip]; !stillActive {
-					continue
-				}
-			}
-			remainingIPs = append(remainingIPs, ip)
-		}
-		normalizedIPs, err := normalizeIPList(remainingIPs)
-		if err != nil {
-			logger.WarnF(ctx, "[OpenFlareWAF] normalize ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
-			continue
-		}
-		extIPsJSON, err := json.Marshal(activeExtIPs)
-		if err != nil {
-			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
-			continue
-		}
-		ipListJSON, err := json.Marshal(normalizedIPs)
-		if err != nil {
-			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
-			continue
-		}
-		previousMembers := group.IPList
-		group.IPList = string(ipListJSON)
-		group.ExtIPs = string(extIPsJSON)
-		applied, err := cpsecurity.UpdateWAFIPGroupMembers(ctx, group)
-		if err != nil {
-			logger.WarnF(ctx, "[OpenFlareWAF] persist TTL-pruned members for IP group %d (%s) failed: %v", group.ID, group.Name, err)
-			pruneErrs = append(pruneErrs, fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err))
-			continue
-		}
-		if applied && previousMembers != group.IPList {
-			websocket.NotifyAgentConfigChanged(ctx)
+		if err := pruneExpiredAutomaticWAFIPGroup(ctx, group, now, syncedIDs); err != nil {
+			pruneErrs = append(pruneErrs, err)
 		}
 	}
 	return errors.Join(pruneErrs...)
+}
+
+func pruneExpiredAutomaticWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time, syncedIDs map[uint]struct{}) error {
+	if group == nil {
+		return nil
+	}
+	if _, alreadySynced := syncedIDs[group.ID]; alreadySynced {
+		return nil
+	}
+	config, err := parseIPGroupAutoConfig(json.RawMessage(group.AutoConfig))
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] parse auto_config for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+		return nil
+	}
+	if config.TTL <= 0 {
+		return nil
+	}
+	existingExtIPs, err := decodeIPGroupExtIPs(group.ExtIPs)
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] decode ext_ips for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+		return nil
+	}
+	activeExtIPs := make([]ipGroupExtIP, 0, len(existingExtIPs))
+	activeSet := make(map[string]struct{}, len(existingExtIPs))
+	expiredSet := make(map[string]struct{})
+	for _, extIP := range existingExtIPs {
+		if !iputil.IsPublicString(extIP.IP) || isExtIPExpired(extIP.CapturedAt, config.TTL, now) {
+			expiredSet[extIP.IP] = struct{}{}
+			continue
+		}
+		activeExtIPs = append(activeExtIPs, extIP)
+		activeSet[extIP.IP] = struct{}{}
+	}
+	if len(activeExtIPs) == len(existingExtIPs) {
+		return nil
+	}
+	currentIPs, err := cpsecurity.DecodeWAFIPList(group.IPList)
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] decode ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+		return nil
+	}
+	remainingIPs := make([]string, 0, len(currentIPs))
+	for _, ip := range currentIPs {
+		if _, expired := expiredSet[ip]; expired {
+			if _, stillActive := activeSet[ip]; !stillActive {
+				continue
+			}
+		}
+		remainingIPs = append(remainingIPs, ip)
+	}
+	normalizedIPs, err := normalizeIPList(remainingIPs)
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] normalize ip_list for IP group %d (%s) during TTL prune failed: %v", group.ID, group.Name, err)
+		return nil
+	}
+	extIPsJSON, err := json.Marshal(activeExtIPs)
+	if err != nil {
+		return fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err)
+	}
+	ipListJSON, err := json.Marshal(normalizedIPs)
+	if err != nil {
+		return fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err)
+	}
+	previousMembers := group.IPList
+	group.IPList = string(ipListJSON)
+	group.ExtIPs = string(extIPsJSON)
+	applied, err := cpsecurity.UpdateWAFIPGroupMembers(ctx, group)
+	if err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] persist TTL-pruned members for IP group %d (%s) failed: %v", group.ID, group.Name, err)
+		return fmt.Errorf("prune expired IP group %d (%s): %w", group.ID, group.Name, err)
+	}
+	if applied && previousMembers != group.IPList {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
+	return nil
 }
 
 func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {

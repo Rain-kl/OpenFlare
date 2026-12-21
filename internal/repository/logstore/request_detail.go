@@ -168,7 +168,7 @@ func prepareDetailsForStorage(rows []m.RequestDetail) ([]m.RequestDetail, error)
 }
 
 func detailEligible(parent *model.OpenFlareAccessLog) bool {
-	return parent != nil && parent.ID != 0 && parent.DetailState == "collected" && (parent.WAFAction == "observed" || parent.WAFAction == "blocked") &&
+	return parent != nil && parent.ID != 0 && parent.DetailState == "collected" && (parent.WAFAction == "observed" || parent.WAFAction == wafActionBlocked) &&
 		parent.RequestID != "" && parent.NodeID != "" && parent.SiteRouteID != 0 && parent.SiteReleaseSequence > 0 && parent.SitePayloadChecksum != ""
 }
 

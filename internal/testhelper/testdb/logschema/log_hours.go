@@ -15,13 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// InstallHourSchema adds the real hourly tables to isolated tests that only
-// create the raw log models. Migrated databases already have these tables.
-func InstallHourSchema(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	dir := filepath.Join(filepath.Dir(file), "../../../infra/persistence/migrator/goose", db.Name())
+func requiredHourMigrations(db *gorm.DB) []string {
 	var files []string
 	if db.Migrator().HasTable("of_node_access_logs") && !db.Migrator().HasTable("of_temporal_evidence") {
 		files = append(files, "202612120043_temporal_evidence.sql")
@@ -35,7 +29,17 @@ func InstallHourSchema(t *testing.T, db *gorm.DB) {
 	if db.Migrator().HasTable("of_node_metric_snapshots") && !db.Migrator().HasTable("of_node_capacity_hours") {
 		files = append(files, "202612120020_create_node_capacity_hours.sql")
 	}
-	for _, name := range files {
+	return files
+}
+
+// InstallHourSchema adds the real hourly tables to isolated tests that only
+// create the raw log models. Migrated databases already have these tables.
+func InstallHourSchema(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(file), "../../../infra/persistence/migrator/goose", db.Name())
+	for _, name := range requiredHourMigrations(db) {
 		body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- fixed migration names from this package
 		require.NoError(t, err)
 		up, _, found := strings.Cut(string(body), "-- +goose Down")

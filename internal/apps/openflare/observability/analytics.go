@@ -315,10 +315,6 @@ func BuildNodeTrendsForHours(ctx context.Context, now time.Time, nodeID string, 
 	}, nil
 }
 
-func buildAccessLogTrends(ctx context.Context, now time.Time, nodeID string, since time.Time) ([]TrafficTrendPoint, []NetworkTrendPoint) {
-	return buildAccessLogTrendsForHours(ctx, now, nodeID, since, observabilityTrendBuckets)
-}
-
 // buildAccessLogTrendsForHours shares one raw bucket query across request counts and
 // fallback network totals. Prefer the hourly rollup for network bytes.
 func buildAccessLogTrendsForHours(ctx context.Context, now time.Time, nodeID string, since time.Time, hours int) ([]TrafficTrendPoint, []NetworkTrendPoint) {
@@ -428,12 +424,18 @@ func BuildCapacityTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlare
 	return buildCapacityTrendPointsFromHourlyForHours(now, hourly, observabilityTrendBuckets)
 }
 
-func buildCapacityTrendPointsFromHourlyForHours(now time.Time, hourly []*model.OpenFlareMetricHourly, hours int) []CapacityTrendPoint {
+func fillMetricHourlyTrend[T any](
+	now time.Time,
+	hourly []*model.OpenFlareMetricHourly,
+	hours int,
+	setTime func(*T, time.Time),
+	apply func(*T, *model.OpenFlareMetricHourly),
+) []T {
 	bucketCount := normalizeTrendBuckets(hours)
 	start := trendWindowStartForHours(now, bucketCount)
-	points := make([]CapacityTrendPoint, bucketCount)
+	points := make([]T, bucketCount)
 	for index := range points {
-		points[index].BucketStartedAt = start.Add(time.Duration(index) * time.Hour)
+		setTime(&points[index], start.Add(time.Duration(index)*time.Hour))
 	}
 	for _, row := range hourly {
 		if row == nil {
@@ -443,11 +445,23 @@ func buildCapacityTrendPointsFromHourlyForHours(now time.Time, hourly []*model.O
 		if !ok {
 			continue
 		}
-		points[index].AverageCPUUsagePercent = row.AverageCPUUsagePercent
-		points[index].AverageMemoryUsagePercent = row.AverageMemoryUsagePercent
-		points[index].ReportedNodes = row.ReportedNodes
+		apply(&points[index], row)
 	}
 	return points
+}
+
+func buildCapacityTrendPointsFromHourlyForHours(now time.Time, hourly []*model.OpenFlareMetricHourly, hours int) []CapacityTrendPoint {
+	return fillMetricHourlyTrend(
+		now,
+		hourly,
+		hours,
+		func(p *CapacityTrendPoint, at time.Time) { p.BucketStartedAt = at },
+		func(p *CapacityTrendPoint, row *model.OpenFlareMetricHourly) {
+			p.AverageCPUUsagePercent = row.AverageCPUUsagePercent
+			p.AverageMemoryUsagePercent = row.AverageMemoryUsagePercent
+			p.ReportedNodes = row.ReportedNodes
+		},
+	)
 }
 
 // BuildDiskIOTrendPointsFromHourly builds 24h disk IO trend buckets from hourly aggregates.
@@ -456,25 +470,17 @@ func BuildDiskIOTrendPointsFromHourly(now time.Time, hourly []*model.OpenFlareMe
 }
 
 func buildDiskIOTrendPointsFromHourlyForHours(now time.Time, hourly []*model.OpenFlareMetricHourly, hours int) []DiskIOTrendPoint {
-	bucketCount := normalizeTrendBuckets(hours)
-	start := trendWindowStartForHours(now, bucketCount)
-	points := make([]DiskIOTrendPoint, bucketCount)
-	for index := range points {
-		points[index].BucketStartedAt = start.Add(time.Duration(index) * time.Hour)
-	}
-	for _, row := range hourly {
-		if row == nil {
-			continue
-		}
-		index, ok := trendBucketIndexForHours(row.Hour, start, bucketCount)
-		if !ok {
-			continue
-		}
-		points[index].DiskReadBytes += row.DiskReadBytes
-		points[index].DiskWriteBytes += row.DiskWriteBytes
-		points[index].ReportedNodes = row.ReportedNodes
-	}
-	return points
+	return fillMetricHourlyTrend(
+		now,
+		hourly,
+		hours,
+		func(p *DiskIOTrendPoint, at time.Time) { p.BucketStartedAt = at },
+		func(p *DiskIOTrendPoint, row *model.OpenFlareMetricHourly) {
+			p.DiskReadBytes += row.DiskReadBytes
+			p.DiskWriteBytes += row.DiskWriteBytes
+			p.ReportedNodes = row.ReportedNodes
+		},
+	)
 }
 
 func latestMetricSnapshot(snapshots []*model.OpenFlareMetricSnapshot) *model.OpenFlareMetricSnapshot {

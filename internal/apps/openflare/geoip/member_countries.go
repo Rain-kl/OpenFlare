@@ -26,7 +26,7 @@ func MemberCountries(ctx context.Context, members []string) (map[string]string, 
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }() // read-only MMDB handle; close error cannot affect lookup results
 	for _, member := range members {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -41,10 +41,11 @@ func MemberCountries(ctx context.Context, members []string) (map[string]string, 
 			pref = netip.PrefixFrom(addr, addr.BitLen())
 		}
 		if pref.Addr().Is4In6() {
-			if pref.Bits() < 96 {
+			const ipv4MappedPrefixBits = 96
+			if pref.Bits() < ipv4MappedPrefixBits {
 				continue
 			}
-			pref = netip.PrefixFrom(pref.Addr().Unmap(), pref.Bits()-96)
+			pref = netip.PrefixFrom(pref.Addr().Unmap(), pref.Bits()-ipv4MappedPrefixBits)
 		}
 		pref = pref.Masked()
 		var record struct {

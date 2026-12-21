@@ -35,6 +35,7 @@ const (
 	discoveryRotationPeriod = 2 * time.Minute
 	lsdbCacheTTL            = 3 * time.Second
 	maxMeshNodeFetch        = 512
+	ofcLSDBVersionLen       = 16
 )
 
 type meshSnapshotEntry struct {
@@ -49,12 +50,6 @@ var meshSnapshotCache = struct {
 	group   singleflight.Group
 }{
 	entries: make(map[uint64]meshSnapshotEntry),
-}
-
-func resetMeshSnapshotCache() {
-	meshSnapshotCache.mu.Lock()
-	defer meshSnapshotCache.mu.Unlock()
-	clear(meshSnapshotCache.entries)
 }
 
 func ofcEligible(node *cpnode.OpenFlareNode) bool {
@@ -175,8 +170,8 @@ func getOrBuildMeshSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) (me
 		edges := buildQuantizedLSDBEdges(publicNodes, buildNow)
 		edgesBody, _ := json.Marshal(edges)
 		version := resourceDigest(string(edgesBody))
-		if len(version) > 16 {
-			version = version[:16]
+		if len(version) > ofcLSDBVersionLen {
+			version = version[:ofcLSDBVersionLen]
 		}
 		lsdb := protocol.MeshLSDB{
 			Version: "spf-" + version,
@@ -295,14 +290,24 @@ func buildMeshTopology(nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEd
 	}
 
 	// 2. Lowest-RTT observed edges (prioritizing nearby neighbors up to nearestPeerQuota).
+	addNearestObservedEdges(topology.byID, edges, n, addEdge)
+
+	// 3-5. Symmetric long-range chords, rotation, and FNV degree fill.
+	addLongRangeMeshEdges(nodes, n, now, addEdge)
+
+	topology.adj = adj
+	return topology
+}
+
+func addNearestObservedEdges(byID map[string]int, edges []protocol.OFCGraphEdge, n int, addEdge func(u, v int) bool) {
 	type weightedPair struct {
 		u, v int
 		rtt  uint64
 	}
 	sortedEdges := make([]weightedPair, 0, len(edges))
 	for _, e := range edges {
-		u, okA := topology.byID[e.A]
-		v, okB := topology.byID[e.B]
+		u, okA := byID[e.A]
+		v, okB := byID[e.B]
 		if okA && okB && u != v {
 			sortedEdges = append(sortedEdges, weightedPair{u: u, v: v, rtt: e.RTTMicros})
 		}
@@ -321,15 +326,15 @@ func buildMeshTopology(nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEd
 	})
 	nearestUsed := make([]int, n)
 	for _, wp := range sortedEdges {
-		if nearestUsed[wp.u] < nearestPeerQuota && nearestUsed[wp.v] < nearestPeerQuota {
-			if addEdge(wp.u, wp.v) {
-				nearestUsed[wp.u]++
-				nearestUsed[wp.v]++
-			}
+		if nearestUsed[wp.u] < nearestPeerQuota && nearestUsed[wp.v] < nearestPeerQuota && addEdge(wp.u, wp.v) {
+			nearestUsed[wp.u]++
+			nearestUsed[wp.v]++
 		}
 	}
+}
 
-	// 3. Symmetric long-range chords keeping diameter <= 3 hops without exceeding maxMeshPeers.
+func addLongRangeMeshEdges(nodes []cpnode.OpenFlareNode, n int, now time.Time, addEdge func(u, v int) bool) {
+	// Symmetric long-range chords keeping diameter <= 3 hops without exceeding maxMeshPeers.
 	for i := range n {
 		for _, frac := range []int{n / 4, n / 2} {
 			if frac > ringSideQuota {
@@ -338,29 +343,26 @@ func buildMeshTopology(nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEd
 		}
 	}
 
-	// 4. Periodic symmetric discovery rotation so >25-node clusters probe unobserved peers over time.
 	span := n - ringSideQuota*2 - 1
-	if span > 0 {
-		epoch := now.Unix() / int64(discoveryRotationPeriod.Seconds())
-		offset := int(((epoch % int64(span)) + int64(span)) % int64(span))
-		discoveryStride := ringSideQuota + 1 + offset
-		for i := range n {
-			addEdge(i, (i+discoveryStride)%n)
-		}
+	if span <= 0 {
+		return
 	}
 
-	// 5. Symmetric FNV long-range chords filling any remaining degree headroom up to maxMeshPeers.
-	if span > 0 {
-		for i := range n {
-			h := fnv.New32a()
-			_, _ = h.Write([]byte(nodes[i].NodeID))
-			stride := ringSideQuota + 1 + int(h.Sum32()%uint32(span))
-			addEdge(i, (i+stride)%n)
-		}
+	// Periodic symmetric discovery rotation so >25-node clusters probe unobserved peers over time.
+	epoch := now.Unix() / int64(discoveryRotationPeriod.Seconds())
+	offset := int(((epoch % int64(span)) + int64(span)) % int64(span))
+	discoveryStride := ringSideQuota + 1 + offset
+	for i := range n {
+		addEdge(i, (i+discoveryStride)%n)
 	}
 
-	topology.adj = adj
-	return topology
+	// Symmetric FNV long-range chords filling any remaining degree headroom up to maxMeshPeers.
+	for i := range n {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(nodes[i].NodeID))
+		stride := ringSideQuota + 1 + int(h.Sum32()%uint32(span)) //nolint:gosec // span > 0 and bounded by maxMeshNodeFetch (512)
+		addEdge(i, (i+stride)%n)
+	}
 }
 
 func ofcNeighbor(peer cpnode.OpenFlareNode) protocol.OFCNeighbor {

@@ -14,7 +14,10 @@ import (
 type Settings map[string]any
 
 // OFCPeerPortKey is the existing Edge wire key for the node-level UDP setting.
-const OFCPeerPortKey = "ofc_peer_port"
+const (
+	OFCPeerPortKey    = "ofc_peer_port"
+	paramUpstreamALPN = "upstream_alpn"
+)
 
 // NodePolicy is sent only to Pingora nodes that support performance policies.
 // Null settings restore the runtime defaults.
@@ -63,7 +66,7 @@ var Parameters = []Parameter{
 	integer("upstream", "upstream_tcp_recv_buf", 0, 0, 16777216),
 	toggle("upstream", "verify_cert", false),
 	toggle("upstream", "verify_hostname", false),
-	{Key: "upstream_alpn", Group: "http2", Default: "h1", Choices: []string{"h1", "h2h1", "h2"}},
+	{Key: paramUpstreamALPN, Group: "http2", Default: "h1", Choices: []string{"h1", "h2h1", "h2"}},
 	integer("http2", "max_h2_streams", 16, 1, 1024),
 	integer("http2", "h2_ping_interval", 0, 0, 86400),
 	integer("http2", "h2_stream_window_size", 8388608, 1, 2147483647),
@@ -109,9 +112,9 @@ var SiteParameters = func() []Parameter {
 	for _, p := range Parameters {
 		switch p.Key {
 		case "max_retries", "connection_timeout", "total_connection_timeout", "read_timeout", "write_timeout", "idle_timeout",
-			"verify_cert", "verify_hostname", "upstream_alpn", "cache_distributed_enabled", "cache_max_object_mib",
+			"verify_cert", "verify_hostname", paramUpstreamALPN, "cache_distributed_enabled", "cache_max_object_mib",
 			"cache_lock_wait_timeout", "cache_max_lock_retries", "gzip_enabled", "gzip_level", "gzip_min_length":
-			if p.Key == "max_retries" || p.Key == "upstream_alpn" {
+			if p.Key == "max_retries" || p.Key == paramUpstreamALPN {
 				p.Group = "upstream"
 			}
 			fields = append(fields, p)

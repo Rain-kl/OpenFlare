@@ -216,6 +216,7 @@ type AssessmentBucket struct {
 	IPs  int64
 }
 
+// AssessmentBuckets counts distinct canonical addresses per step-sized bucket in [from, until).
 func AssessmentBuckets(ctx context.Context, from, until, step int64) ([]AssessmentBucket, error) {
 	var buckets []AssessmentBucket
 	err := db.DB(ctx).Raw(`SELECT (assessed_us - CAST(? AS BIGINT)) / CAST(? AS BIGINT) AS slot,

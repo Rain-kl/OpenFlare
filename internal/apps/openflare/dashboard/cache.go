@@ -51,9 +51,3 @@ func setCachedOverview(hours int, payload *OverviewPayload) {
 		expiresAt: time.Now().Add(overviewCacheTTLForHours(hours)),
 	}
 }
-
-func clearOverviewCache() {
-	overviewCache.mu.Lock()
-	defer overviewCache.mu.Unlock()
-	overviewCache.entries = nil
-}

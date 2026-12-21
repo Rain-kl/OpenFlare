@@ -283,28 +283,44 @@ func openMMDBCandidateIncremental(
 	}
 
 	if fallbackFn != nil {
-		if fallbackBytes := fallbackFn(); len(fallbackBytes) > 0 {
-			sum := sha256.Sum256(fallbackBytes)
-			fbFP := datasetFileFingerprint{
-				sizeBytes: int64(len(fallbackBytes)),
-				sha256:    hex.EncodeToString(sum[:]),
-				embedded:  true,
-			}
-			if prevLoaded && prevHandle != nil && prevHandle.reader != nil && prevFP == fbFP {
-				populateEmbeddedMMDBStatus(&status, candidates[0], len(fallbackBytes), prevHandle.reader)
-				return prevHandle, status, fbFP, true
-			}
-			reader, err := maxminddb.FromBytes(fallbackBytes)
-			if err == nil {
-				populateEmbeddedMMDBStatus(&status, candidates[0], len(fallbackBytes), reader)
-				return newMMDBHandle(reader), status, fbFP, false
-			}
-			status.Error = err.Error()
+		if h, fp, reused, handled := openMMDBFallback(fallbackFn, &status, candidates[0], prevHandle, prevFP, prevLoaded); handled {
+			return h, status, fp, reused
 		}
 	}
 
 	reusedMissing := prevHandle == nil && !prevLoaded && prevFP == (datasetFileFingerprint{})
 	return nil, status, datasetFileFingerprint{}, reusedMissing
+}
+
+func openMMDBFallback(
+	fallbackFn func() []byte,
+	status *DatasetFileStatus,
+	defaultName string,
+	prevHandle *mmdbHandle,
+	prevFP datasetFileFingerprint,
+	prevLoaded bool,
+) (*mmdbHandle, datasetFileFingerprint, bool, bool) {
+	fallbackBytes := fallbackFn()
+	if len(fallbackBytes) == 0 {
+		return nil, datasetFileFingerprint{}, false, false
+	}
+	sum := sha256.Sum256(fallbackBytes)
+	fbFP := datasetFileFingerprint{
+		sizeBytes: int64(len(fallbackBytes)),
+		sha256:    hex.EncodeToString(sum[:]),
+		embedded:  true,
+	}
+	if prevLoaded && prevHandle != nil && prevHandle.reader != nil && prevFP == fbFP {
+		populateEmbeddedMMDBStatus(status, defaultName, len(fallbackBytes), prevHandle.reader)
+		return prevHandle, fbFP, true, true
+	}
+	reader, err := maxminddb.FromBytes(fallbackBytes)
+	if err != nil {
+		status.Error = err.Error()
+		return nil, datasetFileFingerprint{}, false, false
+	}
+	populateEmbeddedMMDBStatus(status, defaultName, len(fallbackBytes), reader)
+	return newMMDBHandle(reader), fbFP, false, true
 }
 
 func populateEmbeddedMMDBStatus(status *DatasetFileStatus, defaultName string, size int, reader *maxminddb.Reader) {

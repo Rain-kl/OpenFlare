@@ -45,7 +45,7 @@ func Serve(ctx context.Context, onStarted func()) error {
 	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, initSessionStore()))
 	r.Use(otelgin.Middleware(config.Config.App.AppName, otelgin.WithFilter(shouldTraceRequest)), errorHandlerMiddleware(), loggerMiddleware(), demoModeMiddleware())
 
-	registerRoutes(r)
+	registerRoutes(r) //nolint:contextcheck // route middleware reads c.Request.Context() per request, not Serve's lifecycle ctx
 
 	srv := &http.Server{
 		Addr:              config.Config.App.Addr,

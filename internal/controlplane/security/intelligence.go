@@ -221,31 +221,38 @@ func reviewAt(r store.AssessmentRow, asOfUs int64) Review {
 		ModelVersion:    r.ModelVersion,
 		AssessedAt:      time.UnixMicro(r.AssessedUs).UTC(),
 	}
-	if r.SignalsJSON != "" && r.SignalsJSON != "[]" {
-		var sigs []storedSignal
-		if err := json.Unmarshal([]byte(r.SignalsJSON), &sigs); err == nil && len(sigs) > 0 {
-			// Earlier models only saved rounded points. Preserve those snapshots.
-			project := r.ModelVersion == ThreatModelVersion && asOfUs > 0 && len(sigs) <= len(categories)
-			for _, s := range sigs {
-				if s.LastSeen == nil || s.Strength <= 0 || categories[s.Category].halfLifeHours == 0 {
-					project = false
-				}
-			}
-			if project {
-				v.Score = scoreAt(sigs, asOfUs)
-				v.MixedTraffic = v.MixedTraffic && v.Score > 0
-			}
-			v.Signals = make([]RiskSignal, len(sigs))
-			for i, s := range sigs {
-				v.Signals[i] = s.RiskSignal
-			}
-		}
-	}
+	applyStoredSignals(&v, r.ModelVersion, r.SignalsJSON, asOfUs)
 	if r.LastHitUs > 0 {
 		at := time.UnixMicro(r.LastHitUs).UTC()
 		v.LastHit = &at
 	}
 	return v
+}
+
+func applyStoredSignals(v *Review, modelVersion, signalsJSON string, asOfUs int64) {
+	if signalsJSON == "" || signalsJSON == "[]" {
+		return
+	}
+	var sigs []storedSignal
+	if err := json.Unmarshal([]byte(signalsJSON), &sigs); err != nil || len(sigs) == 0 {
+		return
+	}
+	// Earlier models only saved rounded points. Preserve those snapshots.
+	project := modelVersion == ThreatModelVersion && asOfUs > 0 && len(sigs) <= len(categories)
+	for _, s := range sigs {
+		if s.LastSeen == nil || s.Strength <= 0 || categories[s.Category].halfLifeHours == 0 {
+			project = false
+			break
+		}
+	}
+	if project {
+		v.Score = scoreAt(sigs, asOfUs)
+		v.MixedTraffic = v.MixedTraffic && v.Score > 0
+	}
+	v.Signals = make([]RiskSignal, len(sigs))
+	for i, s := range sigs {
+		v.Signals[i] = s.RiskSignal
+	}
 }
 
 // ReadReviews loads one authorized page as of the provided cutoff.
@@ -341,6 +348,7 @@ type AssessmentPoint struct {
 	IPs *int64    `json:"ips"`
 }
 
+// AssessmentTrend returns bucketed distinct IP counts across a supported window (1, 6, or 24 hours).
 func AssessmentTrend(ctx context.Context, hours int, now time.Time) ([]AssessmentPoint, error) {
 	var step time.Duration
 	switch hours {
