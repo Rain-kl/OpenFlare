@@ -77,6 +77,8 @@ type AccessLogStore interface {
 	SiteTraffic(ctx context.Context, filter model.OpenFlareAccessLogQuery, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) ([]analyticsmodel.OpenFlareAccessLogSiteTraffic, error)
 	ValueCounts(ctx context.Context, filter model.OpenFlareAccessLogQuery, column string, limit int) ([]analyticsmodel.OpenFlareAccessLogValueCount, error)
 	NodeAggregates(ctx context.Context, filter model.OpenFlareAccessLogQuery) ([]analyticsmodel.OpenFlareAccessLogNodeAggregate, error)
+	NodePerformanceBuckets(ctx context.Context, filter model.OpenFlareAccessLogQuery, bucketSeconds int64) ([]analyticsmodel.NodeAccessLogPerformanceBucket, error)
+	LatencyQuantiles(ctx context.Context, filter model.OpenFlareAccessLogQuery, bucketSeconds int64) (analyticsmodel.NodeAccessLogLatencyQuantiles, error)
 	DeleteAll(ctx context.Context) (int64, error)
 	DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteByNodeBefore(ctx context.Context, nodeID string, before time.Time) (int64, error)
@@ -120,6 +122,7 @@ type ObservabilityStore interface {
 	ListMetricSnapshots(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error)
 	ListLatestMetricSnapshots(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareMetricSnapshot, error)
 	ListLatestMetricSnapshotsByNodeIDs(ctx context.Context, nodeIDs []string, since time.Time) ([]*model.OpenFlareMetricSnapshot, error)
+	NodeMetricBuckets(ctx context.Context, nodeIDs []string, since, until time.Time, bucketSeconds int64) ([]analyticsmodel.NodeMetricPerformanceBucket, error)
 	DeleteAllMetricSnapshots(ctx context.Context) (int64, error)
 	DeleteMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	BatchInsertNodeMetricSnapshots(ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error

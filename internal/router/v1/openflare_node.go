@@ -31,6 +31,7 @@ func registerOpenFlareNodeRoutes(apiGroup *gin.RouterGroup) {
 	nodeRoute.Use(openFlareAdminMiddlewares()...)
 	{
 		nodeRoute.GET("/page", node.ListNodePageHandler)
+		nodeRoute.GET("/observability/events", node.StreamFleetObservabilityHandler)
 		nodeRoute.GET("/:id", node.GetNodeHandler)
 		nodeRoute.GET("/bootstrap-token", node.GetBootstrapTokenHandler)
 		nodeRoute.POST("/bootstrap-token/rotate", node.RotateBootstrapTokenHandler)
@@ -47,6 +48,7 @@ func registerOpenFlareNodeRoutes(apiGroup *gin.RouterGroup) {
 		nodeRoute.POST("/:id/quarantine", node.QuarantineNodeHandler)
 		nodeRoute.POST("/:id/unquarantine", node.UnquarantineNodeHandler)
 		nodeRoute.GET("/:id/observability", node.GetObservabilityHandler)
+		nodeRoute.GET("/:id/observability/events", node.StreamNodeObservabilityHandler)
 		nodeRoute.GET("/:id/runtime-logs", node.RuntimeLogsHandler)
 		nodeRoute.POST("/:id/observability/cleanup", node.CleanupHealthEventsHandler)
 		nodeRoute.GET("/:id/ping-records", ping.GetNodePingRecordsHandler)

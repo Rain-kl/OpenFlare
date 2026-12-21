@@ -385,6 +385,136 @@ export interface NodeObservability {
   trends?: NodeObservabilityTrends;
 }
 
+export type NodeFleetRange = '1h' | '6h' | '24h' | '7d' | '30d';
+
+export type NodeFleetHealthState =
+  | 'healthy'
+  | 'warning'
+  | 'critical'
+  | 'offline'
+  | 'quarantined'
+  | 'pending';
+
+export type NodeFleetUptimeSegment =
+  | 'online'
+  | 'warning'
+  | 'offline'
+  | 'quarantined'
+  | 'untracked';
+
+export interface NodeFleetThresholds {
+  cpu_warning_pct: number;
+  cpu_critical_pct: number;
+  memory_warning_pct: number;
+  memory_critical_pct: number;
+  storage_warning_pct: number;
+  storage_critical_pct: number;
+  success_rate_slo_pct: number;
+}
+
+export interface NodeFleetSummary {
+  total_nodes: number;
+  online_nodes: number;
+  offline_nodes: number;
+  pending_nodes: number;
+  quarantined_nodes: number;
+  anomaly_nodes: number;
+  critical_nodes: number;
+  warning_nodes: number;
+  resource_anomaly_nodes: number;
+  high_cpu_nodes: number;
+  high_memory_nodes: number;
+  high_storage_nodes: number;
+  uptime_percent: number | null;
+  success_rate_percent: number | null;
+  total_requests: number;
+  status_4xx_count: number;
+  status_5xx_count: number;
+  current_rps: number;
+  peak_rps: number;
+  avg_request_time_ms: number | null;
+  p95_request_time_ms: number | null;
+  avg_tcp_rtt_ms: number | null;
+  avg_cpu_percent: number | null;
+  avg_memory_percent: number | null;
+  avg_storage_percent: number | null;
+  peak_cpu_node?: string;
+  peak_cpu_percent?: number | null;
+  peak_memory_node?: string;
+  peak_memory_percent?: number | null;
+  peak_storage_node?: string;
+  peak_storage_percent?: number | null;
+}
+
+export interface NodeFleetTrendPoint {
+  bucket_started_at: string;
+  request_count: number;
+  rps: number;
+  status_4xx_count: number;
+  status_5xx_count: number;
+  success_rate_percent: number | null;
+  error_5xx_percent: number | null;
+  error_4xx_percent: number | null;
+  avg_request_time_ms: number | null;
+  p95_request_time_ms: number | null;
+  avg_tcp_rtt_ms: number | null;
+  avg_cpu_percent: number | null;
+  avg_memory_percent: number | null;
+  avg_storage_percent: number | null;
+  online_nodes: number;
+  tracked_nodes: number;
+  has_warning: boolean;
+  has_offline: boolean;
+}
+
+export interface NodeFleetRow {
+  id: number;
+  node_id: string;
+  name: string;
+  ip: string;
+  geo_name: string;
+  current_version: string;
+  status: NodeStatus;
+  edge_status: EdgeStatus;
+  health_state: NodeFleetHealthState;
+  last_seen_at: string;
+  active_alert_count: number;
+  critical_alert_count: number;
+  warning_alert_count: number;
+  uptime_percent: number | null;
+  uptime_segments: NodeFleetUptimeSegment[];
+  request_count: number;
+  status_4xx_count: number;
+  status_5xx_count: number;
+  success_rate_percent: number | null;
+  current_rps: number;
+  rps_sparkline: number[];
+  avg_request_time_ms: number | null;
+  p95_request_time_ms: number | null;
+  avg_tcp_rtt_ms: number | null;
+  cpu_usage_percent: number | null;
+  memory_usage_percent: number | null;
+  storage_usage_percent: number | null;
+  net_in: number | null;
+  net_out: number | null;
+  tcp_connections: number | null;
+  udp_connections: number | null;
+  edge_connections: number;
+  issue_tags: string[];
+  tags: NodeTagSummary[];
+}
+
+export interface NodeFleetObservability {
+  generated_at: string;
+  range: NodeFleetRange;
+  bucket_seconds: number;
+  available_geos: string[];
+  thresholds: NodeFleetThresholds;
+  summary: NodeFleetSummary;
+  trends: NodeFleetTrendPoint[];
+  nodes: NodeFleetRow[];
+}
+
 export type ProxyRouteConfigSection =
   | 'domains'
   | 'limits'

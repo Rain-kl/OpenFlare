@@ -23119,6 +23119,69 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/nodes/observability/events": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "通过 SSE 推送边缘节点在线率、请求成功率、实时 RPS、平均与 P95 响应延迟及主机资源水位趋势（首帧立即推送，每 10 秒刷新，每 15 秒心跳，5 分钟后由浏览器重连复验鉴权）。需要管理员权限。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "openflare-node"
+                ],
+                "summary": "订阅边缘节点群组观察流",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "统计窗口（1h、6h、24h、7d 或 30d，默认 24h）",
+                        "name": "range",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按节点地理位置精确筛选",
+                        "name": "geo",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 节点群组观察事件流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/nodes/page": {
             "get": {
                 "security": [
@@ -23857,6 +23920,82 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限或节点不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/nodes/{id}/observability/events": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "通过 SSE 推送指定节点的实时指标快照、健康事件与趋势数据，需要管理员权限",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "openflare-node"
+                ],
+                "summary": "订阅单节点观察详情流",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "节点 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "统计时间范围（小时，最大 720）",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "返回记录数量上限",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "实时模式（近 30 分钟高分辨率快照）",
+                        "name": "realtime",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 单节点观察事件流",
+                        "schema": {
+                            "type": "string"
                         }
                     },
                     "400": {
@@ -46745,6 +46884,18 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/apps_openflare_performance.PolicyView"
+                    }
+                },
+                "response_parameters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_performance.Parameter"
+                    }
+                },
+                "rule_parameters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_performance.Parameter"
                     }
                 },
                 "sites": {

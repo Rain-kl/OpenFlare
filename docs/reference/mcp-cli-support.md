@@ -187,6 +187,8 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_node_unquarantine`<br/>`POST /nodes/{node_record_id}/unquarantine` | 已移除（归还控制台） | `nodes:write` · write<br/>原 CLI: `openflare node unquarantine` | 违反闭环凭证原则：解封会轮换访问令牌且不通过自动化通道回显 |
 | `openflare_node_update`<br/>`PATCH /nodes/{node_record_id}` | **MCP + CLI** | `nodes:write` · write<br/>`node update` | 必填 `node_record_id`, `name`；Replace node metadata, capacity, IP/Geo overrides, and routing tags. Pass node_record_id from openflare_node_list. |
 | `openflare_node_control`<br/>`POST /nodes/{node_record_id}/control` | **MCP + CLI（新增聚合）** | `nodes:write` · write<br/>`node control` | 聚合替代 `quarantine` + `force_sync` + `edge_restart` + `agent_update`（`action` 强枚举切换） |
+| `GET /d/nodes/observability/events`（控制台 SSE） | 保留在控制台（不开放自动化） | 会话 Cookie（管理员） | 「节点观察」页长连接 SSE 聚合流，推送在线率、成功率、RPS、延迟与资源水位；自动化侧已由 `openflare_node_list`（`include_health=true`）与 `openflare_node_metrics` 覆盖 |
+| `GET /d/nodes/{id}/observability/events`（控制台 SSE） | 保留在控制台（不开放自动化） | 会话 Cookie（管理员） | 单节点观察抽屉长连接 SSE 流；自动化侧按需读取快照使用 `openflare_node_metrics` |
 
 #### 性能策略与延迟探测（现行 6 个：MCP 6 / CLI 6；原始基线 11 个）
 

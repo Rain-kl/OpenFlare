@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
@@ -107,6 +108,18 @@ func ListLatestMetricSnapshotsSince(ctx context.Context, nodeID string, since ti
 		return nil, err
 	}
 	return s.Observability.ListLatestMetricSnapshots(ctx, nodeID, since)
+}
+
+// NodeMetricBuckets returns per-node bucketed host resource sums and sample presence counts.
+func NodeMetricBuckets(ctx context.Context, nodeIDs []string, since, until time.Time, bucketSeconds int64) ([]analyticsmodel.NodeMetricPerformanceBucket, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Observability.NodeMetricBuckets(ctx, nodeIDs, since, until, bucketSeconds)
 }
 
 // ListAccessLogHourlySince returns hourly access-log rollups since the cutoff.

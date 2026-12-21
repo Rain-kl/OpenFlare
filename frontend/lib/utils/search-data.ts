@@ -81,6 +81,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.console-nodes',
   },
   {
+    id: 'console-node-observability',
+    titleKey: 'nav.nodeObservability',
+    descriptionKey: 'search.items.nodeObservabilityDesc',
+    url: '/nodes/observability',
+    category: 'page',
+    keywordKey: 'search.keywords.console-node-observability',
+  },
+  {
     id: 'console-node-ping',
     titleKey: 'nav.nodePing',
     descriptionKey: 'search.items.nodePingDesc',

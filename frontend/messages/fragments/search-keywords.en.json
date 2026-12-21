@@ -5,6 +5,7 @@
         "home": "home|dashboard",
         "docs-how-to-use": "docs|how to|tutorial|help",
         "console-nodes": "node|nodes|list|edge",
+        "console-node-observability": "observe|observability|health|uptime|success|rps|latency|cpu|memory|disk|sse|stream",
         "console-node-ping": "ping|latency|probe|icmp|tcp|http|loss",
         "console-node-exec": "exec|remote|command|shell|terminal",
         "console-net-tools-ping": "ping|tcping|latency|jitter|probe|network tools",

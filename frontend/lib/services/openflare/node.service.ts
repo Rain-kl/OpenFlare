@@ -9,6 +9,8 @@ import type {
   NodeAgentReleaseInfo,
   NodeAgentUpdatePayload,
   NodeBootstrapToken,
+  NodeFleetObservability,
+  NodeFleetRange,
   NodeItem,
   NodeListQuery,
   NodeListResult,
@@ -100,6 +102,64 @@ export class NodeService extends OpenFlareBaseService {
       limit: options?.limit,
       realtime: options?.realtime ? 'true' : undefined,
     });
+  }
+
+  static subscribeFleetObservability(
+    range: NodeFleetRange,
+    geo: string,
+    handlers: {
+      onData: (data: NodeFleetObservability) => void;
+      onError: (reconnecting?: boolean) => void;
+    },
+  ): () => void {
+    const query = new URLSearchParams({ range });
+    if (geo) query.set('geo', geo);
+    const stream = this.openEvents(`/observability/events?${query}`);
+    stream.addEventListener('observability', (event: MessageEvent<string>) => {
+      try {
+        handlers.onData(JSON.parse(event.data) as NodeFleetObservability);
+      } catch {
+        handlers.onError(false);
+      }
+    });
+    stream.addEventListener('stream-error', () => {
+      handlers.onError(false);
+    });
+    stream.onerror = () =>
+      handlers.onError(stream.readyState === EventSource.CONNECTING);
+    return () => stream.close();
+  }
+
+  static subscribeNodeObservability(
+    id: number,
+    options: { hours?: number; limit?: number; realtime?: boolean },
+    handlers: {
+      onData: (data: NodeObservability) => void;
+      onError: (reconnecting?: boolean) => void;
+    },
+  ): () => void {
+    const query = new URLSearchParams();
+    if (options.hours != null) query.set('hours', String(options.hours));
+    if (options.limit != null) query.set('limit', String(options.limit));
+    if (options.realtime) query.set('realtime', 'true');
+    const suffix = query.toString() ? `?${query}` : '';
+    const stream = this.openEvents(`/${id}/observability/events${suffix}`);
+    stream.addEventListener(
+      'node-observability',
+      (event: MessageEvent<string>) => {
+        try {
+          handlers.onData(JSON.parse(event.data) as NodeObservability);
+        } catch {
+          handlers.onError(false);
+        }
+      },
+    );
+    stream.addEventListener('stream-error', () => {
+      handlers.onError(false);
+    });
+    stream.onerror = () =>
+      handlers.onError(stream.readyState === EventSource.CONNECTING);
+    return () => stream.close();
   }
 
   static async getPingRecords(

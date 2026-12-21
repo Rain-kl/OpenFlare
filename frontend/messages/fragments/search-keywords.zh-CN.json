@@ -5,6 +5,7 @@
         "home": "home|主页|首页|dashboard|总览",
         "docs-how-to-use": "docs|文档|使用|how to|tutorial|教程|help",
         "console-nodes": "node|节点|节点列表|边缘节点|服务器",
+        "console-node-observability": "observe|observability|观察|节点观察|在线率|成功率|rps|延迟|资源|健康|sse",
         "console-node-ping": "ping|延迟|延迟检测|探测|icmp|tcp|http|丢包",
         "console-node-exec": "exec|远程执行|命令|shell|终端|批量执行",
         "console-net-tools-ping": "ping|tcping|多点|延迟|抖动|网络工具|probe",

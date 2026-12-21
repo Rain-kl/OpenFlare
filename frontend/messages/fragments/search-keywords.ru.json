@@ -5,6 +5,7 @@
         "home": "главная страница|панель управления",
         "docs-how-to-use": "документы|как|руководство|помощь",
         "console-nodes": "узел|список узлов|node|nodes|edge",
+        "console-node-observability": "наблюдение|мониторинг|здоровье|доступность|успешность|rps|задержка|ресурсы|sse",
         "console-node-ping": "ping|задержка|мониторинг|icmp|tcp|http|потери",
         "console-node-exec": "exec|удалённое выполнение|команда|оболочка|shell",
         "console-net-tools-ping": "ping|tcping|задержка|джиттер|зонд|сетевые инструменты",

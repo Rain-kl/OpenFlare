@@ -4,6 +4,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -338,6 +339,76 @@ func RequestForceSyncHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(view))
+}
+
+// StreamFleetObservabilityHandler streams fleet-wide edge node observability snapshots via SSE.
+// @Summary 订阅边缘节点群组观察流
+// @Description 通过 SSE 推送边缘节点在线率、请求成功率、实时 RPS、平均与 P95 响应延迟及主机资源水位趋势（首帧立即推送，每 10 秒刷新，每 15 秒心跳，5 分钟后由浏览器重连复验鉴权）。需要管理员权限。
+// @Tags openflare-node
+// @Produce text/event-stream
+// @Security SessionCookie
+// @Param range query string false "统计窗口（1h、6h、24h、7d 或 30d，默认 24h）"
+// @Param geo query string false "按节点地理位置精确筛选"
+// @Success 200 {string} string "SSE 节点群组观察事件流"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/d/nodes/observability/events [get]
+func StreamFleetObservabilityHandler(c *gin.Context) {
+	var query FleetObservabilityQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.AbortBadRequest(c, errInvalidNodeObservabilityQuery)
+		return
+	}
+	ctx := c.Request.Context()
+	initial, err := GetFleetObservability(ctx, query)
+	if handleLogicError(c, err) {
+		return
+	}
+	send, closeStream := httpx.EventStream(c)
+	defer closeStream()
+	streamObservabilityUpdates(ctx, "observability", initial, send, func(readCtx context.Context) (any, error) {
+		return GetFleetObservability(readCtx, query)
+	})
+}
+
+// StreamNodeObservabilityHandler streams single-node observability snapshots via SSE.
+// @Summary 订阅单节点观察详情流
+// @Description 通过 SSE 推送指定节点的实时指标快照、健康事件与趋势数据，需要管理员权限
+// @Tags openflare-node
+// @Produce text/event-stream
+// @Security SessionCookie
+// @Param id path int true "节点 ID"
+// @Param hours query int false "统计时间范围（小时，最大 720）"
+// @Param limit query int false "返回记录数量上限"
+// @Param realtime query bool false "实时模式（近 30 分钟高分辨率快照）"
+// @Success 200 {string} string "SSE 单节点观察事件流"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/d/nodes/{id}/observability/events [get]
+func StreamNodeObservabilityHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var query ObservabilityQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.AbortBadRequest(c, "invalid parameters")
+		return
+	}
+	ctx := c.Request.Context()
+	initial, err := GetObservability(ctx, id, query)
+	if handleLogicError(c, err) {
+		return
+	}
+	send, closeStream := httpx.EventStream(c)
+	defer closeStream()
+	streamObservabilityUpdates(ctx, "node-observability", initial, send, func(readCtx context.Context) (any, error) {
+		return GetObservability(readCtx, id, query)
+	})
 }
 
 // GetObservabilityHandler returns node observability details.

@@ -120,3 +120,16 @@ type NodeMetricHourly struct {
 	DiskWriteBytes            int64
 	ReportedNodes             int
 }
+
+// NodeMetricPerformanceBucket aggregates per-node host resource ratios and sample presence in one time bucket.
+type NodeMetricPerformanceBucket struct {
+	NodeID            string  `gorm:"column:node_id"`
+	BucketEpoch       int64   `gorm:"column:bucket_epoch"`
+	SampleCount       int64   `gorm:"column:sample_count"`
+	CPUSum            float64 `gorm:"column:cpu_sum"`
+	CPUCount          int64   `gorm:"column:cpu_count"`
+	MemoryRatioSum    float64 `gorm:"column:memory_ratio_sum"`
+	MemoryRatioCount  int64   `gorm:"column:memory_ratio_count"`
+	StorageRatioSum   float64 `gorm:"column:storage_ratio_sum"`
+	StorageRatioCount int64   `gorm:"column:storage_ratio_count"`
+}

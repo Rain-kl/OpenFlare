@@ -61,6 +61,7 @@ export const openflareNodeNavGroup: OpenFlareNavGroup = {
       exact: true,
       childUrls: ['/nodes/detail'],
     },
+    { titleKey: 'nodeObservability', url: '/nodes/observability' },
     { titleKey: 'nodePing', url: '/nodes/ping' },
     { titleKey: 'nodeExec', url: '/nodes/exec' },
   ],
