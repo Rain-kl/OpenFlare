@@ -5,12 +5,16 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fragmentsDir = resolve(root, 'messages/fragments');
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(target, source) {
   for (const [key, value] of Object.entries(source)) {
+    if (UNSAFE_KEYS.has(key)) continue;
     if (
       value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
+      Object.hasOwn(target, key) &&
       target[key] &&
       typeof target[key] === 'object' &&
       !Array.isArray(target[key])

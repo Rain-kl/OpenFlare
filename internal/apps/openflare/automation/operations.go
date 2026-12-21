@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -166,12 +167,16 @@ const (
 	paramGroupID       = "group_id"
 )
 
-func parseBodyID(value, key string) (uint, error) {
-	parsed, err := strconv.ParseUint(value, 10, 63)
-	if err != nil || parsed == 0 || uint64(uint(parsed)) != parsed {
-		return 0, errors.New(key + " must be a positive decimal record ID")
+func parseUintID(value, errMsg string, allowZero bool) (uint, error) {
+	parsed, err := strconv.ParseUint(value, 10, strconv.IntSize)
+	if err != nil || parsed > math.MaxInt || (!allowZero && parsed == 0) {
+		return 0, errors.New(errMsg)
 	}
 	return uint(parsed), nil
+}
+
+func parseBodyID(value, key string) (uint, error) {
+	return parseUintID(value, key+" must be a positive decimal record ID", false)
 }
 
 func recordID(input map[string]string, key string) (uint, error) {
@@ -181,8 +186,8 @@ func recordID(input map[string]string, key string) (uint, error) {
 func parseRecordIDList(rawIDs []string, errMsg string) ([]uint, error) {
 	ids := make([]uint, 0, len(rawIDs))
 	for _, value := range rawIDs {
-		parsed, err := strconv.ParseUint(value, 10, 63)
-		if err != nil || parsed == 0 || uint64(uint(parsed)) != parsed || strconv.FormatUint(parsed, 10) != value {
+		parsed, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || parsed == 0 || parsed > math.MaxInt || strconv.FormatUint(parsed, 10) != value {
 			return nil, errors.New(errMsg)
 		}
 		ids = append(ids, uint(parsed))

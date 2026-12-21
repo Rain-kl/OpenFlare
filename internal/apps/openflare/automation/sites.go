@@ -918,42 +918,38 @@ func detailSite(view *proxy_route.View) SiteDetail {
 
 func applyAppTargetIDs(req *proxy_route.Input, computeID, computeRegionID, pagesID, tunnelID, originID string) *operationError {
 	if computeID != "" {
-		v, err := strconv.ParseUint(computeID, 10, 63)
-		if err != nil || v == 0 {
-			return invalidArguments(errors.New("compute_project_id must be a positive decimal record ID"))
+		id, err := parseBodyID(computeID, "compute_project_id")
+		if err != nil {
+			return invalidArguments(err)
 		}
-		id := uint(v)
 		req.ComputeProjectID = &id
 	}
 	if computeRegionID != "" {
-		v, err := strconv.ParseUint(computeRegionID, 10, 63)
+		id, err := parseUintID(computeRegionID, "compute_region_id must be a non-negative decimal ID", true)
 		if err != nil {
-			return invalidArguments(errors.New("compute_region_id must be a non-negative decimal ID"))
+			return invalidArguments(err)
 		}
-		req.ComputeRegionID = uint(v)
+		req.ComputeRegionID = id
 	}
 	if pagesID != "" {
-		v, err := strconv.ParseUint(pagesID, 10, 63)
-		if err != nil || v == 0 {
-			return invalidArguments(errors.New("pages_project_id must be a positive decimal record ID"))
+		id, err := parseBodyID(pagesID, "pages_project_id")
+		if err != nil {
+			return invalidArguments(err)
 		}
-		id := uint(v)
 		req.PagesProjectID = &id
 	}
 	if tunnelID != "" {
-		v, err := strconv.ParseUint(tunnelID, 10, 63)
-		if err != nil || v == 0 {
-			return invalidArguments(errors.New("tunnel_id must be a positive decimal record ID"))
+		id, err := parseBodyID(tunnelID, "tunnel_id")
+		if err != nil {
+			return invalidArguments(err)
 		}
-		id := uint(v)
 		req.TunnelID = &id
 	}
 	if originID != "" {
-		v, err := strconv.ParseUint(originID, 10, 63)
-		if err != nil || v == 0 {
-			return invalidArguments(errors.New("origin_id must be a positive decimal record ID"))
+		id, err := parseBodyID(originID, "origin_id")
+		if err != nil {
+			return invalidArguments(err)
 		}
-		id := uint(v)
 		req.OriginID = &id
 	}
 	return nil

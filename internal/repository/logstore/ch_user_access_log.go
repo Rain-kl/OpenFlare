@@ -14,7 +14,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
-const userAccessLogFilterClauseCapacity = 4
+const (
+	userAccessLogFilterClauseCapacity = 4
+	maxUserAccessLogPrealloc          = 100
+)
 
 func (*clickhouseUserAccessLogStore) ValidateForExport(ctx context.Context) error {
 	return chCheckLogExportKeys(ctx, analyticsmodel.UserAccessLog{}.TableName())
@@ -106,7 +109,11 @@ LIMIT ? OFFSET ?`, tableName, clause)
 	}
 	defer func() { _ = rows.Close() }()
 
-	logs := make([]analyticsmodel.UserAccessLog, 0, pageSize)
+	allocCap := pageSize
+	if allocCap > maxUserAccessLogPrealloc {
+		allocCap = maxUserAccessLogPrealloc
+	}
+	logs := make([]analyticsmodel.UserAccessLog, 0, allocCap)
 	for rows.Next() {
 		var (
 			item      analyticsmodel.UserAccessLog

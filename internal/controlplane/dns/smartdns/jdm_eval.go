@@ -66,10 +66,10 @@ func setJDMRequestValues(ctx *EvalContext, request *JDMRequestFields) {
 			ctx.ipBits = addressBits(addr, bits)
 		}
 	}
-	if len(request.Strings)+len(request.locations) == 0 {
+	if len(request.Strings) == 0 && len(request.locations) == 0 {
 		return
 	}
-	ctx.requestValues = make(map[string]string, len(request.Strings)+len(request.TimeZones))
+	ctx.requestValues = make(map[string]string, len(request.Strings))
 	for idx, value := range request.Strings {
 		ctx.requestValues[fmt.Sprintf("arguments.s%d", idx)] = value
 	}

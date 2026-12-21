@@ -124,20 +124,18 @@ func buildGitHubSourceConfig(input SourceUpdateInput) (githubSourceConfig, error
 
 func buildGitHubSourceIdentity(repository, selector, tag, assetName string) string {
 	fields := [...]string{repository, selector, tag, assetName}
-	encoded := make([]byte, 0, len(githubSourceIdentityDomain)+len(fields)*8+
-		len(repository)+len(selector)+len(tag)+len(assetName))
-	encoded = append(encoded, githubSourceIdentityDomain...)
+	hasher := sha256.New()
+	hasher.Write([]byte(githubSourceIdentityDomain))
 	var fieldLength [8]byte
 	for _, field := range fields {
 		// Go strings hold the validated UTF-8 bytes used by GitHub. Prefixing each
 		// field with its byte length prevents delimiter characters from creating
 		// ambiguous identities across field boundaries.
 		binary.BigEndian.PutUint64(fieldLength[:], uint64(len(field)))
-		encoded = append(encoded, fieldLength[:]...)
-		encoded = append(encoded, field...)
+		hasher.Write(fieldLength[:])
+		hasher.Write([]byte(field))
 	}
-	identityHash := sha256.Sum256(encoded)
-	return hex.EncodeToString(identityHash[:])
+	return hex.EncodeToString(hasher.Sum(nil))
 }
 
 func normalizeGitHubRepositoryURL(raw string) (string, error) {

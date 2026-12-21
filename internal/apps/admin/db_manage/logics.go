@@ -187,18 +187,18 @@ func getDBTableData(ctx context.Context, req GetTableDataRequest) (TableDataResp
 	if err != nil {
 		return TableDataResponse{}, err
 	}
-	tableExists := false
+	var matchedTable string
 	for _, tableName := range tables {
 		if tableName == req.Table {
-			tableExists = true
+			matchedTable = tableName
 			break
 		}
 	}
-	if !tableExists {
+	if matchedTable == "" {
 		return TableDataResponse{}, newBadRequestError(errTableNotFound)
 	}
 
-	quotedTable := `"` + strings.ReplaceAll(req.Table, `"`, `""`) + `"`
+	quotedTable := `"` + strings.ReplaceAll(matchedTable, `"`, `""`) + `"`
 
 	var total int64
 	if err := gormDB.Raw("SELECT count(*) FROM " + quotedTable).Scan(&total).Error; err != nil {

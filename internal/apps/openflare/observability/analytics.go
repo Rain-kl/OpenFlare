@@ -15,7 +15,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
-const observabilityTrendBuckets = 24
+const (
+	observabilityTrendBuckets    = 24
+	maxObservabilityTrendBuckets = 24 * 31
+)
 const (
 	healthEventStatusActive   = "active"
 	healthEventStatusResolved = "resolved"
@@ -563,6 +566,9 @@ func toDistributionItems(values distributionAccumulator, limit int) []Distributi
 func normalizeTrendBuckets(hours int) int {
 	if hours <= 0 {
 		return observabilityTrendBuckets
+	}
+	if hours > maxObservabilityTrendBuckets {
+		return maxObservabilityTrendBuckets
 	}
 	return hours
 }

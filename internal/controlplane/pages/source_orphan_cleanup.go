@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -290,8 +291,7 @@ func parsePagesOrphanMetadataID(extra map[string]any, key string) (uint, error) 
 		return 0, fmt.Errorf("pages marker %s must be a decimal string", key)
 	}
 	parsed, err := strconv.ParseUint(value, 10, 64)
-	maxModelID := uint64(^uint(0) >> 1)
-	if err != nil || parsed == 0 || parsed > maxModelID || strconv.FormatUint(parsed, 10) != value {
+	if err != nil || parsed == 0 || parsed > math.MaxInt || strconv.FormatUint(parsed, 10) != value {
 		return 0, fmt.Errorf("pages marker %s is not a canonical non-zero decimal ID", key)
 	}
 	return uint(parsed), nil
