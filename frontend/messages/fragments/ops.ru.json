@@ -1068,12 +1068,12 @@
       "rpsTitle": "Текущий общий RPS",
       "rpsSub": "Пик {peak} req/s",
       "rpsWindowHint": "Окно 5 мин",
-      "latencyTitle": "Средняя задержка",
+      "latencyTitle": "RTT до узла",
       "latencyHigh": "Повышена",
       "latencySteady": "Стабильно",
       "latencyNoSample": "Нет данных",
       "p95Label": "P95 {value}",
-      "rttLabel": "RTT {value}",
+      "originRttLabel": "Источник {value}",
       "resourceTitle": "Аномалии ресурсов",
       "resourceFilterHint": "Фильтр →",
       "resourceUnit": "",
@@ -1085,11 +1085,11 @@
       "diskCount": "Диск {count}"
     },
     "charts": {
-      "trafficTitle": "Динамика RPS и задержки кластера",
-      "trafficDesc": "RPS (слева) и задержка (справа: средн. / P95).",
+      "trafficTitle": "Динамика RPS и сетевого RTT кластера",
+      "trafficDesc": "RPS (слева) и сетевой RTT (справа: клиент→узел / узел→источник).",
       "seriesRps": "RPS",
-      "seriesAvgLat": "Средняя задержка",
-      "seriesP95Lat": "Задержка P95",
+      "seriesEdgeRtt": "RTT до узла",
+      "seriesOriginRtt": "RTT до источника",
       "anomalyBand": "Аномальный интервал",
       "successTitle": "Успешность и доля 5xx",
       "successDesc": "Доля без 5xx; пунктир — SLO {slo}%.",
@@ -1125,10 +1125,12 @@
         "uptime": "Доступность ({range})",
         "success": "Успешность",
         "rps": "Текущий RPS",
-        "latency": "Средняя / P95",
+        "latency": "RTT узел / источник",
         "resources": "Ресурсы (CPU / ОЗУ / Диск)",
         "actions": "Действия"
       },
+      "edgeRttShort": "Узел",
+      "originRttShort": "Ист.",
       "resourceLabels": {
         "cpu": "CPU",
         "mem": "ОЗУ",
@@ -1184,7 +1186,7 @@
       "storage_warning": "Диск ≥75%",
       "error_rate_critical": "5xx ≥1%",
       "error_rate_warning": "Ниже SLO",
-      "latency_high": "Высокая задержка"
+      "latency_high": "Высокий сетевой RTT"
     },
     "states": {
       "loadingTitle": "Подключение к потоку наблюдения…",
@@ -1215,7 +1217,8 @@
       "uptimeLabel": "Доступность ({range})",
       "successLabel": "Успешность",
       "rpsLabel": "Текущий RPS",
-      "latencyLabel": "Средняя задержка",
+      "latencyLabel": "RTT до узла",
+      "originRttInline": "Источник {value}",
       "seriesRequests": "Запросы",
       "seriesErrors": "Ошибки 5xx",
       "seriesCpu": "CPU",

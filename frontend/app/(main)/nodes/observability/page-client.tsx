@@ -115,6 +115,7 @@ export function NodeObservabilityPageClient() {
     storage_warning_pct: 75,
     storage_critical_pct: 90,
     success_rate_slo_pct: 99.5,
+    latency_warning_ms: 250,
   };
 
   const filteredRows = useMemo(

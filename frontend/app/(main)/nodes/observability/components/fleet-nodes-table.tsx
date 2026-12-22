@@ -527,7 +527,8 @@ export function FleetNodesTable({
                     </TableCell>
 
                     <TableCell className='py-3'>
-                      {node.avg_request_time_ms == null ? (
+                      {node.avg_tcp_rtt_ms == null &&
+                      node.avg_origin_tcp_rtt_ms == null ? (
                         <div className='flex flex-col'>
                           <span className='font-mono text-xs text-muted-foreground'>
                             —
@@ -537,24 +538,48 @@ export function FleetNodesTable({
                           </span>
                         </div>
                       ) : (
-                        <div className='flex flex-col gap-0.5'>
-                          <span
-                            className={cn(
-                              'font-mono text-xs font-semibold tabular-nums',
-                              node.avg_request_time_ms > 250 && 'text-warning',
-                            )}
-                          >
-                            {formatLatencyMs(node.avg_request_time_ms)}
-                          </span>
-                          <span className='font-mono text-xs text-muted-foreground tabular-nums'>
-                            P95{' '}
-                            {node.p95_request_time_ms == null
-                              ? '—'
-                              : `${Math.round(node.p95_request_time_ms)}ms`}
-                            {node.avg_tcp_rtt_ms != null
-                              ? ` · RTT ${node.avg_tcp_rtt_ms.toFixed(1)}ms`
-                              : ''}
-                          </span>
+                        <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
+                          <div className='flex items-baseline gap-1.5 whitespace-nowrap'>
+                            <span className='font-sans text-muted-foreground'>
+                              {t('edgeRttShort')}
+                            </span>
+                            <span
+                              className={cn(
+                                'font-semibold',
+                                node.avg_tcp_rtt_ms != null &&
+                                  node.avg_tcp_rtt_ms >
+                                    thresholds.latency_warning_ms &&
+                                  'text-warning',
+                              )}
+                            >
+                              {formatLatencyMs(node.avg_tcp_rtt_ms)}
+                            </span>
+                            {node.p95_tcp_rtt_ms != null ? (
+                              <span className='text-muted-foreground'>
+                                P95 {Math.round(node.p95_tcp_rtt_ms)}ms
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className='flex items-baseline gap-1.5 whitespace-nowrap text-muted-foreground'>
+                            <span className='font-sans'>
+                              {t('originRttShort')}
+                            </span>
+                            <span
+                              className={cn(
+                                node.avg_origin_tcp_rtt_ms != null &&
+                                  node.avg_origin_tcp_rtt_ms >
+                                    thresholds.latency_warning_ms &&
+                                  'font-semibold text-warning',
+                              )}
+                            >
+                              {formatLatencyMs(node.avg_origin_tcp_rtt_ms)}
+                            </span>
+                            {node.p95_origin_tcp_rtt_ms != null ? (
+                              <span>
+                                P95 {Math.round(node.p95_origin_tcp_rtt_ms)}ms
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       )}
                     </TableCell>

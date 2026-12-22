@@ -197,6 +197,7 @@ type FleetThresholds struct {
 	StorageWarningPct  float64 `json:"storage_warning_pct"`
 	StorageCriticalPct float64 `json:"storage_critical_pct"`
 	SuccessRateSLOPct  float64 `json:"success_rate_slo_pct"`
+	LatencyWarningMs   float64 `json:"latency_warning_ms"`
 }
 
 // FleetObservabilitySummary aggregates fleet-wide health KPIs for the selected range and geo scope.
@@ -223,6 +224,9 @@ type FleetObservabilitySummary struct {
 	AvgRequestTimeMs     *float64 `json:"avg_request_time_ms"`
 	P95RequestTimeMs     *float64 `json:"p95_request_time_ms"`
 	AvgTCPRTTMs          *float64 `json:"avg_tcp_rtt_ms"`
+	P95TCPRTTMs          *float64 `json:"p95_tcp_rtt_ms"`
+	AvgOriginTCPRTTMs    *float64 `json:"avg_origin_tcp_rtt_ms"`
+	P95OriginTCPRTTMs    *float64 `json:"p95_origin_tcp_rtt_ms"`
 	AvgCPUPercent        *float64 `json:"avg_cpu_percent"`
 	AvgMemoryPercent     *float64 `json:"avg_memory_percent"`
 	AvgStoragePercent    *float64 `json:"avg_storage_percent"`
@@ -247,6 +251,9 @@ type FleetTrendPoint struct {
 	AvgRequestTimeMs   *float64  `json:"avg_request_time_ms"`
 	P95RequestTimeMs   *float64  `json:"p95_request_time_ms"`
 	AvgTCPRTTMs        *float64  `json:"avg_tcp_rtt_ms"`
+	P95TCPRTTMs        *float64  `json:"p95_tcp_rtt_ms"`
+	AvgOriginTCPRTTMs  *float64  `json:"avg_origin_tcp_rtt_ms"`
+	P95OriginTCPRTTMs  *float64  `json:"p95_origin_tcp_rtt_ms"`
 	AvgCPUPercent      *float64  `json:"avg_cpu_percent"`
 	AvgMemoryPercent   *float64  `json:"avg_memory_percent"`
 	AvgStoragePercent  *float64  `json:"avg_storage_percent"`
@@ -282,6 +289,9 @@ type FleetNodeRow struct {
 	AvgRequestTimeMs    *float64            `json:"avg_request_time_ms"`
 	P95RequestTimeMs    *float64            `json:"p95_request_time_ms"`
 	AvgTCPRTTMs         *float64            `json:"avg_tcp_rtt_ms"`
+	P95TCPRTTMs         *float64            `json:"p95_tcp_rtt_ms"`
+	AvgOriginTCPRTTMs   *float64            `json:"avg_origin_tcp_rtt_ms"`
+	P95OriginTCPRTTMs   *float64            `json:"p95_origin_tcp_rtt_ms"`
 	CPUUsagePercent     *float64            `json:"cpu_usage_percent"`
 	MemoryUsagePercent  *float64            `json:"memory_usage_percent"`
 	StorageUsagePercent *float64            `json:"storage_usage_percent"`
@@ -316,13 +326,15 @@ type fleetResourceAcc struct {
 }
 
 type fleetAccessAcc struct {
-	req      int64
-	s4xx     int64
-	s5xx     int64
-	latSum   float64
-	latCount int64
-	rttSum   float64
-	rttCount int64
+	req            int64
+	s4xx           int64
+	s5xx           int64
+	latSum         float64
+	latCount       int64
+	rttSum         float64
+	rttCount       int64
+	originRTTSum   float64
+	originRTTCount int64
 }
 
 type fleetInputs struct {
@@ -349,6 +361,8 @@ type fleetOnlineAccum struct {
 	latCount       int64
 	rttSum         float64
 	rttCount       int64
+	originRTTSum   float64
+	originRTTCount int64
 	cpuSum         float64
 	cpuCount       int
 	memSum         float64
@@ -366,6 +380,7 @@ func defaultFleetThresholds() FleetThresholds {
 		StorageWarningPct:  fleetResourceWarningPct,
 		StorageCriticalPct: fleetResourceCriticalPct,
 		SuccessRateSLOPct:  fleetSuccessRateSLOPct,
+		LatencyWarningMs:   fleetLatencyWarnMs,
 	}
 }
 
@@ -559,6 +574,8 @@ func addAccessRow[K comparable](dst *map[K]*fleetAccessAcc, key K, row analytics
 	acc.latCount += row.LatencyCount
 	acc.rttSum += row.TCPRTTUsSum
 	acc.rttCount += row.TCPRTTCount
+	acc.originRTTSum += row.OriginTCPRTTUsSum
+	acc.originRTTCount += row.OriginTCPRTTCount
 }
 
 func populateFleetNodesAndSummary(view *FleetObservabilityView, scopedNodes []cpnode.OpenFlareNode, in *fleetInputs) {
@@ -603,7 +620,8 @@ func buildFleetNodeRow(
 
 	healthState, issueTags := classifyFleetNodeHealth(
 		status, edgeStatus, critAlerts, warnAlerts,
-		res.cpu, res.mem, res.disk, reqStats.reqCount, reqStats.successRate, reqStats.avgLat,
+		res.cpu, res.mem, res.disk, reqStats.reqCount, reqStats.successRate,
+		reqStats.avgRTT, reqStats.rttCount, reqStats.avgOriginRTT, reqStats.originRTTCount,
 	)
 	recordHealthStateCount(summary, healthState)
 
@@ -637,6 +655,9 @@ func buildFleetNodeRow(
 		AvgRequestTimeMs:    reqStats.avgLat,
 		P95RequestTimeMs:    reqStats.p95Lat,
 		AvgTCPRTTMs:         reqStats.avgRTT,
+		P95TCPRTTMs:         reqStats.p95RTT,
+		AvgOriginTCPRTTMs:   reqStats.avgOriginRTT,
+		P95OriginTCPRTTMs:   reqStats.p95OriginRTT,
 		CPUUsagePercent:     res.cpu,
 		MemoryUsagePercent:  res.mem,
 		StorageUsagePercent: res.disk,
@@ -820,8 +841,10 @@ func bucketHasResourceWarning(mb analyticsmodel.NodeMetricPerformanceBucket) boo
 
 type nodeAccessStats struct {
 	reqCount, s4xxCount, s5xxCount int64
+	rttCount, originRTTCount       int64
 	successRate, avgLat, p95Lat    *float64
-	avgRTT                         *float64
+	avgRTT, p95RTT                 *float64
+	avgOriginRTT, p95OriginRTT     *float64
 }
 
 func extractNodeAccessStats(
@@ -834,6 +857,12 @@ func extractNodeAccessStats(
 	if p95, ok := in.quantiles.ByNode[nodeID]; ok {
 		out.p95Lat = fleetFloatPtr(p95)
 	}
+	if p95, ok := in.quantiles.EdgeRTTByNode[nodeID]; ok {
+		out.p95RTT = fleetFloatPtr(p95)
+	}
+	if p95, ok := in.quantiles.OriginRTTByNode[nodeID]; ok {
+		out.p95OriginRTT = fleetFloatPtr(p95)
+	}
 	nAcc := in.accessByNode[nodeID]
 	if nAcc == nil {
 		return out
@@ -841,6 +870,8 @@ func extractNodeAccessStats(
 	out.reqCount = nAcc.req
 	out.s4xxCount = nAcc.s4xx
 	out.s5xxCount = nAcc.s5xx
+	out.rttCount = nAcc.rttCount
+	out.originRTTCount = nAcc.originRTTCount
 	summary.TotalRequests += nAcc.req
 	summary.Status4xxCount += nAcc.s4xx
 	summary.Status5xxCount += nAcc.s5xx
@@ -848,6 +879,8 @@ func extractNodeAccessStats(
 	acc.latCount += nAcc.latCount
 	acc.rttSum += nAcc.rttSum
 	acc.rttCount += nAcc.rttCount
+	acc.originRTTSum += nAcc.originRTTSum
+	acc.originRTTCount += nAcc.originRTTCount
 	if nAcc.req > 0 {
 		out.successRate = fleetFloatPtr((float64(nAcc.req-nAcc.s5xx) / float64(nAcc.req)) * percentFactor)
 	}
@@ -856,6 +889,9 @@ func extractNodeAccessStats(
 	}
 	if nAcc.rttCount > 0 {
 		out.avgRTT = fleetFloatPtr((nAcc.rttSum / float64(nAcc.rttCount)) / usPerMs)
+	}
+	if nAcc.originRTTCount > 0 {
+		out.avgOriginRTT = fleetFloatPtr((nAcc.originRTTSum / float64(nAcc.originRTTCount)) / usPerMs)
 	}
 	return out
 }
@@ -883,9 +919,18 @@ func populateFleetTrends(view *FleetObservabilityView, in *fleetInputs) {
 			if acc.rttCount > 0 {
 				pt.AvgTCPRTTMs = fleetFloatPtr((acc.rttSum / float64(acc.rttCount)) / usPerMs)
 			}
+			if acc.originRTTCount > 0 {
+				pt.AvgOriginTCPRTTMs = fleetFloatPtr((acc.originRTTSum / float64(acc.originRTTCount)) / usPerMs)
+			}
 		}
 		if p95, ok := in.quantiles.ByBucket[epoch]; ok {
 			pt.P95RequestTimeMs = fleetFloatPtr(p95)
+		}
+		if p95, ok := in.quantiles.EdgeRTTByBucket[epoch]; ok {
+			pt.P95TCPRTTMs = fleetFloatPtr(p95)
+		}
+		if p95, ok := in.quantiles.OriginRTTByBucket[epoch]; ok {
+			pt.P95OriginTCPRTTMs = fleetFloatPtr(p95)
 		}
 		if rAcc := in.resByBucket[epoch]; rAcc != nil {
 			if rAcc.cpuCount > 0 {
@@ -917,8 +962,19 @@ func finalizeFleetSummary(summary *FleetObservabilitySummary, in *fleetInputs, a
 	if acc.rttCount > 0 {
 		summary.AvgTCPRTTMs = fleetFloatPtr((acc.rttSum / float64(acc.rttCount)) / usPerMs)
 	}
-	if in.quantiles.Overall != nil && in.geoFilter == "" {
-		summary.P95RequestTimeMs = fleetFloatPtr(*in.quantiles.Overall)
+	if acc.originRTTCount > 0 {
+		summary.AvgOriginTCPRTTMs = fleetFloatPtr((acc.originRTTSum / float64(acc.originRTTCount)) / usPerMs)
+	}
+	if in.geoFilter == "" {
+		if in.quantiles.Overall != nil {
+			summary.P95RequestTimeMs = fleetFloatPtr(*in.quantiles.Overall)
+		}
+		if in.quantiles.EdgeRTTOverall != nil {
+			summary.P95TCPRTTMs = fleetFloatPtr(*in.quantiles.EdgeRTTOverall)
+		}
+		if in.quantiles.OriginRTTOverall != nil {
+			summary.P95OriginTCPRTTMs = fleetFloatPtr(*in.quantiles.OriginRTTOverall)
+		}
 	}
 	if acc.cpuCount > 0 {
 		summary.AvgCPUPercent = fleetFloatPtr(acc.cpuSum / float64(acc.cpuCount))
@@ -978,7 +1034,11 @@ func classifyFleetNodeHealth(
 	critAlerts, warnAlerts int,
 	cpu, mem, disk *float64,
 	reqCount int64,
-	successRate, avgLat *float64,
+	successRate *float64,
+	edgeRTT *float64,
+	edgeRTTCount int64,
+	originRTT *float64,
+	originRTTCount int64,
 ) (string, []string) {
 	switch status {
 	case nodeStatusOffline:
@@ -1020,7 +1080,9 @@ func classifyFleetNodeHealth(
 			issues = append(issues, "error_rate_warning")
 		}
 	}
-	if avgLat != nil && *avgLat > fleetLatencyWarnMs {
+	edgeRTTHigh := edgeRTTCount >= fleetMinRequestsForRate && edgeRTT != nil && *edgeRTT > fleetLatencyWarnMs
+	originRTTHigh := originRTTCount >= fleetMinRequestsForRate && originRTT != nil && *originRTT > fleetLatencyWarnMs
+	if edgeRTTHigh || originRTTHigh {
 		isWarn = true
 		issues = append(issues, "latency_high")
 	}

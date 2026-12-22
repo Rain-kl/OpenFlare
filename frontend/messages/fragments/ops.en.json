@@ -1068,12 +1068,12 @@
       "rpsTitle": "Current Total RPS",
       "rpsSub": "Peak {peak} req/s",
       "rpsWindowHint": "Last 5m window",
-      "latencyTitle": "Avg Latency",
+      "latencyTitle": "Edge RTT",
       "latencyHigh": "Elevated",
       "latencySteady": "Normal",
       "latencyNoSample": "No samples",
       "p95Label": "P95 {value}",
-      "rttLabel": "RTT {value}",
+      "originRttLabel": "Origin {value}",
       "resourceTitle": "Resource Alerts",
       "resourceFilterHint": "Filter →",
       "resourceUnit": "",
@@ -1085,11 +1085,11 @@
       "diskCount": "Disk {count}"
     },
     "charts": {
-      "trafficTitle": "Fleet RPS and Latency Trend",
-      "trafficDesc": "RPS (left) and latency (right: avg / P95).",
+      "trafficTitle": "Fleet RPS and Network RTT Trend",
+      "trafficDesc": "RPS (left) and network RTT (right: client→edge / edge→origin).",
       "seriesRps": "RPS",
-      "seriesAvgLat": "Avg latency",
-      "seriesP95Lat": "P95 latency",
+      "seriesEdgeRtt": "Edge RTT",
+      "seriesOriginRtt": "Origin RTT",
       "anomalyBand": "Anomaly window",
       "successTitle": "Success Rate and 5xx Share",
       "successDesc": "Non-5xx rate; dashed line is {slo}% SLO.",
@@ -1125,10 +1125,12 @@
         "uptime": "Uptime ({range})",
         "success": "Success Rate",
         "rps": "Current RPS",
-        "latency": "Avg / P95 Latency",
+        "latency": "Edge / Origin RTT",
         "resources": "Resources (CPU / Mem / Disk)",
         "actions": "Actions"
       },
+      "edgeRttShort": "Edge",
+      "originRttShort": "Origin",
       "resourceLabels": {
         "cpu": "CPU",
         "mem": "Mem",
@@ -1184,7 +1186,7 @@
       "storage_warning": "Disk ≥75%",
       "error_rate_critical": "5xx ≥1%",
       "error_rate_warning": "Below SLO",
-      "latency_high": "High avg latency"
+      "latency_high": "High network RTT"
     },
     "states": {
       "loadingTitle": "Connecting to node observability stream…",
@@ -1215,7 +1217,8 @@
       "uptimeLabel": "Uptime ({range})",
       "successLabel": "Success Rate",
       "rpsLabel": "Current RPS",
-      "latencyLabel": "Avg Latency",
+      "latencyLabel": "Edge RTT",
+      "originRttInline": "Origin {value}",
       "seriesRequests": "Requests",
       "seriesErrors": "5xx Errors",
       "seriesCpu": "CPU",

@@ -39,24 +39,35 @@ func TestParseFleetRangeSpec(t *testing.T) {
 func TestClassifyFleetNodeHealth(t *testing.T) {
 	f64 := func(v float64) *float64 { return &v }
 
-	state, issues := classifyFleetNodeHealth(nodeStatusOffline, edgeStatusUnknown, 0, 0, nil, nil, nil, 0, nil, nil)
+	state, issues := classifyFleetNodeHealth(nodeStatusOffline, edgeStatusUnknown, 0, 0, nil, nil, nil, 0, nil, nil, 0, nil, 0)
 	assert.Equal(t, fleetHealthOffline, state)
 	assert.Equal(t, []string{"offline"}, issues)
 
-	state, issues = classifyFleetNodeHealth(nodeStatusQuarantined, edgeStatusHealthy, 0, 0, f64(10), f64(20), f64(30), 0, nil, nil)
+	state, issues = classifyFleetNodeHealth(nodeStatusQuarantined, edgeStatusHealthy, 0, 0, f64(10), f64(20), f64(30), 0, nil, nil, 0, nil, 0)
 	assert.Equal(t, fleetHealthQuarantined, state)
 	assert.Equal(t, []string{"quarantined"}, issues)
 
-	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(40), f64(92.4), f64(30), 100, f64(99.9), f64(30))
+	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(40), f64(92.4), f64(30), 100, f64(99.9), f64(30), 100, f64(18), 80)
 	assert.Equal(t, fleetHealthCritical, state)
 	assert.Contains(t, issues, "memory_critical")
 
-	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(78), f64(50), f64(30), 50, f64(99.3), f64(30))
+	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(78), f64(50), f64(30), 50, f64(99.3), f64(30), 50, f64(20), 40)
 	assert.Equal(t, fleetHealthWarning, state)
 	assert.Contains(t, issues, "cpu_warning")
 	assert.Contains(t, issues, "error_rate_warning")
 
-	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(32), f64(41), f64(28), 100, f64(99.95), f64(28))
+	// Normal edge and origin RTT stay healthy regardless of long-lived/LLM request durations.
+	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(32), f64(41), f64(28), 100, f64(99.95), f64(62.6), 100, f64(18.4), 60)
+	assert.Equal(t, fleetHealthHealthy, state)
+	assert.Empty(t, issues)
+
+	// High origin RTT with sufficient samples raises latency_high warning.
+	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(32), f64(41), f64(28), 100, f64(99.95), f64(40), 100, f64(280), 25)
+	assert.Equal(t, fleetHealthWarning, state)
+	assert.Contains(t, issues, "latency_high")
+
+	// Low-sample RTT spike does not flip node health to warning.
+	state, issues = classifyFleetNodeHealth(nodeStatusOnline, edgeStatusHealthy, 0, 0, f64(32), f64(41), f64(28), 100, f64(99.95), f64(40), 100, f64(400), 5)
 	assert.Equal(t, fleetHealthHealthy, state)
 	assert.Empty(t, issues)
 }

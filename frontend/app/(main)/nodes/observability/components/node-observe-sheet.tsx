@@ -394,7 +394,12 @@ export function NodeObserveSheet({
                     {t('latencyLabel')}
                   </div>
                   <div className='mt-0.5 font-mono text-base font-semibold tabular-nums'>
-                    {formatLatencyMs(node.avg_request_time_ms)}
+                    {formatLatencyMs(node.avg_tcp_rtt_ms)}
+                  </div>
+                  <div className='mt-0.5 font-mono text-xs text-muted-foreground tabular-nums'>
+                    {t('originRttInline', {
+                      value: formatLatencyMs(node.avg_origin_tcp_rtt_ms),
+                    })}
                   </div>
                 </div>
               </div>

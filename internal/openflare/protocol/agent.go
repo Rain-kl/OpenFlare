@@ -494,6 +494,7 @@ type NodeAccessLog struct {
 	RequestLength  int64     `json:"request_length"`  // 接收数据
 	RequestTimeMs  int64     `json:"request_time_ms"` // optional
 	TCPRTTUs       uint32    `json:"tcp_rtt_us,omitempty"`
+	OriginTCPRTTUs uint32    `json:"origin_tcp_rtt_us,omitempty"`
 	TCPMinRTTUs    uint32    `json:"tcp_min_rtt_us,omitempty"`
 	TCPRTTVarUs    uint32    `json:"tcp_rtt_var_us,omitempty"`
 	TCPRetrans     uint32    `json:"tcp_retrans,omitempty"`

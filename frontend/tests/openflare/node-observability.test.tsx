@@ -41,6 +41,7 @@ const sampleFleet: NodeFleetObservability = {
     storage_warning_pct: 75,
     storage_critical_pct: 90,
     success_rate_slo_pct: 99.5,
+    latency_warning_ms: 250,
   },
   summary: {
     total_nodes: 2,
@@ -65,6 +66,9 @@ const sampleFleet: NodeFleetObservability = {
     avg_request_time_ms: 42.5,
     p95_request_time_ms: 118.0,
     avg_tcp_rtt_ms: 12.2,
+    p95_tcp_rtt_ms: 24.5,
+    avg_origin_tcp_rtt_ms: 8.4,
+    p95_origin_tcp_rtt_ms: 16.0,
     avg_cpu_percent: 48.0,
     avg_memory_percent: 72.0,
     avg_storage_percent: 40.0,
@@ -88,6 +92,9 @@ const sampleFleet: NodeFleetObservability = {
       avg_request_time_ms: 40.1,
       p95_request_time_ms: 110.2,
       avg_tcp_rtt_ms: 12.0,
+      p95_tcp_rtt_ms: 23.0,
+      avg_origin_tcp_rtt_ms: 8.1,
+      p95_origin_tcp_rtt_ms: 15.2,
       avg_cpu_percent: 46.5,
       avg_memory_percent: 70.1,
       avg_storage_percent: 39.8,
@@ -108,6 +115,9 @@ const sampleFleet: NodeFleetObservability = {
       avg_request_time_ms: 44.9,
       p95_request_time_ms: 125.8,
       avg_tcp_rtt_ms: 12.4,
+      p95_tcp_rtt_ms: 25.0,
+      avg_origin_tcp_rtt_ms: 8.7,
+      p95_origin_tcp_rtt_ms: 16.8,
       avg_cpu_percent: 49.5,
       avg_memory_percent: 73.9,
       avg_storage_percent: 40.2,
@@ -143,6 +153,9 @@ const sampleFleet: NodeFleetObservability = {
       avg_request_time_ms: 68.4,
       p95_request_time_ms: 192.0,
       avg_tcp_rtt_ms: 15.1,
+      p95_tcp_rtt_ms: 29.0,
+      avg_origin_tcp_rtt_ms: 10.5,
+      p95_origin_tcp_rtt_ms: 19.0,
       cpu_usage_percent: 58.2,
       memory_usage_percent: 93.4,
       storage_usage_percent: 40.2,
@@ -179,6 +192,9 @@ const sampleFleet: NodeFleetObservability = {
       avg_request_time_ms: 28.1,
       p95_request_time_ms: 72.0,
       avg_tcp_rtt_ms: 9.8,
+      p95_tcp_rtt_ms: 19.0,
+      avg_origin_tcp_rtt_ms: null,
+      p95_origin_tcp_rtt_ms: null,
       cpu_usage_percent: 37.8,
       memory_usage_percent: 50.6,
       storage_usage_percent: 46.1,
@@ -241,6 +257,15 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     expect(screen.getByTestId('kpi-uptime-value').textContent).toBe('99.50%');
     expect(screen.getByTestId('kpi-success-value').textContent).toBe('99.10%');
     expect(screen.getByTestId('kpi-rps-value').textContent).toBe('420');
+    expect(screen.getByTestId('kpi-latency-value').textContent).toContain(
+      '12.2',
+    );
+    expect(screen.getByTestId('fleet-node-row-2').textContent).toContain(
+      '15.1 ms',
+    );
+    expect(screen.getByTestId('fleet-node-row-2').textContent).toContain(
+      '10.5 ms',
+    );
     expect(screen.getByTestId('fleet-anomaly-banner')).toBeTruthy();
     expect(screen.getByTestId('fleet-node-row-2')).toBeTruthy();
     expect(screen.getByTestId('fleet-node-row-5')).toBeTruthy();

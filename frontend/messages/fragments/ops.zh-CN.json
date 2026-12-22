@@ -1068,12 +1068,12 @@
       "rpsTitle": "当前总 RPS",
       "rpsSub": "峰值 {peak} req/s",
       "rpsWindowHint": "近 5 分钟窗口",
-      "latencyTitle": "平均响应延迟",
+      "latencyTitle": "边缘 RTT",
       "latencyHigh": "偏高",
       "latencySteady": "平稳",
       "latencyNoSample": "无采样",
       "p95Label": "P95 {value}",
-      "rttLabel": "RTT {value}",
+      "originRttLabel": "回源 {value}",
       "resourceTitle": "资源异常节点",
       "resourceFilterHint": "筛选 →",
       "resourceUnit": "台",
@@ -1085,11 +1085,11 @@
       "diskCount": "磁盘 {count}"
     },
     "charts": {
-      "trafficTitle": "集群 RPS 与响应延迟趋势",
-      "trafficDesc": "左轴 RPS，右轴延迟（平均 / P95）。",
+      "trafficTitle": "集群 RPS 与网络 RTT 趋势",
+      "trafficDesc": "左轴 RPS，右轴网络 RTT（用户→边缘 / 节点→源站）。",
       "seriesRps": "RPS",
-      "seriesAvgLat": "平均延迟",
-      "seriesP95Lat": "P95 延迟",
+      "seriesEdgeRtt": "边缘 RTT",
+      "seriesOriginRtt": "回源 RTT",
       "anomalyBand": "异常波动",
       "successTitle": "请求成功率与 5xx 分布",
       "successDesc": "非 5xx 占比，虚线为 {slo}% SLO。",
@@ -1125,10 +1125,12 @@
         "uptime": "在线率 ({range})",
         "success": "请求成功率",
         "rps": "当前 RPS",
-        "latency": "平均延迟 / P95",
+        "latency": "边缘 / 回源 RTT",
         "resources": "资源水位 (CPU / 内存 / 盘)",
         "actions": "操作"
       },
+      "edgeRttShort": "边缘",
+      "originRttShort": "回源",
       "resourceLabels": {
         "cpu": "CPU",
         "mem": "内存",
@@ -1184,7 +1186,7 @@
       "storage_warning": "磁盘 ≥75%",
       "error_rate_critical": "5xx ≥1%",
       "error_rate_warning": "成功率低于 SLO",
-      "latency_high": "平均延迟偏高"
+      "latency_high": "网络延迟偏高"
     },
     "states": {
       "loadingTitle": "正在订阅节点实时观测流…",
@@ -1215,7 +1217,8 @@
       "uptimeLabel": "在线率 ({range})",
       "successLabel": "请求成功率",
       "rpsLabel": "当前 RPS",
-      "latencyLabel": "平均延迟",
+      "latencyLabel": "边缘 RTT",
+      "originRttInline": "回源 {value}",
       "seriesRequests": "请求数",
       "seriesErrors": "5xx 错误",
       "seriesCpu": "CPU",

@@ -41,19 +41,20 @@ func TestBatchInsertNodeAccessLogs_UsesModelBatchSQL(t *testing.T) {
 	loggedAt := time.Now().UTC()
 	err := s.BatchInsertNodeAccessLogs(ctx, []analyticsmodel.NodeAccessLog{
 		{
-			NodeID:     "node-a",
-			LoggedAt:   loggedAt,
-			RemoteAddr: "1.1.1.1",
-			Region:     "US",
-			Host:       "example.com",
-			Path:       "/alpha",
-			StatusCode: 200,
-			WAFAction:  "observed",
-			WAFAudit:   `{"reason":"attack_protection"}`,
-			BytesSent:  2048,
-			ClientASN:  13335,
-			TCPRTTUs:   4200,
-			CreatedAt:  loggedAt,
+			NodeID:         "node-a",
+			LoggedAt:       loggedAt,
+			RemoteAddr:     "1.1.1.1",
+			Region:         "US",
+			Host:           "example.com",
+			Path:           "/alpha",
+			StatusCode:     200,
+			WAFAction:      "observed",
+			WAFAudit:       `{"reason":"attack_protection"}`,
+			BytesSent:      2048,
+			ClientASN:      13335,
+			TCPRTTUs:       4200,
+			OriginTCPRTTUs: 1850,
+			CreatedAt:      loggedAt,
 		},
 		{NodeID: "node-b", LoggedAt: loggedAt, Path: "/beta", HTTPMethod: "HEAD"},
 	})
@@ -76,6 +77,7 @@ func TestBatchInsertNodeAccessLogs_UsesModelBatchSQL(t *testing.T) {
 	assert.JSONEq(t, `{"reason":"attack_protection"}`, mockBatch.rows[0][15].(string))
 	assert.Equal(t, uint32(13335), mockBatch.rows[0][16])
 	assert.Equal(t, uint32(4200), mockBatch.rows[0][17])
+	assert.Equal(t, uint32(1850), mockBatch.rows[0][29])
 }
 
 func TestCHRegionCounts_ScansAndSanitizesAverageLatencies(t *testing.T) {

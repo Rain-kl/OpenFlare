@@ -77,6 +77,8 @@ pub struct NodeAccessLog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tcp_rtt_us: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_tcp_rtt_us: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tcp_min_rtt_us: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tcp_rtt_var_us: Option<u32>,
@@ -660,6 +662,7 @@ mod tests {
             request_length: 45,
             request_time_ms: 6,
             tcp_rtt_us: None,
+            origin_tcp_rtt_us: None,
             tcp_min_rtt_us: None,
             tcp_rtt_var_us: None,
             tcp_retrans: None,

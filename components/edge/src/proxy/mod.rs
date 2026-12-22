@@ -81,6 +81,7 @@ pub struct RequestLogContext {
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
     detail_state: Option<crate::telemetry::detail::DetailState>,
+    origin_tcp_rtt_us: Option<u32>,
     waf_responded: bool,
 }
 
@@ -128,6 +129,7 @@ impl Default for RequestLogContext {
             pow_cookie: None,
             waf: None,
             detail_state: None,
+            origin_tcp_rtt_us: None,
             waf_responded: false,
         }
     }
@@ -321,9 +323,12 @@ impl ProxyHttp for ProxyService {
         _: &HttpPeer,
         #[cfg(unix)] _: std::os::unix::io::RawFd,
         #[cfg(windows)] _: std::os::windows::io::RawSocket,
-        _: Option<&pingora::protocols::Digest>,
+        digest: Option<&pingora::protocols::Digest>,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        // Capture kernel TCP RTT for the active upstream socket (fresh or reused) so
+        // origin network latency stays decoupled from application/LLM/stream duration.
+        ctx.origin_tcp_rtt_us = extract_tcp_rtt_us(digest);
         if let Some(attempt) = ctx
             .remote_compute
             .as_mut()
@@ -718,6 +723,7 @@ impl ProxyHttp for ProxyService {
             request_length: (downstream.body_bytes_read() + ctx.request_header_bytes) as i64,
             request_time_ms: ctx.started_at.elapsed().as_millis() as i64,
             tcp_rtt_us,
+            origin_tcp_rtt_us: ctx.origin_tcp_rtt_us,
             tcp_min_rtt_us,
             tcp_rtt_var_us,
             tcp_retrans,
@@ -735,6 +741,20 @@ impl ProxyHttp for ProxyService {
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn extract_tcp_rtt_us(digest: Option<&pingora::protocols::Digest>) -> Option<u32> {
+    digest?
+        .socket_digest
+        .as_ref()?
+        .tcp_info()
+        .and_then(|info| (info.tcpi_rtt > 0).then_some(info.tcpi_rtt))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn extract_tcp_rtt_us(_digest: Option<&pingora::protocols::Digest>) -> Option<u32> {
+    None
 }
 
 fn collect_downstream_metrics(

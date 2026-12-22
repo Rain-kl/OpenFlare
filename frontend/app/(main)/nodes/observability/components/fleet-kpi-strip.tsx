@@ -71,7 +71,13 @@ export function FleetKpiStrip({
   const t = useTranslations('nodeObservability');
   const uptime = summary.uptime_percent;
   const success = summary.success_rate_percent;
-  const avgLat = summary.avg_request_time_ms;
+  const avgEdgeRtt = summary.avg_tcp_rtt_ms;
+  const avgOriginRtt = summary.avg_origin_tcp_rtt_ms;
+  const latencyWarnMs = thresholds.latency_warning_ms;
+  const hasLatencySample = avgEdgeRtt != null || avgOriginRtt != null;
+  const isLatencyHigh =
+    (avgEdgeRtt != null && avgEdgeRtt > latencyWarnMs) ||
+    (avgOriginRtt != null && avgOriginRtt > latencyWarnMs);
   const slo = thresholds.success_rate_slo_pct;
 
   const uptimeSegments: NodeFleetUptimeSegment[] = trends
@@ -260,7 +266,7 @@ export function FleetKpiStrip({
         </div>
       </div>
 
-      {/* Average Latency */}
+      {/* Edge / Origin RTT */}
       <div className='flex min-w-0 flex-col justify-between gap-2 border-b border-dashed p-4 sm:border-b-0 sm:border-r lg:border-b-0'>
         <div className='flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground'>
           <span>{t('kpi.latencyTitle')}</span>
@@ -271,14 +277,14 @@ export function FleetKpiStrip({
             data-testid='kpi-latency-value'
             className={cn(
               'font-mono text-2xl font-semibold tracking-tight tabular-nums',
-              avgLat != null && avgLat > 250 && 'text-warning',
+              isLatencyHigh && 'text-warning',
             )}
           >
-            {avgLat == null ? (
+            {avgEdgeRtt == null ? (
               '—'
             ) : (
               <>
-                {avgLat.toFixed(1)}
+                {avgEdgeRtt.toFixed(1)}
                 <span className='ml-1 text-sm font-medium text-muted-foreground'>
                   ms
                 </span>
@@ -288,40 +294,38 @@ export function FleetKpiStrip({
           <span
             className={cn(
               'text-xs font-medium',
-              avgLat == null
+              !hasLatencySample
                 ? 'text-muted-foreground'
-                : avgLat > 250
+                : isLatencyHigh
                   ? 'text-warning'
                   : 'text-muted-foreground',
             )}
           >
-            {avgLat == null
+            {!hasLatencySample
               ? t('kpi.latencyNoSample')
-              : avgLat > 250
+              : isLatencyHigh
                 ? t('kpi.latencyHigh')
                 : t('kpi.latencySteady')}
           </span>
         </div>
         <MiniSparkline
-          values={trends.map((pt) => pt.avg_request_time_ms)}
+          values={trends.map((pt) => pt.avg_tcp_rtt_ms)}
           strokeClass='stroke-chart-2'
           fillClass='fill-chart-2/10'
         />
         <div className='flex items-center justify-between gap-2 font-mono text-xs text-muted-foreground tabular-nums'>
           <span className='truncate'>
-            {t('kpi.p95Label', {
+            {t('kpi.originRttLabel', {
               value:
-                summary.p95_request_time_ms == null
-                  ? '—'
-                  : `${summary.p95_request_time_ms.toFixed(1)}ms`,
+                avgOriginRtt == null ? '—' : `${avgOriginRtt.toFixed(1)}ms`,
             })}
           </span>
           <span className='shrink-0'>
-            {t('kpi.rttLabel', {
+            {t('kpi.p95Label', {
               value:
-                summary.avg_tcp_rtt_ms == null
+                summary.p95_tcp_rtt_ms == null
                   ? '—'
-                  : `${summary.avg_tcp_rtt_ms.toFixed(1)}ms`,
+                  : `${summary.p95_tcp_rtt_ms.toFixed(1)}ms`,
             })}
           </span>
         </div>

@@ -63,24 +63,25 @@ type OpenFlareAccessLog struct {
 	DetailState         string                           `json:"-" gorm:"column:detail_state"`
 	SecurityEvents      []analytics.RequestSecurityEvent `json:"-" gorm:"-"`
 
-	WAFAction     string    `json:"-" gorm:"column:waf_action"`
-	WAFAudit      string    `json:"-" gorm:"column:waf_audit"`
-	ID            uint64    `json:"id,string" gorm:"column:id"`
-	NodeID        string    `json:"node_id" gorm:"index;size:64;not null"`
-	LoggedAt      time.Time `json:"logged_at" gorm:"index"`
-	RemoteAddr    string    `json:"remote_addr" gorm:"index;size:128"`
-	Region        string    `json:"region" gorm:"size:128"`
-	Host          string    `json:"host" gorm:"index;size:255"`
-	Path          string    `json:"path" gorm:"size:2048"`
-	UserAgent     string    `json:"user_agent" gorm:"column:user_agent;size:512"`
-	CacheStatus   string    `json:"cache_status" gorm:"column:cache_status;size:32"`
-	StatusCode    int       `json:"status_code" gorm:"index"`
-	BytesSent     int64     `json:"bytes_sent" gorm:"column:bytes_sent;not null;default:0"`
-	RequestLength int64     `json:"request_length" gorm:"column:request_length;not null;default:0"`
-	RequestTimeMs int64     `json:"request_time_ms" gorm:"column:request_time_ms;not null;default:0"`
-	ClientASN     uint32    `json:"client_asn" gorm:"column:client_asn;not null;default:0"`
-	TCPRTTUs      uint32    `json:"tcp_rtt_us" gorm:"column:tcp_rtt_us;not null;default:0"`
-	CreatedAt     time.Time `json:"created_at" gorm:"autoCreateTime"`
+	WAFAction      string    `json:"-" gorm:"column:waf_action"`
+	WAFAudit       string    `json:"-" gorm:"column:waf_audit"`
+	ID             uint64    `json:"id,string" gorm:"column:id"`
+	NodeID         string    `json:"node_id" gorm:"index;size:64;not null"`
+	LoggedAt       time.Time `json:"logged_at" gorm:"index"`
+	RemoteAddr     string    `json:"remote_addr" gorm:"index;size:128"`
+	Region         string    `json:"region" gorm:"size:128"`
+	Host           string    `json:"host" gorm:"index;size:255"`
+	Path           string    `json:"path" gorm:"size:2048"`
+	UserAgent      string    `json:"user_agent" gorm:"column:user_agent;size:512"`
+	CacheStatus    string    `json:"cache_status" gorm:"column:cache_status;size:32"`
+	StatusCode     int       `json:"status_code" gorm:"index"`
+	BytesSent      int64     `json:"bytes_sent" gorm:"column:bytes_sent;not null;default:0"`
+	RequestLength  int64     `json:"request_length" gorm:"column:request_length;not null;default:0"`
+	RequestTimeMs  int64     `json:"request_time_ms" gorm:"column:request_time_ms;not null;default:0"`
+	ClientASN      uint32    `json:"client_asn" gorm:"column:client_asn;not null;default:0"`
+	TCPRTTUs       uint32    `json:"tcp_rtt_us" gorm:"column:tcp_rtt_us;not null;default:0"`
+	OriginTCPRTTUs uint32    `json:"origin_tcp_rtt_us" gorm:"column:origin_tcp_rtt_us;not null;default:0"`
+	CreatedAt      time.Time `json:"created_at" gorm:"autoCreateTime"`
 }
 
 // TableName returns the GORM table name.

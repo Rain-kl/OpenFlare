@@ -10,7 +10,7 @@ import (
 
 const (
 	nodeAccessLogTableName     = "of_node_access_logs"
-	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated, detail_state, http_method"
+	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated, detail_state, http_method, origin_tcp_rtt_us"
 )
 
 // NodeAccessLog stores OpenFlare edge node access records in ClickHouse.
@@ -29,24 +29,25 @@ type NodeAccessLog struct {
 	DetailState         string                 `json:",omitempty" gorm:"column:detail_state"`
 	SecurityEvents      []RequestSecurityEvent `gorm:"-"`
 
-	WAFAction     string    `gorm:"column:waf_action"`
-	WAFAudit      string    `gorm:"column:waf_audit"`
-	ID            uint64    `gorm:"column:id"`
-	NodeID        string    `gorm:"column:node_id"`
-	LoggedAt      time.Time `gorm:"column:logged_at"`
-	RemoteAddr    string    `gorm:"column:remote_addr"`
-	Region        string    `gorm:"column:region"`
-	Host          string    `gorm:"column:host"`
-	Path          string    `gorm:"column:path"`
-	UserAgent     string    `gorm:"column:user_agent"`
-	CacheStatus   string    `gorm:"column:cache_status"`
-	StatusCode    int32     `gorm:"column:status_code"`
-	BytesSent     uint64    `gorm:"column:bytes_sent"`
-	RequestLength uint64    `gorm:"column:request_length"`
-	RequestTimeMs uint32    `gorm:"column:request_time_ms"`
-	ClientASN     uint32    `gorm:"column:client_asn"`
-	TCPRTTUs      uint32    `gorm:"column:tcp_rtt_us"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
+	WAFAction      string    `gorm:"column:waf_action"`
+	WAFAudit       string    `gorm:"column:waf_audit"`
+	ID             uint64    `gorm:"column:id"`
+	NodeID         string    `gorm:"column:node_id"`
+	LoggedAt       time.Time `gorm:"column:logged_at"`
+	RemoteAddr     string    `gorm:"column:remote_addr"`
+	Region         string    `gorm:"column:region"`
+	Host           string    `gorm:"column:host"`
+	Path           string    `gorm:"column:path"`
+	UserAgent      string    `gorm:"column:user_agent"`
+	CacheStatus    string    `gorm:"column:cache_status"`
+	StatusCode     int32     `gorm:"column:status_code"`
+	BytesSent      uint64    `gorm:"column:bytes_sent"`
+	RequestLength  uint64    `gorm:"column:request_length"`
+	RequestTimeMs  uint32    `gorm:"column:request_time_ms"`
+	ClientASN      uint32    `gorm:"column:client_asn"`
+	TCPRTTUs       uint32    `gorm:"column:tcp_rtt_us"`
+	OriginTCPRTTUs uint32    `gorm:"column:origin_tcp_rtt_us"`
+	CreatedAt      time.Time `gorm:"column:created_at"`
 }
 
 // ValidHTTPMethod allows only the bounded request log vocabulary.

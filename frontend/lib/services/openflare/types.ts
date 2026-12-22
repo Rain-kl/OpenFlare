@@ -410,6 +410,7 @@ export interface NodeFleetThresholds {
   storage_warning_pct: number;
   storage_critical_pct: number;
   success_rate_slo_pct: number;
+  latency_warning_ms: number;
 }
 
 export interface NodeFleetSummary {
@@ -435,6 +436,9 @@ export interface NodeFleetSummary {
   avg_request_time_ms: number | null;
   p95_request_time_ms: number | null;
   avg_tcp_rtt_ms: number | null;
+  p95_tcp_rtt_ms: number | null;
+  avg_origin_tcp_rtt_ms: number | null;
+  p95_origin_tcp_rtt_ms: number | null;
   avg_cpu_percent: number | null;
   avg_memory_percent: number | null;
   avg_storage_percent: number | null;
@@ -458,6 +462,9 @@ export interface NodeFleetTrendPoint {
   avg_request_time_ms: number | null;
   p95_request_time_ms: number | null;
   avg_tcp_rtt_ms: number | null;
+  p95_tcp_rtt_ms: number | null;
+  avg_origin_tcp_rtt_ms: number | null;
+  p95_origin_tcp_rtt_ms: number | null;
   avg_cpu_percent: number | null;
   avg_memory_percent: number | null;
   avg_storage_percent: number | null;
@@ -492,6 +499,9 @@ export interface NodeFleetRow {
   avg_request_time_ms: number | null;
   p95_request_time_ms: number | null;
   avg_tcp_rtt_ms: number | null;
+  p95_tcp_rtt_ms: number | null;
+  avg_origin_tcp_rtt_ms: number | null;
+  p95_origin_tcp_rtt_ms: number | null;
   cpu_usage_percent: number | null;
   memory_usage_percent: number | null;
   storage_usage_percent: number | null;

@@ -33,14 +33,14 @@ export function FleetTrendCharts({
   const palette = useChartThemePalette();
   const [visible, setVisible] = useState({
     rps: true,
-    avgLat: true,
-    p95Lat: true,
+    edgeRtt: true,
+    originRtt: true,
   });
 
   const toggleSeries = (key: keyof typeof visible) => {
     setVisible((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      if (!next.rps && !next.avgLat && !next.p95Lat) return prev;
+      if (!next.rps && !next.edgeRtt && !next.originRtt) return prev;
       return next;
     });
   };
@@ -52,15 +52,18 @@ export function FleetTrendCharts({
   const hasTraffic = useMemo(
     () =>
       trends.some(
-        (pt) => pt.request_count > 0 || pt.avg_request_time_ms != null,
+        (pt) =>
+          pt.request_count > 0 ||
+          pt.avg_tcp_rtt_ms != null ||
+          pt.avg_origin_tcp_rtt_ms != null,
       ),
     [trends],
   );
 
   const trafficOption = useMemo<EChartsOption>(() => {
     const rpsColor = palette.series[0];
-    const latColor = palette.series[1];
-    const p95Color = palette.series[2];
+    const edgeRttColor = palette.series[1];
+    const originRttColor = palette.series[2];
 
     const series: EChartsOption['series'] = [];
     if (visible.rps) {
@@ -76,37 +79,37 @@ export function FleetTrendCharts({
         data: trends.map((pt) => Number(pt.rps.toFixed(2))),
       });
     }
-    if (visible.avgLat) {
+    if (visible.edgeRtt) {
       series.push({
-        name: t('seriesAvgLat'),
+        name: t('seriesEdgeRtt'),
         type: 'line',
         yAxisIndex: 1,
         smooth: true,
         showSymbol: false,
         connectNulls: true,
-        lineStyle: { width: 2, color: latColor },
-        itemStyle: { color: latColor },
+        lineStyle: { width: 2, color: edgeRttColor },
+        itemStyle: { color: edgeRttColor },
         data: trends.map((pt) =>
-          pt.avg_request_time_ms == null
+          pt.avg_tcp_rtt_ms == null
             ? null
-            : Number(pt.avg_request_time_ms.toFixed(1)),
+            : Number(pt.avg_tcp_rtt_ms.toFixed(1)),
         ),
       });
     }
-    if (visible.p95Lat) {
+    if (visible.originRtt) {
       series.push({
-        name: t('seriesP95Lat'),
+        name: t('seriesOriginRtt'),
         type: 'line',
         yAxisIndex: 1,
         smooth: true,
         showSymbol: false,
         connectNulls: true,
-        lineStyle: { width: 1.6, type: 'dashed', color: p95Color },
-        itemStyle: { color: p95Color },
+        lineStyle: { width: 1.6, type: 'dashed', color: originRttColor },
+        itemStyle: { color: originRttColor },
         data: trends.map((pt) =>
-          pt.p95_request_time_ms == null
+          pt.avg_origin_tcp_rtt_ms == null
             ? null
-            : Number(pt.p95_request_time_ms.toFixed(1)),
+            : Number(pt.avg_origin_tcp_rtt_ms.toFixed(1)),
         ),
       });
     }
@@ -334,13 +337,13 @@ export function FleetTrendCharts({
               [
                 { key: 'rps', label: t('seriesRps'), swatch: 'bg-chart-1' },
                 {
-                  key: 'avgLat',
-                  label: t('seriesAvgLat'),
+                  key: 'edgeRtt',
+                  label: t('seriesEdgeRtt'),
                   swatch: 'bg-chart-2',
                 },
                 {
-                  key: 'p95Lat',
-                  label: t('seriesP95Lat'),
+                  key: 'originRtt',
+                  label: t('seriesOriginRtt'),
                   swatch:
                     'border-t-2 border-dashed border-chart-3 bg-transparent',
                 },

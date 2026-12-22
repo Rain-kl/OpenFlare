@@ -70,20 +70,28 @@ type NodeAccessLogIPTrend struct {
 
 // NodeAccessLogPerformanceBucket aggregates per-node access log health and latency sums in one time bucket.
 type NodeAccessLogPerformanceBucket struct {
-	NodeID         string  `gorm:"column:node_id"`
-	BucketEpoch    int64   `gorm:"column:bucket_epoch"`
-	RequestCount   int64   `gorm:"column:request_count"`
-	Status4xxCount int64   `gorm:"column:status_4xx_count"`
-	Status5xxCount int64   `gorm:"column:status_5xx_count"`
-	LatencySumMs   float64 `gorm:"column:latency_sum_ms"`
-	LatencyCount   int64   `gorm:"column:latency_count"`
-	TCPRTTUsSum    float64 `gorm:"column:tcp_rtt_us_sum"`
-	TCPRTTCount    int64   `gorm:"column:tcp_rtt_count"`
+	NodeID            string  `gorm:"column:node_id"`
+	BucketEpoch       int64   `gorm:"column:bucket_epoch"`
+	RequestCount      int64   `gorm:"column:request_count"`
+	Status4xxCount    int64   `gorm:"column:status_4xx_count"`
+	Status5xxCount    int64   `gorm:"column:status_5xx_count"`
+	LatencySumMs      float64 `gorm:"column:latency_sum_ms"`
+	LatencyCount      int64   `gorm:"column:latency_count"`
+	TCPRTTUsSum       float64 `gorm:"column:tcp_rtt_us_sum"`
+	TCPRTTCount       int64   `gorm:"column:tcp_rtt_count"`
+	OriginTCPRTTUsSum float64 `gorm:"column:origin_tcp_rtt_us_sum"`
+	OriginTCPRTTCount int64   `gorm:"column:origin_tcp_rtt_count"`
 }
 
-// NodeAccessLogLatencyQuantiles holds P95 request latency across the window, per bucket, and per node.
+// NodeAccessLogLatencyQuantiles holds P95 request duration and edge/origin TCP RTT (all in ms) across the window, per bucket, and per node.
 type NodeAccessLogLatencyQuantiles struct {
-	Overall  *float64
-	ByBucket map[int64]float64
-	ByNode   map[string]float64
+	Overall           *float64
+	ByBucket          map[int64]float64
+	ByNode            map[string]float64
+	EdgeRTTOverall    *float64
+	EdgeRTTByBucket   map[int64]float64
+	EdgeRTTByNode     map[string]float64
+	OriginRTTOverall  *float64
+	OriginRTTByBucket map[int64]float64
+	OriginRTTByNode   map[string]float64
 }

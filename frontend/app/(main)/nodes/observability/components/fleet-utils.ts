@@ -173,8 +173,12 @@ export function filterAndSortFleetNodes(
         return (a.current_rps - b.current_rps) * dir;
       case 'latency':
         return (
-          ((a.avg_request_time_ms ?? Number.MAX_SAFE_INTEGER) -
-            (b.avg_request_time_ms ?? Number.MAX_SAFE_INTEGER)) *
+          ((a.avg_tcp_rtt_ms ??
+            a.avg_origin_tcp_rtt_ms ??
+            Number.MAX_SAFE_INTEGER) -
+            (b.avg_tcp_rtt_ms ??
+              b.avg_origin_tcp_rtt_ms ??
+              Number.MAX_SAFE_INTEGER)) *
           dir
         );
       case 'memory':
