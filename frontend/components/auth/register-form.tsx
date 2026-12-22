@@ -206,7 +206,13 @@ export function RegisterForm() {
         description={t('description')}
       />
 
-      <div className='flex flex-col gap-5 [@media(max-height:700px)]:gap-3'>
+      <form
+        className='flex flex-col gap-5 [@media(max-height:700px)]:gap-3'
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleRegister();
+        }}
+      >
         <FieldGroup className='gap-4 [@media(min-width:500px)]:grid [@media(min-width:500px)]:grid-cols-2 [@media(max-height:700px)]:gap-3'>
           <Field className='gap-1.5'>
             <FieldLabel htmlFor='username'>
@@ -214,12 +220,12 @@ export function RegisterForm() {
             </FieldLabel>
             <Input
               id='username'
+              name='username'
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={t('usernamePlaceholder')}
               autoComplete='username'
               className='h-10 text-sm [@media(max-height:700px)]:h-9'
-              onKeyDown={(e) => e.key === 'Enter' && handleRegister()}
             />
           </Field>
           <Field className='gap-1.5'>
@@ -231,12 +237,12 @@ export function RegisterForm() {
             </FieldLabel>
             <Input
               id='nickname'
+              name='nickname'
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               placeholder={t('nicknamePlaceholder')}
               autoComplete='nickname'
               className='h-10 text-sm [@media(max-height:700px)]:h-9'
-              onKeyDown={(e) => e.key === 'Enter' && handleRegister()}
             />
           </Field>
           <Field className='gap-1.5'>
@@ -245,12 +251,12 @@ export function RegisterForm() {
             </FieldLabel>
             <Input
               id='email'
+              name='email'
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t('emailPlaceholder')}
               autoComplete='email'
               className='h-10 text-sm [@media(max-height:700px)]:h-9'
-              onKeyDown={(e) => e.key === 'Enter' && handleRegister()}
             />
           </Field>
           <Field className='gap-1.5'>
@@ -259,13 +265,13 @@ export function RegisterForm() {
             </FieldLabel>
             <Input
               id='password'
+              name='password'
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type='password'
               placeholder={t('passwordPlaceholder')}
               autoComplete='new-password'
               className='h-10 text-sm [@media(max-height:700px)]:h-9'
-              onKeyDown={(e) => e.key === 'Enter' && handleRegister()}
             />
           </Field>
           {emailRegisterEnabled && (
@@ -276,12 +282,12 @@ export function RegisterForm() {
               <div className='flex gap-2'>
                 <Input
                   id='code'
+                  name='code'
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   placeholder={t('emailCodePlaceholder')}
                   maxLength={6}
                   className='h-10 flex-1 text-sm [@media(max-height:700px)]:h-9'
-                  onKeyDown={(e) => e.key === 'Enter' && handleRegister()}
                 />
                 <Button
                   type='button'
@@ -316,10 +322,9 @@ export function RegisterForm() {
         ) : null}
 
         <Button
-          type='button'
+          type='submit'
           className='h-10 w-full [@media(max-height:700px)]:h-9'
           variant='auth'
-          onClick={handleRegister}
           disabled={registerDisabled}
         >
           {registerMutation.isPending ? (
@@ -331,7 +336,7 @@ export function RegisterForm() {
             t('submit')
           )}
         </Button>
-      </div>
+      </form>
 
       <div className='text-center text-sm text-muted-foreground'>
         {t('hasAccount')}{' '}
