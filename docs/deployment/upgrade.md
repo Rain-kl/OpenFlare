@@ -64,7 +64,7 @@ git fetch --tags && git checkout <TARGET_VERSION_TAG>
 make build-embedded && ./bin/openflare-server all
 ```
 
-Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
+Server 启动时自动执行未运行的 goose 迁移并重编站点快照。低于 `v3.5.0` 的旧部署须先升级至 `v3.5.0`，再继续升级至当前版本（`v3.5.0` 及之前的历史迁移已合并为基线脚本）。
 
 ### 平台版本升级框架与通知弹窗
 

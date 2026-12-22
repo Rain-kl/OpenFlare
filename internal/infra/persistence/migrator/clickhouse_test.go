@@ -31,8 +31,7 @@ func TestClickHouseMigrationFilesEmbedded(t *testing.T) {
 	}
 
 	expected := map[string]bool{
-		"202606190001_create_user_access_logs.sql": false,
-		"202606200001_create_node_access_logs.sql": false,
+		"202607180005_baseline_v3_5_0_schema.sql": false,
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {

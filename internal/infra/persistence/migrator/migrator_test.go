@@ -224,6 +224,26 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 		t.Errorf("Migrate() templates count = %d, want %d", templateCount, 2)
 	}
 
+	if !sqliteDB.Migrator().HasTable("of_pages_project_sources") {
+		t.Error("Migrate() did not create of_pages_project_sources")
+	}
+	if !sqliteDB.Migrator().HasTable("of_pages_project_source_runtime") {
+		t.Error("Migrate() did not create of_pages_project_source_runtime")
+	}
+	var sourceRevisionIndexSQL string
+	require.NoError(t, sqliteDB.Raw(
+		"SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+		"idx_of_pages_deployments_source_revision",
+	).Scan(&sourceRevisionIndexSQL).Error)
+	assert.Contains(t, strings.ToUpper(sourceRevisionIndexSQL), "WHERE SOURCE_IDENTITY IS NOT NULL AND SOURCE_REVISION IS NOT NULL")
+	var pagesScanSchedule model.Schedule
+	require.NoError(t, sqliteDB.Where("task_type = ?", "of_pages_source_scan").Take(&pagesScanSchedule).Error)
+	assert.Equal(t, uint64(105), pagesScanSchedule.ID)
+	assert.Equal(t, "OpenFlare Pages 部署源扫描", pagesScanSchedule.Name)
+	assert.Equal(t, "0 0 * * *", pagesScanSchedule.Cron)
+	assert.Equal(t, "{}", pagesScanSchedule.Payload)
+	assert.True(t, pagesScanSchedule.IsActive)
+
 	if !sqliteDB.Migrator().HasTable("of_zones") {
 		t.Error("Migrate() did not create of_zones")
 	}
@@ -410,13 +430,27 @@ func assertScheduleLogDefaults(t *testing.T) {
 }
 
 func TestCloudflarePointingPostgresMigrationQuotesAuthorizationColumn(t *testing.T) {
-	content, err := migrationFS.ReadFile("goose/postgres/202608040001_create_cloudflare_pointing.sql")
+	content, err := migrationFS.ReadFile("goose/postgres/202608070001_baseline_v3_5_0_schema.sql")
 	if err != nil {
-		t.Fatalf("read Cloudflare pointing migration: %v", err)
+		t.Fatalf("read baseline PostgreSQL migration: %v", err)
 	}
 	if !strings.Contains(string(content), `"authorization" TEXT NOT NULL DEFAULT ''`) {
 		t.Error("Cloudflare pointing PostgreSQL migration must quote reserved column authorization")
 	}
+}
+
+func TestBaselineRejectsPreV350Database(t *testing.T) {
+	g, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := g.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	require.NoError(t, g.Exec(`CREATE TABLE goose_db_version (id INTEGER PRIMARY KEY AUTOINCREMENT, version_id INTEGER NOT NULL, is_applied INTEGER NOT NULL, tstamp TIMESTAMP DEFAULT (datetime('now')))`).Error)
+	require.NoError(t, g.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1), (202608060002, 1)`).Error)
+
+	_, err = runRelationalMigrations(g, "SQLite", dialectSqlite, "goose/sqlite")
+	require.ErrorContains(t, err, "older than the v3.5.0 baseline")
 }
 
 func TestMigrateClearsStaleSystemConfigCache(t *testing.T) {

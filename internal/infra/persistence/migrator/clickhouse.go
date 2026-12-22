@@ -22,6 +22,7 @@ import (
 const (
 	clickhouseMigrationDir      = "goose/clickhouse"
 	clickhouseGooseVersionTable = "goose_clickhouse_version"
+	clickhouseBaselineVersion   = int64(202607180005)
 )
 
 // clickhouseMigrationFS contains SQL migrations under goose/clickhouse.
@@ -71,6 +72,9 @@ func runClickHouseMigrations() (Report, error) {
 	previousVersion, err := provider.GetDBVersion(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("get goose version failed: %w", err)
+	}
+	if previousVersion > 0 && previousVersion < clickhouseBaselineVersion {
+		return Report{}, fmt.Errorf("ClickHouse schema version %d is older than the v3.5.0 baseline (%d); upgrade to v3.5.0 first", previousVersion, clickhouseBaselineVersion)
 	}
 	if _, err := provider.Up(ctx); err != nil {
 		return Report{}, fmt.Errorf("goose migrate failed: %w", err)

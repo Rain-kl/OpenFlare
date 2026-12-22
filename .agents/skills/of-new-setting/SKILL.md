@@ -55,7 +55,7 @@ Wavelet 当前有两套设置入口：
 2. 初始化默认配置。
    - 如果修改初始 schema，必须同步 `internal/infra/persistence/migrator/goose/postgres/` 和 `internal/infra/persistence/migrator/goose/sqlite/` 中的 goose SQL。
    - 既有库新增配置时，新增一组时间戳递增的双 SQL 迁移文件，分别放在 PostgreSQL 和 SQLite 目录；不要回到 GORM AutoMigrate 或 Go 代码 seed。
-   - 新库初始化也需要包含同一个默认 key：当前初始 seed 在 `202606090001_initial_schema.sql` 的 `INSERT INTO system_configs (...) VALUES ... ON CONFLICT (key) DO NOTHING`。
+   - 新库初始化也需要包含同一个默认 key：当前 v3.5.0 基线 seed 在 `202608070002_baseline_v3_5_0_seed.sql` 的 `INSERT INTO w_system_configs (...) VALUES ... ON CONFLICT (key) DO NOTHING`。
    - 设置正确的 `Type`：只能是 `"system"` 或 `"business"`。
    - 设置正确的 `Visibility`：公共可见填 `1`，内部配置填 `0`。
    - 默认值要和 Go 读取侧的零值或兜底值一致，避免首次启动和数据库缺失时行为不同。
