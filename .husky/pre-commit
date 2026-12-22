@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+set -e
+
+cd "$(dirname "$0")/.."
+
+files=$(git diff --cached --name-only --diff-filter=ACMR -- frontend | sed 's|^frontend/||')
+[ -n "$files" ] || exit 0
+
+cd frontend
+printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 pnpm exec biome format --write --
+cd ..
+
+printf '%s\n' "$files" | sed 's|^|frontend/|' | tr '\n' '\0' | xargs -0 git add --
