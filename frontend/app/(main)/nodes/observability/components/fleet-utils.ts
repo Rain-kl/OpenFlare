@@ -183,7 +183,8 @@ export function filterAndSortFleetNodes(
           dir
         );
       default: {
-        const diff = (healthRank(a.health_state) - healthRank(b.health_state)) * dir;
+        const diff =
+          (healthRank(a.health_state) - healthRank(b.health_state)) * dir;
         if (diff !== 0) return diff;
         if (a.active_alert_count !== b.active_alert_count) {
           return b.active_alert_count - a.active_alert_count;
@@ -199,9 +200,7 @@ export function buildSparklinePolyline(
   width = 100,
   height = 22,
 ): { line: string; area: string } | null {
-  const clean = values.map((v) =>
-    v != null && Number.isFinite(v) ? v : 0,
-  );
+  const clean = values.map((v) => (v != null && Number.isFinite(v) ? v : 0));
   if (clean.length < 2) return null;
   const min = Math.min(...clean);
   const max = Math.max(...clean);

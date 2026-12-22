@@ -197,7 +197,9 @@ export function FleetNodesTable({
         )}
       >
         <span>{label}</span>
-        {active ? <Icon className='size-3 shrink-0' aria-hidden='true' /> : null}
+        {active ? (
+          <Icon className='size-3 shrink-0' aria-hidden='true' />
+        ) : null}
       </button>
     );
   };

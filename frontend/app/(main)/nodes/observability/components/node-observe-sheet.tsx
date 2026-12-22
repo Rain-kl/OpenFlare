@@ -174,10 +174,16 @@ export function NodeObserveSheet({
           const items = Array.isArray(params) ? params : [];
           if (items.length === 0) return '';
           const head = escapeChartHtml(
-            String((items[0] as { axisValueLabel?: string }).axisValueLabel ?? ''),
+            String(
+              (items[0] as { axisValueLabel?: string }).axisValueLabel ?? '',
+            ),
           );
           const rows = items.map((it) => {
-            const r = it as { seriesName?: string; value?: number; color?: string };
+            const r = it as {
+              seriesName?: string;
+              value?: number;
+              color?: string;
+            };
             return `<div style="display:flex;justify-content:space-between;gap:12px;"><span>${escapeChartHtml(r.seriesName ?? '')}</span><strong>${escapeChartHtml(String(r.value ?? 0))}</strong></div>`;
           });
           return [head, ...rows].join('');
@@ -430,7 +436,10 @@ export function NodeObserveSheet({
                         style={{ height: 156, width: '100%' }}
                       />
                     ) : (
-                      <EmptyInline message={t('noChartData')} className='py-6' />
+                      <EmptyInline
+                        message={t('noChartData')}
+                        className='py-6'
+                      />
                     )}
                   </div>
 
@@ -453,7 +462,10 @@ export function NodeObserveSheet({
                         style={{ height: 150, width: '100%' }}
                       />
                     ) : (
-                      <EmptyInline message={t('noChartData')} className='py-6' />
+                      <EmptyInline
+                        message={t('noChartData')}
+                        className='py-6'
+                      />
                     )}
                   </div>
 

@@ -61,8 +61,12 @@ function WaterlineMiniChart({
         formatter: (params: unknown) => {
           const items = Array.isArray(params) ? params : [];
           if (items.length === 0) return '';
-          const first = items[0] as { axisValueLabel?: string; value?: number | null };
-          const val = first.value == null ? '—' : `${Number(first.value).toFixed(1)}%`;
+          const first = items[0] as {
+            axisValueLabel?: string;
+            value?: number | null;
+          };
+          const val =
+            first.value == null ? '—' : `${Number(first.value).toFixed(1)}%`;
           return [
             escapeChartHtml(String(first.axisValueLabel ?? '')),
             `${escapeChartHtml(title)}: <strong>${escapeChartHtml(val)}</strong>`,
@@ -107,11 +111,19 @@ function WaterlineMiniChart({
             data: [
               {
                 yAxis: warnAt,
-                lineStyle: { color: palette.series[2], type: 'dashed', width: 1 },
+                lineStyle: {
+                  color: palette.series[2],
+                  type: 'dashed',
+                  width: 1,
+                },
               },
               {
                 yAxis: critAt,
-                lineStyle: { color: palette.destructive, type: 'dashed', width: 1 },
+                lineStyle: {
+                  color: palette.destructive,
+                  type: 'dashed',
+                  width: 1,
+                },
               },
             ],
           },
@@ -157,7 +169,9 @@ function WaterlineMiniChart({
             ? t('peakNode', { name: peakNode, value: peakPct.toFixed(1) })
             : t('noOnlineNode')}
         </span>
-        <span className={overWarnCount > 0 ? 'font-medium text-warning' : undefined}>
+        <span
+          className={overWarnCount > 0 ? 'font-medium text-warning' : undefined}
+        >
           {overWarnCount > 0
             ? t('overWarn', { count: overWarnCount, warn: warnAt })
             : t('allHealthyRange')}

@@ -50,7 +50,10 @@ export function FleetTrendCharts({
     [trends, range],
   );
   const hasTraffic = useMemo(
-    () => trends.some((pt) => pt.request_count > 0 || pt.avg_request_time_ms != null),
+    () =>
+      trends.some(
+        (pt) => pt.request_count > 0 || pt.avg_request_time_ms != null,
+      ),
     [trends],
   );
 
@@ -121,7 +124,9 @@ export function FleetTrendCharts({
           const items = Array.isArray(params) ? params : [];
           if (items.length === 0) return '';
           const header = escapeChartHtml(
-            String((items[0] as { axisValueLabel?: string }).axisValueLabel ?? ''),
+            String(
+              (items[0] as { axisValueLabel?: string }).axisValueLabel ?? '',
+            ),
           );
           const rows = items.map((item) => {
             const row = item as {
@@ -274,7 +279,11 @@ export function FleetTrendCharts({
           type: 'bar',
           yAxisIndex: 1,
           barMaxWidth: 10,
-          itemStyle: { color: errColor, opacity: 0.4, borderRadius: [2, 2, 0, 0] },
+          itemStyle: {
+            color: errColor,
+            opacity: 0.4,
+            borderRadius: [2, 2, 0, 0],
+          },
           data: trends.map((pt) =>
             pt.error_5xx_percent == null
               ? 0
@@ -324,11 +333,16 @@ export function FleetTrendCharts({
             {(
               [
                 { key: 'rps', label: t('seriesRps'), swatch: 'bg-chart-1' },
-                { key: 'avgLat', label: t('seriesAvgLat'), swatch: 'bg-chart-2' },
+                {
+                  key: 'avgLat',
+                  label: t('seriesAvgLat'),
+                  swatch: 'bg-chart-2',
+                },
                 {
                   key: 'p95Lat',
                   label: t('seriesP95Lat'),
-                  swatch: 'border-t-2 border-dashed border-chart-3 bg-transparent',
+                  swatch:
+                    'border-t-2 border-dashed border-chart-3 bg-transparent',
                 },
               ] as const
             ).map((item) => (

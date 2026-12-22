@@ -31,7 +31,9 @@ function MiniSparkline({
 }) {
   const geom = buildSparklinePolyline(values, 100, 22);
   if (!geom) {
-    return <div className='h-[22px] w-full rounded-sm bg-muted/40' aria-hidden />;
+    return (
+      <div className='h-[22px] w-full rounded-sm bg-muted/40' aria-hidden />
+    );
   }
   return (
     <svg
@@ -214,7 +216,9 @@ export function FleetKpiStrip({
         />
         <div className='flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums'>
           <span className='truncate'>
-            {t('kpi.successSub', { count: formatNumber(summary.status_5xx_count) })}
+            {t('kpi.successSub', {
+              count: formatNumber(summary.status_5xx_count),
+            })}
           </span>
           <span className='shrink-0'>
             {t('kpi.errorRateSub', {
@@ -365,7 +369,9 @@ export function FleetKpiStrip({
           </span>
         </div>
         <div className='flex flex-wrap gap-1.5'>
-          <StatusBadge tone={summary.high_cpu_nodes > 0 ? 'warning' : 'neutral'}>
+          <StatusBadge
+            tone={summary.high_cpu_nodes > 0 ? 'warning' : 'neutral'}
+          >
             {t('kpi.cpuCount', { count: summary.high_cpu_nodes })}
           </StatusBadge>
           <StatusBadge
