@@ -181,7 +181,13 @@ export function LoginForm({
         description={t('description')}
       />
 
-      <div className='flex flex-col gap-5 [@media(max-height:700px)]:gap-3'>
+      <form
+        className='flex flex-col gap-5 [@media(max-height:700px)]:gap-3'
+        onSubmit={(e) => {
+          e.preventDefault();
+          handlePasswordLogin();
+        }}
+      >
         <FieldGroup className='gap-4 [@media(max-height:700px)]:gap-3'>
           <Field className='gap-1.5'>
             <FieldLabel htmlFor='username'>
@@ -189,12 +195,12 @@ export function LoginForm({
             </FieldLabel>
             <Input
               id='username'
+              name='username'
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={t('usernamePlaceholder')}
               autoComplete='username'
               className='h-10 text-sm [@media(max-height:700px)]:h-9'
-              onKeyDown={(e) => e.key === 'Enter' && handlePasswordLogin()}
             />
           </Field>
           <Field className='gap-1.5'>
@@ -204,13 +210,13 @@ export function LoginForm({
             <div className='relative'>
               <Input
                 id='password'
+                name='password'
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 type={showPassword ? 'text' : 'password'}
                 placeholder={t('passwordPlaceholder')}
                 autoComplete='current-password'
                 className='h-10 pr-11 text-sm [@media(max-height:700px)]:h-9'
-                onKeyDown={(e) => e.key === 'Enter' && handlePasswordLogin()}
               />
               <Button
                 type='button'
@@ -245,10 +251,9 @@ export function LoginForm({
         ) : null}
 
         <Button
-          type='button'
+          type='submit'
           className='h-10 w-full [@media(max-height:700px)]:h-9'
           variant='auth'
-          onClick={handlePasswordLogin}
           disabled={loginDisabled}
         >
           {loginMutation.isPending ? (
@@ -260,7 +265,7 @@ export function LoginForm({
             t('submit')
           )}
         </Button>
-      </div>
+      </form>
 
       {authSources.length > 0 ? (
         <div className='flex flex-col gap-3'>
