@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+set -e
+
+cd "$(dirname "$0")/.."
+cd frontend
+
+if pnpm format:check; then
+  exit 0
+fi
+
+echo "husky - 前端文件格式不符合要求，正在自动格式化..."
+pnpm format
+echo "husky - 已自动格式化前端文件，请提交更改后重新推送。"
+exit 1
