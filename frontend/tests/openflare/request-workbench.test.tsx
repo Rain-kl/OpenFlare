@@ -21,6 +21,8 @@ import { RequestWorkbench } from '@/app/(main)/access-logs/components/request-wo
 import { getRuntimeTranslator } from '@/i18n/runtime';
 import {
   AccessLogService,
+  NodeService,
+  type NodeItem,
   type RequestSummary,
   type RequestPage,
 } from '@/lib/services/openflare';
@@ -393,6 +395,61 @@ it('loads 50 at a time at the table end, retains rows on error, and de-duplicate
   expect(
     search.mock.calls.map(([q]) => [q?.p, q?.page_size, q?.since, q?.until]),
   ).toEqual([0, 1, 1].map((n) => [n, 50, first?.since, first?.until]));
+});
+
+it('selects existing edge nodes and detection rules from searchable choices', async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockResolvedValue(page);
+  vi.spyOn(NodeService, 'listNodes').mockResolvedValue([
+    {
+      node_id: 'edge-a',
+      node_type: 'edge_node',
+      name: '边缘 A',
+      ip: '192.0.2.10',
+    },
+    {
+      node_id: 'compute-1',
+      node_type: 'compute_node',
+      name: '计算 1',
+      ip: '192.0.2.11',
+    },
+  ] as NodeItem[]);
+  mount();
+  await screen.findByTestId(`request-row-toggle-${id}`);
+
+  await user.click(screen.getByTestId('request-facet-node_id'));
+  expect(
+    await screen.findByTestId('request-facet-option-node_id-edge-a'),
+  ).toBeVisible();
+  expect(
+    screen.queryByTestId('request-facet-option-node_id-compute-1'),
+  ).toBeNull();
+  expect(screen.getByTestId('request-facet-search-node_id')).toBeVisible();
+  await user.click(screen.getByTestId('request-facet-option-node_id-edge-a'));
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ node_id: 'edge-a' }),
+    ),
+  );
+
+  await user.click(screen.getByTestId('request-facet-rule_id'));
+  const ruleSearch = await screen.findByTestId('request-facet-search-rule_id');
+  await user.type(ruleSearch, '11151');
+  const ruleOption = await screen.findByTestId(
+    'request-facet-option-rule_id-11151',
+  );
+  expect(ruleOption).toHaveTextContent(messages.attackLogs.rules['11151']);
+  expect(
+    screen.queryByTestId('request-facet-option-rule_id-920100'),
+  ).toBeNull();
+  await user.click(ruleOption);
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ node_id: 'edge-a', rule_id: 11151 }),
+    ),
+  );
 });
 
 it('toggles base64 binary body preview without altering raw payload', async () => {

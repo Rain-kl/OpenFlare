@@ -1,9 +1,18 @@
 'use client';
-import { useState } from 'react';
-import { ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Check, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { SearchInput, EmptyInline, ErrorInline } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
 import { Input } from '@/components/ui/input';
 import {
   Popover,
@@ -25,6 +34,9 @@ import {
   SelectGroup,
   SelectItem,
 } from '@/components/ui/select';
+import catalog from '@/lib/openflare/attack-rule-catalog.generated.json';
+import { NodeService } from '@/lib/services/openflare';
+import { cn } from '@/lib/utils';
 import {
   assignClause,
   expression,
@@ -37,6 +49,163 @@ import {
 } from './request-filters';
 
 type Props = { clauses: Clauses; apply: (next: Clauses) => void };
+
+function Picker({
+  field,
+  label,
+  children,
+}: {
+  field: Field;
+  label: string;
+  children: ReactNode;
+}) {
+  const t = useTranslations('requestDesk');
+  return (
+    <Command className='min-w-0'>
+      <CommandInput
+        data-testid={`request-facet-search-${field}`}
+        aria-label={label}
+        placeholder={label}
+      />
+      <CommandList className='max-h-64'>
+        <CommandEmpty>{t('optionsEmpty')}</CommandEmpty>
+        <CommandGroup>{children}</CommandGroup>
+      </CommandList>
+    </Command>
+  );
+}
+
+function PickerItem({
+  field,
+  value,
+  keywords,
+  title,
+  selected,
+  onSelect,
+  children,
+}: {
+  field: Field;
+  value: string;
+  keywords: string[];
+  title: string;
+  selected?: string;
+  onSelect: (value: string) => void;
+  children: ReactNode;
+}) {
+  const t = useTranslations('requestDesk');
+  return (
+    <CommandItem
+      value={value}
+      keywords={keywords}
+      data-testid={`request-facet-option-${field}-${value}`}
+      title={title}
+      onSelect={() => onSelect(value)}
+    >
+      {children}
+      {selected === value && (
+        <>
+          <Check aria-hidden='true' />
+          <span className='sr-only'>{t('selected')}</span>
+        </>
+      )}
+    </CommandItem>
+  );
+}
+
+function NodeOptions({
+  selected,
+  onSelect,
+}: {
+  selected?: string;
+  onSelect: (value: string) => void;
+}) {
+  const t = useTranslations('requestDesk');
+  const nodes = useQuery({
+    queryKey: ['openflare', 'nodes', 'all'],
+    queryFn: () => NodeService.listNodes(),
+    staleTime: 60_000,
+  });
+  if (nodes.isPending)
+    return (
+      <p
+        role='status'
+        className='text-muted-foreground py-4 text-center text-sm'
+      >
+        {t('optionsLoading')}
+      </p>
+    );
+  if (nodes.isError)
+    return (
+      <ErrorInline
+        message={t('nodesFailed')}
+        onRetry={() => void nodes.refetch()}
+      />
+    );
+  const edgeNodes = nodes.data.filter(
+    (node) => !node.node_type || node.node_type === 'edge_node',
+  );
+  return (
+    <Picker field='node_id' label={t('searchOptions')}>
+      {edgeNodes.map((node) => (
+        <PickerItem
+          key={node.node_id}
+          field='node_id'
+          value={node.node_id}
+          keywords={[node.name, node.ip]}
+          title={node.name || node.node_id}
+          selected={selected}
+          onSelect={onSelect}
+        >
+          <span className='min-w-0 grow truncate'>
+            {node.name || node.node_id}
+          </span>
+          {node.name && node.name !== node.node_id && (
+            <span className='text-muted-foreground shrink-0 font-mono text-xs'>
+              {node.node_id}
+            </span>
+          )}
+        </PickerItem>
+      ))}
+    </Picker>
+  );
+}
+
+function RuleOptions({
+  selected,
+  onSelect,
+}: {
+  selected?: string;
+  onSelect: (value: string) => void;
+}) {
+  const protection = useTranslations('attackProtection');
+  const logs = useTranslations('attackLogs');
+  return (
+    <Picker field='rule_id' label={protection('catalog.search')}>
+      {catalog.rules.map((rule) => {
+        const id = String(rule.id);
+        const label = logs.has(`rules.${rule.id}`)
+          ? logs(`rules.${rule.id}`)
+          : rule.message;
+        return (
+          <PickerItem
+            key={rule.id}
+            field='rule_id'
+            value={id}
+            keywords={[rule.message, label]}
+            title={label}
+            selected={selected}
+            onSelect={onSelect}
+          >
+            <span className='text-muted-foreground shrink-0 font-mono text-xs'>
+              {rule.id}
+            </span>
+            <span className='min-w-0 grow truncate'>{label}</span>
+          </PickerItem>
+        );
+      })}
+    </Picker>
+  );
+}
 
 function Facet({
   field,
@@ -54,6 +223,7 @@ function Facet({
   }
   const valid = validField(field, value);
   const title = t(field);
+  const isPicker = field === 'node_id' || field === 'rule_id';
   return (
     <Popover
       open={open}
@@ -65,6 +235,7 @@ function Facet({
       <PopoverTrigger asChild>
         <Button
           variant='ghost'
+          data-testid={`request-facet-${field}`}
           className={
             compact
               ? 'w-full min-w-0 justify-between px-1 text-start'
@@ -92,7 +263,7 @@ function Facet({
       <PopoverContent
         side='right'
         align='start'
-        className='flex flex-col gap-2 max-w-[90vw]'
+        className={cn('flex flex-col gap-2 max-w-[90vw]', isPicker && 'w-80')}
       >
         <span className='text-sm font-medium'>{title}</span>
         <code className='text-muted-foreground text-xs'>{field}</code>
@@ -110,6 +281,10 @@ function Facet({
               </Button>
             ))}
           </div>
+        ) : field === 'node_id' ? (
+          <NodeOptions selected={clauses[field]} onSelect={choose} />
+        ) : field === 'rule_id' ? (
+          <RuleOptions selected={clauses[field]} onSelect={choose} />
         ) : (
           <form
             className='flex flex-col gap-2'
