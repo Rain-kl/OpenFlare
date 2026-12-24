@@ -5265,8 +5265,8 @@ dependencies = [
 
 [[package]]
 name = "zentinel-modsec"
-version = "0.19.0"
-source = "git+https://github.com/zentinelproxy/zentinel-modsec.git?rev=43b78662aef3a46050601ac751724185d772da16#43b78662aef3a46050601ac751724185d772da16"
+version = "0.20.0"
+source = "git+https://github.com/zentinelproxy/zentinel-modsec.git?rev=5ff7540236bf1bac277062a058ba1c5af0a35fb6#5ff7540236bf1bac277062a058ba1c5af0a35fb6"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",

@@ -990,7 +990,7 @@ Components offering a choice of licenses (such as `MIT OR Apache-2.0`) are count
 | `zen-macros` | 2.1.8 | MIT |
 | `zen-tmpl` | 2.1.8 | MIT |
 | `zen-types` | 2.1.8 | MIT |
-| `zentinel-modsec` | 0.19.0 | Apache-2.0 |
+| `zentinel-modsec` | 0.20.0 | Apache-2.0 |
 | `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | `zerofrom` | 0.1.8 | Unicode-3.0 |
 | `zerofrom-derive` | 0.1.8 | Unicode-3.0 |

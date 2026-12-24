@@ -34,7 +34,7 @@ Phase 1 之后**无条件调用 `process_request_body()`**（空体），让位�
 
 ### 截断修复
 
-`zentinel-modsec` 从 v0.18.0 起在解析时记录已经读完的 JSON 值，后续遇到 EOF 仍保留这些参数，并标记正文解析错误（[上游修复 #193](https://github.com/zentinelproxy/zentinel-modsec/pull/193)）。Edge 固定使用 v0.19.0，不再替完整字段补齐整个 JSON 文档。只有明确发生截断且末尾是未读完的字符串**值**时，才去掉残缺的 UTF-8 或转义尾部、补一个引号，让引擎看到已经读到的内容；半截键名原样交给引擎。修饰只作用于检测副本，代理转发不变，审计仍记录为部分检测。上游 XML 仍在元素闭合时才记录文本，继续使用 `repair_truncated_xml` 保留开元素中的文本。
+`zentinel-modsec` 从 v0.18.0 起在解析时记录已经读完的 JSON 值，后续遇到 EOF 仍保留这些参数，并标记正文解析错误（[上游修复 #193](https://github.com/zentinelproxy/zentinel-modsec/pull/193)）。Edge 固定使用 v0.20.0（默认 `SecParseXmlIntoArgs Off`，对齐 ModSecurity v3，XML 仅写入 `xml` 集合供 `XML:/*` 与 `XML://@*` 读取，不再写入 `args_post`），不再替完整字段补齐整个 JSON 文档。只有明确发生截断且末尾是未读完的字符串**值**时，才去掉残缺的 UTF-8 或转义尾部、补一个引号，让引擎看到已经读到的内容；半截键名原样交给引擎。修饰只作用于检测副本，代理转发不变，审计仍记录为部分检测。上游 XML 仍在元素闭合时才记录文本，继续使用 `repair_truncated_xml` 保留开元素中的文本。
 
 本次依赖与适配更新由 OpenAI Dot 子代理核对上游、实现并验证。
 

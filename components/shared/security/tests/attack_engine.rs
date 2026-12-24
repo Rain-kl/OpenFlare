@@ -25,6 +25,7 @@ use openflare_security::scoring::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
+use zentinel_modsec::parser::XmlArgsMode;
 use zentinel_modsec::variables::{Collection, RequestData};
 
 struct TestRequest {
@@ -972,12 +973,14 @@ fn structured_prefix_keeps_open_xml_element_text_on_a_known_cut_only() {
         assert_eq!(prep.repaired_truncated, known_cut);
         let mut data = RequestData::new();
         data.body = prep.payload.unwrap().into_owned();
-        assert_eq!(data.parse_xml_body().is_ok(), known_cut);
-        assert_eq!(data.args_post.get("xml.order.@sku"), Some(vec!["A17"]));
+        assert_eq!(data.parse_xml_body(XmlArgsMode::Off).is_ok(), known_cut);
+        assert_eq!(data.xml.get("xml.order.@sku"), Some(vec!["A17"]));
         assert_eq!(
-            data.args_post.get("xml.order"),
+            data.xml.get("xml.order"),
             known_cut.then(|| vec!["tea"])
         );
+        assert_eq!(data.args_post.get("xml.order.@sku"), None);
+        assert_eq!(data.args_post.get("xml.order"), None);
     }
 }
 

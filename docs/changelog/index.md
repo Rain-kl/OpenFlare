@@ -32,6 +32,7 @@ sidebar: false
 
 ### 💄 其他/体验
 
+- 将边缘 WAF 检测引擎 `zentinel-modsec` 升级至 `0.20.0`：默认对齐 ModSecurity v3 的 `SecParseXmlIntoArgs Off` 行为，XML 元素与属性不再平铺写入 `ARGS`/`ARGS_NAMES`，避免触发仅针对表单与查询参数的非 XML 规则误报，同时保留 CRS 对 `XML:/*` 与 `XML://@*` 的完整检测。
 - 新增提交与推送前钩子：提交时自动格式化暂存的前端文件并纳入本次提交；推送前检查前端代码格式，不符合要求时自动格式化并提示提交后再推送。
 
 ## [Unreleased]
