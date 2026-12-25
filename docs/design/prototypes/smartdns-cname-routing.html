@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenFlare · SmartDNS CNAME Traffic Routing Prototype</title>
+  <style>
+    :root {
+      --radius: 0.625rem;
+      --background: oklch(1 0 0);
+      --foreground: oklch(0.141 0.005 285.823);
+      --card: oklch(1 0 0);
+      --popover: oklch(1 0 0);
+      --primary: oklch(51.1% 0.262 276.966);
+      --primary-foreground: oklch(98.5% 0% 0);
+      --secondary: oklch(0.967 0.001 286.375);
+      --muted: oklch(0.967 0.001 286.375);
+      --muted-foreground: oklch(0.552 0.016 285.938);
+      --border: oklch(0.86 0.006 286.32);
+      --border-solid: oklch(0.92 0.004 286.32);
+      --destructive: oklch(0.577 0.245 27.325);
+      --destructive-bg: oklch(0.97 0.02 27);
+      --success: oklch(0.508 0.118 165.612);
+      --success-bg: oklch(0.965 0.03 165);
+      --warning: oklch(0.555 0.163 48.998);
+      --warning-bg: oklch(0.97 0.035 80);
+      --info: oklch(0.488 0.243 264.376);
+      --info-bg: oklch(0.965 0.025 255);
+      --canvas: oklch(0.985 0.002 286);
+      --overlay-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "Geist Mono", "SF Mono", "Monaco", "Menlo", monospace;
+    }
+    .dark {
+      --background: oklch(0.141 0.005 285.823);
+      --foreground: oklch(0.985 0 0);
+      --card: oklch(0.195 0.006 285.885);
+      --popover: oklch(0.21 0.006 285.885);
+      --primary: oklch(0.72 0.18 274);
+      --primary-foreground: oklch(0.17 0.02 275);
+      --secondary: oklch(0.26 0.006 286.033);
+      --muted: oklch(0.245 0.006 286.033);
+      --muted-foreground: oklch(0.705 0.015 286.067);
+      --border: oklch(1 0 0 / 16%);
+      --border-solid: oklch(1 0 0 / 12%);
+      --destructive: oklch(0.704 0.191 22.216);
+      --destructive-bg: oklch(0.26 0.06 24);
+      --success: oklch(0.765 0.177 163.223);
+      --success-bg: oklch(0.24 0.045 165);
+      --warning: oklch(0.828 0.189 84.429);
+      --warning-bg: oklch(0.26 0.05 75);
+      --info: oklch(0.707 0.165 254.624);
+      --info-bg: oklch(0.24 0.05 255);
+      --canvas: oklch(0.125 0.005 285);
+      --overlay-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted-foreground); }
+    .hidden { display: none !important; }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--background);
+      border-bottom: 1px dashed var(--border);
+    }
+    .topbar-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 20px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1.5px solid var(--foreground);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .brand-name { font-weight: 600; font-size: 14px; white-space: nowrap; }
+    .proto-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border: 1px dashed var(--border);
+      border-radius: 999px;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      background: var(--muted);
+      padding: 3px;
+      border-radius: 8px;
+    }
+    .tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab:hover { color: var(--foreground); }
+    .tab.active {
+      background: var(--background);
+      color: var(--foreground);
+      border-color: var(--border-solid);
+    }
+    .topbar-actions { display: flex; align-items: center; gap: 6px; }
+
+    /* Layout */
+    .page { width: 100%; padding: 20px; }
+    .page-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .page-title-row { display: flex; align-items: center; gap: 8px; }
+    .page-title-row svg { color: var(--primary); flex-shrink: 0; }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .page-desc { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; }
+
+    /* Flat dashed surfaces */
+    .panel {
+      background: var(--card);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .table-frame {
+      background: var(--card);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-bottom: 1px dashed var(--border);
+    }
+    .toolbar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px dashed var(--border);
+      vertical-align: middle;
+    }
+    th {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      background: var(--canvas);
+      white-space: nowrap;
+    }
+    th.center, td.center { text-align: center; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: color-mix(in oklch, var(--muted) 45%, transparent); }
+
+    /* Controls */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border-solid);
+      background: var(--background);
+      color: var(--foreground);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--muted); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+    .btn-primary:hover:not(:disabled) { background: var(--primary); opacity: 0.92; }
+    .btn-dashed { border-style: dashed; border-color: var(--border); background: transparent; }
+    .btn-ghost { border-color: transparent; background: transparent; }
+    .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    .btn-icon {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted-foreground);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn-icon:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+    .btn-icon:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-icon.danger:hover:not(:disabled) { color: var(--destructive); background: var(--destructive-bg); }
+    .list-actions { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+
+    .input, .select {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-solid);
+      background: var(--background);
+      color: var(--foreground);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .input:focus, .select:focus {
+      outline: 2px solid color-mix(in oklch, var(--primary) 35%, transparent);
+      border-color: var(--primary);
+    }
+    .input.invalid { border-color: var(--destructive); }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field-label { font-size: 12.5px; font-weight: 500; }
+    .field-desc { font-size: 12px; color: var(--muted-foreground); margin: 0; }
+    .field-error { font-size: 12px; color: var(--destructive); margin: 0; }
+    .row-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+    .seg {
+      display: grid;
+      border: 1px solid var(--border-solid);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--background);
+    }
+    .seg button {
+      border: none;
+      border-right: 1px solid var(--border-solid);
+      background: transparent;
+      color: var(--muted-foreground);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg button:last-child { border-right: none; }
+    .seg button.active { background: var(--secondary); color: var(--foreground); font-weight: 600; }
+
+    /* Badges & chips */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .badge-success { background: var(--success-bg); color: var(--success); border-color: color-mix(in oklch, var(--success) 25%, transparent); }
+    .badge-warning { background: var(--warning-bg); color: var(--warning); border-color: color-mix(in oklch, var(--warning) 25%, transparent); }
+    .badge-info { background: var(--info-bg); color: var(--info); border-color: color-mix(in oklch, var(--info) 25%, transparent); }
+    .badge-destructive { background: var(--destructive-bg); color: var(--destructive); border-color: color-mix(in oklch, var(--destructive) 25%, transparent); }
+    .badge-neutral { background: var(--muted); color: var(--muted-foreground); border-color: var(--border-solid); }
+
+    .chip {
+      border: 1px dashed var(--border);
+      background: var(--background);
+      color: var(--muted-foreground);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .chip:hover { color: var(--foreground); border-color: var(--foreground); }
+    .chip.active {
+      background: color-mix(in oklch, var(--primary) 12%, var(--background));
+      color: var(--primary);
+      border-style: solid;
+      border-color: color-mix(in oklch, var(--primary) 45%, transparent);
+      font-weight: 500;
+    }
+
+    .callout {
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .callout.warning { background: var(--warning-bg); color: var(--warning); border-color: color-mix(in oklch, var(--warning) 35%, transparent); }
+    .callout.info { background: var(--info-bg); color: var(--info); border-color: color-mix(in oklch, var(--info) 35%, transparent); }
+    .callout.success { background: var(--success-bg); color: var(--success); border-color: color-mix(in oklch, var(--success) 35%, transparent); }
+    .callout.destructive { background: var(--destructive-bg); color: var(--destructive); border-color: color-mix(in oklch, var(--destructive) 35%, transparent); }
+
+    /* Flow builder */
+    .flow-shell {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 16px;
+      align-items: start;
+    }
+    .flow-canvas {
+      background-color: var(--canvas);
+      background-image: radial-gradient(color-mix(in oklch, var(--foreground) 12%, transparent) 1px, transparent 1px);
+      background-size: 18px 18px;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      overflow-x: auto;
+    }
+    .flow-stage {
+      display: grid;
+      grid-template-columns: 128px 1fr 128px;
+      gap: 24px;
+      align-items: center;
+      min-width: 720px;
+    }
+    .flow-node {
+      background: var(--card);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: left;
+    }
+    .flow-node-kind {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--muted-foreground);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .flow-node-title { font-size: 13px; font-weight: 600; }
+    .flow-node-meta { font-size: 11.5px; color: var(--muted-foreground); margin-top: 3px; }
+
+    .branch-stack { display: flex; flex-direction: column; gap: 10px; }
+    .branch-row {
+      display: grid;
+      grid-template-columns: 1fr 22px 1fr;
+      align-items: stretch;
+      gap: 0;
+    }
+    .branch-arrow {
+      display: grid;
+      place-items: center;
+      color: var(--muted-foreground);
+      font-size: 13px;
+    }
+    .branch-card {
+      background: var(--card);
+      border: 1px dashed var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      text-align: left;
+      font-family: inherit;
+      color: var(--foreground);
+    }
+    .branch-card:hover { border-color: var(--foreground); }
+    .branch-card.selected {
+      border-style: solid;
+      border-color: var(--primary);
+      background: color-mix(in oklch, var(--primary) 6%, var(--card));
+    }
+    .branch-card.error {
+      border-style: solid;
+      border-color: var(--destructive);
+    }
+    .branch-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+    .branch-main { font-size: 12.5px; font-weight: 600; word-break: break-word; }
+    .branch-sub { font-size: 11.5px; color: var(--muted-foreground); word-break: break-all; }
+
+    /* Inspector */
+    .inspector { display: flex; flex-direction: column; gap: 14px; }
+    .divider { border-top: 1px dashed var(--border); margin: 2px 0; }
+
+    /* Simulator */
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 370px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .code-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--canvas);
+      border: 1px dashed var(--border);
+      border-radius: 7px;
+      padding: 9px 11px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow-x: auto;
+    }
+    .trace-list { display: flex; flex-direction: column; gap: 6px; }
+    .trace-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border: 1px dashed var(--border);
+      border-radius: 7px;
+      font-size: 12px;
+    }
+    .trace-item.matched {
+      border-style: solid;
+      border-color: var(--primary);
+      background: color-mix(in oklch, var(--primary) 6%, var(--card));
+    }
+
+    /* Template modal */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.42);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal {
+      width: min(560px, 100%);
+      background: var(--popover);
+      border: 1px solid var(--border-solid);
+      border-radius: 12px;
+      box-shadow: var(--overlay-shadow);
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 16px 20px;
+      border-bottom: 1px dashed var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .modal-body {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+    .modal-foot {
+      padding: 12px 20px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .tpl-option {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .tpl-option:hover { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 5%, var(--background)); }
+    .tpl-option strong { font-size: 13px; }
+    .tpl-option span { font-size: 12px; color: var(--muted-foreground); }
+
+    .sensitive-mask {
+      font-family: var(--font-mono);
+      color: var(--muted-foreground);
+      background: var(--muted);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .toast-wrap {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toast {
+      background: var(--foreground);
+      color: var(--background);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      box-shadow: var(--overlay-shadow);
+    }
+
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    @media (max-width: 980px) {
+      .flow-shell, .sim-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .page { padding: 14px; }
+      .row-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">OF</span>
+        <span class="brand-name">OpenFlare SmartDNS</span>
+        <span class="proto-pill" id="lbl-proto-pill"></span>
+      </div>
+      <nav class="tabs" aria-label="Views">
+        <button class="tab active" data-view="policies" id="tab-policies"></button>
+        <button class="tab" data-view="editor" id="tab-editor"></button>
+        <button class="tab" data-view="simulator" id="tab-simulator"></button>
+      </nav>
+      <div class="topbar-actions">
+        <button class="btn btn-sm btn-ghost" id="btn-lang">EN</button>
+        <button class="btn btn-sm btn-ghost" id="btn-sensitive"></button>
+        <button class="btn btn-sm btn-ghost" id="btn-theme"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- View 1: Policies List -->
+    <section id="view-policies"></section>
+
+    <!-- View 2: Visual Flow Editor -->
+    <section id="view-editor" class="hidden"></section>
+
+    <!-- View 3: Decision Simulator -->
+    <section id="view-simulator" class="hidden"></section>
+  </main>
+
+  <!-- Modal: Create Policy from Template -->
+  <div id="tpl-modal" class="backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h2 id="tpl-modal-title"></h2>
+          <p class="field-desc" id="tpl-modal-desc" style="margin-top:4px;"></p>
+        </div>
+        <button class="btn-icon" id="tpl-close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="tpl-body"></div>
+      <div class="modal-foot">
+        <button class="btn" id="tpl-cancel"></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toast-wrap"></div>
+
+  <script>
+    const I18N = {
+      zh: {
+        protoPill: '交互原型 · 厂商无关',
+        tabPolicies: '1. 调度策略',
+        tabEditor: '2. 策略流程编辑器',
+        tabSimulator: '3. 决策模拟器',
+        showIP: '显示节点 IP',
+        hideIP: '隐藏节点 IP',
+        dark: '深色',
+        light: '浅色',
+        policiesTitle: 'SmartDNS 调度策略',
+        policiesDesc: '在同一处决定哪些流量分流到自建边缘节点、哪些流量直接返回外部 CNAME（适用于 Cloudflare、CloudFront、Fastly 或任意 CDN）。',
+        newPolicy: '+ 新建策略',
+        searchPlaceholder: '搜索策略名称…',
+        filterAll: '全部策略',
+        filterCname: '含外部 CNAME',
+        filterEdge: '纯自建节点',
+        legacyBanner: '检测到 1 台在线独立 openflare-dns 实例尚未升级到支持 CNAME 应答的版本，请先升级后再启用含 CNAME 分支的策略。',
+        legacyToggleOn: '模拟：存在旧版实例',
+        legacyToggleOff: '模拟：实例全部兼容',
+        colName: '策略名称',
+        colType: '应答能力',
+        colSummary: '分流规则摘要',
+        colTTL: '默认 TTL',
+        colStatus: '默认',
+        colActions: '操作',
+        badgeCname: '含 CNAME',
+        badgeEdgeOnly: '边缘节点',
+        badgeDefault: '默认',
+        actEdit: '编辑流程',
+        actSim: '模拟',
+        actDefault: '设为默认',
+        actDelete: '删除',
+        emptyFiltered: '未找到匹配的策略',
+        resetFilter: '重置筛选',
+        tplTitle: '新建调度策略',
+        tplDesc: '选择起始模板，进入可视化流程编辑器后可随时增删分支或修改目标。',
+        cancel: '取消',
+        tplBlank: '空白流程',
+        tplBlankDesc: '只包含默认分支（全部流量返回自建边缘节点），按需自行添加条件分支。',
+        tplRegional: '按区域分流（边缘节点 / 外部 CNAME）',
+        tplRegionalDesc: '欧洲与北美返回外部 CNAME，亚太走自建边缘节点，其余走默认节点池。',
+        tplExcludeRegion: '指定区域走外部 CNAME，其余走边缘节点',
+        tplExcludeRegionDesc: '将特定区域（示例：非中国大陆或海外地区）交给外部 CDN，其余流量直连自建节点。',
+        tplPeak: '晚高峰时段卸载到外部 CNAME',
+        tplPeakDesc: '每天 20:00–00:00 自动把流量切到外部 CNAME，其余时段走自建边缘节点。',
+        editorBack: '← 返回列表',
+        editorValidate: '校验决策流',
+        editorSave: '保存策略',
+        addBranch: '+ 新增条件分支',
+        entryTitle: '查询入口',
+        entryMeta: 'A / AAAA / CNAME',
+        answerTitle: 'DNS 应答',
+        answerMeta: '权威应答 (AA) · 独立缓存键',
+        branchHint: '按顺序匹配（仅执行首个命中分支），默认分支固定在末尾。',
+        defaultBranch: '默认分支（兜底）',
+        branchPrefix: '分支',
+        outcomeEdge: '返回边缘节点 IP',
+        outcomeCname: '返回外部 CNAME',
+        outcomeEmpty: '返回无记录 (NODATA)',
+        insCondition: '条件分支',
+        insAction: '应答动作',
+        insLabel: '分支名称',
+        insMatchType: '匹配维度',
+        matchRegion: '区域组',
+        matchCountry: '国家 / 地区 (ISO)',
+        matchASN: '客户端 ASN',
+        matchCIDR: '客户端 IP / CIDR',
+        matchTime: '查询时段',
+        matchQType: '查询类型 (QType)',
+        insMatchValue: '匹配值',
+        insOutcome: '应答方式',
+        insEdgeTags: '边缘节点池（留空 = 全部在线节点）',
+        insEdgeMode: '调度模式',
+        modeSmart: '智能质量优选',
+        modeLB: '加权容量均衡',
+        insMaxAns: '最大应答数 (1–16)',
+        insCname: 'CNAME 目标主机名',
+        insCnameTip: '若目标为代理型 CDN（如 Cloudflare for SaaS、CloudFront、Fastly 等），请提前在目标侧完成主机名接入与 TLS 证书激活。',
+        insCnameErrFormat: '请输入合法的 FQDN 主机名（不能包含协议头、路径、裸 IP 或通配符）。',
+        insCnameErrLoop: '目标主机名不能与委派域（sdns.example.com）相同或形成自引用。',
+        insTTL: 'TTL（秒，10–86400，留空继承策略）',
+        insDefaultNote: '默认分支承接所有未命中上方条件的请求，不可删除或上移。',
+        moveUp: '上移优先级',
+        moveDown: '下移优先级',
+        delBranch: '删除分支',
+        validateOK: '校验通过：所有分支格式合法，无自引用冲突。',
+        validateFail: '校验未通过：请修正标红分支后再保存。',
+        savedToast: '策略已保存（内存原型状态，已同步到模拟器）',
+        simTitle: 'SmartDNS 决策模拟器',
+        simDesc: '选择策略、查询域名、客户端位置与时段，实时查看最终返回的是边缘节点 IP 还是外部 CNAME。',
+        simPolicy: '测试策略',
+        simDomain: '查询域名',
+        simQType: '查询类型',
+        simTime: '模拟时间（用于时段规则）',
+        simPresets: '国际客户端 / ECS 示例',
+        simClientIP: '客户端 / ECS IP',
+        simRun: '运行模拟',
+        simAnswer: '模拟权威应答',
+        simTrace: '分支匹配轨迹',
+        simMatched: '命中',
+        simSkipped: '未命中',
+        simApexWarn: 'RFC 1034 限制：委派根域（sdns.example.com）禁止返回 CNAME，已自动回落为 NODATA。请对子域名（如 www.sdns.example.com）应用此策略。',
+        simDigLabel: '对应 dig 验证命令',
+        copy: '复制',
+        copied: '已复制到剪贴板',
+        allNodes: '全部在线节点',
+        inheritTTL: '继承',
+      },
+      en: {
+        protoPill: 'Interactive Prototype · Vendor-Agnostic',
+        tabPolicies: '1. Policies',
+        tabEditor: '2. Visual Flow Editor',
+        tabSimulator: '3. Simulator',
+        showIP: 'Show node IPs',
+        hideIP: 'Hide node IPs',
+        dark: 'Dark',
+        light: 'Light',
+        policiesTitle: 'SmartDNS Routing Policies',
+        policiesDesc: 'Decide in one place which traffic resolves to self-hosted edge nodes and which returns an external CNAME (Cloudflare, CloudFront, Fastly, or any target).',
+        newPolicy: '+ New Policy',
+        searchPlaceholder: 'Search policies…',
+        filterAll: 'All policies',
+        filterCname: 'Uses CNAME',
+        filterEdge: 'Edge nodes only',
+        legacyBanner: '1 online standalone openflare-dns instance runs a version without CNAME response support. Upgrade all instances before enabling policies with CNAME branches.',
+        legacyToggleOn: 'Demo: Legacy instance online',
+        legacyToggleOff: 'Demo: All instances compatible',
+        colName: 'Policy',
+        colType: 'Response Type',
+        colSummary: 'Routing Summary',
+        colTTL: 'Default TTL',
+        colStatus: 'Default',
+        colActions: 'Actions',
+        badgeCname: 'CNAME',
+        badgeEdgeOnly: 'Edge Nodes',
+        badgeDefault: 'Default',
+        actEdit: 'Edit flow',
+        actSim: 'Simulate',
+        actDefault: 'Set default',
+        actDelete: 'Delete',
+        emptyFiltered: 'No policies match the current filters',
+        resetFilter: 'Reset filters',
+        tplTitle: 'Create Policy',
+        tplDesc: 'Pick a starter flow. You can add, reorder, or remove branches and switch outcomes anytime.',
+        cancel: 'Cancel',
+        tplBlank: 'Blank flow',
+        tplBlankDesc: 'Starts with a single default branch returning self-hosted edge nodes.',
+        tplRegional: 'Regional Split (Edge / External CNAME)',
+        tplRegionalDesc: 'Route EU & North America to an external CNAME, Asia-Pacific to edge nodes, and default to edge nodes.',
+        tplExcludeRegion: 'Specific Regions to CNAME, Others to Edge',
+        tplExcludeRegionDesc: 'Keep selected regions on self-hosted edge nodes and send remaining traffic to an external CDN CNAME.',
+        tplPeak: 'Peak-Hour CDN Offload',
+        tplPeakDesc: 'Return an external CNAME during 20:00–00:00 and use self-hosted edge nodes otherwise.',
+        editorBack: '← Policies',
+        editorValidate: 'Validate flow',
+        editorSave: 'Save policy',
+        addBranch: '+ Add branch',
+        entryTitle: 'Query Entry',
+        entryMeta: 'A / AAAA / CNAME',
+        answerTitle: 'DNS Answer',
+        answerMeta: 'Authoritative (AA) · Per-qtype cache',
+        branchHint: 'First-match order. Default fallback stays last.',
+        defaultBranch: 'Default branch (fallback)',
+        branchPrefix: 'Branch',
+        outcomeEdge: 'Return Edge Node IPs',
+        outcomeCname: 'Return CNAME Target',
+        outcomeEmpty: 'Return Empty (NODATA)',
+        insCondition: 'Condition',
+        insAction: 'Action',
+        insLabel: 'Branch label',
+        insMatchType: 'Match field',
+        matchRegion: 'Region group',
+        matchCountry: 'Country / Region (ISO)',
+        matchASN: 'Client ASN',
+        matchCIDR: 'Client IP / CIDR',
+        matchTime: 'Time window',
+        matchQType: 'Query type (QType)',
+        insMatchValue: 'Match value',
+        insOutcome: 'Outcome',
+        insEdgeTags: 'Edge node pool (empty = all healthy nodes)',
+        insEdgeMode: 'Scheduling mode',
+        modeSmart: 'Smart quality',
+        modeLB: 'Weighted balance',
+        insMaxAns: 'Max answers (1–16)',
+        insCname: 'CNAME target hostname',
+        insCnameTip: 'For proxied CDNs (Cloudflare for SaaS, CloudFront, Fastly, etc.), ensure the hostname and TLS certificate are active at the target before switching live traffic.',
+        insCnameErrFormat: 'Enter a valid FQDN hostname (no scheme, path, IP literal, or wildcard).',
+        insCnameErrLoop: 'Target cannot match or loop back into the delegation domain (sdns.example.com).',
+        insTTL: 'TTL (seconds, 10–86400; blank inherits policy)',
+        insDefaultNote: 'Catch-all branch for unmatched queries. Cannot be removed or moved up.',
+        moveUp: 'Move up',
+        moveDown: 'Move down',
+        delBranch: 'Remove branch',
+        validateOK: 'Validation passed: all branches are valid with no self-loop.',
+        validateFail: 'Validation failed: fix highlighted branches before saving.',
+        savedToast: 'Policy saved (in-memory prototype synced with simulator)',
+        simTitle: 'SmartDNS Decision Simulator',
+        simDesc: 'Test policy, domain, client location, and time to inspect whether SmartDNS returns edge node IPs or an external CNAME.',
+        simPolicy: 'Policy',
+        simDomain: 'Queried domain',
+        simQType: 'Query type',
+        simTime: 'Simulated hour (for time rules)',
+        simPresets: 'Global client / ECS presets',
+        simClientIP: 'Client / ECS IP',
+        simRun: 'Simulate',
+        simAnswer: 'Authoritative Answer',
+        simTrace: 'Branch Evaluation Trace',
+        simMatched: 'Matched',
+        simSkipped: 'Skipped',
+        simApexWarn: 'RFC 1034: Delegation apex (sdns.example.com) cannot answer CNAME and falls back to NODATA. Bind a subdomain such as www.sdns.example.com.',
+        simDigLabel: 'Equivalent dig command',
+        copy: 'Copy',
+        copied: 'Copied to clipboard',
+        allNodes: 'All healthy nodes',
+        inheritTTL: 'inherit',
+      },
+    };
+
+    const DELEGATION_DOMAIN = 'sdns.example.com';
+
+    const REGIONS = [
+      { code: 'EU', zh: '欧洲 (EU)', en: 'Europe (EU)' },
+      { code: 'NA', zh: '北美洲 (NA)', en: 'North America (NA)' },
+      { code: 'APAC', zh: '亚太 (APAC)', en: 'Asia-Pacific (APAC)' },
+      { code: 'CN', zh: '中国大陆 (CN)', en: 'Mainland China (CN)' },
+      { code: 'HKMOTW', zh: '港澳台 (HK/MO/TW)', en: 'HK / MO / TW' },
+      { code: 'SA', zh: '南美洲 (SA)', en: 'South America (SA)' },
+    ];
+
+    const EDGE_TAGS = ['all', 'eu-edge', 'us-edge', 'apac-edge', 'cn-opt'];
+
+    const CLIENTS = [
+      { ip: '18.194.10.5', country: 'DE', region: 'EU', asn: 'AS16509', zh: '德国 · 法兰克福', en: 'Frankfurt, DE' },
+      { ip: '8.8.8.8', country: 'US', region: 'NA', asn: 'AS15169', zh: '美国 · 纽约', en: 'New York, US' },
+      { ip: '1.1.1.1', country: 'SG', region: 'APAC', asn: 'AS13335', zh: '新加坡', en: 'Singapore, SG' },
+      { ip: '133.130.10.1', country: 'JP', region: 'APAC', asn: 'AS2516', zh: '日本 · 东京', en: 'Tokyo, JP' },
+      { ip: '114.114.114.114', country: 'CN', region: 'CN', asn: 'AS4134', zh: '中国大陆 · 北京', en: 'Beijing, CN' },
+      { ip: '203.80.96.10', country: 'HK', region: 'HKMOTW', asn: 'AS9269', zh: '中国香港', en: 'Hong Kong, HK' },
+      { ip: '177.71.128.1', country: 'BR', region: 'SA', asn: 'AS16509', zh: '巴西 · 圣保罗', en: 'São Paulo, BR' },
+    ];
+
+    const EDGE_POOL_IPS = {
+      all: '198.51.100.18',
+      'eu-edge': '198.51.100.62',
+      'us-edge': '198.51.100.42',
+      'apac-edge': '198.51.100.18',
+      'cn-opt': '203.0.113.21',
+    };
+
+    const state = {
+      lang: 'zh',
+      dark: false,
+      revealIP: false,
+      view: 'policies',
+      legacyInstance: true,
+      activePolicyId: 1,
+      selectedSide: 'action', // 'condition' | 'action'
+      selectedBranchId: 'b1',
+      invalidBranches: new Set(),
+      policies: [
+        {
+          id: 1,
+          name: 'Global Edge + CDN CNAME Split',
+          isDefault: true,
+          defaultTTL: 60,
+          branches: [
+            {
+              id: 'b1', isDefault: false, label: 'EU & North America → CDN',
+              matchType: 'region', matchValue: 'EU, NA',
+              outcome: 'cname', cnameTarget: 'fallback.cdn-helper.net', ttl: 60,
+              edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2,
+            },
+            {
+              id: 'b2', isDefault: false, label: 'APAC → Self-hosted Edge',
+              matchType: 'region', matchValue: 'APAC, HKMOTW',
+              outcome: 'resolve', cnameTarget: '', ttl: 60,
+              edgeTags: ['apac-edge'], edgeMode: 'smart', maxAnswers: 2,
+            },
+            {
+              id: 'default', isDefault: true, label: 'Default',
+              matchType: 'default', matchValue: '',
+              outcome: 'resolve', cnameTarget: '', ttl: '',
+              edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2,
+            },
+          ],
+        },
+        {
+          id: 2,
+          name: 'CN Edge / Overseas Cloudflare',
+          isDefault: false,
+          defaultTTL: 60,
+          branches: [
+            {
+              id: 'c1', isDefault: false, label: 'Mainland China → Edge',
+              matchType: 'region', matchValue: 'CN',
+              outcome: 'resolve', cnameTarget: '', ttl: 60,
+              edgeTags: ['cn-opt'], edgeMode: 'smart', maxAnswers: 2,
+            },
+            {
+              id: 'default', isDefault: true, label: 'Default (Overseas)',
+              matchType: 'default', matchValue: '',
+              outcome: 'cname', cnameTarget: 'cf-fallback.example.net', ttl: 60,
+              edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 1,
+            },
+          ],
+        },
+        {
+          id: 3,
+          name: 'Standard Self-hosted Smart',
+          isDefault: false,
+          defaultTTL: 60,
+          branches: [
+            {
+              id: 'default', isDefault: true, label: 'Default',
+              matchType: 'default', matchValue: '',
+              outcome: 'resolve', cnameTarget: '', ttl: '',
+              edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2,
+            },
+          ],
+        },
+      ],
+      sim: {
+        policyId: 1,
+        domain: 'www.sdns.example.com',
+        qtype: 'A',
+        clientIP: '18.194.10.5',
+        hour: 14,
+      },
+      filterSearch: '',
+      filterType: 'all',
+    };
+
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+    const tr = (k) => I18N[state.lang][k] ?? k;
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
+    function maskIP(ip) {
+      return state.revealIP ? `<span class="mono">${esc(ip)}</span>` : `<span class="sensitive-mask">•••.•••.•••.•••</span>`;
+    }
+
+    function toast(msg) {
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = msg;
+      $('#toast-wrap').appendChild(el);
+      setTimeout(() => el.remove(), 2500);
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(tr('copied'));
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        toast(tr('copied'));
+      }
+    }
+
+    function currentPolicy() {
+      return state.policies.find((p) => p.id === state.activePolicyId) || state.policies[0];
+    }
+
+    function policyHasCname(p) {
+      return p.branches.some((b) => b.outcome === 'cname');
+    }
+
+    function validateCname(raw) {
+      const v = String(raw || '').trim().toLowerCase().replace(/\.$/, '');
+      if (!v) return 'format';
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v) || v.includes(':') || v.includes('/') || v.includes('*')) return 'format';
+      if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+$/.test(v)) return 'format';
+      if (v === DELEGATION_DOMAIN || v.endsWith('.' + DELEGATION_DOMAIN)) return 'loop';
+      return '';
+    }
+
+    function summarizeBranchMatch(b) {
+      if (b.isDefault) return tr('defaultBranch');
+      const map = {
+        region: tr('matchRegion'),
+        country: tr('matchCountry'),
+        asn: tr('matchASN'),
+        cidr: tr('matchCIDR'),
+        time: tr('matchTime'),
+        qtype: tr('matchQType'),
+      };
+      return `${map[b.matchType] || b.matchType}: ${b.matchValue || '—'}`;
+    }
+
+    function summarizeBranchOutcome(b, policy) {
+      const effTTL = b.ttl ? `${b.ttl}s` : `${policy.defaultTTL}s (${tr('inheritTTL')})`;
+      if (b.outcome === 'cname') return `CNAME → ${b.cnameTarget || '?'} · TTL ${effTTL}`;
+      if (b.outcome === 'empty') return `NODATA · SOA 0s`;
+      const tags = !b.edgeTags.length || b.edgeTags.includes('all') ? tr('allNodes') : b.edgeTags.join(', ');
+      return `${tags} · max ${b.maxAnswers} · TTL ${effTTL}`;
+    }
+
+    function renderChrome() {
+      $('#lbl-proto-pill').textContent = tr('protoPill');
+      $('#tab-policies').textContent = tr('tabPolicies');
+      $('#tab-editor').textContent = tr('tabEditor');
+      $('#tab-simulator').textContent = tr('tabSimulator');
+      $('#btn-lang').textContent = state.lang === 'zh' ? 'EN' : '中文';
+      $('#btn-sensitive').textContent = state.revealIP ? tr('hideIP') : tr('showIP');
+      $('#btn-theme').textContent = state.dark ? tr('light') : tr('dark');
+      $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === state.view));
+      ['policies', 'editor', 'simulator'].forEach((v) => $(`#view-${v}`).classList.toggle('hidden', v !== state.view));
+    }
+
+    function switchView(v) {
+      state.view = v;
+      render();
+    }
+
+    function renderPolicies() {
+      const rows = state.policies.filter((p) => {
+        if (state.filterSearch && !p.name.toLowerCase().includes(state.filterSearch.toLowerCase())) return false;
+        if (state.filterType === 'cname' && !policyHasCname(p)) return false;
+        if (state.filterType === 'edge' && policyHasCname(p)) return false;
+        return true;
+      });
+
+      const el = $('#view-policies');
+      el.innerHTML = `
+        <div class="page-header">
+          <div>
+            <div class="page-title-row">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <h1>${tr('policiesTitle')}</h1>
+            </div>
+            <p class="page-desc">${tr('policiesDesc')}</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-dashed" id="toggle-legacy">${state.legacyInstance ? tr('legacyToggleOn') : tr('legacyToggleOff')}</button>
+            <button class="btn btn-primary" id="btn-new-policy">${tr('newPolicy')}</button>
+          </div>
+        </div>
+
+        ${state.legacyInstance ? `
+          <div class="callout warning">
+            <span>${tr('legacyBanner')}</span>
+            <button class="btn btn-sm btn-dashed" onclick="toast('Demo: open SmartDNS → Instances to upgrade')">${state.lang === 'zh' ? '查看实例' : 'View instances'}</button>
+          </div>
+        ` : ''}
+
+        <div class="table-frame">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <input class="input" id="pol-search" value="${esc(state.filterSearch)}" placeholder="${tr('searchPlaceholder')}" style="width:230px;" />
+              <select class="select" id="pol-filter" style="width:155px;">
+                <option value="all" ${state.filterType === 'all' ? 'selected' : ''}>${tr('filterAll')}</option>
+                <option value="cname" ${state.filterType === 'cname' ? 'selected' : ''}>${tr('filterCname')}</option>
+                <option value="edge" ${state.filterType === 'edge' ? 'selected' : ''}>${tr('filterEdge')}</option>
+              </select>
+            </div>
+            <span class="field-desc tabular">${rows.length} / ${state.policies.length}</span>
+          </div>
+
+          ${rows.length === 0 ? `
+            <div class="empty-state">
+              <strong>${tr('emptyFiltered')}</strong>
+              <button class="btn" id="pol-reset">${tr('resetFilter')}</button>
+            </div>
+          ` : `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>${tr('colName')}</th>
+                    <th>${tr('colType')}</th>
+                    <th>${tr('colSummary')}</th>
+                    <th>${tr('colTTL')}</th>
+                    <th>${tr('colStatus')}</th>
+                    <th class="center">${tr('colActions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((p) => {
+                    const hasCname = policyHasCname(p);
+                    const summary = p.branches.map((b) =>
+                      b.outcome === 'cname'
+                        ? `${b.isDefault ? 'Default' : esc(b.matchValue)} → CNAME ${esc(b.cnameTarget)}`
+                        : b.outcome === 'empty'
+                          ? `${b.isDefault ? 'Default' : esc(b.matchValue)} → NODATA`
+                          : `${b.isDefault ? 'Default' : esc(b.matchValue)} → Edge`
+                    ).join('  |  ');
+                    return `
+                      <tr>
+                        <td style="font-weight:600;">${esc(p.name)}</td>
+                        <td>${hasCname ? `<span class="badge badge-info">${tr('badgeCname')}</span>` : `<span class="badge badge-neutral">${tr('badgeEdgeOnly')}</span>`}</td>
+                        <td class="muted mono" style="font-size:12px;">${summary}</td>
+                        <td class="mono tabular">${p.defaultTTL}s</td>
+                        <td>${p.isDefault ? `<span class="badge badge-success">${tr('badgeDefault')}</span>` : '<span class="muted">—</span>'}</td>
+                        <td class="center">
+                          <div class="list-actions">
+                            <button class="btn-icon" title="${tr('actEdit')}" aria-label="${tr('actEdit')}" data-pol-edit="${p.id}">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                            </button>
+                            <button class="btn-icon" title="${tr('actSim')}" aria-label="${tr('actSim')}" data-pol-sim="${p.id}">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                            </button>
+                            ${!p.isDefault ? `
+                              <button class="btn-icon" title="${tr('actDefault')}" aria-label="${tr('actDefault')}" data-pol-def="${p.id}">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                              </button>
+                              <button class="btn-icon danger" title="${tr('actDelete')}" aria-label="${tr('actDelete')}" data-pol-del="${p.id}">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                              </button>
+                            ` : ''}
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+
+      $('#toggle-legacy').onclick = () => { state.legacyInstance = !state.legacyInstance; renderPolicies(); };
+      $('#btn-new-policy').onclick = openTemplateModal;
+      $('#pol-search').oninput = (e) => { state.filterSearch = e.target.value; renderPolicies(); };
+      $('#pol-filter').onchange = (e) => { state.filterType = e.target.value; renderPolicies(); };
+      const rst = $('#pol-reset');
+      if (rst) rst.onclick = () => { state.filterSearch = ''; state.filterType = 'all'; renderPolicies(); };
+
+      $$('[data-pol-edit]').forEach((b) => {
+        b.onclick = () => {
+          state.activePolicyId = Number(b.dataset.polEdit);
+          const p = currentPolicy();
+          state.selectedBranchId = p.branches[0].id;
+          state.selectedSide = 'action';
+          state.invalidBranches.clear();
+          switchView('editor');
+        };
+      });
+      $$('[data-pol-sim]').forEach((b) => {
+        b.onclick = () => {
+          state.sim.policyId = Number(b.dataset.polSim);
+          switchView('simulator');
+        };
+      });
+      $$('[data-pol-def]').forEach((b) => {
+        b.onclick = () => {
+          const id = Number(b.dataset.polDef);
+          state.policies.forEach((p) => { p.isDefault = p.id === id; });
+          renderPolicies();
+        };
+      });
+      $$('[data-pol-del]').forEach((b) => {
+        b.onclick = () => {
+          const id = Number(b.dataset.polDel);
+          state.policies = state.policies.filter((p) => p.id !== id);
+          if (state.activePolicyId === id) state.activePolicyId = state.policies[0].id;
+          renderPolicies();
+        };
+      });
+    }
+
+    function openTemplateModal() {
+      $('#tpl-modal-title').textContent = tr('tplTitle');
+      $('#tpl-modal-desc').textContent = tr('tplDesc');
+      $('#tpl-cancel').textContent = tr('cancel');
+      const templates = [
+        { key: 'blank', title: tr('tplBlank'), desc: tr('tplBlankDesc') },
+        { key: 'regional', title: tr('tplRegional'), desc: tr('tplRegionalDesc') },
+        { key: 'exclude', title: tr('tplExcludeRegion'), desc: tr('tplExcludeRegionDesc') },
+        { key: 'peak', title: tr('tplPeak'), desc: tr('tplPeakDesc') },
+      ];
+      $('#tpl-body').innerHTML = templates.map((tp) => `
+        <button class="tpl-option" data-tpl="${tp.key}">
+          <strong>${esc(tp.title)}</strong>
+          <span>${esc(tp.desc)}</span>
+        </button>
+      `).join('');
+      $$('[data-tpl]').forEach((b) => {
+        b.onclick = () => createPolicyFromTemplate(b.dataset.tpl);
+      });
+      $('#tpl-modal').classList.remove('hidden');
+    }
+
+    function createPolicyFromTemplate(key) {
+      const id = Math.max(0, ...state.policies.map((p) => p.id)) + 1;
+      const defs = {
+        blank: {
+          name: `Custom Policy #${id}`,
+          branches: [
+            { id: 'default', isDefault: true, label: 'Default', matchType: 'default', matchValue: '', outcome: 'resolve', cnameTarget: '', ttl: '', edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2 },
+          ],
+        },
+        regional: {
+          name: 'Regional Edge & CNAME Split',
+          branches: [
+            { id: 'b1', isDefault: false, label: 'EU & NA → CDN', matchType: 'region', matchValue: 'EU, NA', outcome: 'cname', cnameTarget: 'fallback.cdn-helper.net', ttl: 60, edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 1 },
+            { id: 'b2', isDefault: false, label: 'APAC → Edge', matchType: 'region', matchValue: 'APAC, HKMOTW', outcome: 'resolve', cnameTarget: '', ttl: 60, edgeTags: ['apac-edge'], edgeMode: 'smart', maxAnswers: 2 },
+            { id: 'default', isDefault: true, label: 'Default', matchType: 'default', matchValue: '', outcome: 'resolve', cnameTarget: '', ttl: '', edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2 },
+          ],
+        },
+        exclude: {
+          name: 'Selected Regions → Edge, Others → CNAME',
+          branches: [
+            { id: 'b1', isDefault: false, label: 'CN → Self-hosted Edge', matchType: 'region', matchValue: 'CN', outcome: 'resolve', cnameTarget: '', ttl: 60, edgeTags: ['cn-opt'], edgeMode: 'smart', maxAnswers: 2 },
+            { id: 'default', isDefault: true, label: 'Default → External CNAME', matchType: 'default', matchValue: '', outcome: 'cname', cnameTarget: 'fallback.cdn-helper.net', ttl: 60, edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 1 },
+          ],
+        },
+        peak: {
+          name: 'Peak-Hour CDN Offload',
+          branches: [
+            { id: 'b1', isDefault: false, label: 'Peak 20:00–00:00 → CDN', matchType: 'time', matchValue: '20:00-00:00', outcome: 'cname', cnameTarget: 'offload.cdn-helper.net', ttl: 30, edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 1 },
+            { id: 'default', isDefault: true, label: 'Default → Self-hosted Edge', matchType: 'default', matchValue: '', outcome: 'resolve', cnameTarget: '', ttl: '', edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2 },
+          ],
+        },
+      };
+      const tpl = defs[key] || defs.blank;
+      state.policies.unshift({ id, name: tpl.name, isDefault: false, defaultTTL: 60, branches: tpl.branches });
+      state.activePolicyId = id;
+      state.selectedBranchId = tpl.branches[0].id;
+      state.selectedSide = 'action';
+      state.invalidBranches.clear();
+      $('#tpl-modal').classList.add('hidden');
+      switchView('editor');
+    }
+
+    function renderEditor() {
+      const p = currentPolicy();
+      if (!p.branches.some((b) => b.id === state.selectedBranchId)) {
+        state.selectedBranchId = p.branches[0].id;
+      }
+      const sel = p.branches.find((b) => b.id === state.selectedBranchId);
+      const selIdx = p.branches.indexOf(sel);
+
+      const el = $('#view-editor');
+      el.innerHTML = `
+        <div class="page-header">
+          <div>
+            <div class="page-title-row">
+              <button class="btn btn-sm btn-ghost" id="ed-back">${tr('editorBack')}</button>
+              <input class="input" id="ed-name" value="${esc(p.name)}" style="width:280px;font-weight:600;" />
+              ${policyHasCname(p) ? `<span class="badge badge-info">${tr('badgeCname')}</span>` : ''}
+            </div>
+            <p class="page-desc">${tr('branchHint')}</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" id="ed-add-branch">${tr('addBranch')}</button>
+            <button class="btn" id="ed-validate">${tr('editorValidate')}</button>
+            <button class="btn btn-primary" id="ed-save">${tr('editorSave')}</button>
+          </div>
+        </div>
+
+        <div id="ed-banner"></div>
+
+        <div class="flow-shell">
+          <div class="flow-canvas">
+            <div class="flow-stage">
+              <div class="flow-node">
+                <div class="flow-node-kind">ENTRY</div>
+                <div class="flow-node-title">${tr('entryTitle')}</div>
+                <div class="flow-node-meta mono">${tr('entryMeta')}</div>
+              </div>
+
+              <div class="branch-stack">
+                ${p.branches.map((b, i) => {
+                  const isErr = state.invalidBranches.has(b.id);
+                  const condSel = state.selectedBranchId === b.id && state.selectedSide === 'condition';
+                  const actSel = state.selectedBranchId === b.id && state.selectedSide === 'action';
+                  const badge = b.outcome === 'cname'
+                    ? `<span class="badge badge-info">CNAME</span>`
+                    : b.outcome === 'empty'
+                      ? `<span class="badge badge-neutral">NODATA</span>`
+                      : `<span class="badge badge-success">EDGE</span>`;
+                  return `
+                    <div class="branch-row">
+                      <button class="branch-card ${condSel ? 'selected' : ''}" data-pick="${b.id}" data-side="condition">
+                        <div class="branch-head">
+                          <span>${b.isDefault ? tr('defaultBranch') : `${tr('branchPrefix')} ${i + 1}`}</span>
+                          <span class="mono">${b.isDefault ? '*' : esc(b.matchType.toUpperCase())}</span>
+                        </div>
+                        <div class="branch-main">${esc(b.label)}</div>
+                        <div class="branch-sub">${esc(summarizeBranchMatch(b))}</div>
+                      </button>
+                      <div class="branch-arrow">→</div>
+                      <button class="branch-card ${actSel ? 'selected' : ''} ${isErr ? 'error' : ''}" data-pick="${b.id}" data-side="action">
+                        <div class="branch-head">
+                          <span>${tr('insAction')}</span>
+                          ${badge}
+                        </div>
+                        <div class="branch-main">${b.outcome === 'cname' ? tr('outcomeCname') : b.outcome === 'empty' ? tr('outcomeEmpty') : tr('outcomeEdge')}</div>
+                        <div class="branch-sub mono">${esc(summarizeBranchOutcome(b, p))}</div>
+                      </button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="flow-node">
+                <div class="flow-node-kind">OUTPUT</div>
+                <div class="flow-node-title">${tr('answerTitle')}</div>
+                <div class="flow-node-meta">${tr('answerMeta')}</div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="panel inspector" id="ed-inspector"></aside>
+        </div>
+      `;
+
+      $('#ed-back').onclick = () => switchView('policies');
+      $('#ed-name').oninput = (e) => { p.name = e.target.value; };
+      $('#ed-add-branch').onclick = () => {
+        const bid = 'b' + Date.now();
+        const insertAt = Math.max(0, p.branches.length - 1);
+        p.branches.splice(insertAt, 0, {
+          id: bid, isDefault: false, label: state.lang === 'zh' ? '新条件分支' : 'New Branch',
+          matchType: 'region', matchValue: 'EU',
+          outcome: 'cname', cnameTarget: 'cdn.example.net', ttl: 60,
+          edgeTags: ['all'], edgeMode: 'smart', maxAnswers: 2,
+        });
+        state.selectedBranchId = bid;
+        state.selectedSide = 'condition';
+        renderEditor();
+      };
+      $('#ed-validate').onclick = () => {
+        const ok = validatePolicyBranches(p);
+        renderEditor();
+        $('#ed-banner').innerHTML = ok
+          ? `<div class="callout success"><span>${tr('validateOK')}</span></div>`
+          : `<div class="callout destructive"><span>${tr('validateFail')}</span></div>`;
+      };
+      $('#ed-save').onclick = () => {
+        if (!validatePolicyBranches(p)) {
+          renderEditor();
+          $('#ed-banner').innerHTML = `<div class="callout destructive"><span>${tr('validateFail')}</span></div>`;
+          return;
+        }
+        state.sim.policyId = p.id;
+        toast(tr('savedToast'));
+      };
+      $$('[data-pick]').forEach((card) => {
+        card.onclick = () => {
+          state.selectedBranchId = card.dataset.pick;
+          state.selectedSide = card.dataset.side;
+          renderEditor();
+        };
+      });
+
+      renderInspector(p, sel, selIdx);
+    }
+
+    function validatePolicyBranches(p) {
+      state.invalidBranches.clear();
+      p.branches.forEach((b) => {
+        if (b.outcome === 'cname' && validateCname(b.cnameTarget)) {
+          state.invalidBranches.add(b.id);
+        }
+      });
+      return state.invalidBranches.size === 0;
+    }
+
+    function renderInspector(p, b, idx) {
+      const box = $('#ed-inspector');
+      const cnameErr = b.outcome === 'cname' ? validateCname(b.cnameTarget) : '';
+      const nonDefaultCount = p.branches.length - 1;
+
+      if (state.selectedSide === 'condition') {
+        box.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <h2>${tr('insCondition')}</h2>
+            ${!b.isDefault ? `
+              <div class="list-actions">
+                <button class="btn-icon" id="br-up" title="${tr('moveUp')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                <button class="btn-icon" id="br-down" title="${tr('moveDown')}" ${idx >= nonDefaultCount - 1 ? 'disabled' : ''}>↓</button>
+                <button class="btn-icon danger" id="br-del" title="${tr('delBranch')}">✕</button>
+              </div>
+            ` : ''}
+          </div>
+          <div class="field">
+            <label class="field-label" for="ins-label">${tr('insLabel')}</label>
+            <input class="input" id="ins-label" value="${esc(b.label)}" />
+          </div>
+          ${b.isDefault ? `<p class="field-desc">${tr('insDefaultNote')}</p>` : `
+            <div class="field">
+              <label class="field-label" for="ins-mtype">${tr('insMatchType')}</label>
+              <select class="select" id="ins-mtype">
+                <option value="region" ${b.matchType === 'region' ? 'selected' : ''}>${tr('matchRegion')}</option>
+                <option value="country" ${b.matchType === 'country' ? 'selected' : ''}>${tr('matchCountry')}</option>
+                <option value="asn" ${b.matchType === 'asn' ? 'selected' : ''}>${tr('matchASN')}</option>
+                <option value="cidr" ${b.matchType === 'cidr' ? 'selected' : ''}>${tr('matchCIDR')}</option>
+                <option value="time" ${b.matchType === 'time' ? 'selected' : ''}>${tr('matchTime')}</option>
+                <option value="qtype" ${b.matchType === 'qtype' ? 'selected' : ''}>${tr('matchQType')}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ins-mval">${tr('insMatchValue')}</label>
+              <input class="input mono" id="ins-mval" value="${esc(b.matchValue)}" placeholder="e.g. EU, NA / 20:00-00:00 / AS13335" />
+            </div>
+            ${b.matchType === 'region' ? `
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${REGIONS.map((r) => {
+                  const active = b.matchValue.split(',').map((x) => x.trim().toUpperCase()).includes(r.code);
+                  return `<button class="chip ${active ? 'active' : ''}" data-reg-chip="${r.code}">${state.lang === 'zh' ? r.zh : r.en}</button>`;
+                }).join('')}
+              </div>
+            ` : ''}
+          `}
+          <div class="divider"></div>
+          <button class="btn btn-sm" id="ins-jump-action">${tr('insAction')} →</button>
+        `;
+
+        $('#ins-label').oninput = (e) => {
+          b.label = e.target.value;
+          const card = document.querySelector(`[data-pick="${b.id}"][data-side="condition"] .branch-main`);
+          if (card) card.textContent = b.label;
+        };
+        $('#ins-jump-action').onclick = () => { state.selectedSide = 'action'; renderEditor(); };
+        if (!b.isDefault) {
+          $('#ins-mtype').onchange = (e) => {
+            b.matchType = e.target.value;
+            b.matchValue = { region: 'EU', country: 'US, DE', asn: 'AS13335', cidr: '203.0.113.0/24', time: '20:00-00:00', qtype: 'AAAA' }[b.matchType] || '';
+            renderEditor();
+          };
+          $('#ins-mval').oninput = (e) => {
+            b.matchValue = e.target.value;
+            const sub = document.querySelector(`[data-pick="${b.id}"][data-side="condition"] .branch-sub`);
+            if (sub) sub.textContent = summarizeBranchMatch(b);
+            $$('[data-reg-chip]').forEach((c) => {
+              const list = b.matchValue.split(',').map((x) => x.trim().toUpperCase());
+              c.classList.toggle('active', list.includes(c.dataset.regChip));
+            });
+          };
+          $$('[data-reg-chip]').forEach((c) => {
+            c.onclick = () => {
+              const list = b.matchValue.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+              const next = list.includes(c.dataset.regChip)
+                ? list.filter((x) => x !== c.dataset.regChip)
+                : [...list, c.dataset.regChip];
+              b.matchValue = next.join(', ');
+              renderEditor();
+            };
+          });
+          $('#br-up').onclick = () => {
+            if (idx <= 0) return;
+            [p.branches[idx - 1], p.branches[idx]] = [p.branches[idx], p.branches[idx - 1]];
+            renderEditor();
+          };
+          $('#br-down').onclick = () => {
+            if (idx >= nonDefaultCount - 1) return;
+            [p.branches[idx + 1], p.branches[idx]] = [p.branches[idx], p.branches[idx + 1]];
+            renderEditor();
+          };
+          $('#br-del').onclick = () => {
+            p.branches = p.branches.filter((x) => x.id !== b.id);
+            state.selectedBranchId = p.branches[0].id;
+            renderEditor();
+          };
+        }
+        return;
+      }
+
+      // Action Inspector
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2>${tr('insAction')}</h2>
+          <span class="badge badge-neutral">${esc(b.label)}</span>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ins-outcome">${tr('insOutcome')}</label>
+          <select class="select" id="ins-outcome">
+            <option value="resolve" ${b.outcome === 'resolve' ? 'selected' : ''}>${tr('outcomeEdge')}</option>
+            <option value="cname" ${b.outcome === 'cname' ? 'selected' : ''}>${tr('outcomeCname')}</option>
+            <option value="empty" ${b.outcome === 'empty' ? 'selected' : ''}>${tr('outcomeEmpty')}</option>
+          </select>
+        </div>
+
+        ${b.outcome === 'cname' ? `
+          <div class="field">
+            <label class="field-label" for="ins-cname">${tr('insCname')}</label>
+            <input class="input mono ${cnameErr ? 'invalid' : ''}" id="ins-cname" value="${esc(b.cnameTarget)}" placeholder="cdn.example.net" />
+            <p class="field-error ${cnameErr ? '' : 'hidden'}" id="ins-cname-err">${cnameErr ? tr(cnameErr === 'loop' ? 'insCnameErrLoop' : 'insCnameErrFormat') : ''}</p>
+            <p class="field-desc">${tr('insCnameTip')}</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="ins-ttl">${tr('insTTL')}</label>
+            <input class="input mono tabular" id="ins-ttl" type="number" min="10" max="86400" value="${esc(b.ttl)}" placeholder="${p.defaultTTL}" />
+          </div>
+        ` : b.outcome === 'resolve' ? `
+          <div class="field">
+            <span class="field-label">${tr('insEdgeTags')}</span>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${EDGE_TAGS.map((tg) => `
+                <button class="chip ${b.edgeTags.includes(tg) ? 'active' : ''}" data-edge-tag="${tg}">${tg === 'all' ? tr('allNodes') : tg}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label class="field-label" for="ins-mode">${tr('insEdgeMode')}</label>
+              <select class="select" id="ins-mode">
+                <option value="smart" ${b.edgeMode === 'smart' ? 'selected' : ''}>${tr('modeSmart')}</option>
+                <option value="load_balance" ${b.edgeMode === 'load_balance' ? 'selected' : ''}>${tr('modeLB')}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ins-max">${tr('insMaxAns')}</label>
+              <input class="input mono tabular" id="ins-max" type="number" min="1" max="16" value="${b.maxAnswers}" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="ins-ttl">${tr('insTTL')}</label>
+            <input class="input mono tabular" id="ins-ttl" type="number" min="10" max="86400" value="${esc(b.ttl)}" placeholder="${p.defaultTTL}" />
+          </div>
+        ` : `<p class="field-desc">Returns authoritative empty NOERROR response with SOA negative TTL 0.</p>`}
+
+        <div class="divider"></div>
+        <button class="btn btn-sm" id="ins-jump-cond">← ${tr('insCondition')}</button>
+      `;
+
+      $('#ins-outcome').onchange = (e) => {
+        b.outcome = e.target.value;
+        if (b.outcome === 'cname' && !b.cnameTarget) b.cnameTarget = 'fallback.cdn-helper.net';
+        state.invalidBranches.delete(b.id);
+        renderEditor();
+      };
+      $('#ins-jump-cond').onclick = () => { state.selectedSide = 'condition'; renderEditor(); };
+      const ttlInput = $('#ins-ttl');
+      if (ttlInput) ttlInput.onchange = (e) => {
+        b.ttl = e.target.value === '' ? '' : Math.max(10, Math.min(86400, Number(e.target.value) || p.defaultTTL));
+        renderEditor();
+      };
+      const cnameInput = $('#ins-cname');
+      if (cnameInput) cnameInput.oninput = (e) => {
+        b.cnameTarget = e.target.value;
+        const err = validateCname(b.cnameTarget);
+        if (err) state.invalidBranches.add(b.id);
+        else state.invalidBranches.delete(b.id);
+        cnameInput.classList.toggle('invalid', !!err);
+        const errEl = $('#ins-cname-err');
+        if (errEl) {
+          errEl.classList.toggle('hidden', !err);
+          errEl.textContent = err ? tr(err === 'loop' ? 'insCnameErrLoop' : 'insCnameErrFormat') : '';
+        }
+        renderFlowActionCardOnly(p, b);
+      };
+      $$('[data-edge-tag]').forEach((c) => {
+        c.onclick = () => {
+          const tg = c.dataset.edgeTag;
+          if (tg === 'all') b.edgeTags = ['all'];
+          else {
+            let next = b.edgeTags.filter((x) => x !== 'all');
+            next = next.includes(tg) ? next.filter((x) => x !== tg) : [...next, tg];
+            b.edgeTags = next.length ? next : ['all'];
+          }
+          renderEditor();
+        };
+      });
+      const modeSel = $('#ins-mode');
+      if (modeSel) modeSel.onchange = (e) => { b.edgeMode = e.target.value; renderEditor(); };
+      const maxIn = $('#ins-max');
+      if (maxIn) maxIn.onchange = (e) => { b.maxAnswers = Math.max(1, Math.min(16, Number(e.target.value) || 1)); renderEditor(); };
+    }
+
+    function renderFlowActionCardOnly(p, b) {
+      const card = document.querySelector(`[data-pick="${b.id}"][data-side="action"]`);
+      if (!card) return;
+      card.querySelector('.branch-sub').textContent = summarizeBranchOutcome(b, p);
+      card.classList.toggle('error', state.invalidBranches.has(b.id));
+    }
+
+    function branchMatches(b, client, qtype, hour) {
+      if (b.isDefault) return true;
+      const vals = b.matchValue.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+      if (b.matchType === 'region') return vals.includes(client.region);
+      if (b.matchType === 'country') return vals.includes(client.country);
+      if (b.matchType === 'asn') return vals.includes(client.asn.toUpperCase());
+      if (b.matchType === 'qtype') return vals.includes(qtype);
+      if (b.matchType === 'cidr') return vals.some((v) => client.ip.startsWith(v.split('.')[0] + '.'));
+      if (b.matchType === 'time') {
+        const m = b.matchValue.match(/(\d{1,2}):\d{2}\s*-\s*(\d{1,2}):\d{2}/);
+        if (!m) return false;
+        const start = Number(m[1]), end = Number(m[2]);
+        return start <= end ? (hour >= start && hour < end) : (hour >= start || hour < end);
+      }
+      return false;
+    }
+
+    function renderSimulator() {
+      const p = state.policies.find((x) => x.id === state.sim.policyId) || state.policies[0];
+      const client = CLIENTS.find((c) => c.ip === state.sim.clientIP) || {
+        ip: state.sim.clientIP, country: 'US', region: 'NA', asn: 'AS0000', zh: '自定义客户端', en: 'Custom client',
+      };
+      const isApex = state.sim.domain.trim().toLowerCase() === DELEGATION_DOMAIN;
+
+      let matched = null;
+      const trace = p.branches.map((b) => {
+        if (matched) return { b, status: 'skipped' };
+        const hit = branchMatches(b, client, state.sim.qtype, state.sim.hour);
+        if (hit) { matched = b; return { b, status: 'matched' }; }
+        return { b, status: 'miss' };
+      });
+      if (!matched) matched = p.branches[p.branches.length - 1];
+
+      const effTTL = matched.ttl || p.defaultTTL;
+      let ansType = state.sim.qtype;
+      let ansLine = '';
+      let apexBlocked = false;
+
+      if (matched.outcome === 'cname') {
+        if (isApex) {
+          apexBlocked = true;
+          ansType = 'NODATA';
+          ansLine = `; RFC 1034 apex guard — NOERROR / empty answer (SOA negative TTL 0)`;
+        } else {
+          ansType = 'CNAME';
+          ansLine = `${esc(state.sim.domain)}.  ${effTTL}  IN  CNAME  ${esc(matched.cnameTarget)}.`;
+        }
+      } else if (matched.outcome === 'empty') {
+        ansType = 'NODATA';
+        ansLine = `; Empty authoritative answer (SOA negative TTL 0)`;
+      } else if (state.sim.qtype === 'A') {
+        const tag = (matched.edgeTags && matched.edgeTags[0]) || 'all';
+        ansLine = `${esc(state.sim.domain)}.  ${effTTL}  IN  A  ${maskIP(EDGE_POOL_IPS[tag] || EDGE_POOL_IPS.all)}`;
+      } else {
+        ansType = 'NODATA';
+        ansLine = `; No ${esc(state.sim.qtype)} record on selected edge pool`;
+      }
+
+      const digCmd = `dig @<SMARTDNS_IP> ${state.sim.domain} ${state.sim.qtype} +subnet=${client.ip}/24 +noall +answer`;
+
+      $('#view-simulator').innerHTML = `
+        <div class="page-header">
+          <div>
+            <div class="page-title-row">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+              <h1>${tr('simTitle')}</h1>
+            </div>
+            <p class="page-desc">${tr('simDesc')}</p>
+          </div>
+        </div>
+
+        <div class="sim-grid">
+          <div class="panel" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="field">
+              <label class="field-label" for="sim-pol">${tr('simPolicy')}</label>
+              <select class="select" id="sim-pol">
+                ${state.policies.map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="sim-dom">${tr('simDomain')}</label>
+              <select class="select mono" id="sim-dom">
+                <option value="www.sdns.example.com" ${state.sim.domain === 'www.sdns.example.com' ? 'selected' : ''}>www.sdns.example.com</option>
+                <option value="api.sdns.example.com" ${state.sim.domain === 'api.sdns.example.com' ? 'selected' : ''}>api.sdns.example.com</option>
+                <option value="sdns.example.com" ${state.sim.domain === 'sdns.example.com' ? 'selected' : ''}>sdns.example.com (apex)</option>
+              </select>
+            </div>
+            <div class="field">
+              <span class="field-label">${tr('simQType')}</span>
+              <div class="seg" style="grid-template-columns:repeat(3,1fr);">
+                ${['A', 'AAAA', 'CNAME'].map((qt) => `<button data-qt="${qt}" class="${state.sim.qtype === qt ? 'active' : ''}">${qt}</button>`).join('')}
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="sim-hour">${tr('simTime')}：<span class="mono">${String(state.sim.hour).padStart(2, '0')}:00</span></label>
+              <input type="range" id="sim-hour" min="0" max="23" value="${state.sim.hour}" />
+            </div>
+            <div class="field">
+              <span class="field-label">${tr('simPresets')}</span>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${CLIENTS.map((c) => `
+                  <button class="chip ${c.ip === state.sim.clientIP ? 'active' : ''}" data-cip="${c.ip}">${state.lang === 'zh' ? c.zh : c.en}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="sim-ip">${tr('simClientIP')}</label>
+              <input class="input mono" id="sim-ip" value="${esc(state.sim.clientIP)}" />
+            </div>
+          </div>
+
+          <div class="panel" style="display:flex;flex-direction:column;gap:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <h2>${tr('simAnswer')}</h2>
+              <div style="display:flex;gap:6px;">
+                <span class="badge badge-success">NOERROR</span>
+                <span class="badge ${ansType === 'CNAME' ? 'badge-info' : 'badge-neutral'}">${ansType}</span>
+                <span class="badge badge-neutral mono">TTL ${effTTL}s</span>
+              </div>
+            </div>
+            ${apexBlocked ? `<div class="callout warning" style="margin-bottom:0;"><span>${tr('simApexWarn')}</span></div>` : ''}
+            <div class="code-line"><span>${ansLine}</span></div>
+            <div class="field-desc">
+              <span class="mono">${esc(client.ip)}</span> · ${esc(state.lang === 'zh' ? client.zh : client.en)} · ${esc(client.region)} · ${esc(client.asn)}
+            </div>
+
+            <div class="divider"></div>
+            <h3>${tr('simTrace')}</h3>
+            <div class="trace-list">
+              ${trace.map(({ b, status }) => `
+                <div class="trace-item ${status === 'matched' ? 'matched' : ''}">
+                  <div>
+                    <strong>${esc(b.label)}</strong>
+                    <span class="muted"> · ${esc(summarizeBranchMatch(b))}</span>
+                  </div>
+                  <span class="badge ${status === 'matched' ? 'badge-info' : 'badge-neutral'}">${status === 'matched' ? tr('simMatched') : tr('simSkipped')}</span>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="field">
+              <span class="field-label">${tr('simDigLabel')}</span>
+              <div class="code-line">
+                <span id="dig-text">${esc(digCmd)}</span>
+                <button class="btn btn-sm" id="dig-copy">${tr('copy')}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      $('#sim-pol').onchange = (e) => { state.sim.policyId = Number(e.target.value); renderSimulator(); };
+      $('#sim-dom').onchange = (e) => { state.sim.domain = e.target.value; renderSimulator(); };
+      $$('[data-qt]').forEach((b) => { b.onclick = () => { state.sim.qtype = b.dataset.qt; renderSimulator(); }; });
+      $('#sim-hour').oninput = (e) => { state.sim.hour = Number(e.target.value); renderSimulator(); };
+      $$('[data-cip]').forEach((c) => { c.onclick = () => { state.sim.clientIP = c.dataset.cip; renderSimulator(); }; });
+      $('#sim-ip').onchange = (e) => { state.sim.clientIP = e.target.value.trim(); renderSimulator(); };
+      $('#dig-copy').onclick = () => copyText(digCmd);
+    }
+
+    function render() {
+      renderChrome();
+      if (state.view === 'policies') renderPolicies();
+      if (state.view === 'editor') renderEditor();
+      if (state.view === 'simulator') renderSimulator();
+    }
+
+    $$('.tab').forEach((t) => { t.onclick = () => switchView(t.dataset.view); });
+    $('#btn-lang').onclick = () => { state.lang = state.lang === 'zh' ? 'en' : 'zh'; render(); };
+    $('#btn-sensitive').onclick = () => { state.revealIP = !state.revealIP; render(); };
+    $('#btn-theme').onclick = () => {
+      state.dark = !state.dark;
+      document.documentElement.classList.toggle('dark', state.dark);
+      renderChrome();
+    };
+    $('#tpl-close').onclick = () => $('#tpl-modal').classList.add('hidden');
+    $('#tpl-cancel').onclick = () => $('#tpl-modal').classList.add('hidden');
+    $('#tpl-modal').onclick = (e) => { if (e.target === $('#tpl-modal')) $('#tpl-modal').classList.add('hidden'); };
+
+    render();
+  </script>
+</body>
+</html>
