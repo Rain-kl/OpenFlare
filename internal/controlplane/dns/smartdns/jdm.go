@@ -51,8 +51,6 @@ const (
 
 	opContains          = "contains"
 	opIn                = "in"
-	boolLiteralTrue     = "true"
-	boolLiteralFalse    = "false"
 	minJDMDocumentNodes = 2
 	minFlowGraphNodes   = 3
 	defaultExprCap      = 10

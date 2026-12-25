@@ -314,7 +314,7 @@ struct ScoredCandidate<'a> {
     p95_weight: f64,
     loss_rate: f64,
     confidence: f64,
-    quality_state: String,
+    quality_state: Option<String>,
     source_tier: &'static str,
     explore_priority: f64,
     s_lat: f64,
@@ -372,7 +372,7 @@ fn candidate_trace_from_scored(
         p95_weight: round4(scored.p95_weight),
         loss_rate: round4(scored.loss_rate),
         confidence: round4(scored.confidence.clamp(0.0, 1.0)),
-        quality_state: scored.quality_state.clone(),
+        quality_state: scored.quality_state.clone().unwrap_or_default(),
         explore_priority: round4(scored.explore_priority.clamp(0.0, 1.0)),
         load_index: round4(scored.load_index),
         latency_score: round4(scored.s_lat),
@@ -490,6 +490,9 @@ pub async fn simulate_resolution(
         match_policy(&snap.raw, &snap.policies, &domain)
             .ok_or_else(|| SimulateError::new(404, "DNS routing policy not found"))?
     };
+    if let Err(err) = &policy.decision {
+        return Err(SimulateError::new(400, err.clone()));
+    }
 
     let answer_family = if qtype == "AAAA" { "ipv6" } else { "ipv4" };
     let mut client = geo.lookup_client(client_ip, answer_family);
@@ -683,7 +686,7 @@ async fn evaluate_and_select_inner(
                 }
                 continue;
             }
-            let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
+            let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain, collect_trace);
             if routing.backup.as_ref().is_some_and(|pool| pool.overflow)
                 && scored.peak_utilization > OVERFLOW_THRESHOLD
             {
@@ -731,7 +734,7 @@ async fn evaluate_and_select_inner(
             }
             continue;
         }
-        let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
+        let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain, collect_trace);
         any_non_quarantined.push(scored.clone());
 
         if !node.status.eq_ignore_ascii_case("online") {
@@ -1093,6 +1096,7 @@ fn score_candidate<'a>(
     params: &PolicyParams,
     client: &ClientProfile,
     domain: &str,
+    collect_trace: bool,
 ) -> ScoredCandidate<'a> {
     let link = oracle.evaluate_node(&node.node_id, client);
 
@@ -1179,7 +1183,7 @@ fn score_candidate<'a>(
         p95_weight: p95_w,
         loss_rate: link.loss_rate.clamp(0.0, 1.0),
         confidence: link.confidence,
-        quality_state: link.quality_state,
+        quality_state: collect_trace.then_some(link.quality_state),
         source_tier: link.source_tier,
         explore_priority: link.explore_priority.clamp(0.0, 1.0),
         s_lat,

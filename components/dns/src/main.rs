@@ -1158,5 +1158,43 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(missing_policy.status, 404);
+
+        let mut broken_policy = policy_override_fixture();
+        broken_policy.jdm_json = "{not-json".to_string();
+        let bad_jdm = crate::engine::simulate_resolution(
+            &snap,
+            &geo,
+            crate::protocol::SimulateWsRequest {
+                request_id: "req-5".to_string(),
+                domain: "app.example.com".to_string(),
+                qtype: "A".to_string(),
+                client_ip: "203.0.113.4".to_string(),
+                policy_id: Some(broken_policy.id),
+                has_ecs: None,
+                policy: Some(broken_policy),
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_jdm.status, 400);
+    }
+
+    fn policy_override_fixture() -> SnapshotPolicy {
+        SnapshotPolicy {
+            id: 100,
+            name: "Broken".to_string(),
+            scope_type: "all".to_string(),
+            scope_domains: vec![],
+            strategy_type: "smart".to_string(),
+            priority: 1,
+            ttl: 60,
+            max_answers: 1,
+            is_default: false,
+            fallback_strategy: "smart".to_string(),
+            fallback_node_ids: vec![],
+            jdm_json: String::new(),
+            revision: 1,
+        }
     }
 }

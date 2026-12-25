@@ -41,6 +41,11 @@ func TestPolicyLifecycleAndPublishedInputs(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, updated.JDMJSON, disabled.JDMJSON)
 
+		require.NoError(t, conn.Table("of_dns_policies").Where("id = ?", active.ID).Update("jdm_json", "").Error)
+		compiledFallback, err := GetStoredSnapshotPolicy(ctx, active.ID)
+		require.NoError(t, err)
+		require.Contains(t, compiledFallback.JDMJSON, `"expressionNode"`)
+
 		group := fixtures.CFPointingGroup{Name: "Reference", TargetMode: fixtures.CFPointingTargetModeSmartDNS, SmartDNSPolicyID: &active.ID}
 		require.NoError(t, conn.Create(&group).Error)
 		require.EqualError(t, DeletePolicy(ctx, active.ID), errPolicyInUse)

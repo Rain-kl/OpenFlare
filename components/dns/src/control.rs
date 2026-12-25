@@ -362,29 +362,14 @@ async fn run_ws_loop(
                             };
                             match msg_res {
                                 Ok(msg) if msg.is_text() => {
-                                    if let Ok(text) = msg.to_text()
-                                        && let Ok(ev) = serde_json::from_str::<WsWakeMessage>(text)
-                                    {
-                                        match ev.msg_type.as_str() {
-                                            "dns_snapshot_changed" => wake.notify_one(),
-                                            "dns_disconnect" => {
-                                                warn!(
-                                                    "received dns_disconnect from controller: {:?}",
-                                                    ev.payload
-                                                );
-                                            }
-                                            "dns_simulate_request" => {
-                                                if let Some(raw_payload) = ev.payload {
-                                                    handle_ws_simulate_request(
-                                                        raw_payload,
-                                                        store.clone(),
-                                                        geo.clone(),
-                                                        out_tx.clone(),
-                                                    );
-                                                }
-                                            }
-                                            _ => {}
-                                        }
+                                    if let Ok(text) = msg.to_text() {
+                                        handle_ws_text_message(
+                                            text,
+                                            &wake,
+                                            &store,
+                                            &geo,
+                                            &out_tx,
+                                        );
                                     }
                                 }
                                 Ok(_) => {}
@@ -406,16 +391,63 @@ async fn run_ws_loop(
     }
 }
 
+fn handle_ws_text_message(
+    text: &str,
+    wake: &Arc<Notify>,
+    store: &Arc<SnapshotStore>,
+    geo: &Arc<GeoLookup>,
+    out_tx: &mpsc::Sender<String>,
+) {
+    let Ok(ev) = serde_json::from_str::<WsWakeMessage>(text) else {
+        return;
+    };
+    match ev.msg_type.as_str() {
+        "ping" => {
+            // Reply to the controller's JSON ping so its 90s read deadline stays alive.
+            let _ = out_tx.try_send(r#"{"type":"pong"}"#.to_string());
+        }
+        "dns_snapshot_changed" => wake.notify_one(),
+        "dns_disconnect" => {
+            warn!("received dns_disconnect from controller: {:?}", ev.payload);
+        }
+        "dns_simulate_request" => {
+            if let Some(raw_payload) = ev.payload {
+                handle_ws_simulate_request(raw_payload, store.clone(), geo.clone(), out_tx.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
 fn handle_ws_simulate_request(
     raw_payload: serde_json::Value,
     store: Arc<SnapshotStore>,
     geo: Arc<GeoLookup>,
     out_tx: mpsc::Sender<String>,
 ) {
+    let fallback_request_id = raw_payload
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let req: SimulateWsRequest = match serde_json::from_value(raw_payload) {
         Ok(parsed) => parsed,
         Err(err) => {
             warn!("invalid dns_simulate_request payload: {}", err);
+            if let Some(request_id) = fallback_request_id {
+                let msg = WsOutboundMessage {
+                    msg_type: "dns_simulate_response",
+                    payload: SimulateWsResponse {
+                        request_id,
+                        result: None,
+                        error: format!("invalid simulate request: {err}"),
+                        status: Some(400),
+                    },
+                };
+                if let Ok(encoded) = serde_json::to_string(&msg) {
+                    let _ = out_tx.try_send(encoded);
+                }
+            }
             return;
         }
     };
@@ -448,4 +480,34 @@ fn handle_ws_simulate_request(
             let _ = out_tx.send(encoded).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snapshot::CompiledSnapshot;
+
+    #[test]
+    fn ws_text_message_replies_pong_and_returns_400_on_malformed_simulate() {
+        let wake = Arc::new(Notify::new());
+        let store = Arc::new(SnapshotStore::with_snapshot(CompiledSnapshot::empty()));
+        let geo = Arc::new(GeoLookup::empty());
+        let (out_tx, mut out_rx) = mpsc::channel(4);
+
+        handle_ws_text_message(r#"{"type":"ping"}"#, &wake, &store, &geo, &out_tx);
+        assert_eq!(out_rx.try_recv().unwrap(), r#"{"type":"pong"}"#);
+
+        handle_ws_text_message(
+            r#"{"type":"dns_simulate_request","payload":{"request_id":"bad-1"}}"#,
+            &wake,
+            &store,
+            &geo,
+            &out_tx,
+        );
+        let raw = out_rx.try_recv().unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reply["type"], "dns_simulate_response");
+        assert_eq!(reply["payload"]["request_id"], "bad-1");
+        assert_eq!(reply["payload"]["status"], 400);
+    }
 }

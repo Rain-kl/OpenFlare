@@ -453,15 +453,7 @@ func ListSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, er
 	}
 	snapPolicies := make([]protocol.DNSSnapshotPolicy, 0, len(dbPolicies))
 	for _, p := range dbPolicies {
-		jdmJSON := strings.TrimSpace(p.JDMJSON)
-		if jdmJSON == "" || jdmJSON == "{}" {
-			var cfg PolicyConfig
-			_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
-			if compiled, cErr := CompilePresetJDM(p.StrategyType, cfg); cErr == nil {
-				jdmJSON = compiled
-			}
-		}
-		snapPolicies = append(snapPolicies, projectSnapshotPolicy(&p, jdmJSON))
+		snapPolicies = append(snapPolicies, projectSnapshotPolicy(&p, compileFallbackJDM(&p)))
 	}
 	return snapPolicies, nil
 }
@@ -475,7 +467,19 @@ func GetStoredSnapshotPolicy(ctx context.Context, id uint) (protocol.DNSSnapshot
 	if err != nil {
 		return protocol.DNSSnapshotPolicy{}, err
 	}
-	return projectSnapshotPolicy(p, p.JDMJSON), nil
+	return projectSnapshotPolicy(p, compileFallbackJDM(p)), nil
+}
+
+func compileFallbackJDM(p *store.Policy) string {
+	jdmJSON := strings.TrimSpace(p.JDMJSON)
+	if jdmJSON == "" || jdmJSON == "{}" {
+		var cfg PolicyConfig
+		_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
+		if compiled, err := CompilePresetJDM(p.StrategyType, cfg); err == nil {
+			return compiled
+		}
+	}
+	return jdmJSON
 }
 
 func projectSnapshotPolicy(p *store.Policy, jdmJSON string) protocol.DNSSnapshotPolicy {
