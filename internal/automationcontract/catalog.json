@@ -11197,7 +11197,7 @@
     "path": "/smartdns/instances",
     "scope": "dns:read",
     "effect": "read",
-    "description": "List embedded and standalone SmartDNS instances without exposing worker access tokens.",
+    "description": "List registered SmartDNS instances without exposing worker access tokens.",
     "parameters": [],
     "output": {
       "properties": {
@@ -11601,7 +11601,7 @@
     "path": "/smartdns/simulate",
     "scope": "dns:read",
     "effect": "read",
-    "description": "Evaluate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring for a client IP and domain.",
+    "description": "Delegate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring to an online openflare-dns instance.",
     "parameters": [
       {
         "name": "domain",

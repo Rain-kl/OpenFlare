@@ -19,6 +19,18 @@ func runReadPump(
 	sendPong func(string) bool,
 	clientPongType string,
 ) {
+	runReadPumpWithHandler(nodeID, conn, closeFn, logLabel, sendPong, clientPongType, nil)
+}
+
+func runReadPumpWithHandler(
+	nodeID string,
+	conn *websocket.Conn,
+	closeFn func(),
+	logLabel string,
+	sendPong func(string) bool,
+	clientPongType string,
+	onMessage func(Message),
+) {
 	defer closeFn()
 	_ = conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
 	conn.SetPongHandler(func(string) error {
@@ -50,6 +62,10 @@ func runReadPump(
 			// client is actively responding to pings.
 			_ = conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
 		default:
+			if onMessage != nil {
+				onMessage(message)
+				continue
+			}
 			slog.Debug(logLabel+" unsupported message", "node_id", nodeID, "type", message.Type)
 		}
 	}

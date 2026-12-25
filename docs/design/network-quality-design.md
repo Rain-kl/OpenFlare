@@ -84,7 +84,7 @@ BGP 的 IP 最长前缀匹配与 ASN 分页共用紧凑只读二进制索引 `bg
   * `RTTP95Ms` / `P95Weight`：尾延迟估计及动态权重（`[0, 0.35]`）；
   * `CandidateDispersionMs` / `ErrorMs`：L3/L4 候选加权 IQR 及经验 P80 留一校准误差（未校准时明确为 `nil`）；
   * `QualityState`、`ExplorePriority`、`MeasurementSource`、`SourceTier`（`measured_region` / `measured_country` / `inferred` / `geo_prior`）、`GeoBaseRTTMs` / `GeoBaseKnown`（缺坐标回落 `120 ms`）与 `AnycastIsolated`（确认 Anycast 时置 `true` 阻断跨区域迁移推断）。
-* **热路径无 SQL**：控制面内嵌 DNS 引擎通过按版本缓存的 `QualityProvider`（节点静态路由/地理/ASN 元数据按查询比对；实测矩阵与 AS 拓扑分别通过 Redis 共享版本令牌 `netquality:matrix_version`、`netquality:topology_version` 与 Pub/Sub 通道 `netquality:version_invalidation` 在多主控间同步，仅对实际变更的数据集按需重载，复用未变化的条目列表、预测器及不可变 `CompactQualitySnapshot` 指针；单次查询仅内存读取版本状态并带 `60s` 周期兜底，`EvaluateNode` 实时使用当前 UTC 时钟计算观测年龄）查询；`DNSSnapshotManager` 按指针复用已序列化的 `Quality` 原始 JSON（含 `ETag` 计算与整包编码）；独立 `openflare-dns` 实例则直接索引快照内携带的 `CompactQualitySnapshot` 与 `CompactNodePrior` 完成 O(1) 内存查找，禁止在单次 DNS 查询内执行 SQL。
+* **热路径无 SQL**：控制面快照导出经按版本缓存的 `QualityProvider`（节点静态路由/地理/ASN 元数据按查询比对；实测矩阵与 AS 拓扑分别通过 Redis 共享版本令牌 `netquality:matrix_version`、`netquality:topology_version` 与 Pub/Sub 通道 `netquality:version_invalidation` 在多主控间同步，仅对实际变更的数据集按需重载，复用未变化的条目列表、预测器及不可变 `CompactQualitySnapshot` 指针；单次读取仅内存检查版本状态并带 `60s` 周期兜底，`EvaluateNode` 实时使用当前 UTC 时钟计算观测年龄）；`DNSSnapshotManager` 按指针复用已序列化的 `Quality` 原始 JSON（含 `ETag` 计算与整包编码）；独立 `openflare-dns` 实例直接索引快照内携带的 `CompactQualitySnapshot` 与 `CompactNodePrior` 完成 O(1) 内存查找，禁止在单次 DNS 查询内执行 SQL。
 
 ---
 

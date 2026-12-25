@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	embeddedInstanceID      = "embedded"
 	instanceOnlineWindowSec = 45
 	instanceTokenBytes      = 24
 	instanceIDRandomBytes   = 4
@@ -240,7 +239,7 @@ func UpdateInstance(ctx context.Context, id uint, input InstanceInput) (*Instanc
 	return toInstanceView(inst, time.Now().UTC(), false), nil
 }
 
-// DeleteInstance removes a standalone SmartDNS instance (embedded instance is protected).
+// DeleteInstance removes a SmartDNS instance record (including any legacy embedded rows).
 func DeleteInstance(ctx context.Context, id uint) error {
 	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
@@ -248,9 +247,6 @@ func DeleteInstance(ctx context.Context, id uint) error {
 			return newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return err
-	}
-	if inst.Mode == model.DNSInstanceModeEmbedded || inst.InstanceID == embeddedInstanceID {
-		return newDomainError(http.StatusBadRequest, errInstanceEmbeddedLocked)
 	}
 	if err := store.DeleteDNSInstance(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

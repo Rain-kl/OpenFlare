@@ -5,6 +5,7 @@ Status: proposed
 <!--
   相关参考：
   - 既有 SmartDNS 策略与 JDM 编译：[2026-11-27-smartdns-policy-plane.md](../../implemented/feature/2026-11-27-smartdns-policy-plane.md)
+  - 退役内嵌与 Go 引擎决策：[2026-12-25-retire-go-smartdns-engine.md](../../implemented/simplification/2026-12-25-retire-go-smartdns-engine.md)
   - 既有全局敏感信息显隐规范：[2026-12-14-global-sensitive-visibility.md](../../implemented/feature/2026-12-14-global-sensitive-visibility.md)
   - 交互原型：[smartdns-cname-routing.html](../../../../docs/design/prototypes/smartdns-cname-routing.html)
 -->
@@ -15,7 +16,7 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
 
 当前 SmartDNS 存在两处限制：
 
-1. **权威引擎不支持返回 `CNAME`**：内嵌 Go 引擎（[embedded_go_dns.go](../../../../internal/apps/openflare/smartdns/embedded_go_dns.go)）与独立 Rust 引擎 `openflare-dns`（[server.rs](../../../../components/dns/src/server.rs)）仅应答 `A` / `AAAA` / `NS` / `SOA`，其他查询类型统一返回空 `NODATA`。
+1. **权威引擎不支持返回 `CNAME`**：独立 Rust 引擎 `openflare-dns`（[server.rs](../../../../components/dns/src/server.rs)）仅应答 `A` / `AAAA` / `NS` / `SOA`，其他查询类型统一返回空 `NODATA`。
 2. **动作节点只能选节点池或返回空记录**：`BranchRouting` 与流程编辑器（`frontend/app/(main)/dns/smartdns/flow-action-fields.tsx`）无法指定一个厂商无关的外部 `CNAME` 目标主机名。
 
 ## Proposal
@@ -29,7 +30,7 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
 
 交互原型见 [smartdns-cname-routing.html](../../../../docs/design/prototypes/smartdns-cname-routing.html)（自包含单文件 HTML，支持中/英双语切换与浅/深色主题）。
 
-### 2. SmartDNS 双端 `CNAME` 应答与 JDM 扩展
+### 2. SmartDNS `CNAME` 应答与 JDM 扩展
 
 #### 协议与编译（Go）
 
@@ -41,21 +42,13 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
   - 校验 `CNAME` 为合法 FQDN（剥离首尾空白与结尾点，拒绝协议头、路径、裸 IP、通配符）。
   - 禁止与 `delegation_domain` 自身相等或形成自引用环路。
   - 禁止同时设置 `CNAME` 与 `NoData` / `Backup` / 非空 `Filters`。
-- [scoring.go](../../../../internal/controlplane/dns/smartdns/scoring.go)：
-  - `SelectionResult` 新增 `RecordType string`（`"A"` / `"AAAA"` / `"CNAME"`）与 `CNAMETarget string`（`json:"cname_target,omitempty"`）。
-  - 命中含 `Routing.CNAME` 的分支时跳过节点过滤、4 阶段评分与滞回（hysteresis），直接返回 `{RecordType: "CNAME", CNAMETarget, TTL, BranchScoped: true}`。
-  - 若查询名等于委派根域（`Domain == delegation_domain`），按 RFC 1034 拒绝返回 `CNAME`，回落 `NODATA` 并记录告警。
 
-#### Go 内嵌权威 DNS 引擎
-
-- [embedded_go_dns.go](../../../../internal/apps/openflare/smartdns/embedded_go_dns.go)：
-  - `handleNonDataQuery` 放行 `dns.TypeCNAME`，让 `A`、`AAAA`、`CNAME` 三类查询进入策略匹配。
-  - `resolveAndCacheAddressQuery` 命中 `sel.CNAMETarget != ""` 时返回单条 `&dns.CNAME{Target: dns.Fqdn(sel.CNAMETarget)}`（权威应答，不递归追踪），复用已包含 `qtype` 与 `clientPrefix` 的 L1 缓存键避免串缓存。
-
-#### Rust 独立权威 DNS 引擎（`components/dns`）
+#### 唯一权威 DNS 引擎（Rust `components/dns`）
 
 - [policy_context.rs](../../../../components/dns/src/policy_context.rs)：`BranchRouting` 新增 `#[serde(default)] pub cname: Option<String>`。
-- [engine.rs](../../../../components/dns/src/engine.rs)：`Selection` 新增 `cname_target: Option<String>`，命中 `routing.cname` 时跳过 4 阶段评分与滞回。
+- [engine.rs](../../../../components/dns/src/engine.rs)：
+  - `SelectionOutput` / `SelectionTrace`（对应 `internal/openflare/protocol/smartdns.go` 的 `DNSSelectionResult`）新增 `record_type`（`"A"` / `"AAAA"` / `"CNAME"`）与 `cname_target`（`Option<String>`）。
+  - 命中 `routing.cname` 时跳过节点过滤、4 阶段评分与滞回（hysteresis），直接返回 `{record_type: "CNAME", cname_target, ttl, branch_scoped: true}`；若查询名等于委派根域，按 RFC 1034 拒绝返回 `CNAME`，回落 `NODATA` 并记录告警。
 - [server.rs](../../../../components/dns/src/server.rs)：
   - `cache_key` 扩展至 `matches!(qtype, RecordType::A | RecordType::AAAA | RecordType::CNAME)`。
   - 非数据查询拦截放宽至允许 `RecordType::CNAME`。
@@ -63,7 +56,7 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
 
 #### 决策模拟器与实例版本提示
 
-- [simulator.go](../../../../internal/apps/openflare/smartdns/simulator.go)：透传 `selection.record_type` 与 `selection.cname_target`，并支持可选模拟时间戳（用于调试查询时段分支，若已有时间参数则直接复用）。
+- [simulator.go](../../../../internal/apps/openflare/smartdns/simulator.go)：经控制 WebSocket 委派 `openflare-dns` 执行模拟，透传 `selection.record_type` 与 `selection.cname_target`，并支持可选模拟时间戳（用于调试查询时段分支，若已有时间参数则直接复用）。
 - 在线独立 `openflare-dns` 实例版本检查：在策略包含 `CNAME` 动作时，前端提醒先升级旧版权威实例再启用，避免旧实例忽略未知 `cname` 字段。
 
 ### 3. 前端交互设计（仅集中在 SmartDNS 模块）
@@ -92,7 +85,7 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
 
 ### 4. 实施阶段
 
-1. **阶段 1（Go + Rust 双端引擎）**：扩展 `jdm.go`、`jdm_validate.go`、`scoring.go`、`embedded_go_dns.go`、`simulator.go` 及 `components/dns/src/{policy_context,engine,server}.rs`，补齐双端同源单测。
+1. **阶段 1（Go 编译校验 + Rust 权威引擎）**：扩展 `internal/controlplane/dns/smartdns/{jdm,jdm_validate}.go`、`internal/openflare/protocol/smartdns.go`、`internal/apps/openflare/smartdns/simulator.go` 及 `components/dns/src/{policy_context,engine,server,protocol}.rs`，补齐单测。
 2. **阶段 2（SmartDNS 前端与模板）**：扩展动作编辑器、画布节点、新建模板选择器、策略列表徽章、实例版本提示与决策模拟器，同步三语 i18n 并补齐 Vitest 单测。
 3. **阶段 3（文档与收尾门禁）**：更新 `docs/guide/smartdns.md`、`docs/design/smartdns-design.md`、`docs/reference/mcp-cli-support.md`、`docs/changelog/index.md`，就地同步 [2026-11-27-smartdns-policy-plane.md](../../implemented/feature/2026-11-27-smartdns-policy-plane.md)，将本笔记流转为 `implemented`。
 
@@ -107,8 +100,8 @@ OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到*
 
 ## Acceptance criteria
 
-1. `go test ./internal/controlplane/dns/... ./internal/apps/openflare/smartdns/...` 覆盖合法/非法 `CNAME` 目标、委派根域拦截、互斥校验、`A`/`AAAA`/`CNAME` 查询、缓存隔离与模拟器输出。
-2. `cargo test --locked --manifest-path components/dns/Cargo.toml` 验证 Rust 端与 Go 端对同一份含 `cname` 的 JDM JSON 产生一致的 `CNAME` 应答与 TTL。
+1. `go test ./internal/controlplane/dns/... ./internal/apps/openflare/smartdns/...` 覆盖合法/非法 `CNAME` 目标、互斥校验、委派根域校验与模拟器透传。
+2. `cargo test --locked --manifest-path components/dns/Cargo.toml` 验证 Rust 引擎对含 `cname` 的 JDM JSON 返回预期的 `CNAME` 应答、TTL、缓存隔离与委派根域 `NODATA` 回落。
 3. `cd frontend && pnpm check:test-locators && pnpm check:i18n` 与相关 Vitest 单测通过，覆盖模板创建、分支增删重排、CNAME 动作表单校验、画布节点展示与模拟器 `CNAME` 结果。
 4. `make ai-guidance-check`、`make swagger`（如涉及 DTO 注解变更）与 `make code-check` 通过；无需新增数据库迁移。
 

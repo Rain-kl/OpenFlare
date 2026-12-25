@@ -4,9 +4,8 @@
 package smartdns
 
 const (
-	errInstanceNotFound       = "DNS instance not found"
-	errInstanceEmbeddedLocked = "embedded SmartDNS instance cannot be deleted or downgraded"
-	errInstanceNameRequired   = "DNS instance name is required and must not exceed 128 characters"
+	errInstanceNotFound     = "DNS instance not found"
+	errInstanceNameRequired = "DNS instance name is required and must not exceed 128 characters"
 	// InstanceQuarantinedMessage describes an isolated DNS instance.
 	InstanceQuarantinedMessage = "DNS instance is quarantined"
 	errInstanceIDExists        = "instance_id is already registered; rotate or reuse its access token instead"

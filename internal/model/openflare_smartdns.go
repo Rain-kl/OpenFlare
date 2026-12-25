@@ -6,8 +6,6 @@ package model
 import "time"
 
 const (
-	// DNSInstanceModeEmbedded identifies the controller-managed local SmartDNS runner.
-	DNSInstanceModeEmbedded = "embedded"
 	// DNSInstanceModeStandalone identifies an externally deployed openflare-dns instance.
 	DNSInstanceModeStandalone = "standalone"
 

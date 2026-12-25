@@ -2,6 +2,10 @@
 
 Status: implemented
 
+<!--
+  后续演进：内嵌 Go 引擎与 Go 侧选点/求值已退役，见 [2026-12-25-retire-go-smartdns-engine.md](../simplification/2026-12-25-retire-go-smartdns-engine.md)。
+-->
+
 ## Problem
 
 SmartDNS 要同时满足三件事：策略用可视化流程图编排、Go 控制面与 Rust 权威解析器对同一份策略得出相同结果、以及解析器在 8 万 QPS 量级下仍能保持可用延迟。

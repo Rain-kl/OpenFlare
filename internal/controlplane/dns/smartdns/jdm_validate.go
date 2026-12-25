@@ -260,3 +260,46 @@ func validateJDMGraphDAG(doc *JDMDocument, byID map[string]JDMNode, inputID, out
 	}
 	return nil
 }
+
+func indexJDMGraph(doc *JDMDocument) (map[string]JDMNode, map[string][]JDMEdge, string) {
+	byID := make(map[string]JDMNode, len(doc.Nodes))
+	outEdges := make(map[string][]JDMEdge, len(doc.Nodes))
+	var inputID string
+	for _, n := range doc.Nodes {
+		byID[n.ID] = n
+		if n.Type == jdmNodeInput {
+			inputID = n.ID
+		}
+	}
+	for _, e := range doc.Edges {
+		outEdges[e.SourceID] = append(outEdges[e.SourceID], e)
+	}
+	return byID, outEdges, inputID
+}
+
+func parseSwitchContent(raw any) (*JDMSwitchContent, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var out JDMSwitchContent
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	if out.HitPolicy == "" {
+		out.HitPolicy = jdmHitPolicyFirst
+	}
+	return &out, nil
+}
+
+func parseExpressionContent(raw any) (*JDMExpressionContent, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var out JDMExpressionContent
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

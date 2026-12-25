@@ -156,15 +156,6 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `otel.sampling_rate` | `OTEL_SAMPLING_RATE` | 链路采样率（`0.0` 关闭，`1.0` 全量） | `0.0` |
 | `otel.tracer_name` | `OTEL_TRACER_NAME` | OTel Tracer 标识名称 | `github.com/Rain-kl/OpenFlare` |
 
-### 8. 内嵌 SmartDNS 配置 (`smartdns:`)
-| 配置文件 YAML 路径 | 对应覆盖环境变量 | 作用说明 | 默认值 |
-| --- | --- | --- | --- |
-| `smartdns.enabled` | `SMARTDNS_ENABLED` | 是否由 Server 内嵌或托管本地 SmartDNS 服务 | `false` |
-| `smartdns.listen_addr` | `SMARTDNS_LISTEN_ADDR` | 本地权威 DNS 监听地址（UDP/TCP） | `:53` |
-| `smartdns.binary_path` | `SMARTDNS_BINARY_PATH` | 可选 `openflare-dns` 二进制路径；留空使用内嵌 Go 引擎 | `""` |
-| `smartdns.embedded_name` | `SMARTDNS_EMBEDDED_NAME` | 内嵌实例展示名称 | `Embedded SmartDNS` |
-| `smartdns.data_dir` | `SMARTDNS_DATA_DIR` | 内嵌 SmartDNS 运行时数据目录 | `data/smartdns` |
-
 ---
 
 ## 运行时系统配置 (SystemConfig)

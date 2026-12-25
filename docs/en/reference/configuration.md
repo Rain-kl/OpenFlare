@@ -154,15 +154,6 @@ Runtime logs emitted by Server, `openflare-edge`, workers, and schedulers stay i
 | `otel.sampling_rate` | `OTEL_SAMPLING_RATE` | Trace sampling ratio (`0.0` disabled, `1.0` full) | `0.0` |
 | `otel.tracer_name` | `OTEL_TRACER_NAME` | Tracer instrumentation name | `github.com/Rain-kl/OpenFlare` |
 
-### 8. Embedded SmartDNS Config (`smartdns:`)
-| YAML path | Override env var | Description | Default |
-| --- | --- | --- | --- |
-| `smartdns.enabled` | `SMARTDNS_ENABLED` | Enable embedded or supervised local SmartDNS engine in Server | `false` |
-| `smartdns.listen_addr` | `SMARTDNS_LISTEN_ADDR` | Local authoritative DNS UDP/TCP bind address | `:53` |
-| `smartdns.binary_path` | `SMARTDNS_BINARY_PATH` | Optional path to `openflare-dns`; uses embedded Go engine when empty | `""` |
-| `smartdns.embedded_name` | `SMARTDNS_EMBEDDED_NAME` | Display name for the embedded instance | `Embedded SmartDNS` |
-| `smartdns.data_dir` | `SMARTDNS_DATA_DIR` | Data directory for embedded SmartDNS state | `data/smartdns` |
-
 ---
 
 ## System Runtime Config (`SystemConfig`)

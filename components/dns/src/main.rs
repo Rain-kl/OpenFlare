@@ -1026,4 +1026,137 @@ mod tests {
         assert!(explored > 0 && explored < 30, "explored={explored}");
         assert_eq!(hyst_ecs.get(&format!("10:{explored_prefix}:A"), now), None);
     }
+
+    #[tokio::test]
+    async fn simulate_resolution_returns_trace_policy_override_and_errors() {
+        let mut policy = SnapshotPolicy {
+            id: 42,
+            name: "Visual Branch Policy".to_string(),
+            scope_type: "all".to_string(),
+            scope_domains: vec![],
+            strategy_type: "custom".to_string(),
+            priority: 1,
+            ttl: 45,
+            max_answers: 2,
+            is_default: true,
+            fallback_strategy: "smart".to_string(),
+            fallback_node_ids: vec![],
+            jdm_json: include_str!("testdata/branch-routing.jdm.json").to_owned(),
+            revision: 1,
+        };
+        let mut hk = test_node("hk-1", "192.0.2.1", "", "HK", 10.0, false);
+        hk.tags.push(SnapshotTag {
+            slug: "hk-cn2".to_string(),
+            name: "HK CN2".to_string(),
+            effective_weight: 1.0,
+        });
+        let env = SnapshotEnvelope {
+            version: 1,
+            etag: "v1".to_string(),
+            generated_at: String::new(),
+            delegation_domain: "sdns.example.com".to_string(),
+            ns_hosts: vec!["ns1.example.com".to_string()],
+            default_ttl: 60,
+            nodes: vec![
+                hk,
+                test_node("intl", "192.0.2.5", "2001:db8::5", "US", 20.0, false),
+                test_node("pinned", "192.0.2.6", "", "SG", 5.0, false),
+            ],
+            policies: vec![policy.clone()],
+            domain_routes: vec![],
+            quality: None,
+        };
+        let snap = crate::snapshot::CompiledSnapshot::from_envelope(env);
+        let geo = GeoLookup::empty();
+
+        // Pinned IP matches the branch rule and populates node/condition traces.
+        let ok = crate::engine::simulate_resolution(
+            &snap,
+            &geo,
+            crate::protocol::SimulateWsRequest {
+                request_id: "req-1".to_string(),
+                domain: "app.example.com".to_string(),
+                qtype: "A".to_string(),
+                client_ip: "203.0.113.4".to_string(),
+                policy_id: None,
+                has_ecs: None,
+                policy: None,
+            },
+            1_700_000_000,
+        )
+        .await
+        .expect("simulate ok");
+        assert_eq!(ok.domain, "app.example.com");
+        assert_eq!(ok.qtype, "A");
+        assert_eq!(ok.client.client_prefix, "203.0.113.0/24");
+        assert_eq!(ok.selection.policy_id, 42);
+        assert_eq!(ok.selection.answers.len(), 1);
+        assert_eq!(ok.selection.answers[0].node_id, "pinned");
+        assert!(!ok.selection.matched_nodes.is_empty());
+        assert!(!ok.selection.matched_conditions.is_empty());
+        assert!(ok.selection.candidates.iter().any(|c| c.node_id == "pinned" && c.selected));
+        assert!(ok.selection.candidates.iter().any(|c| c.node_id == "hk-1" && !c.eligible));
+
+        // Explicit policy override works even when the policy is not part of the snapshot.
+        policy.id = 99;
+        policy.name = "Override Policy".to_string();
+        policy.strategy_type = "smart".to_string();
+        policy.jdm_json.clear();
+        let override_res = crate::engine::simulate_resolution(
+            &snap,
+            &geo,
+            crate::protocol::SimulateWsRequest {
+                request_id: "req-2".to_string(),
+                domain: "app.example.com".to_string(),
+                qtype: "AAAA".to_string(),
+                client_ip: "2001:db8::1".to_string(),
+                policy_id: Some(99),
+                has_ecs: Some(true),
+                policy: Some(policy),
+            },
+            1_700_000_000,
+        )
+        .await
+        .expect("override ok");
+        assert_eq!(override_res.selection.policy_id, 99);
+        assert_eq!(override_res.selection.answers[0].node_id, "intl");
+        assert_eq!(override_res.client.client_prefix, "2001:db8:0::/48");
+
+        // Validation and missing-policy errors preserve status codes.
+        let bad_qtype = crate::engine::simulate_resolution(
+            &snap,
+            &geo,
+            crate::protocol::SimulateWsRequest {
+                request_id: "req-3".to_string(),
+                domain: "app.example.com".to_string(),
+                qtype: "TXT".to_string(),
+                client_ip: "203.0.113.4".to_string(),
+                policy_id: None,
+                has_ecs: None,
+                policy: None,
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_qtype.status, 400);
+
+        let missing_policy = crate::engine::simulate_resolution(
+            &snap,
+            &geo,
+            crate::protocol::SimulateWsRequest {
+                request_id: "req-4".to_string(),
+                domain: "app.example.com".to_string(),
+                qtype: "A".to_string(),
+                client_ip: "203.0.113.4".to_string(),
+                policy_id: Some(777),
+                has_ecs: None,
+                policy: None,
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing_policy.status, 404);
+    }
 }

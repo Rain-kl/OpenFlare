@@ -18,7 +18,6 @@ type Model struct {
 	Worker         WorkerConfig     `mapstructure:"worker"`
 	ClickHouse     ClickHouseConfig `mapstructure:"clickhouse"`
 	Otel           OtelConfig       `mapstructure:"otel"`
-	SmartDNS       SmartDNSConfig   `mapstructure:"smartdns"`
 }
 
 // AppConfig 应用基本配置。
@@ -144,13 +143,4 @@ type OtelConfig struct {
 	ExportProtocol string  `mapstructure:"export_protocol"`
 	SamplingRate   float64 `mapstructure:"sampling_rate"`
 	TracerName     string  `mapstructure:"tracer_name"`
-}
-
-// SmartDNSConfig SmartDNS 内置解析服务启动配置。
-type SmartDNSConfig struct {
-	Enabled      bool   `mapstructure:"enabled"`
-	ListenAddr   string `mapstructure:"listen_addr"`
-	BinaryPath   string `mapstructure:"binary_path"`
-	EmbeddedName string `mapstructure:"embedded_name"`
-	DataDir      string `mapstructure:"data_dir"`
 }

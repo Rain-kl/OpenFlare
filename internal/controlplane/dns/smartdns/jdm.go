@@ -224,37 +224,6 @@ type JDMExpressionItem struct {
 	Value string `json:"value"`
 }
 
-// EvalContext provides client & DNS request fields into JDM condition evaluation.
-type EvalContext struct {
-	Country       string `json:"country"`
-	Region        string `json:"region"`
-	ASN           uint32 `json:"asn"`
-	IPFamily      string `json:"ip_family"`
-	Domain        string `json:"domain"`
-	QType         string `json:"qtype"`
-	Continent     string
-	ASNName       string
-	ClientIP      string
-	ECSSourceBits *uint8
-	Now           time.Time
-	ipBits        string
-	requestValues map[string]string
-}
-
-// PolicyDecision is the resolved output produced by JDM evaluation before 4-stage scoring.
-type PolicyDecision struct {
-	Mode              string         `json:"mode"`
-	Weights           PolicyWeights  `json:"weights"`
-	UseTagWeights     bool           `json:"use_tag_weights"`
-	Filters           PolicyFilters  `json:"filters"`
-	MaxAnswers        int            `json:"max_answers"`
-	TTL               int            `json:"ttl"`
-	Routing           *BranchRouting `json:"routing,omitempty"`
-	explicitTTL       bool
-	MatchedNodes      []string `json:"matched_nodes"`
-	MatchedConditions []string `json:"matched_conditions"`
-}
-
 // DefaultPolicyConfig returns the defaults for the selected policy strategy.
 func DefaultPolicyConfig(strategy string) PolicyConfig {
 	mode := model.DNSPolicyStrategySmart
@@ -461,173 +430,40 @@ func compileSwitchFlowContent(data FlowNodeData, request *JDMRequestFields) (JDM
 	return JDMSwitchContent{HitPolicy: hitPolicy, Statements: stmts}, nil
 }
 
-func (p *condParser) parseGroupedExpr() (bool, error) {
-	p.pos++
-	val, err := p.parseOr()
-	if err != nil {
-		return false, err
+func buildExpressionsFromAction(data FlowNodeData) []JDMExpressionItem {
+	exps := make([]JDMExpressionItem, 0, defaultExprCap)
+	mode := strings.TrimSpace(data.Mode)
+	if mode == "" {
+		mode = model.DNSPolicyStrategySmart
 	}
-	closeTok, ok := p.next()
-	if !ok || closeTok.kind != tokKindRParen {
-		return false, fmt.Errorf("missing ')'")
-	}
-	return val, nil
-}
+	exps = append(exps, JDMExpressionItem{ID: jdmKeyMode, Key: jdmKeyMode, Value: strconv.Quote(mode)})
 
-func (p *condParser) parseStringCall(function string) (bool, error) {
-	p.pos++
-	if openTok, ok := p.next(); !ok || openTok.kind != tokKindLParen {
-		return false, fmt.Errorf("expected '(' after %s", function)
+	if data.Weights != nil {
+		exps = append(exps,
+			JDMExpressionItem{ID: "w_lat", Key: jdmKeyWeightLat, Value: formatFloatExpr(data.Weights.Latency)},
+			JDMExpressionItem{ID: "w_load", Key: jdmKeyWeightLoad, Value: formatFloatExpr(data.Weights.Load)},
+			JDMExpressionItem{ID: "w_geo", Key: jdmKeyWeightGeo, Value: formatFloatExpr(data.Weights.Geo)},
+		)
 	}
-	aTok, ok := p.next()
-	if !ok {
-		return false, fmt.Errorf("expected arg1")
+	if data.UseTagWeights != nil {
+		exps = append(exps, JDMExpressionItem{ID: "use_tags", Key: jdmKeyUseTags, Value: strconv.FormatBool(*data.UseTagWeights)})
 	}
-	if commaTok, ok := p.next(); !ok || commaTok.kind != tokKindComma {
-		return false, fmt.Errorf("expected ',' in %s", function)
-	}
-	bTok, ok := p.next()
-	if !ok {
-		return false, fmt.Errorf("expected arg2")
-	}
-	if closeTok, ok := p.next(); !ok || closeTok.kind != tokKindRParen {
-		return false, fmt.Errorf("expected ')' after %s", function)
-	}
-	left, right := p.resolveValue(aTok), p.resolveValue(bTok)
-	switch function {
-	case "startsWith":
-		return strings.HasPrefix(left, right), nil
-	case "matches":
-		return regexp.MatchString(right, left)
-	default:
-		return strings.Contains(strings.ToLower(left), strings.ToLower(right)), nil
-	}
-}
-
-func (p *condParser) parseComparisonExpr() (bool, error) {
-	lhs, ok := p.next()
-	if !ok {
-		return false, fmt.Errorf("expected operand")
-	}
-	if lhs.kind == tokKindIdent && (lhs.val == boolLiteralTrue || lhs.val == boolLiteralFalse) {
-		if op, hasOp := p.peek(); !hasOp || op.kind != tokKindOp || op.val == "&&" || op.val == "||" {
-			return lhs.val == boolLiteralTrue, nil
+	if data.Filters != nil {
+		if len(data.Filters.NodeIDs) > 0 {
+			exps = append(exps, JDMExpressionItem{ID: "f_nodes", Key: jdmKeyFilterNodes, Value: marshalStringSliceExpr(data.Filters.NodeIDs)})
+		}
+		if len(data.Filters.Countries) > 0 {
+			exps = append(exps, JDMExpressionItem{ID: "f_countries", Key: jdmKeyFilterCtry, Value: marshalStringSliceExpr(data.Filters.Countries)})
+		}
+		if len(data.Filters.Tags) > 0 {
+			exps = append(exps, JDMExpressionItem{ID: "f_tags", Key: jdmKeyFilterTags, Value: marshalStringSliceExpr(data.Filters.Tags)})
 		}
 	}
-	opTok, ok := p.next()
-	if !ok || opTok.kind != tokKindOp {
-		return false, fmt.Errorf("expected comparison operator")
+	if data.MaxAnswers != nil && *data.MaxAnswers > 0 {
+		exps = append(exps, JDMExpressionItem{ID: jdmKeyMaxAnswers, Key: jdmKeyMaxAnswers, Value: strconv.Itoa(*data.MaxAnswers)})
 	}
-	leftStr := p.resolveValue(lhs)
-	switch opTok.val {
-	case "==", "!=":
-		return p.evalEqualityOp(leftStr, opTok.val)
-	case opContains:
-		rhs, ok := p.next()
-		if !ok {
-			return false, fmt.Errorf("expected rhs value")
-		}
-		return strings.Contains(strings.ToLower(leftStr), strings.ToLower(p.resolveValue(rhs))), nil
-	case opIn:
-		return p.evalInListOp(leftStr)
-	case ">=", "<":
-		return p.evalNumericOp(leftStr, opTok.val)
-	default:
-		return false, fmt.Errorf("unsupported operator %q", opTok.val)
+	if data.TTL != nil && *data.TTL > 0 {
+		exps = append(exps, JDMExpressionItem{ID: jdmKeyTTL, Key: jdmKeyTTL, Value: strconv.Itoa(*data.TTL)})
 	}
-}
-
-func (p *condParser) evalNumericOp(leftStr, op string) (bool, error) {
-	right, ok := p.next()
-	lhs, leftErr := strconv.Atoi(leftStr)
-	rhs, rightErr := strconv.Atoi(p.resolveValue(right))
-	if !ok || leftErr != nil || rightErr != nil {
-		return false, fmt.Errorf("expected numeric operands for %q", op)
-	}
-	if op == "<" {
-		return lhs < rhs, nil
-	}
-	return lhs >= rhs, nil
-}
-
-func (p *condParser) evalEqualityOp(leftStr, op string) (bool, error) {
-	rhs, ok := p.next()
-	if !ok {
-		return false, fmt.Errorf("expected rhs value")
-	}
-	eq := strings.EqualFold(leftStr, p.resolveValue(rhs))
-	if op == "!=" {
-		return !eq, nil
-	}
-	return eq, nil
-}
-
-func (p *condParser) evalInListOp(leftStr string) (bool, error) {
-	listVals, err := p.parseList()
-	if err != nil {
-		return false, err
-	}
-	for _, item := range listVals {
-		if strings.EqualFold(leftStr, item) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (p *condParser) parseList() ([]string, error) {
-	openTok, ok := p.next()
-	if !ok || openTok.kind != tokKindLBrack {
-		return nil, fmt.Errorf("expected '[' after in")
-	}
-	var values []string
-	for {
-		tok, ok := p.peek()
-		if !ok {
-			return nil, fmt.Errorf("unterminated '['")
-		}
-		if tok.kind == tokKindRBrack {
-			p.pos++
-			break
-		}
-		valTok, _ := p.next()
-		values = append(values, p.resolveValue(valTok))
-		if nextTok, ok := p.peek(); ok && nextTok.kind == tokKindComma {
-			p.pos++
-		}
-	}
-	return values, nil
-}
-
-func (p *condParser) resolveValue(tok condToken) string {
-	if tok.kind == tokKindString || tok.kind == tokKindNumber {
-		return tok.val
-	}
-	switch strings.ToLower(tok.val) {
-	case "client.country":
-		return strings.ToUpper(strings.TrimSpace(p.ctx.Country))
-	case "client.region":
-		return strings.ToUpper(strings.TrimSpace(p.ctx.Region))
-	case "client.asn":
-		return strconv.FormatUint(uint64(p.ctx.ASN), decimalBase)
-	case "client.continent":
-		return strings.ToUpper(strings.TrimSpace(p.ctx.Continent))
-	case "client.asn_name":
-		return p.ctx.ASNName
-	case "client.asn_name_folded":
-		return strings.ToLower(p.ctx.ASNName)
-	case "client.ip_bits":
-		return p.ctx.ipBits
-	case "client.ip_family":
-		return strings.ToLower(strings.TrimSpace(p.ctx.IPFamily))
-	case "domain":
-		return strings.ToLower(strings.TrimSpace(p.ctx.Domain))
-	case predicateQType:
-		return strings.ToUpper(strings.TrimSpace(p.ctx.QType))
-	default:
-		if value, ok := p.ctx.requestValues[tok.val]; ok {
-			return value
-		}
-		return tok.val
-	}
+	return exps
 }

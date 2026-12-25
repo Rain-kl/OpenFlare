@@ -87,7 +87,6 @@ impl SnapshotStore {
         }
     }
 
-    #[allow(dead_code)]
     pub fn load(&self) -> Arc<CompiledSnapshot> {
         self.current.load_full()
     }

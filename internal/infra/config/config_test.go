@@ -250,9 +250,9 @@ clickhouse:
 	if cfg.Database.Enabled || cfg.Database.SQLitePath != ":memory:" {
 		t.Fatalf("Database in TestMode = %+v, want disabled + :memory:", cfg.Database)
 	}
-	if cfg.Redis.Enabled || cfg.SmartDNS.Enabled || cfg.ClickHouse.Enabled {
-		t.Fatalf("external services should be disabled in TestMode: redis=%v smartdns=%v ch=%v",
-			cfg.Redis.Enabled, cfg.SmartDNS.Enabled, cfg.ClickHouse.Enabled)
+	if cfg.Redis.Enabled || cfg.ClickHouse.Enabled {
+		t.Fatalf("external services should be disabled in TestMode: redis=%v ch=%v",
+			cfg.Redis.Enabled, cfg.ClickHouse.Enabled)
 	}
 }
 

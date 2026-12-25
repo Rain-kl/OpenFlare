@@ -1,11 +1,10 @@
 # SmartDNS
 
-Route `A` and `AAAA` answers based on client geography, network topology, and live node capacity using embedded or standalone SmartDNS instances.
+Route `A` and `AAAA` answers based on client geography, network topology, and live node capacity using standalone `openflare-dns` authoritative instances.
 
 ## 1. Deploy and Enable
 
-- **Embedded mode (lightweight)**: Set `smartdns.enabled: true` in Server configuration (default `:53`) and expose `53/UDP` and `53/TCP`.
-- **Standalone mode (production)**: Deploy `openflare-dns` on dedicated hosts via [Deploy SmartDNS](../deployment/openflare-dns.md) and register with a discovery token.
+- **Standalone deployment**: Deploy `openflare-dns` on dedicated hosts or containers via [Deploy SmartDNS](../deployment/openflare-dns.md) and register with a discovery or instance token.
 
 > On Linux hosts running `systemd-resolved`, disable its stub listener before binding port `53`.
 

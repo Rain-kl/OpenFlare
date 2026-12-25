@@ -17,9 +17,10 @@ const (
 	errInstanceQuarantined     = cpdns.InstanceQuarantinedMessage
 	errTokenInvalid            = cpdns.InstanceTokenInvalidMessage
 	errDiscoveryTokenInvalid   = "invalid DNS discovery token" //nolint:gosec // user-facing error message, not a credential
-	errSimulatorDomainInvalid  = "valid domain is required for DNS resolution simulation"
-	errSimulatorIPInvalid      = "valid IPv4 or IPv6 client address is required"
-	errSimulatorQTypeInvalid   = "only A and AAAA record types are supported for simulation"
+	errSimulatorDomainInvalid = "valid domain is required for DNS resolution simulation"
+	errSimulatorIPInvalid     = "valid IPv4 or IPv6 client address is required"
+	errSimulatorQTypeInvalid  = "only A and AAAA record types are supported for simulation"
+	errSimulatorEmptyResponse = "openflare-dns returned an empty simulation response"
 	errSettingsInvalid         = "invalid SmartDNS configuration parameters"
 	errDelegationDomainInvalid = "invalid global delegation domain format"
 	errOverviewQueryFailed     = "failed to load SmartDNS overview statistics"
@@ -74,6 +75,8 @@ func abortSmartDNSError(c *gin.Context, err error, internalMsg string) {
 			response.AbortNotFound(c, le.Error())
 		case http.StatusConflict:
 			response.AbortConflict(c, le.Error())
+		case http.StatusServiceUnavailable, http.StatusBadGateway:
+			response.AbortWithError(c, le.StatusCode(), le.Error())
 		default:
 			response.AbortInternal(c, le.Error())
 		}

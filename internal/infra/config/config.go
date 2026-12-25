@@ -151,11 +151,10 @@ func applyTestModeOverrides(c *Model, lookupEnv func(string) (string, bool)) {
 		c.App.SessionSecret = "openflare-test-session-key-fixture"
 	}
 
-	// Disable DB/Redis/SmartDNS in tests to avoid accidental connections to local services.
+	// Disable DB/Redis in tests to avoid accidental connections to local services.
 	c.Database.Enabled = false
 	c.Database.SQLitePath = ":memory:"
 	c.Redis.Enabled = false
-	c.SmartDNS.Enabled = false
 
 	// Opt in with CLICKHOUSE_ENABLED=true for live integration tests (e.g. -tags live_ch).
 	if v, ok := lookupEnv("CLICKHOUSE_ENABLED"); !ok {
@@ -183,15 +182,6 @@ func applyDefaults(c *Model) {
 	}
 	if c.Otel.TracerName == "" {
 		c.Otel.TracerName = "github.com/Rain-kl/OpenFlare"
-	}
-	if strings.TrimSpace(c.SmartDNS.ListenAddr) == "" {
-		c.SmartDNS.ListenAddr = ":53"
-	}
-	if strings.TrimSpace(c.SmartDNS.EmbeddedName) == "" {
-		c.SmartDNS.EmbeddedName = "Embedded SmartDNS"
-	}
-	if strings.TrimSpace(c.SmartDNS.DataDir) == "" {
-		c.SmartDNS.DataDir = "data/smartdns"
 	}
 	if len(c.Worker.Queues) == 0 {
 		c.Worker.Queues = []QueueConfig{
@@ -441,13 +431,6 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	c.Otel.ExportProtocol = strings.ToLower(strings.TrimSpace(protocol))
 	c.Otel.SamplingRate = env.float64Val("OTEL_SAMPLING_RATE", c.Otel.SamplingRate)
 	c.Otel.TracerName = env.str("OTEL_TRACER_NAME", c.Otel.TracerName)
-
-	// ─── SmartDNS ───
-	c.SmartDNS.Enabled = env.boolVal("SMARTDNS_ENABLED", c.SmartDNS.Enabled)
-	c.SmartDNS.ListenAddr = env.str("SMARTDNS_LISTEN_ADDR", c.SmartDNS.ListenAddr)
-	c.SmartDNS.BinaryPath = env.str("SMARTDNS_BINARY_PATH", c.SmartDNS.BinaryPath)
-	c.SmartDNS.EmbeddedName = env.str("SMARTDNS_EMBEDDED_NAME", c.SmartDNS.EmbeddedName)
-	c.SmartDNS.DataDir = env.str("SMARTDNS_DATA_DIR", c.SmartDNS.DataDir)
 
 	// ─── Worker ───
 	c.Worker.Concurrency = env.intVal("WORKER_CONCURRENCY", c.Worker.Concurrency)

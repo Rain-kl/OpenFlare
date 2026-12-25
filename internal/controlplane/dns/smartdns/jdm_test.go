@@ -7,11 +7,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -85,48 +82,16 @@ func TestCompilePresetAndFlowGraphJDM(t *testing.T) {
 
 	compiled, err := CompileFlowGraphToJDM(graph)
 	require.NoError(t, err)
-
-	base := PolicyDecision{Mode: "smart", MaxAnswers: 2, TTL: 30}
-	cnRes, err := EvaluateJDM(compiled, base, EvalContext{Country: "CN", ASN: 4134, IPFamily: "ipv4", Domain: "app.example.com", QType: "A"})
+	var compiledDoc JDMDocument
+	require.NoError(t, json.Unmarshal([]byte(compiled), &compiledDoc))
+	require.Len(t, compiledDoc.Nodes, 5)
+	swContent, err := parseSwitchContent(compiledDoc.Nodes[1].Content)
 	require.NoError(t, err)
-	assert.Equal(t, "smart", cnRes.Mode)
-	assert.InDelta(t, 0.7, cnRes.Weights.Latency, 1e-6)
-	assert.Equal(t, []string{"optimized"}, cnRes.Filters.Tags)
-	assert.Equal(t, 3, cnRes.MaxAnswers)
-	assert.Equal(t, 120, cnRes.TTL)
-	assert.True(t, cnRes.UseTagWeights)
-
-	usRes, err := EvaluateJDM(compiled, base, EvalContext{Country: "US", ASN: 15169, IPFamily: "ipv4", Domain: "app.example.com", QType: "A"})
-	require.NoError(t, err)
-	assert.Equal(t, "load_balance", usRes.Mode)
-	assert.False(t, usRes.UseTagWeights)
-
-	input := SelectInput{
-		Domain: "app.example.com",
-		QType:  "A",
-		Policy: protocol.DNSSnapshotPolicy{
-			StrategyType: model.DNSPolicyStrategyCustom, MaxAnswers: 2, TTL: 30, JDMJSON: compiled,
-		},
-		Nodes: []protocol.DNSSnapshotNode{
-			{NodeID: "cn-1", IPv4: "192.0.2.1", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "optimized"}}},
-			{NodeID: "cn-2", IPv4: "192.0.2.2", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "optimized"}}},
-			{NodeID: "cn-3", IPv4: "192.0.2.3", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "optimized"}}},
-			{NodeID: "intl", IPv4: "192.0.2.4", Status: "online"},
-		},
-		Client: qualityapi.ClientProfile{CountryISO: "CN", ASN: 4134},
-	}
-	cnSelection := SelectNodes(input)
-	assert.Len(t, cnSelection.Answers, 3)
-	assert.Equal(t, 120, cnSelection.TTL)
-	input.Client = qualityapi.ClientProfile{CountryISO: "US", ASN: 15169}
-	usSelection := SelectNodes(input)
-	assert.Len(t, usSelection.Answers, 1)
-	assert.Equal(t, 30, usSelection.TTL)
-
-	graph.Nodes[3].Data.MaxAnswers = nil
-	input.Policy.JDMJSON, err = CompileFlowGraphToJDM(graph)
-	require.NoError(t, err)
-	assert.Len(t, SelectNodes(input).Answers, 2)
+	assert.Equal(t, `client.country == "CN" && client.asn in [4134, 4809]`, swContent.Statements[0].Condition)
+	assert.Equal(t, "", swContent.Statements[1].Condition)
+	assert.Contains(t, compiled, `"filters.tags"`)
+	assert.Contains(t, compiled, `"max_answers"`)
+	assert.Contains(t, compiled, `"ttl"`)
 
 	graph.Nodes[3].Data.MaxAnswers = intPtr(17)
 	_, err = CompileFlowGraphToJDM(graph)
@@ -212,68 +177,6 @@ func TestVisualBranchRouting(t *testing.T) {
 	fixture, err := os.ReadFile("../../../../components/dns/src/testdata/branch-routing.jdm.json")
 	require.NoError(t, err)
 	require.JSONEq(t, string(fixture), compiled)
-
-	nodes := []protocol.DNSSnapshotNode{
-		{NodeID: "hk-1", IPv4: "192.0.2.1", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "hk-cn2"}}, CPUUsagePercent: 80},
-		{NodeID: "hk-2", IPv4: "192.0.2.2", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "hk-cn2"}}, BandwidthMbps: 80, CapacityBandwidthMbps: 100},
-		{NodeID: "hk-3", IPv4: "192.0.2.3", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "hk-cn2"}}, ActiveConnections: 80, CapacityConnections: 100},
-		{NodeID: "us-cn2", IPv4: "192.0.2.4", Status: "online", Tags: []protocol.DNSSnapshotTag{{Slug: "us-cn2"}}},
-		{NodeID: "intl", IPv4: "192.0.2.5", IPv6: "2001:db8::5", Status: "online"},
-		{NodeID: "pinned", IPv4: "192.0.2.6", Status: "online"},
-	}
-	input := SelectInput{
-		Client:    qualityapi.ClientProfile{ClientIP: "223.5.5.5", CountryISO: "CN", ASN: 4134, ASNName: "CHINANET Network"},
-		ClientKey: "223.5.5.0/24", Domain: "edge.example.com", QType: "A", Nodes: nodes,
-		Now:    time.Date(2026, time.December, 3, 11, 59, 0, 0, time.UTC),
-		Policy: protocol.DNSSnapshotPolicy{StrategyType: "custom", MaxAnswers: 2, TTL: 45, JDMJSON: compiled},
-	}
-	main := SelectNodes(input)
-	require.NoError(t, main.Err)
-	require.Len(t, main.Answers, 3)
-	require.Equal(t, 60, main.TTL)
-	input.Now = input.Now.Add(time.Minute)
-	peak := SelectNodes(input)
-	require.NoError(t, peak.Err)
-	require.Len(t, peak.Answers, 1)
-	require.Equal(t, "us-cn2", peak.Answers[0].NodeID)
-	require.False(t, peak.FallbackUsed)
-	input.Now = input.Now.Add(4 * time.Hour)
-
-	nodes[0].CPUUsagePercent, nodes[1].BandwidthMbps, nodes[2].ActiveConnections = 81, 81, 81
-	overflow := SelectNodes(input)
-	require.NoError(t, overflow.Err)
-	require.Len(t, overflow.Answers, 1)
-	require.Equal(t, "us-cn2", overflow.Answers[0].NodeID)
-	require.Equal(t, "branch_backup_pool", overflow.FallbackReason)
-	require.Equal(t, 30, overflow.TTL)
-
-	nodes[3].Status = "offline"
-	drained := SelectNodes(input)
-	require.NoError(t, drained.Err)
-	require.Empty(t, drained.Answers)
-
-	input.QType = "AAAA"
-	suppressed := SelectNodes(input)
-	require.NoError(t, suppressed.Err)
-	require.Empty(t, suppressed.Answers)
-
-	input.Client = qualityapi.ClientProfile{ClientIP: "203.0.113.4"}
-	intlIPv6 := SelectNodes(input)
-	require.NoError(t, intlIPv6.Err)
-	require.Empty(t, intlIPv6.Answers)
-	input.QType = "A"
-	pinned := SelectNodes(input)
-	require.NoError(t, pinned.Err)
-	require.Len(t, pinned.Answers, 1)
-	require.Equal(t, "pinned", pinned.Answers[0].NodeID)
-
-	sourceBits := uint8(24)
-	input.ECSSourceBits = &sourceBits
-	intl := SelectNodes(input)
-	require.NoError(t, intl.Err)
-	require.Len(t, intl.Answers, 1)
-	require.Equal(t, "intl", intl.Answers[0].NodeID)
-	require.Equal(t, 45, intl.TTL)
 
 	graph.Nodes[1].Data.Cases[3].Match[2].Values = []string{"["}
 	_, err = CompileFlowGraphToJDM(graph)

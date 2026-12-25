@@ -217,7 +217,7 @@ func getSmartDNSOverview(ctx context.Context, _ identity, input map[string]strin
 
 // @ID openflare_smartdns_simulate
 // @Summary Simulate SmartDNS routing resolution
-// @Description Evaluate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring for a client IP and domain.
+// @Description Delegate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring to an online openflare-dns instance.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
@@ -227,7 +227,7 @@ func getSmartDNSOverview(ctx context.Context, _ identity, input map[string]strin
 // @Param policy_id query string false "Optional explicit decimal policy_id to test against"
 // @Param has_ecs query boolean false "Simulate EDNS Client Subnet presence"
 // @Success 200 {object} OperationResponse{data=SmartDNSSimulateSummary}
-// @Failure 400,401,403,404,500 {object} OperationResponse
+// @Failure 400,401,403,404,500,502,503 {object} OperationResponse
 // @x-automation {"cli":"smartdns simulate","scope":"dns:read","effect":"read","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/smartdns/simulate [get]
 func simulateSmartDNS(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
@@ -263,7 +263,7 @@ func simulateSmartDNS(ctx context.Context, _ identity, input map[string]string) 
 
 // @ID openflare_smartdns_instance_list
 // @Summary List SmartDNS worker instances
-// @Description List embedded and standalone SmartDNS instances without exposing worker access tokens.
+// @Description List registered SmartDNS instances without exposing worker access tokens.
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer

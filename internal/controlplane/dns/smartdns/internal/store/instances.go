@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Instance stores a registered embedded or standalone SmartDNS authoritative server instance.
+// Instance stores a registered standalone SmartDNS authoritative server instance.
 type Instance struct {
 	ID                    uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	InstanceID            string     `json:"instance_id" gorm:"column:instance_id;size:64;not null;uniqueIndex:uidx_of_dns_instances_instance_id"`
@@ -62,46 +62,7 @@ func (d *Instance) IsQuarantined() bool {
 	return d != nil && d.QuarantinedAt != nil && !d.QuarantinedAt.IsZero()
 }
 
-// EnsureEmbeddedDNSInstance upserts the controller-managed embedded SmartDNS instance record.
-func EnsureEmbeddedDNSInstance(ctx context.Context, instance *Instance) (*Instance, error) {
-	if instance == nil {
-		return nil, gorm.ErrRecordNotFound
-	}
-	var out Instance
-	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Where("instance_id = ?", instance.InstanceID).First(&out).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			out = *instance
-			return tx.Create(&out).Error
-		}
-		if err != nil {
-			return err
-		}
-		updates := map[string]any{
-			"name":          instance.Name,
-			"mode":          instance.Mode,
-			"listen_addr":   instance.ListenAddr,
-			"public_addr":   instance.PublicAddr,
-			"geo_name":      instance.GeoName,
-			"geo_latitude":  instance.GeoLatitude,
-			"geo_longitude": instance.GeoLongitude,
-			"version":       instance.Version,
-		}
-		if strings.TrimSpace(out.AccessToken) == "" && strings.TrimSpace(instance.AccessToken) != "" {
-			updates["access_token"] = instance.AccessToken
-		}
-		if err := tx.Model(&out).Updates(updates).Error; err != nil {
-			return err
-		}
-		return tx.Where("instance_id = ?", instance.InstanceID).First(&out).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ListDNSInstances returns all SmartDNS instances ordered with embedded instances first.
+// ListDNSInstances returns all SmartDNS instances ordered deterministically.
 func ListDNSInstances(ctx context.Context) ([]Instance, error) {
 	var items []Instance
 	if err := db.DB(ctx).Order("mode ASC, id ASC").Find(&items).Error; err != nil {

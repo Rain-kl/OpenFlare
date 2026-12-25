@@ -12,9 +12,105 @@ const (
 	HeaderDNSToken          = "X-DNS-Token"           //nolint:gosec // HTTP header name, not a credential
 	HeaderDNSDiscoveryToken = "X-DNS-Discovery-Token" //nolint:gosec // HTTP header name, not a credential
 
-	DNSWSMessageTypeSnapshotChanged = "dns_snapshot_changed"
-	DNSWSMessageTypeDisconnect      = "dns_disconnect"
+	DNSWSMessageTypeSnapshotChanged  = "dns_snapshot_changed"
+	DNSWSMessageTypeDisconnect       = "dns_disconnect"
+	DNSWSMessageTypeSimulateRequest  = "dns_simulate_request"
+	DNSWSMessageTypeSimulateResponse = "dns_simulate_response"
 )
+
+// DNSSimulateRequestPayload asks an online openflare-dns instance to simulate routing over the control WebSocket.
+type DNSSimulateRequestPayload struct {
+	RequestID string             `json:"request_id"`
+	Domain    string             `json:"domain"`
+	QType     string             `json:"qtype"`
+	ClientIP  string             `json:"client_ip"`
+	PolicyID  *uint              `json:"policy_id,omitempty"`
+	HasECS    *bool              `json:"has_ecs,omitempty"`
+	Policy    *DNSSnapshotPolicy `json:"policy,omitempty"`
+}
+
+// DNSSimulateResponsePayload returns an openflare-dns simulation result or structured error over WebSocket.
+type DNSSimulateResponsePayload struct {
+	RequestID string             `json:"request_id"`
+	Result    *DNSSimulateResult `json:"result,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	Status    int                `json:"status,omitempty"`
+}
+
+// DNSSimulateClient exposes resolved client Geo/ASN metadata reported by openflare-dns during simulation.
+type DNSSimulateClient struct {
+	ClientIP      string   `json:"client_ip"`
+	ClientPrefix  string   `json:"client_prefix"`
+	IPFamily      string   `json:"ip_family"`
+	ASN           uint32   `json:"asn"`
+	ASNName       string   `json:"asn_name,omitempty"`
+	CountryISO    string   `json:"country_iso"`
+	RegionCode    string   `json:"region_code,omitempty"`
+	CityName      string   `json:"city_name,omitempty"`
+	Latitude      *float64 `json:"latitude,omitempty"`
+	Longitude     *float64 `json:"longitude,omitempty"`
+	GeoAccuracyKm float64  `json:"geo_accuracy_km"`
+	GeoSource     string   `json:"geo_source"`
+	AnycastStatus string   `json:"anycast_status,omitempty"`
+}
+
+// DNSSelectedAnswer represents a chosen node IP answer and its score from openflare-dns.
+type DNSSelectedAnswer struct {
+	NodeID string  `json:"node_id"`
+	Name   string  `json:"name"`
+	IP     string  `json:"ip"`
+	Score  float64 `json:"score"`
+} // @name apps_openflare_smartdns.SelectedAnswer
+
+// DNSCandidateTrace captures per-node scoring breakdown returned by openflare-dns during simulation.
+type DNSCandidateTrace struct {
+	NodeID          string  `json:"node_id"`
+	Name            string  `json:"name"`
+	IP              string  `json:"ip"`
+	Eligible        bool    `json:"eligible"`
+	Overloaded      bool    `json:"overloaded"`
+	Selected        bool    `json:"selected"`
+	ExclusionReason string  `json:"exclusion_reason,omitempty"`
+	SourceTier      string  `json:"source_tier,omitempty"`
+	EffectiveRTTMs  float64 `json:"effective_rtt_ms"`
+	RTTP95Ms        float64 `json:"rtt_p95_ms,omitempty"`
+	P95Weight       float64 `json:"p95_weight,omitempty"`
+	LossRate        float64 `json:"loss_rate"`
+	Confidence      float64 `json:"confidence,omitempty"`
+	QualityState    string  `json:"quality_state,omitempty"`
+	ExplorePriority float64 `json:"explore_priority,omitempty"`
+	LoadIndex       float64 `json:"load_index"`
+	LatencyScore    float64 `json:"latency_score"`
+	LoadScore       float64 `json:"load_score"`
+	GeoScore        float64 `json:"geo_score"`
+	TagMultiplier   float64 `json:"tag_multiplier"`
+	FinalScore      float64 `json:"final_score"`
+} // @name apps_openflare_smartdns.CandidateTrace
+
+// DNSSelectionResult contains the selected DNS answers, matched policy branch, and scoring trace.
+type DNSSelectionResult struct {
+	PolicyID          uint                `json:"policy_id"`
+	PolicyName        string              `json:"policy_name"`
+	Mode              string              `json:"mode"`
+	TTL               int                 `json:"ttl"`
+	FallbackUsed      bool                `json:"fallback_used"`
+	FallbackReason    string              `json:"fallback_reason,omitempty"`
+	HysteresisApplied bool                `json:"hysteresis_applied"`
+	ExplorationUsed   bool                `json:"exploration_used"`
+	ExploredNodeID    string              `json:"explored_node_id,omitempty"`
+	MatchedNodes      []string            `json:"matched_nodes"`
+	MatchedConditions []string            `json:"matched_conditions"`
+	Answers           []DNSSelectedAnswer `json:"answers"`
+	Candidates        []DNSCandidateTrace `json:"candidates"`
+} // @name apps_openflare_smartdns.SelectionResult
+
+// DNSSimulateResult combines client context and 4-stage SmartDNS selection trace from openflare-dns.
+type DNSSimulateResult struct {
+	Domain    string             `json:"domain"`
+	QType     string             `json:"qtype"`
+	Client    DNSSimulateClient  `json:"client"`
+	Selection DNSSelectionResult `json:"selection"`
+}
 
 // DNSInstanceRegisterRequest self-registers a standalone openflare-dns instance via discovery token.
 type DNSInstanceRegisterRequest struct {

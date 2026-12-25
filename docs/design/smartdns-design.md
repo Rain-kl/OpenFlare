@@ -15,9 +15,9 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 ---
 
-## 2. 权威解析数据面 (`openflare-dns` 与内嵌引擎)
+## 2. 权威解析数据面 (`openflare-dns`)
 
-系统支持 **独立 Rust 高性能实例 (`openflare-dns`)** 与 **控制面内嵌 Go 引擎** 两种运行形态，共享一致的查询语义与评分规则：
+SmartDNS 仅保留 **独立 Rust 高性能实例 (`openflare-dns`)** 作为唯一权威解析与选点求值实现，控制面不再内嵌 Go DNS 服务：
 
 * **网络监听与协议合规（`components/dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
 * **EDNS0 ECS、RRL 与 L1 缓存**。独立 Rust 实例的每份快照都有独立的 L1 应答缓存。请求通过来源限流后，实例按域名、记录类型、标准化客户端前缀和 ECS 来源前缀长度查找 A、AAAA 应答。命中时直接返回记录，未命中时再检查权威范围并匹配策略。含客户端 IP/CIDR 或时段条件的策略不写入应答缓存。IP/CIDR 只检查 ECS 已提供的地址位数，作用域结合该策略的最长匹配前缀与请求的 ECS 长度计算。分支空应答的 SOA 负缓存 TTL 为 `0`。
@@ -26,9 +26,9 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 ---
 
-## 3. 双端同源的 JDM 编排与 4 阶段选点算法
+## 3. JDM 编排与 4 阶段选点算法
 
-Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、JDM 编译和求值。内嵌 DNS 与模拟器调用同一套 Go 选点逻辑。Rust 数据面（`components/dns/src/engine.rs`）读取同一快照形态并实现对应的 JDM 语义和四阶段选点算法。
+Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、校验与 JDM 编译。Rust 数据面（`components/dns/src/engine.rs`）是唯一执行 JDM 求值与四阶段选点算法的引擎；控制台决策模拟器通过 `/api/v1/dns-agent/ws` 委派在线的 `openflare-dns` 实例执行并返回带 trace 的评分详情。
 
 1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
 2. **多维度评分模型**：

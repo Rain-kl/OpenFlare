@@ -1,7 +1,11 @@
-use crate::geo::{ClientProfile, haversine_km};
+use crate::geo::{ClientProfile, GeoLookup, haversine_km};
 use crate::policy_context::{BranchRouting, PolicyContext};
-use crate::protocol::{SnapshotEnvelope, SnapshotNode, SnapshotPolicy};
+use crate::protocol::{
+    CandidateTrace, SelectedAnswerTrace, SelectionTrace, SimulateClientContext, SimulateResult,
+    SimulateWsRequest, SnapshotEnvelope, SnapshotNode, SnapshotPolicy,
+};
 use crate::quality::QualityOracle;
+use crate::snapshot::CompiledSnapshot;
 use anyhow::{Context, Result, ensure};
 use moka::sync::Cache;
 use serde_json::Value;
@@ -13,6 +17,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use zen_engine::Decision;
 use zen_engine::DecisionEngine;
+use zen_engine::EvaluationOptions;
+use zen_engine::EvaluationTrace;
 use zen_engine::Variable;
 use zen_engine::model::DecisionContent;
 
@@ -304,12 +310,237 @@ struct ScoredCandidate<'a> {
     load_index: f64,
     peak_utilization: f64,
     effective_rtt_ms: f64,
+    rtt_p95_ms: f64,
+    p95_weight: f64,
+    loss_rate: f64,
+    confidence: f64,
+    quality_state: String,
     source_tier: &'static str,
     explore_priority: f64,
+    s_lat: f64,
+    s_load: f64,
+    s_geo: f64,
+    tag_mult: f64,
     final_score: f64,
     sort_rank: f64,
 }
 
+#[derive(Debug)]
+pub struct SimulateError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl SimulateError {
+    fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
+struct SelectionRun {
+    output: SelectionOutput,
+    trace: Option<SelectionTrace>,
+}
+
+fn round4(value: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    (value * 10_000.0).round() / 10_000.0
+}
+
+fn candidate_trace_from_scored(
+    scored: &ScoredCandidate<'_>,
+    eligible: bool,
+    overloaded: bool,
+    exclusion_reason: &str,
+) -> CandidateTrace {
+    CandidateTrace {
+        node_id: scored.node.node_id.clone(),
+        name: scored.node.name.clone(),
+        ip: scored.ip.to_string(),
+        eligible,
+        overloaded,
+        selected: false,
+        exclusion_reason: exclusion_reason.to_string(),
+        source_tier: scored.source_tier.to_string(),
+        effective_rtt_ms: round4(scored.effective_rtt_ms),
+        rtt_p95_ms: round4(scored.rtt_p95_ms),
+        p95_weight: round4(scored.p95_weight),
+        loss_rate: round4(scored.loss_rate),
+        confidence: round4(scored.confidence.clamp(0.0, 1.0)),
+        quality_state: scored.quality_state.clone(),
+        explore_priority: round4(scored.explore_priority.clamp(0.0, 1.0)),
+        load_index: round4(scored.load_index),
+        latency_score: round4(scored.s_lat),
+        load_score: round4(scored.s_load),
+        geo_score: round4(scored.s_geo),
+        tag_multiplier: round4(scored.tag_mult),
+        final_score: round4(scored.final_score),
+    }
+}
+
+fn empty_candidate_trace(
+    node: &SnapshotNode,
+    ip: Option<IpAddr>,
+    reason: &str,
+) -> CandidateTrace {
+    CandidateTrace {
+        node_id: node.node_id.clone(),
+        name: node.name.clone(),
+        ip: ip.map(|addr| addr.to_string()).unwrap_or_default(),
+        eligible: false,
+        overloaded: false,
+        selected: false,
+        exclusion_reason: reason.to_string(),
+        source_tier: String::new(),
+        effective_rtt_ms: 0.0,
+        rtt_p95_ms: 0.0,
+        p95_weight: 0.0,
+        loss_rate: 0.0,
+        confidence: 0.0,
+        quality_state: String::new(),
+        explore_priority: 0.0,
+        load_index: 0.0,
+        latency_score: 0.0,
+        load_score: 0.0,
+        geo_score: 0.0,
+        tag_multiplier: 0.0,
+        final_score: 0.0,
+    }
+}
+
+fn pool_filter_exclusion_reason(
+    node: &SnapshotNode,
+    params: &PolicyParams,
+) -> Option<&'static str> {
+    if !params.filter_node_ids.is_empty()
+        && !params
+            .filter_node_ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&node.node_id))
+    {
+        return Some("filtered_node_id");
+    }
+    if !params.filter_countries.is_empty()
+        && !params
+            .filter_countries
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(&node.country))
+    {
+        return Some("filtered_country");
+    }
+    if !params.filter_network_groups.is_empty()
+        && !params
+            .filter_network_groups
+            .iter()
+            .any(|g| g.eq_ignore_ascii_case(&node.network_group))
+    {
+        return Some("filtered_network_group");
+    }
+    None
+}
+
+pub async fn simulate_resolution(
+    snap: &CompiledSnapshot,
+    geo: &GeoLookup,
+    req: SimulateWsRequest,
+    now_unix_secs: u64,
+) -> Result<SimulateResult, SimulateError> {
+    let domain = normalize_domain(&req.domain);
+    if domain.is_empty() {
+        return Err(SimulateError::new(
+            400,
+            "valid domain is required for DNS resolution simulation",
+        ));
+    }
+    let client_ip: IpAddr = req
+        .client_ip
+        .trim()
+        .parse()
+        .map_err(|_| SimulateError::new(400, "valid IPv4 or IPv6 client address is required"))?;
+    let qtype = {
+        let trimmed = req.qtype.trim().to_ascii_uppercase();
+        if trimmed.is_empty() {
+            "A".to_string()
+        } else {
+            trimmed
+        }
+    };
+    if qtype != "A" && qtype != "AAAA" {
+        return Err(SimulateError::new(
+            400,
+            "only A and AAAA record types are supported for simulation",
+        ));
+    }
+
+    let compiled_override: Option<CompiledPolicy>;
+    let policy = if let Some(raw_policy) = req.policy {
+        compiled_override = Some(CompiledPolicy::compile(raw_policy));
+        compiled_override.as_ref().expect("compiled override")
+    } else if let Some(policy_id) = req.policy_id.filter(|id| *id > 0) {
+        snap.policies
+            .iter()
+            .find(|p| p.raw.id == policy_id)
+            .ok_or_else(|| SimulateError::new(404, "DNS routing policy not found"))?
+    } else {
+        match_policy(&snap.raw, &snap.policies, &domain)
+            .ok_or_else(|| SimulateError::new(404, "DNS routing policy not found"))?
+    };
+
+    let answer_family = if qtype == "AAAA" { "ipv6" } else { "ipv4" };
+    let mut client = geo.lookup_client(client_ip, answer_family);
+    client.from_ecs = req.has_ecs.unwrap_or(false);
+    let geo_source = if client.latitude.is_some() && client.longitude.is_some() {
+        "city"
+    } else if !client.country_iso.is_empty() {
+        "country"
+    } else {
+        "unknown"
+    };
+    let client_ctx = SimulateClientContext {
+        client_ip: client.client_ip.clone(),
+        client_prefix: client.client_prefix.clone(),
+        ip_family: client.ip_family.clone(),
+        asn: client.asn,
+        asn_name: client.asn_name.clone(),
+        country_iso: client.country_iso.clone(),
+        region_code: client.region_code.clone(),
+        city_name: String::new(),
+        latitude: client.latitude,
+        longitude: client.longitude,
+        geo_accuracy_km: 0.0,
+        geo_source: geo_source.to_string(),
+        anycast_status: String::new(),
+    };
+
+    let run = evaluate_and_select_inner(
+        &snap.oracle,
+        &snap.raw.nodes,
+        policy,
+        &client,
+        &domain,
+        &qtype,
+        None,
+        Instant::now(),
+        now_unix_secs,
+        true,
+    )
+    .await
+    .map_err(|err| SimulateError::new(500, err.to_string()))?;
+
+    Ok(SimulateResult {
+        domain,
+        qtype,
+        client: client_ctx,
+        selection: run.trace.expect("simulation trace requested"),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn evaluate_and_select(
     oracle: &dyn QualityOracle,
     nodes: &[SnapshotNode],
@@ -321,9 +552,40 @@ pub async fn evaluate_and_select(
     now: Instant,
     now_unix_secs: u64,
 ) -> Result<SelectionOutput> {
+    Ok(evaluate_and_select_inner(
+        oracle,
+        nodes,
+        policy,
+        client,
+        domain,
+        qtype,
+        hysteresis,
+        now,
+        now_unix_secs,
+        false,
+    )
+    .await?
+    .output)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn evaluate_and_select_inner(
+    oracle: &dyn QualityOracle,
+    nodes: &[SnapshotNode],
+    policy: &CompiledPolicy,
+    client: &ClientProfile,
+    domain: &str,
+    qtype: &str,
+    hysteresis: Option<&HysteresisTracker>,
+    now: Instant,
+    now_unix_secs: u64,
+    collect_trace: bool,
+) -> Result<SelectionRun> {
     let mut params = PolicyParams::from_policy(&policy.raw);
     let clean_domain = normalize_domain(domain);
     let upper_qtype = qtype.to_ascii_uppercase();
+    let mut matched_nodes = Vec::new();
+    let mut matched_conditions = Vec::new();
 
     if let Some(decision) = policy
         .decision
@@ -334,21 +596,42 @@ pub async fn evaluate_and_select(
         let ctx_val = policy
             .context
             .request(client, &clean_domain, &upper_qtype, now_unix_secs)?;
-        let val = evaluate_decision(decision, ctx_val).await?;
-        ensure!(!val.is_null(), "SmartDNS decision did not reach an output");
-        params.apply_jdm_result(val)?;
+        let eval = evaluate_decision(decision, ctx_val, collect_trace).await?;
+        matched_nodes = eval.matched_nodes;
+        matched_conditions = eval.matched_conditions;
+        ensure!(
+            !eval.value.is_null(),
+            "SmartDNS decision did not reach an output"
+        );
+        params.apply_jdm_result(eval.value)?;
     }
     if params
         .routing
         .as_ref()
         .is_some_and(|routing| routing.no_data)
     {
-        return Ok(SelectionOutput {
+        let output = SelectionOutput {
             answers: Vec::new(),
             ttl: params.ttl,
             exploration_used: false,
             branch_scoped: true,
+        };
+        let trace = collect_trace.then(|| SelectionTrace {
+            policy_id: policy.raw.id,
+            policy_name: policy.raw.name.clone(),
+            mode: params.mode.clone(),
+            ttl: params.ttl,
+            fallback_used: false,
+            fallback_reason: String::new(),
+            hysteresis_applied: false,
+            exploration_used: false,
+            explored_node_id: String::new(),
+            matched_nodes,
+            matched_conditions,
+            answers: Vec::new(),
+            candidates: Vec::new(),
         });
+        return Ok(SelectionRun { output, trace });
     }
 
     let is_v6 = upper_qtype == "AAAA";
@@ -357,16 +640,32 @@ pub async fn evaluate_and_select(
     let mut unfiltered_online: Vec<ScoredCandidate<'_>> = Vec::new();
     let mut any_non_quarantined: Vec<ScoredCandidate<'_>> = Vec::new();
     let mut backup = Vec::new();
+    let mut candidate_traces = if collect_trace {
+        Vec::with_capacity(nodes.len())
+    } else {
+        Vec::new()
+    };
 
     for node in nodes {
         if node.quarantined {
+            if collect_trace {
+                let ip = pick_node_ip(node, is_v6);
+                candidate_traces.push(empty_candidate_trace(node, ip, "quarantined"));
+            }
             continue;
         }
         let Some(ip) = pick_node_ip(node, is_v6) else {
+            if collect_trace {
+                let reason = if is_v6 { "missing_aaaa" } else { "missing_a" };
+                candidate_traces.push(empty_candidate_trace(node, None, reason));
+            }
             continue;
         };
         if let Some(routing) = &params.routing {
             if !node.status.eq_ignore_ascii_case("online") {
+                if collect_trace {
+                    candidate_traces.push(empty_candidate_trace(node, Some(ip), "offline"));
+                }
                 continue;
             }
             let in_primary = routing.primary.matches(node);
@@ -375,14 +674,42 @@ pub async fn evaluate_and_select(
                 .as_ref()
                 .is_some_and(|pool| pool.filters.matches(node));
             if !in_primary && !in_backup {
+                if collect_trace {
+                    candidate_traces.push(empty_candidate_trace(
+                        node,
+                        Some(ip),
+                        "filtered_by_pool",
+                    ));
+                }
                 continue;
             }
             let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
-            if scored.load_index > OVERLOAD_THRESHOLD
-                || (routing.backup.as_ref().is_some_and(|pool| pool.overflow)
-                    && scored.peak_utilization > OVERFLOW_THRESHOLD)
+            if routing.backup.as_ref().is_some_and(|pool| pool.overflow)
+                && scored.peak_utilization > OVERFLOW_THRESHOLD
             {
+                if collect_trace {
+                    candidate_traces.push(candidate_trace_from_scored(
+                        &scored,
+                        true,
+                        true,
+                        "load_above_0.80",
+                    ));
+                }
                 continue;
+            }
+            if scored.load_index > OVERLOAD_THRESHOLD {
+                if collect_trace {
+                    candidate_traces.push(candidate_trace_from_scored(
+                        &scored,
+                        true,
+                        true,
+                        "load_above_0.92",
+                    ));
+                }
+                continue;
+            }
+            if collect_trace {
+                candidate_traces.push(candidate_trace_from_scored(&scored, true, false, ""));
             }
             if in_primary {
                 primary.push(scored);
@@ -399,27 +726,54 @@ pub async fn evaluate_and_select(
                     .any(|requested| requested.eq_ignore_ascii_case(&tag.slug))
             })
         {
+            if collect_trace {
+                candidate_traces.push(empty_candidate_trace(node, Some(ip), "filtered_tag"));
+            }
             continue;
         }
         let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
         any_non_quarantined.push(scored.clone());
 
         if !node.status.eq_ignore_ascii_case("online") {
+            if collect_trace {
+                candidate_traces.push(candidate_trace_from_scored(
+                    &scored, false, false, "offline",
+                ));
+            }
             continue;
         }
         unfiltered_online.push(scored.clone());
 
-        if !passes_filters(node, &params) {
+        if let Some(reason) = pool_filter_exclusion_reason(node, &params) {
+            if collect_trace {
+                candidate_traces.push(candidate_trace_from_scored(&scored, false, false, reason));
+            }
             continue;
         }
         if scored.load_index > OVERLOAD_THRESHOLD {
+            if collect_trace {
+                candidate_traces.push(candidate_trace_from_scored(
+                    &scored,
+                    true,
+                    true,
+                    "load_above_0.92",
+                ));
+            }
             overloaded.push(scored);
         } else {
+            if collect_trace {
+                candidate_traces.push(candidate_trace_from_scored(&scored, true, false, ""));
+            }
             primary.push(scored);
         }
     }
 
     sort_candidates(&mut primary);
+
+    let mut fallback_used = false;
+    let mut fallback_reason = String::new();
+    let mut hysteresis_applied = false;
+    let mut explored_node_id = String::new();
 
     let (chosen, exploration_used, out_ttl) = if !primary.is_empty() {
         if params.mode == "smart"
@@ -434,11 +788,12 @@ pub async fn evaluate_and_select(
                 now_unix_secs,
             ) {
                 let explored = primary.remove(explored_idx);
+                explored_node_id = explored.node.node_id.clone();
                 primary.insert(0, explored);
                 let out_ans = primary.into_iter().take(params.max_answers).collect();
                 (out_ans, true, params.ttl.min(EXPLORATION_MAX_TTL))
             } else {
-                apply_hysteresis_and_take(
+                let (ans, applied, ttl) = apply_hysteresis_and_take(
                     primary,
                     hysteresis,
                     policy.raw.id,
@@ -447,10 +802,12 @@ pub async fn evaluate_and_select(
                     now,
                     params.max_answers,
                     params.ttl,
-                )
+                );
+                hysteresis_applied = applied;
+                (ans, false, ttl)
             }
         } else if params.mode == "smart" {
-            apply_hysteresis_and_take(
+            let (ans, applied, ttl) = apply_hysteresis_and_take(
                 primary,
                 hysteresis,
                 policy.raw.id,
@@ -459,7 +816,9 @@ pub async fn evaluate_and_select(
                 now,
                 params.max_answers,
                 params.ttl,
-            )
+            );
+            hysteresis_applied = applied;
+            (ans, false, ttl)
         } else {
             (
                 primary.into_iter().take(params.max_answers).collect(),
@@ -473,6 +832,8 @@ pub async fn evaluate_and_select(
         if !backup.is_empty()
             && let Some(pool) = &routing.backup
         {
+            fallback_used = true;
+            fallback_reason = "branch_backup_pool".to_string();
             ttl = pool
                 .ttl
                 .filter(|ttl| (10..=86400).contains(ttl))
@@ -481,21 +842,41 @@ pub async fn evaluate_and_select(
                 .max_answers
                 .filter(|limit| (1..=16).contains(limit))
                 .unwrap_or(max_answers);
+        } else if backup.is_empty() {
+            fallback_reason = "no_eligible_nodes".to_string();
         }
         sort_candidates(&mut backup);
         (backup.into_iter().take(max_answers).collect(), false, ttl)
     } else {
-        (
-            select_fallback(
-                &policy.raw,
-                &params,
-                overloaded,
-                unfiltered_online,
-                any_non_quarantined,
-            ),
-            false,
-            params.ttl,
-        )
+        fallback_used = true;
+        let (ans, reason) = select_fallback(
+            &policy.raw,
+            &params,
+            overloaded,
+            unfiltered_online,
+            any_non_quarantined,
+        );
+        fallback_reason = reason.to_string();
+        (ans, false, params.ttl)
+    };
+
+    let selected_ids: HashSet<&str> = if collect_trace {
+        chosen.iter().map(|c| c.node.node_id.as_str()).collect()
+    } else {
+        HashSet::new()
+    };
+    let trace_answers = if collect_trace {
+        chosen
+            .iter()
+            .map(|c| SelectedAnswerTrace {
+                node_id: c.node.node_id.clone(),
+                name: c.node.name.clone(),
+                ip: c.ip.to_string(),
+                score: round4(c.final_score),
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
 
     let answers = chosen
@@ -507,12 +888,37 @@ pub async fn evaluate_and_select(
         })
         .collect();
 
-    Ok(SelectionOutput {
+    let output = SelectionOutput {
         answers,
         ttl: out_ttl,
         exploration_used,
         branch_scoped: params.routing.is_some(),
-    })
+    };
+
+    let trace = collect_trace.then(|| {
+        for cand in &mut candidate_traces {
+            if selected_ids.contains(cand.node_id.as_str()) {
+                cand.selected = true;
+            }
+        }
+        SelectionTrace {
+            policy_id: policy.raw.id,
+            policy_name: policy.raw.name.clone(),
+            mode: params.mode,
+            ttl: out_ttl,
+            fallback_used,
+            fallback_reason,
+            hysteresis_applied,
+            exploration_used,
+            explored_node_id,
+            matched_nodes,
+            matched_conditions,
+            answers: trace_answers,
+            candidates: candidate_traces,
+        }
+    });
+
+    Ok(SelectionRun { output, trace })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -526,6 +932,7 @@ fn apply_hysteresis_and_take<'a>(
     max_answers: usize,
     ttl: u32,
 ) -> (Vec<ScoredCandidate<'a>>, bool, u32) {
+    let mut applied = false;
     if let Some(hyst) = hysteresis {
         let key = format!("{policy_id}:{client_prefix}:{upper_qtype}");
         if let Some(prev_id) = hyst.get(&key, now) {
@@ -534,13 +941,14 @@ fn apply_hysteresis_and_take<'a>(
                     if primary[0].final_score <= primary[idx].final_score * HYSTERESIS_MARGIN {
                         let promoted = primary.remove(idx);
                         primary.insert(0, promoted);
+                        applied = true;
                     }
                 }
             }
         }
         hyst.set(key, primary[0].node.node_id.clone(), now);
     }
-    (primary.into_iter().take(max_answers).collect(), false, ttl)
+    (primary.into_iter().take(max_answers).collect(), applied, ttl)
 }
 
 fn select_exploration_candidate(
@@ -618,7 +1026,7 @@ fn select_fallback<'a>(
     mut overloaded: Vec<ScoredCandidate<'a>>,
     mut unfiltered_online: Vec<ScoredCandidate<'a>>,
     mut any_non_quarantined: Vec<ScoredCandidate<'a>>,
-) -> Vec<ScoredCandidate<'a>> {
+) -> (Vec<ScoredCandidate<'a>>, &'static str) {
     if policy
         .fallback_strategy
         .eq_ignore_ascii_case("static_nodes")
@@ -636,25 +1044,46 @@ fn select_fallback<'a>(
             .collect();
         sort_candidates(&mut static_list);
         if !static_list.is_empty() {
-            return static_list.into_iter().take(params.max_answers).collect();
+            return (
+                static_list.into_iter().take(params.max_answers).collect(),
+                "static_nodes",
+            );
         }
     }
     if !overloaded.is_empty() {
         sort_candidates(&mut overloaded);
-        return overloaded.into_iter().take(params.max_answers).collect();
+        return (
+            overloaded.into_iter().take(params.max_answers).collect(),
+            "overloaded_filtered_pool",
+        );
     }
     if !unfiltered_online.is_empty() {
         sort_candidates(&mut unfiltered_online);
-        return unfiltered_online
-            .into_iter()
-            .take(params.max_answers)
-            .collect();
+        let reason = match policy.fallback_strategy.trim().to_ascii_lowercase().as_str() {
+            "load_balance" => "load_balance",
+            "all_healthy" => "all_healthy",
+            "static_nodes" => "static_nodes",
+            _ => "smart",
+        };
+        return (
+            unfiltered_online
+                .into_iter()
+                .take(params.max_answers)
+                .collect(),
+            reason,
+        );
     }
     sort_candidates(&mut any_non_quarantined);
-    any_non_quarantined
-        .into_iter()
-        .take(params.max_answers)
-        .collect()
+    if !any_non_quarantined.is_empty() {
+        return (
+            any_non_quarantined
+                .into_iter()
+                .take(params.max_answers)
+                .collect(),
+            "non_quarantined_safety_net",
+        );
+    }
+    (Vec::new(), "no_eligible_nodes")
 }
 
 fn score_candidate<'a>(
@@ -746,8 +1175,17 @@ fn score_candidate<'a>(
         load_index,
         peak_utilization: cpu_ratio.max(cap_util),
         effective_rtt_ms: eff_rtt,
+        rtt_p95_ms: link.rtt_p95_ms,
+        p95_weight: p95_w,
+        loss_rate: link.loss_rate.clamp(0.0, 1.0),
+        confidence: link.confidence,
+        quality_state: link.quality_state,
         source_tier: link.source_tier,
         explore_priority: link.explore_priority.clamp(0.0, 1.0),
+        s_lat,
+        s_load,
+        s_geo,
+        tag_mult,
         final_score,
         sort_rank,
     }
@@ -760,34 +1198,6 @@ fn sort_candidates(items: &mut [ScoredCandidate<'_>]) {
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.node.node_id.cmp(&b.node.node_id))
     });
-}
-
-fn passes_filters(node: &SnapshotNode, params: &PolicyParams) -> bool {
-    if !params.filter_node_ids.is_empty()
-        && !params
-            .filter_node_ids
-            .iter()
-            .any(|id| id.eq_ignore_ascii_case(&node.node_id))
-    {
-        return false;
-    }
-    if !params.filter_countries.is_empty()
-        && !params
-            .filter_countries
-            .iter()
-            .any(|c| c.eq_ignore_ascii_case(&node.country))
-    {
-        return false;
-    }
-    if !params.filter_network_groups.is_empty()
-        && !params
-            .filter_network_groups
-            .iter()
-            .any(|g| g.eq_ignore_ascii_case(&node.network_group))
-    {
-        return false;
-    }
-    true
 }
 
 fn pick_node_ip(node: &SnapshotNode, is_v6: bool) -> Option<IpAddr> {
@@ -816,13 +1226,45 @@ fn unit_float_from_seed(seed: &str) -> f64 {
     ((raw % 1_000_000) as f64 + 1.0) / 1_000_002.0
 }
 
+struct JdmEvalOutput {
+    value: Value,
+    matched_nodes: Vec<String>,
+    matched_conditions: Vec<String>,
+}
+
 struct JdmEvalJob {
     decision: Arc<Decision>,
     ctx_val: Value,
-    reply: oneshot::Sender<Result<Value, String>>,
+    trace: bool,
+    reply: oneshot::Sender<Result<JdmEvalOutput, String>>,
 }
 
 static JDM_EVAL_POOL: OnceLock<Result<mpsc::Sender<JdmEvalJob>, String>> = OnceLock::new();
+
+fn extract_zen_trace(trace: Option<EvaluationTrace>) -> (Vec<String>, Vec<String>) {
+    let Some(EvaluationTrace::Graph(map)) = trace else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut ordered: Vec<_> = map.into_values().collect();
+    ordered.sort_by_key(|entry| entry.order);
+    let mut nodes = Vec::with_capacity(ordered.len());
+    let mut conditions = Vec::new();
+    for entry in ordered {
+        let id = entry.id.to_string();
+        if let Some(data) = entry.trace_data {
+            let val = Value::from(data);
+            if let Some(stmts) = val.get("statements").and_then(Value::as_array) {
+                for stmt in stmts {
+                    if let Some(stmt_id) = stmt.get("id").and_then(Value::as_str) {
+                        conditions.push(format!("{id}:{stmt_id}"));
+                    }
+                }
+            }
+        }
+        nodes.push(id);
+    }
+    (nodes, conditions)
+}
 
 fn jdm_eval_sender() -> Result<&'static mpsc::Sender<JdmEvalJob>, String> {
     match JDM_EVAL_POOL.get_or_init(|| {
@@ -847,12 +1289,33 @@ fn jdm_eval_sender() -> Result<&'static mpsc::Sender<JdmEvalJob>, String> {
                                 break;
                             };
                             let input = Variable::from(job.ctx_val);
-                            let res = job
-                                .decision
-                                .evaluate(input)
-                                .await
-                                .map(|resp| Value::from(resp.result))
-                                .map_err(|error| format!("{error}"));
+                            let res = if job.trace {
+                                job.decision
+                                    .evaluate_with_opts(
+                                        input,
+                                        EvaluationOptions {
+                                            trace: true,
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .await
+                                    .map(|resp| {
+                                        let (matched_nodes, matched_conditions) =
+                                            extract_zen_trace(resp.trace);
+                                        JdmEvalOutput {
+                                            value: Value::from(resp.result),
+                                            matched_nodes,
+                                            matched_conditions,
+                                        }
+                                    })
+                            } else {
+                                job.decision.evaluate(input).await.map(|resp| JdmEvalOutput {
+                                    value: Value::from(resp.result),
+                                    matched_nodes: Vec::new(),
+                                    matched_conditions: Vec::new(),
+                                })
+                            }
+                            .map_err(|error| format!("{error}"));
                             let _ = job.reply.send(res);
                         }
                     });
@@ -866,20 +1329,25 @@ fn jdm_eval_sender() -> Result<&'static mpsc::Sender<JdmEvalJob>, String> {
     }
 }
 
-async fn evaluate_decision(decision: Arc<Decision>, ctx_val: Value) -> Result<Value> {
+async fn evaluate_decision(
+    decision: Arc<Decision>,
+    ctx_val: Value,
+    trace: bool,
+) -> Result<JdmEvalOutput> {
     let sender = jdm_eval_sender().map_err(|err| anyhow::anyhow!("{err}"))?;
     let (reply_tx, reply_rx) = oneshot::channel();
     sender
         .send(JdmEvalJob {
             decision,
             ctx_val,
+            trace,
             reply: reply_tx,
         })
         .await
         .map_err(|_| anyhow::anyhow!("SmartDNS decision evaluator channel closed"))?;
-    let val = reply_rx
+    let out = reply_rx
         .await
         .map_err(|_| anyhow::anyhow!("SmartDNS decision evaluator dropped response"))?
         .map_err(|err| anyhow::anyhow!("{err}"))?;
-    Ok(val)
+    Ok(out)
 }

@@ -31,7 +31,7 @@
     "settingsTitle": "Delegation and service settings",
     "settingsDesc": "Set the subdomain delegated to SmartDNS and the authoritative name servers that answer for it.",
     "enableLabel": "Enable SmartDNS",
-    "enableDesc": "Turning this off stops routing snapshot synchronization and the embedded resolver.",
+    "enableDesc": "Turning this off stops routing snapshot synchronization.",
     "delegationDomain": "Delegated subdomain",
     "delegationDomainDesc": "Example: sdns.example.com. Group CNAME records are generated under this zone.",
     "nsHosts": "Authoritative name servers",

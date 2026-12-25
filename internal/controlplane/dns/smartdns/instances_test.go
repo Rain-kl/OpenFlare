@@ -87,15 +87,12 @@ func testInstanceCredentialsAndIsolation(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, le.status)
 	assert.Equal(t, errInstanceNotFound, le.message)
 
-	// The embedded instance must stay protected.
-	embedded := &store.Instance{
-		InstanceID: embeddedInstanceID, Name: "embedded", Mode: model.DNSInstanceModeEmbedded,
+	// Legacy embedded instance rows must now be deletable.
+	legacyEmbedded := &store.Instance{
+		InstanceID: "embedded", Name: "legacy-embedded", Mode: "embedded",
 	}
-	require.NoError(t, store.CreateDNSInstance(ctx, embedded))
-	err = DeleteInstance(ctx, embedded.ID)
-	require.Error(t, err)
-	require.True(t, errors.As(err, &le))
-	assert.Equal(t, http.StatusBadRequest, le.status)
+	require.NoError(t, store.CreateDNSInstance(ctx, legacyEmbedded))
+	require.NoError(t, DeleteInstance(ctx, legacyEmbedded.ID))
 }
 
 func TestInstanceRemoteUpdateBatchAndHeartbeatReceipts(t *testing.T) {

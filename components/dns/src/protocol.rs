@@ -285,3 +285,130 @@ pub struct WsWakeMessage {
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WsOutboundMessage<T> {
+    #[serde(rename = "type")]
+    pub msg_type: &'static str,
+    pub payload: T,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SimulateWsRequest {
+    pub request_id: String,
+    pub domain: String,
+    #[serde(default)]
+    pub qtype: String,
+    pub client_ip: String,
+    #[serde(default)]
+    pub policy_id: Option<u64>,
+    #[serde(default)]
+    pub has_ecs: Option<bool>,
+    #[serde(default)]
+    pub policy: Option<SnapshotPolicy>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SimulateWsResponse {
+    pub request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<SimulateResult>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SimulateClientContext {
+    pub client_ip: String,
+    pub client_prefix: String,
+    pub ip_family: String,
+    pub asn: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub asn_name: String,
+    pub country_iso: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub region_code: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub city_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    pub geo_accuracy_km: f64,
+    pub geo_source: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub anycast_status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelectedAnswerTrace {
+    pub node_id: String,
+    pub name: String,
+    pub ip: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateTrace {
+    pub node_id: String,
+    pub name: String,
+    pub ip: String,
+    pub eligible: bool,
+    pub overloaded: bool,
+    pub selected: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub exclusion_reason: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source_tier: String,
+    pub effective_rtt_ms: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub rtt_p95_ms: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub p95_weight: f64,
+    pub loss_rate: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub confidence: f64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub quality_state: String,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub explore_priority: f64,
+    pub load_index: f64,
+    pub latency_score: f64,
+    pub load_score: f64,
+    pub geo_score: f64,
+    pub tag_multiplier: f64,
+    pub final_score: f64,
+}
+
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelectionTrace {
+    pub policy_id: u64,
+    pub policy_name: String,
+    pub mode: String,
+    pub ttl: u32,
+    pub fallback_used: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fallback_reason: String,
+    pub hysteresis_applied: bool,
+    pub exploration_used: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub explored_node_id: String,
+    pub matched_nodes: Vec<String>,
+    pub matched_conditions: Vec<String>,
+    pub answers: Vec<SelectedAnswerTrace>,
+    pub candidates: Vec<CandidateTrace>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SimulateResult {
+    pub domain: String,
+    pub qtype: String,
+    pub client: SimulateClientContext,
+    pub selection: SelectionTrace,
+}

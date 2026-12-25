@@ -122,9 +122,9 @@ func VerifyDelegationHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(res))
 }
 
-// ListInstancesHandler returns all embedded and standalone SmartDNS instances.
+// ListInstancesHandler returns all registered SmartDNS instances.
 // @Summary 获取 SmartDNS 实例列表
-// @Description 列出内置与独立部署的 SmartDNS 解析实例，需要管理员权限
+// @Description 列出注册的 SmartDNS 解析实例，需要管理员权限
 // @Tags openflare-smartdns
 // @Produce json
 // @Security SessionCookie
@@ -196,9 +196,9 @@ func UpdateInstanceHandler(c *gin.Context) {
 	respondDNSInstance(c, view, err, errUpdateInstanceFailed)
 }
 
-// DeleteInstanceHandler deletes a standalone SmartDNS instance.
+// DeleteInstanceHandler deletes a SmartDNS instance.
 // @Summary 删除 SmartDNS 实例
-// @Description 删除指定的独立部署 SmartDNS 实例（内置实例不可删除），需要管理员权限
+// @Description 删除指定的 SmartDNS 实例，需要管理员权限
 // @Tags openflare-smartdns
 // @Produce json
 // @Security SessionCookie
@@ -518,9 +518,9 @@ func ValidatePolicyHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(res))
 }
 
-// SimulateHandler runs SmartDNS routing simulation for a client IP and domain.
+// SimulateHandler delegates SmartDNS routing simulation to an online openflare-dns instance.
 // @Summary 模拟 SmartDNS 智能解析结果
-// @Description 基于客户端 IP、域名和记录类型模拟执行策略流图与四阶段评分，返回候选节点打分详情，需要管理员权限
+// @Description 将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限
 // @Tags openflare-smartdns
 // @Accept json
 // @Produce json
@@ -530,6 +530,8 @@ func ValidatePolicyHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "策略不存在"
+// @Failure 502 {object} response.Any "实例返回空响应"
+// @Failure 503 {object} response.Any "无在线 openflare-dns 实例或模拟超时"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/simulate [post]
 func SimulateHandler(c *gin.Context) {

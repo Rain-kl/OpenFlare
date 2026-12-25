@@ -31,7 +31,7 @@
     "settingsTitle": "委派与运行设置",
     "settingsDesc": "设置 SmartDNS 接管的子域与对外提供解析的权威名称服务器。",
     "enableLabel": "启用 SmartDNS",
-    "enableDesc": "关闭后将停止调度快照同步和内嵌解析服务。",
+    "enableDesc": "关闭后将停止调度快照同步。",
     "delegationDomain": "委派子域",
     "delegationDomainDesc": "例如 sdns.example.com；各分组将自动生成此子域下的 CNAME 目标。",
     "nsHosts": "权威 NS 主机名",

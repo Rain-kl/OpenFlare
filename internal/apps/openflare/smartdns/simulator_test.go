@@ -5,21 +5,29 @@ package smartdns
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
-	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+	"github.com/gin-gonic/gin"
+	gorillaws "github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -112,7 +120,7 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 	assert.True(t, verifyRes.Verified)
 	assert.Empty(t, verifyRes.MissingNSHosts)
 
-	// Policy creation + default toggle + simulation.
+	// Policy creation + default toggle.
 	p, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
 		Name:             "Smart Default",
 		StrategyType:     model.DNSPolicyStrategySmart,
@@ -126,19 +134,19 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, p.IsDefault)
 
-	// Force snapshot rebuild and run simulator.
+	// Force snapshot rebuild.
 	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
-	sim, err := SimulateResolution(ctx, SimulateInput{
+	// Without a connected openflare-dns instance, simulation returns 503.
+	_, err = SimulateResolution(ctx, SimulateInput{
 		Domain:   "web.example.com",
 		QType:    "A",
 		ClientIP: "113.108.10.5",
 	})
-	require.NoError(t, err)
-	require.Len(t, sim.Selection.Answers, 1)
-	assert.Equal(t, "edge-fast", sim.Selection.Answers[0].NodeID)
-	assert.Equal(t, "113.108.10.0/24", sim.Client.ClientPrefix)
+	var le *logicError
+	require.True(t, errors.As(err, &le))
+	assert.Equal(t, http.StatusServiceUnavailable, le.StatusCode())
 
 	// Standalone instance CRUD + heartbeat + overview metrics.
 	inst, err := cpdns.CreateInstance(ctx, cpdns.InstanceInput{
@@ -188,7 +196,94 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 	require.NoError(t, cpdns.DeleteInstance(ctx, inst.ID))
 }
 
-func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
+func TestSimulateResolutionDelegatesOverWebSocket(t *testing.T) {
+	cleanup := setupSmartDNSTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	policy, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
+		Name:             "Explicit Policy",
+		StrategyType:     model.DNSPolicyStrategySmart,
+		ScopeType:        model.DNSPolicyScopeAll,
+		FallbackStrategy: model.DNSPolicyFallbackLoadBalance,
+		TTL:              60,
+		MaxAnswers:       1,
+		IsDefault:        new(true),
+		Config:           cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart),
+	})
+	require.NoError(t, err)
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.GET("/ws", func(c *gin.Context) {
+		websocket.ServeDNSInstance(c, "dns-sim-test")
+	})
+	srv := httptest.NewServer(engine)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, resp, err := gorillaws.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	defer func() { _ = conn.Close() }()
+
+	require.Eventually(t, func() bool {
+		return websocket.IsDNSInstanceConnected("dns-sim-test")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var msg websocket.Message
+		if err := conn.ReadJSON(&msg); err != nil {
+			return
+		}
+		assert.Equal(t, protocol.DNSWSMessageTypeSimulateRequest, msg.Type)
+		raw, err := json.Marshal(msg.Payload)
+		if err != nil {
+			return
+		}
+		var req protocol.DNSSimulateRequestPayload
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return
+		}
+		assert.Equal(t, "web.example.com", req.Domain)
+		require.NotNil(t, req.Policy)
+		assert.Equal(t, policy.ID, req.Policy.ID)
+		_ = conn.WriteJSON(websocket.Message{
+			Type: protocol.DNSWSMessageTypeSimulateResponse,
+			Payload: protocol.DNSSimulateResponsePayload{
+				RequestID: req.RequestID,
+				Result: &protocol.DNSSimulateResult{
+					Domain: req.Domain,
+					QType:  req.QType,
+					Client: protocol.DNSSimulateClient{ClientIP: req.ClientIP, ClientPrefix: "113.108.10.0/24", IPFamily: "ipv4", GeoSource: "unknown"},
+					Selection: protocol.DNSSelectionResult{
+						PolicyID:   policy.ID,
+						PolicyName: policy.Name,
+						Mode:       model.DNSPolicyStrategySmart,
+						TTL:        60,
+						Answers:    []protocol.DNSSelectedAnswer{{NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Score: 0.9}},
+					},
+				},
+			},
+		})
+	}()
+
+	res, err := SimulateResolution(ctx, SimulateInput{
+		Domain:   "web.example.com",
+		QType:    "A",
+		ClientIP: "113.108.10.5",
+		PolicyID: &policy.ID,
+	})
+	require.NoError(t, err)
+	<-done
+	require.Len(t, res.Selection.Answers, 1)
+	assert.Equal(t, "edge-fast", res.Selection.Answers[0].NodeID)
+	assert.Equal(t, "113.108.10.0/24", res.Client.ClientPrefix)
+}
+
+func TestSnapshotOmitsQualityWhenFallbackProviderActive(t *testing.T) {
 	cleanup := setupSmartDNSTestDB(t)
 	defer cleanup()
 	qualityapi.RegisterDefault(qualityapi.FallbackProvider{})
@@ -220,20 +315,6 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		{NodeID: "edge-fast", TagID: foreignTag.ID},
 	}).Error)
 
-	cfg := cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart)
-	cfg.UseTagWeights = false
-	_, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
-		Name:             "Smart Default Fallback",
-		StrategyType:     model.DNSPolicyStrategySmart,
-		ScopeType:        model.DNSPolicyScopeAll,
-		FallbackStrategy: model.DNSPolicyFallbackLoadBalance,
-		TTL:              60,
-		MaxAnswers:       1,
-		IsDefault:        new(true),
-		Config:           cfg,
-	})
-	require.NoError(t, err)
-
 	bundle, err := defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.Envelope.Quality)
@@ -249,17 +330,4 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		{Slug: "legacy", Name: "Legacy", EffectiveWeight: 2},
 		{Slug: fmt.Sprintf("tag:%d", ownerTag.ID), Name: "Region", EffectiveWeight: 3},
 	}, loaded.Tags)
-
-	sim, err := SimulateResolution(ctx, SimulateInput{
-		Domain:   "web.example.com",
-		QType:    "A",
-		ClientIP: "113.108.10.5",
-	})
-	require.NoError(t, err)
-	require.Len(t, sim.Selection.Answers, 1)
-	assert.Equal(t, "hk-near", sim.Selection.Answers[0].NodeID)
-	for _, cand := range sim.Selection.Candidates {
-		assert.InDelta(t, 0.4, cand.LatencyScore, 1e-6)
-		assert.InDelta(t, qualityapi.DefaultUnknownRTTMs, cand.EffectiveRTTMs, 1e-6)
-	}
 }

@@ -653,6 +653,7 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         args.public_addr.clone(),
         args.snapshot_interval_secs,
         store.clone(),
+        geo.clone(),
         metrics.clone(),
         crate::update::RemoteUpdate::from_service(std::path::Path::new(&args.cache_dir)),
     );

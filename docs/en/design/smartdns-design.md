@@ -14,9 +14,9 @@ OpenFlare SmartDNS pairs a control-plane multi-window network quality matrix, no
 
 ---
 
-## 2. Authoritative Data Plane (`openflare-dns` and Embedded Mode)
+## 2. Authoritative Data Plane (`openflare-dns`)
 
-OpenFlare supports both a **standalone Rust server (`openflare-dns`)** and an **embedded Go server**, sharing identical decision semantics:
+SmartDNS runs the **standalone Rust server (`openflare-dns`)** as the sole authoritative DNS and policy evaluation engine; the control plane no longer embeds a Go DNS resolver:
 
 * **Multi-core socket handling (`components/dns/src/server.rs`)**: Built on `hickory-server`, binding per-worker `SO_REUSEPORT` UDP sockets and TCP listeners on Unix systems. Authoritative responses handle `A`, `AAAA`, `NS`, and `SOA`; non-authoritative zones return `REFUSED`, and empty record types return RFC-compliant `NODATA` with an `SOA` authority record.
 * **ECS extraction, sharded RRL, and L1 answer cache (`components/dns/src/cache.rs`)**: Uses valid non-private ECS client subnets for Geo/ASN resolution and echoes `/24` (IPv4) or `/48` (IPv6) response scope prefixes. Normalized `ClientPrefixKey` keys drive a 64-shard token-bucket Response Rate Limiter (RRL) and a `moka` L1 answer cache isolated by `(version, qname, qtype, prefix, from_ecs)`.
@@ -25,9 +25,9 @@ OpenFlare supports both a **standalone Rust server (`openflare-dns`)** and an **
 
 ---
 
-## 3. Shared JDM Evaluation and Four-Stage Node Selection
+## 3. JDM Compilation and Four-Stage Node Selection
 
-Control-plane Go (`smartdns/scoring.go`, `embedded_go_dns.go`) and Rust (`components/dns/src/engine.rs`) share the same JDM output contract and four-stage scoring flow:
+The Go control plane (`internal/controlplane/dns/smartdns`) handles policy persistence, validation, and JDM compilation. The Rust data plane (`components/dns/src/engine.rs`) is the single runtime engine for JDM evaluation and four-stage node selection. The console Decision Simulator delegates simulation requests to an online `openflare-dns` instance over `/api/v1/dns-agent/ws`:
 
 1. **Candidate filtering**: Applies policy `filters` (`node_ids`, `countries`, `tags`, `network_groups`) across online, unquarantined nodes in either `smart` or `load_balance` mode.
 2. **Multi-factor scoring**:

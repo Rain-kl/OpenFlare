@@ -80,7 +80,7 @@ Each `(node_id, client_asn, client_country, client_region, ip_family, aggregatio
   * `RTTP95Ms` / `P95Weight`: tail latency estimate and dynamic penalty weight (`[0, 0.35]`);
   * `CandidateDispersionMs` / `ErrorMs`: weighted IQR spread across L3/L4 transfer candidates and holdout P80 calibration error (`nil` when uncalibrated);
   * `QualityState`, `ExplorePriority`, `MeasurementSource`, `SourceTier` (`measured_region`, `measured_country`, `inferred`, `geo_prior`), `GeoBaseRTTMs` / `GeoBaseKnown` (`120 ms` L5 fallback when coordinates are absent), and `AnycastIsolated` (`true` for confirmed Anycast targets to block cross-region transfer).
-* **Zero SQL on DNS hot paths**: The embedded Go DNS engine uses `QualityProvider` (in-memory 60 s cache keyed by `CurrentRollupGeneration()`), while standalone `openflare-dns` indexes `CompactQualitySnapshot` and `CompactNodePrior` directly in memory for O(1) lookups.
+* **Zero SQL on DNS hot paths**: Control-plane snapshot export uses `QualityProvider` (in-memory 60 s cache keyed by `CurrentRollupGeneration()`), while `openflare-dns` indexes `CompactQualitySnapshot` and `CompactNodePrior` directly in memory for O(1) lookups.
 
 ---
 

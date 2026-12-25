@@ -12827,7 +12827,7 @@ const docTemplate = `{
                         "AutomationBearer": []
                     }
                 ],
-                "description": "List embedded and standalone SmartDNS instances without exposing worker access tokens.",
+                "description": "List registered SmartDNS instances without exposing worker access tokens.",
                 "produces": [
                     "application/json"
                 ],
@@ -13243,7 +13243,7 @@ const docTemplate = `{
                         "AutomationBearer": []
                     }
                 ],
-                "description": "Evaluate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring for a client IP and domain.",
+                "description": "Delegate SmartDNS Geo/ASN detection, policy branches, and 4-stage node scoring to an online openflare-dns instance.",
                 "produces": [
                     "application/json"
                 ],
@@ -13340,6 +13340,18 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
                         }
@@ -28318,7 +28330,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "列出内置与独立部署的 SmartDNS 解析实例，需要管理员权限",
+                "description": "列出注册的 SmartDNS 解析实例，需要管理员权限",
                 "produces": [
                     "application/json"
                 ],
@@ -28530,7 +28542,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "删除指定的独立部署 SmartDNS 实例（内置实例不可删除），需要管理员权限",
+                "description": "删除指定的 SmartDNS 实例，需要管理员权限",
                 "produces": [
                     "application/json"
                 ],
@@ -29759,7 +29771,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "基于客户端 IP、域名和记录类型模拟执行策略流图与四阶段评分，返回候选节点打分详情，需要管理员权限",
+                "description": "将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限",
                 "consumes": [
                     "application/json"
                 ],
@@ -29820,6 +29832,18 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "服务器错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "502": {
+                        "description": "实例返回空响应",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "无在线 openflare-dns 实例或模拟超时",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -41579,7 +41603,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "selection": {
-                    "$ref": "#/definitions/apps_openflare_smartdns.SelectionResult"
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_smartdns.SelectionResult"
                 }
             }
         },
@@ -48368,7 +48392,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "client": {
-                    "$ref": "#/definitions/apps_openflare_smartdns.SimulatorClientContext"
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DNSSimulateClient"
                 },
                 "domain": {
                     "type": "string"
@@ -48378,50 +48402,6 @@ const docTemplate = `{
                 },
                 "selection": {
                     "$ref": "#/definitions/apps_openflare_smartdns.SelectionResult"
-                }
-            }
-        },
-        "apps_openflare_smartdns.SimulatorClientContext": {
-            "type": "object",
-            "properties": {
-                "anycast_status": {
-                    "type": "string"
-                },
-                "asn": {
-                    "type": "integer"
-                },
-                "asn_name": {
-                    "type": "string"
-                },
-                "city_name": {
-                    "type": "string"
-                },
-                "client_ip": {
-                    "type": "string"
-                },
-                "client_prefix": {
-                    "type": "string"
-                },
-                "country_iso": {
-                    "type": "string"
-                },
-                "geo_accuracy_km": {
-                    "type": "number"
-                },
-                "geo_source": {
-                    "type": "string"
-                },
-                "ip_family": {
-                    "type": "string"
-                },
-                "latitude": {
-                    "type": "number"
-                },
-                "longitude": {
-                    "type": "number"
-                },
-                "region_code": {
-                    "type": "string"
                 }
             }
         },
@@ -53073,6 +53053,62 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_dns_smartdns.SelectionResult": {
+            "type": "object",
+            "properties": {
+                "answers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_smartdns.SelectedAnswer"
+                    }
+                },
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_smartdns.CandidateTrace"
+                    }
+                },
+                "exploration_used": {
+                    "type": "boolean"
+                },
+                "explored_node_id": {
+                    "type": "string"
+                },
+                "fallback_reason": {
+                    "type": "string"
+                },
+                "fallback_used": {
+                    "type": "boolean"
+                },
+                "hysteresis_applied": {
+                    "type": "boolean"
+                },
+                "matched_conditions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "matched_nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "policy_id": {
+                    "type": "integer"
+                },
+                "policy_name": {
+                    "type": "string"
+                },
+                "ttl": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal": {
             "type": "object",
             "properties": {
@@ -54459,6 +54495,50 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DNSSimulateClient": {
+            "type": "object",
+            "properties": {
+                "anycast_status": {
+                    "type": "string"
+                },
+                "asn": {
+                    "type": "integer"
+                },
+                "asn_name": {
+                    "type": "string"
+                },
+                "city_name": {
+                    "type": "string"
+                },
+                "client_ip": {
+                    "type": "string"
+                },
+                "client_prefix": {
+                    "type": "string"
+                },
+                "country_iso": {
+                    "type": "string"
+                },
+                "geo_accuracy_km": {
+                    "type": "number"
+                },
+                "geo_source": {
+                    "type": "string"
+                },
+                "ip_family": {
+                    "type": "string"
+                },
+                "latitude": {
+                    "type": "number"
+                },
+                "longitude": {
+                    "type": "number"
+                },
+                "region_code": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DNSSnapshotDomainRoute": {
             "type": "object",
             "properties": {
@@ -54837,6 +54917,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "logged_at_unix_us": {
+                    "type": "integer"
+                },
+                "origin_tcp_rtt_us": {
                     "type": "integer"
                 },
                 "path": {
