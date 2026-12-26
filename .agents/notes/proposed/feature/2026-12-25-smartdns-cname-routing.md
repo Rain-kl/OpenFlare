@@ -1,113 +1,164 @@
-# Agent Note: SmartDNS 原生支持外部 CNAME 分流应答
+# Agent Note: SmartDNS 节点双栈与外部 CNAME 分流
 
 Status: proposed
 
-<!--
-  相关参考：
-  - 既有 SmartDNS 策略与 JDM 编译：[2026-11-27-smartdns-policy-plane.md](../../implemented/feature/2026-11-27-smartdns-policy-plane.md)
-  - 退役内嵌与 Go 引擎决策：[2026-12-25-retire-go-smartdns-engine.md](../../implemented/simplification/2026-12-25-retire-go-smartdns-engine.md)
-  - 既有全局敏感信息显隐规范：[2026-12-14-global-sensitive-visibility.md](../../implemented/feature/2026-12-14-global-sensitive-visibility.md)
-  - 交互原型：[smartdns-cname-routing.html](../../../../docs/design/prototypes/smartdns-cname-routing.html)
--->
-
 ## Problem
 
-OpenFlare 面向国际用户，许多场景需要把不同流量灵活分流到**自建 `openflare-edge` 节点**与**外部 CDN / 第三方主机名（CNAME）**——例如：部分地区走外部 CDN（Cloudflare、CloudFront、Fastly 等），其余地区走自建边缘；或晚高峰把部分流量卸载到外部 CDN。
+[Issue #95](https://github.com/Rain-kl/OpenFlare/issues/95) 描述了一组混合部署的 Edge。两台支持双栈，另两台只有 IPv4。用户希望四台都能参与 A 调度，其中两台还能参与 AAAA 调度。现在把节点 IP 改成 IPv6 会失去原有的 A 应答，复制一台节点又会让同一台机器的容量被计算两次。
 
-当前 SmartDNS 存在两处限制：
+另一个需求是让同一站点在部分地区使用自建节点，在其他地区或高峰时段使用第三方 CDN。现有「指向分组」可以把站点 CNAME 到 SmartDNS，但 SmartDNS 命中策略后只能选节点或返回 NODATA，无法把某个分支交给外部 CDN。
 
-1. **权威引擎不支持返回 `CNAME`**：独立 Rust 引擎 `openflare-dns`（[server.rs](../../../../components/dns/src/server.rs)）仅应答 `A` / `AAAA` / `NS` / `SOA`，其他查询类型统一返回空 `NODATA`。
-2. **动作节点只能选节点池或返回空记录**：`BranchRouting` 与流程编辑器（`frontend/app/(main)/dns/smartdns/flow-action-fields.tsx`）无法指定一个厂商无关的外部 `CNAME` 目标主机名。
+这两个需求可以分别使用。已有站点只需要双栈时，无需重建策略。只想分流到 CDN 时，IPv4 单栈节点也能继续使用。
 
 ## Proposal
 
-### 1. 产品原则：单一入口、厂商无关、零额外表结构
+**节点管理负责地址，SmartDNS 策略负责应答，指向分组负责接入域名。** 面向熟悉 Cloudflare 和 DNS 的用户，保留 A、AAAA、CNAME、NODATA 和 TTL 等术语。系统自动发现地址、继承默认值并检查冲突，用户可以单独覆盖地址或调整分支。
 
-- **统一收口在 SmartDNS 策略内**：不改动「DNS 解析 → 指向分组」的数据模型与模式枚举，不内置任何特定厂商（如 Cloudflare for SaaS）的专属向导或凭据编排。用户在 **SmartDNS → 调度策略 → 可视化流程编辑器** 中直接决定哪些条件分支返回自建节点 IP、哪些分支返回外部 `CNAME`。
-- **复用全部既有条件原语**：区域组、国家/地区、省州、大洲、ASN / ASN 组织、客户端 IP/CIDR、查询时段与查询类型（`A` / `AAAA` / `CNAME`）均无需新语法；默认分支继续保持在末尾。
-- **零数据库迁移**：策略的流程图与编译后的 JDM JSON 已持久化在既有策略表中，无需新增表、列或后台定时任务。
-- **零新增 HTTP 路由**：复用既有 SmartDNS 策略 CRUD、校验（`/validate`）与决策模拟器（`/simulate`）接口，仅做向后兼容的字段扩展。
+下文均为拟议行为。只使用双栈的用户完成 1.1 即可。需要外部 CDN 的用户继续按 1.2 至 1.4 操作。[原交互原型](../../../../docs/design/prototypes/smartdns-cname-routing.html)仅供参考，模板选择和版本检查以本文为准。
 
-交互原型见 [smartdns-cname-routing.html](../../../../docs/design/prototypes/smartdns-cname-routing.html)（自包含单文件 HTML，支持中/英双语切换与浅/深色主题）。
+### 1. 用户操作流程
 
-### 2. SmartDNS `CNAME` 应答与 JDM 扩展
+#### 1.1 接入或编辑节点
 
-#### 协议与编译（Go）
+安装 Edge 后，在 **边缘节点 → 节点列表** 的原 IP 栏查看 IPv4、IPv6。单栈节点只占一行地址，双栈节点分两行显示。默认自动获取，无需逐台编辑或开启双栈。
 
-- [jdm.go](../../../../internal/controlplane/dns/smartdns/jdm.go)：
-  - `BranchRouting` 新增可选字段 `CNAME string`（`json:"cname,omitempty"`），与 `NoData`、节点池筛选和 `Backup` 互斥。
-  - `FlowNodeData` 新增 `TargetCNAME string`（`json:"target_cname,omitempty"`）。
-  - `compileFlowNode`：当 `TargetCNAME` 非空时清空 `Filters` / `Backup` / `NoData`，仅保留可选 `TTL`（范围 `10–86400`，留空继承策略默认值），写入 `request.Pools`。
-- [jdm_validate.go](../../../../internal/controlplane/dns/smartdns/jdm_validate.go)：
-  - 校验 `CNAME` 为合法 FQDN（剥离首尾空白与结尾点，拒绝协议头、路径、裸 IP、通配符）。
-  - 禁止与 `delegation_domain` 自身相等或形成自引用环路。
-  - 禁止同时设置 `CNAME` 与 `NoData` / `Backup` / 非空 `Filters`。
+在 **编辑节点 → IP 地址** 中，IPv4、IPv6 各显示当前地址和来源。需要指定公网入口时，直接编辑对应行，保存后该行标为「手动」。选择「恢复自动」只清除这一行的覆盖。自动值只读回显，打开编辑器后直接保存不会把它锁定。沿用[全局敏感信息显隐](../../implemented/feature/2026-12-14-global-sensitive-visibility.md)。
 
-#### 唯一权威 DNS 引擎（Rust `components/dns`）
+例如，香港节点自动获取的 IPv4 正确，但 IPv6 有多个地址。用户只需指定一个稳定的 IPv6。此后 IPv4 继续随节点上报更新，IPv6 保持手动值。节点页不出现 DNS 发布开关、节点池或策略选择。若只想让某个站点或地区停用 AAAA，在对应策略中对该范围的 AAAA 查询返回 NODATA，其他站点仍可使用此节点的 IPv6。
 
-- [policy_context.rs](../../../../components/dns/src/policy_context.rs)：`BranchRouting` 新增 `#[serde(default)] pub cname: Option<String>`。
-- [engine.rs](../../../../components/dns/src/engine.rs)：
-  - `SelectionOutput` / `SelectionTrace`（对应 `internal/openflare/protocol/smartdns.go` 的 `DNSSelectionResult`）新增 `record_type`（`"A"` / `"AAAA"` / `"CNAME"`）与 `cname_target`（`Option<String>`）。
-  - 命中 `routing.cname` 时跳过节点过滤、4 阶段评分与滞回（hysteresis），直接返回 `{record_type: "CNAME", cname_target, ttl, branch_scoped: true}`；若查询名等于委派根域，按 RFC 1034 拒绝返回 `CNAME`，回落 `NODATA` 并记录告警。
-- [server.rs](../../../../components/dns/src/server.rs)：
-  - `cache_key` 扩展至 `matches!(qtype, RecordType::A | RecordType::AAAA | RecordType::CNAME)`。
-  - 非数据查询拦截放宽至允许 `RecordType::CNAME`。
-  - 构造 `RData::CNAME(rdata::CNAME(target))` 并写入 `CachedAnswer`（响应 TTL `>= 10`，缓存 TTL 沿用 `clamp(5, 30)`）。
+#### 1.2 准备域名
 
-#### 决策模拟器与实例版本提示
+以 `www.example.com` 为例。首次接入时，在 **DNS 管理 → SmartDNS** 确认权威实例在线，配置委派子域 `sdns.example.com`，完成 NS 委派并验证。已有委派可以直接复用。
 
-- [simulator.go](../../../../internal/apps/openflare/smartdns/simulator.go)：经控制 WebSocket 委派 `openflare-dns` 执行模拟，透传 `selection.record_type` 与 `selection.cname_target`，并支持可选模拟时间戳（用于调试查询时段分支，若已有时间参数则直接复用）。
-- 在线独立 `openflare-dns` 实例版本检查：在策略包含 `CNAME` 动作时，前端提醒先升级旧版权威实例再启用，避免旧实例忽略未知 `cname` 字段。
+需要外部 CDN 时，在目标平台绑定 **`www.example.com`**，配置回源并确认该域名的证书生效，再复制厂商提供的接入主机名 `abc.cdn.example.net`。回源地址应避开这条分流链，防止请求绕回 CDN。OpenFlare 无需获取 CDN 管理凭据。
 
-### 3. 前端交互设计（仅集中在 SmartDNS 模块）
+#### 1.3 配置分流
 
-1. **策略列表与新建模板选择**（`frontend/app/(main)/dns/smartdns/policy-list.tsx` / `policies-tab.tsx`）：
-   - 策略表增加紧凑 `CNAME` 标识徽章，直观区分「含外部 CNAME 分支」与「纯自建节点」策略。
-   - 「新建策略」提供轻量的初始模板选择：
-     - **空白可视化流程**
-     - **按区域分流（边缘节点 / 外部 CNAME）**
-     - **指定区域走外部 CNAME，其余走边缘节点**
-     - **晚高峰时段卸载至外部 CNAME**
-   - 存在旧版 `openflare-dns` 在线实例时显示非阻塞警告条，引导前往实例页升级。
-2. **可视化流程编辑器**（`frontend/app/(main)/dns/smartdns/flow-action-fields.tsx` / `flow-node.tsx` / `flow-graph.ts` / `policy-flow-editor.tsx`）：
-   - 动作节点「应答结果」下拉框新增第 3 项：**返回外部 CNAME**（与「返回节点 IP」「返回无记录（NODATA）」并列）。
-   - 选中「返回外部 CNAME」后，仅展示两项表单：**目标主机名（`target_cname`）** 与 **可选 TTL（10–86400 秒）**，隐藏节点池、权重、主备与过载设置。
-   - 目标主机名下方提供简洁的通用提示：若指向带代理的 CDN（如 Cloudflare for SaaS、CloudFront、Fastly 等），请提前在目标侧完成主机名接入与 TLS 证书激活，避免切换后出现握手失败。
-   - 流程校验（`校验决策流`）同步高亮非法 FQDN、与委派域自引用冲突等错误。
-   - 画布动作节点直接显示 `CNAME → target.example.net · TTL 60s` 及标识标签。
-3. **决策模拟器**（`frontend/app/(main)/dns/smartdns/simulator-drawer.tsx`）：
-   - 查询类型支持 `A` / `AAAA` / `CNAME`。
-   - 命中外部 `CNAME` 分支时，明确展示 `RCode: NOERROR`、`CNAME` 目标与 TTL、命中分支链路与可复制的 `dig` 验证命令。
-   - 查询委派根域（如 `sdns.example.com`）时，提示 RFC 1034 限制并返回 `NODATA`。
-4. **指向分组下拉微调（可选）**：
-   - 既有 `DNS 解析 → 指向分组` 中 `SmartDNS` 模式的策略下拉项旁，可附加 `[CNAME]` 小标签，不新增任何模式或表单字段。
-5. **国际化**：同步更新 `frontend/messages/fragments/` 下 `zh-CN`、`en`、`ru` 三语文件并执行合并脚本；测试定位统一使用 `data-testid`。
+进入 **SmartDNS → 调度策略 → 可视化流程**。沿用现有条件、连线和首个匹配分支优先的规则。调度动作直接展示三个互斥选项，切换后只提交当前动作适用的字段。
 
-### 4. 实施阶段
+| 应答方式 | 用户需要填写或选择 | 默认行为 |
+| --- | --- | --- |
+| 节点 IP | 沿用节点、标签、筛选、调度方式和主备池 | A、AAAA 自动按地址族选点。最大应答数和 TTL 可按分支覆盖 |
+| CNAME | 目标主机名，可选 TTL | 继承策略 TTL。仅显示域名与 TTL，不显示权重、应答数或主备池 |
+| NODATA | 无 | 域名存在，但本次查询无相应记录 |
 
-1. **阶段 1（Go 编译校验 + Rust 权威引擎）**：扩展 `internal/controlplane/dns/smartdns/{jdm,jdm_validate}.go`、`internal/openflare/protocol/smartdns.go`、`internal/apps/openflare/smartdns/simulator.go` 及 `components/dns/src/{policy_context,engine,server,protocol}.rs`，补齐单测。
-2. **阶段 2（SmartDNS 前端与模板）**：扩展动作编辑器、画布节点、新建模板选择器、策略列表徽章、实例版本提示与决策模拟器，同步三语 i18n 并补齐 Vitest 单测。
-3. **阶段 3（文档与收尾门禁）**：更新 `docs/guide/smartdns.md`、`docs/design/smartdns-design.md`、`docs/reference/mcp-cli-support.md`、`docs/changelog/index.md`，就地同步 [2026-11-27-smartdns-policy-plane.md](../../implemented/feature/2026-11-27-smartdns-policy-plane.md)，将本笔记流转为 `implemented`。
+**示例策略**让中国大陆走 CN2 且停用 AAAA，香港、日本走双栈节点，其余地区交给 CDN。外层先判断地区，只在中国大陆分支中增加一次查询类型判断。
 
-### 5. 后续可选增强（不纳入首期）
+| 外层分支，按顺序匹配 | 分支内条件 | 应答动作 | 目标 |
+| --- | --- | --- | --- |
+| 中国大陆 | AAAA | NODATA | — |
+| 中国大陆 | 默认 | 节点 IP | `cn2` 标签 |
+| 香港、日本 | 全部 | 节点 IP | `intl` 标签 |
+| 默认 | 全部 | CNAME | `abc.cdn.example.net` |
 
-- 节点池耗尽或全过载时自动回落至外部 `CNAME`（在 `BackupPool` 之外支持 `fallback_cname`）。
+地区也可换成 ASN、运营商、网段或时段。晚高峰分流只需把带时区的时段条件放到常规分支之前。画布直接显示目标和实际 TTL。无需先选模板，也无需在指向分组里重复配置分流条件。
+
+#### 1.4 校验、模拟和绑定
+
+1. 点击 **校验决策流**。错误定位到具体分支，保留已填内容。试配时可保存为停用策略，选择该策略进行模拟。修改已启用的共享策略时，保存前列出受影响的分组和域名，说明保存将触发发布。
+2. 在 **决策模拟器** 输入客户端 IP。已有绑定时，输入站点域名即可带出实际接入名。未绑定时可指定停用策略和预期接入名 `global.sdns.example.com` 试算，结果标注尚未上线。默认并列查看 A、AAAA，也可单查 CNAME 或指定模拟时间。结果显示查询名、命中路径、应答、TTL 和可复制的 `dig` 验证命令。
+3. 启用策略。在 **DNS 管理 → DNS 解析 → 指向分组** 建立 `global` 分组，选择 SmartDNS 和该策略，关联 `www.example.com`。系统生成 `global.sdns.example.com`，向 DNS 服务商同步一条「仅 DNS」的 CNAME，关闭上游代理。
+4. 已接入 SmartDNS 的分组保持接入名不变，直接改选策略即可。若只调整分支或节点地址，更新权威实例的快照即可，无需反复改写服务商记录。
+
+同一分组中的域名共用接入名。递归解析器查询这个名字时，SmartDNS 通常看不到最初访问的站点名。启用外部分支前应列出所有成员，提示确认 CDN 已接入每个域名。需要不同 CDN 目标的站点应使用不同接入名并分别绑定策略。
+
+### 2. 数据库和地址来源
+
+**只给 `of_nodes` 新增两列，不新增表。** 每个地址族支持一个手动值。自动值来自 Edge 的系统信息，节点模块统一计算生效地址。手动值和探测结果分开保存，恢复自动时可以直接使用最近的有效上报。
+
+| 表与字段 | 变更 | 含义 |
+| --- | --- | --- |
+| `of_nodes.ipv4_override` | 新增，PostgreSQL 用 `VARCHAR(64)`，SQLite 用 `TEXT`，非空，默认空字符串 | 手动指定的单个 IPv4，空字符串表示自动 |
+| `of_nodes.ipv6_override` | 新增，类型、约束和默认值同上 | 手动指定的单个 IPv6，空字符串表示自动 |
+| `of_nodes.ip`、`ip_manual_override` | 保留 | 兼容只读取一个主 IP 及其锁定状态的调用方，包括现有直指节点、隧道和旧客户端 |
+| `of_node_system_profiles.ipv4`、`ipv6`、`reported_at` | 复用 | 分别保存 Edge 实际探测的地址和上报时间，手动覆盖不改写探测结果 |
+| `of_dns_policies.config_json`、`jdm_json` | 只扩展内容 | 流程图动作保存 `target_cname`，编译后的分支保存 `cname`。目标只有一处编辑来源 |
+| `of_cf_pointing_groups`、`of_cf_pointing_members` | 复用 | 保留 `smartdns_policy_id`、`smartdns_target_host` 和成员关系。外部 CDN 目标只存于策略 |
+| `of_dns_instances` | 复用 | 使用现有版本和快照信息检查实例兼容性与发布进度 |
+
+#### 2.1 旧数据与手动覆盖
+
+- PostgreSQL 和 SQLite 使用同一版本的结构迁移，另行回填数据。只将已锁定的 Edge 主 IP 按实际地址族写入对应覆盖列。自动节点两列留空，不把历史探测值固化。异常值保留原始数据并提示修正。其他节点类型保持原行为。
+- 每个地址族独立取值，手动值优先，留空时采用该族最新有效上报。`ip` 和 `ip_manual_override` 只反映当前主地址及其来源。已有主地址沿用原先的锁定和自动选取规则，修改该族时同步更新这两列，单独指定另一族不会切换主 IP。新节点有两个可用地址时优先 IPv4，仅有一个时使用该地址。
+- 新版编辑器和自动化接口按地址族更新。省略字段表示保持，明确清空表示恢复自动。旧客户端锁定或解锁主 IP 时只更新相应地址族，不能清空另一族。心跳只更新探测结果和未锁定的主地址。
+- 每个地址只接受所属地址族的单个 IP。拒绝地址列表、网段、端口和未指定地址。恢复自动后若没有有效上报，显示「未检测到」，不把刚清除的手动值当作自动值。旧 Edge 只上报主 IP 时仍按原方式识别其地址族。
+
+#### 2.2 何时可用于解析
+
+现有 [Edge 地址探测](../../../../components/edge/src/control/node_ip.rs)只选一个主 IP，[系统信息采集](../../../../components/edge/src/telemetry/host.rs)也从同一个地址填充 IPv4 或 IPv6。[Linux 安装器](../../../../scripts/install-openflare-edge.sh)默认绑定 IPv4。仅增加数据库列无法让 IPv6 访问网站。
+
+- Edge 分别探测两个地址族，优先稳定的公网地址，排除本地、保留和无效地址。保留现有主 IP 对外语义。新安装时在系统支持的情况下提供双栈监听，同时验证 IPv4 仍可连接。升级不得擅自扩大用户明确配置的监听范围。
+- 保留存量单地址的发布行为。新增的自动地址需确认对应服务监听和公网入站可用。优先复用[现有网络探测能力](../../../../docs/guide/network-tools.md)，由主控或另一台具备该地址族的节点，从公网直连候选 IP 的服务端口。仅有出口 IP、心跳、Ping 或本机端口开放都不足以证明公网入站可用。节点级检查只确认入口，站点证书和内容在分组切换时按域名验收。
+- 缺少外部探测条件时，新增自动地址保持待验证，模拟器说明原因。对 NAT、转发入口等探测无法覆盖的环境，允许管理员明确指定公网地址并提示自行确认入站。手动指定不能绕过节点隔离、离线或已确认的服务故障。
+- 地址或监听端口变化后，旧的验证结果失效。某一族明确失效或探测信息过期时，仅撤下该族新增的自动地址。普通心跳未带系统信息时保留原值，最新完整上报确认地址消失时才清除该族的探测值。探测独立于快照构建，发布时只读取已有结果，DNS 查询期间不查库、不发起网络探测。
+
+### 3. DNS 解析流程
+
+控制面把节点模块提供的两个地址、标签、容量、状态、策略和分组绑定合并为[调度快照](../../../../internal/controlplane/publication/dns_snapshot.go)。[现有快照](../../../../internal/openflare/protocol/smartdns.go)已包含 `ipv4` 和 `ipv6`。每台 Edge 仍只有一个节点 ID、一份负载和容量。地址变化触发快照更新，权威实例按新快照应答。
+
+```text
+www.example.com
+  └─ 原 DNS 服务商返回 CNAME → global.sdns.example.com
+       └─ 递归解析器向 SmartDNS 查询接入名
+            ├─ 中国大陆
+            │    ├─ A     → 从 cn2 节点池返回 IPv4
+            │    └─ AAAA  → NOERROR，空应答
+            ├─ 香港、日本
+            │    ├─ A     → 从 intl 节点池返回 IPv4
+            │    └─ AAAA  → 从 intl 节点池返回 IPv6
+            └─ 其他地区
+                 └─ A、AAAA → CNAME → abc.cdn.example.net
+                                └─ 递归解析器继续向 CDN 查询 A 或 AAAA
+```
+
+**第一条 CNAME 负责接入，第二条 CNAME 只在外部分支出现。** 浏览器始终访问 `www.example.com`，最终直接连接 Edge 或 CDN。SmartDNS 不代查 CDN 地址，也不转发网站请求。
+
+1. 权威实例确认查询在服务范围内。按接入名绑定的策略优先，其次沿用域名范围和默认策略匹配。优先使用有效 ECS 前缀，否则根据递归解析器来源判断地区。按同一来源、同一时刻选择分支。
+2. **节点 IP**。A 只选有 IPv4 的节点，AAAA 只选有 IPv6 的节点。沿用节点状态、隔离、标签、负载、主备池和排序规则。两个查询独立选点，允许命中不同节点。当前地址族的主备池均无可用地址时返回 NODATA，不跨族填充，也不自动改走 CDN。
+3. **CNAME**。直接返回唯一目标和 TTL，跳过节点选择。显式查询接入名的 CNAME 时只返回别名本身。对同一来源的其他普通记录查询也遵守别名语义，避免 HTTPS 等查询与 A、AAAA 冲突。第三方是否提供 IPv6 由目标 CDN 决定。
+4. **NODATA**。返回 `NOERROR` 和空答案，沿用分支负缓存规则。对自建节点分支直接查询 CNAME 也返回 NODATA。直接查询站点名的 CNAME 只能验证第一跳。
+5. 各跳 TTL 独立。第一跳使用指向分组 TTL，SmartDNS 的节点应答及外部 CNAME 默认继承策略 TTL，可覆盖为 10–86400 秒。CDN 地址 TTL 由对方决定。继续按快照、查询名、查询类型和客户端前缀隔离缓存，精确 IP 或时段条件沿用跳过本地应答缓存的规则。
+
+### 4. 校验、发布与回退
+
+**先选目标，再区分地址族。** 同一接入名在相同来源、时段下，不能让 A 返回自建 IP、AAAA 返回 CNAME，也不能按查询类型返回两个不同的 CNAME。递归解析器可以跨记录类型复用别名，详见 [RFC 2181 §10.1](https://www.rfc-editor.org/rfc/rfc2181.html#section-10.1) 和 [RFC 1034 §3.6.2](https://www.rfc-editor.org/rfc/rfc1034.html#section-3.6.2)。
+
+- 含 CNAME 的流程中，查询类型或应答地址族条件只能放在已经确定走自建节点的子树内。校验要覆盖默认分支、前序条件和高级表达式。无法确认别名与查询类型无关时，指出冲突路径并提示先按地区或时段分流。纯节点策略保留现有 A、AAAA 条件。
+- CNAME 目标只接受有效完整主机名，统一处理大小写、空白和末尾点。拒绝 URL、路径、端口、裸 IP、通配符、空目标和混入节点池或 NODATA 的动作。切换动作后不允许隐藏的旧配置参与执行。
+- 委派根域 `sdns.example.com` 必须保留 NS、SOA。含外部 CNAME 的分组使用其下的接入名。校验策略、修改委派或绑定分组时，拒绝将别名放在委派根域，拒绝指向自身、成员域名或形成已知循环的目标。根域意外命中别名时保留 NS、SOA，普通数据查询返回 NODATA 并告警。
+- 控制面统一校验可视化流程、直接提交的策略和自动化请求。复用现有节点编辑、策略、校验、模拟和绑定入口。模拟与线上解析共用[独立权威引擎](../../implemented/simplification/2026-12-25-retire-go-smartdns-engine.md)。保留查询类型 `qtype`，用 `record_type` 表示实际应答类型，命中 CNAME 时返回 `cname_target`。NODATA 用空答案和响应码表示。模拟器只展示权威实例实际返回的内容。
+- 启用含 CNAME 的策略前，先检查承接该委派的全部权威实例。版本过旧或无法确认支持时，允许保存停用策略并列出待升级实例。仅支持该能力的实例可执行试算，没有可用实例时提示升级。启用、修改生效中的策略、改绑分组均须通过同一检查，失败时保留现网配置。旧版实例重连时不得向其下发不兼容的快照。纯节点策略不受此限制。
+- 切换前保留原策略。异常时将分组改回原策略，核对各权威实例已应用新快照，再等待递归缓存过期。回退主控或权威实例版本前先撤掉不兼容动作。数据库回退前备份两个覆盖字段，旧版本只能表达单个主地址。
+
+### 5. 开发顺序
+
+1. **节点双栈**。先完成双库迁移、独立采集、地址覆盖与恢复、监听及入站验证，再接入现有节点编辑和快照发布。用纯节点策略验收，允许单独交付 [Issue #95](https://github.com/Rain-kl/OpenFlare/issues/95)。
+2. **CNAME 分流**。扩展[既有分支动作](../../implemented/feature/2026-11-27-smartdns-policy-plane.md)、权威应答、策略校验和模拟器。实例支持后再开放启用。同步更新三语界面、[操作指南](../../../../docs/guide/smartdns.md)、[架构说明](../../../../docs/design/smartdns-design.md)、自动化说明和变更日志。
+3. 两项均通过下列验收后再将提案转为已实现。节点池耗尽自动切 CDN、厂商专属接入向导均不在本期范围内。
 
 ## Alternatives considered
 
-- **在「DNS 解析 → 指向分组」增加「国内外分流」模式并自动编排 Cloudflare for SaaS（已否决）** — 虽然可减少 Cloudflare 用户的手工 TXT 步骤，但该设计绑定了单一厂商（Cloudflare）与单一地域预设（国内/国外），在国际化产品中显得局限且侵入指向分组模型，还需要新增 17 个数据库字段、2 条迁移、2 个新接口与定时巡检任务，维护成本远高于收益。
-- **在 AliDNS / DNSPod 指向适配器扩展多线路同步（已否决）** — 仅适用于域名托管在阿里云 DNS 或腾讯云 DNSPod 的用户，不适用于国际用户的 Cloudflare / Route 53 / Porkbun / Namecheap 等托管商。
+- **只新增一个 IPv6 字段**。对主 IP 固定为 IPv4 的节点改动最少，但现有主 IP 也可能是 IPv6，两族独立恢复自动会产生歧义。
+- **只读系统上报，或在节点页再建 DNS 发布地址区**。前者无需迁移，但无法保留 NAT 和多地址环境的手动选择。后者可以单独管理 DNS 地址，却要求用户在两个地方维护同一公网入口。采用节点级分族覆盖，按站点停用某类应答交给策略。
+- **把标签、节点和域名混入一个输入框**。粘贴域名很快，但无法在输入前看清将产生的记录类型。显式选择 CNAME 后只需填一个目标，仍可单独调整 TTL。
+- **在指向分组中编排 Cloudflare for SaaS，或用 AliDNS、DNSPod 多线路记录**。前者能简化特定厂商的验证，后者能利用服务商线路。两者都会让分流能力依赖托管平台。沿用 SmartDNS 委派可以在同一策略中组合地区、运营商和时段。
 
 ## Acceptance criteria
 
-1. `go test ./internal/controlplane/dns/... ./internal/apps/openflare/smartdns/...` 覆盖合法/非法 `CNAME` 目标、互斥校验、委派根域校验与模拟器透传。
-2. `cargo test --locked --manifest-path components/dns/Cargo.toml` 验证 Rust 引擎对含 `cname` 的 JDM JSON 返回预期的 `CNAME` 应答、TTL、缓存隔离与委派根域 `NODATA` 回落。
-3. `cd frontend && pnpm check:test-locators && pnpm check:i18n` 与相关 Vitest 单测通过，覆盖模板创建、分支增删重排、CNAME 动作表单校验、画布节点展示与模拟器 `CNAME` 结果。
-4. `make ai-guidance-check`、`make swagger`（如涉及 DTO 注解变更）与 `make code-check` 通过；无需新增数据库迁移。
+以下为开发后的验收要求。
+
+| 场景 | 操作和预期结果 |
+| --- | --- |
+| 混合节点 | 两台双栈、两台 IPv4 节点使用相同标签。在都健康且无其他筛选时，A 有四台候选，AAAA 有两台候选，实际条数受最大应答数限制。IPv6 单栈节点只参与 AAAA |
+| 地址覆盖 | 手动修改 IPv6，刷新页面并等待心跳。IPv4 继续自动更新，IPv6 不被覆盖。恢复自动后使用最新有效上报。重复保存、旧客户端编辑和升级均不丢失另一族 |
+| 升级与可达性 | 在 PostgreSQL、SQLite 分别升级含自动、锁定 IPv4、锁定 IPv6 和旧 Edge 的数据。保留原主 IP。仅 IPv4 监听、IPv6 入站失败或新地址待验证时，不自动下发不可用的 AAAA |
+| 分流 | 分别模拟广东、东京和洛杉矶，向每台权威实例带相同 ECS 查询接入名的 A、AAAA、CNAME。广东返回 IPv4、空、空，东京返回 IPv4、IPv6、空，洛杉矶三次均返回同一 CDN 别名 |
+| 站点访问 | 通过递归解析器查询站点名，核对两跳的目标和各自 TTL。通过实际应答提供的每种地址族访问 `www.example.com`，检查证书、内容和服务来源 |
+| 冲突与缓存 | 覆盖按类型混发 IP 和 CNAME、回指站点、委派根域、隐藏旧字段、不同 ECS 和时段边界。错误配置不得上线，重复查询不得串用其他分支的结果 |
+| 发布与回退 | 混合版本下可保存停用策略但不能启用。升级后切换并恢复原策略，确认第一跳记录不变、各权威实例快照收敛、缓存过期后恢复原应答 |
 
 ## Risks
 
-- **旧版 `openflare-dns` 实例忽略 `cname` 字段**：未升级的独立实例会按旧逻辑返回节点 IP 或 `NODATA`，须在控制台提示并先升级实例再启用含 `CNAME` 分支的策略。
-- **目标 CDN 未提前登记域名或证书未生效**：SmartDNS 只负责 DNS 应答，不会代管第三方 CDN 的主机名与证书；需在动作表单内联提醒用户在切换前先完成目标侧接入。
-- **委派根域限制（RFC 1034）**：根域不能返回 `CNAME`，需在校验与运行时明确拒绝并回落 `NODATA`，引导仅对子域名路由生效。
-- **跨缓存层与递归 DNS 行为差异**：未携带 ECS 的递归解析器按解析器 IP 归属命中分支，文档与模拟器提示需说明该行为。
+- 地址探测有方向性。节点能访问外网，不能据此判断访客能连入。共享入口或多域名环境中，一个站点通过验证也不能证明其他站点的证书有效。
+- 外部 CDN 后续可能更改解析链、回源配置或证书。保存时只能发现已知冲突，切换前仍需用实际站点域名验证。
+- 未携带有效 ECS 的请求可能按递归解析器所在地分流。时段切换和回退只影响后续查询，缓存和已有连接不会立即消失。
