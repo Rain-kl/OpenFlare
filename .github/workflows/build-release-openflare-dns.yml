@@ -77,7 +77,7 @@ jobs:
             version="$input_version"
           elif [[ "$GITHUB_REF" == refs/heads/canary ]]; then
             if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$source_sha" -- components/dns/ docker/Dockerfile.dns docker/entrypoints/dns-entrypoint.sh scripts/install-openflare-dns.sh scripts/update-openflare-dns.sh scripts/uninstall-openflare-dns.sh; then
+              if git diff --quiet "$BEFORE" "$source_sha" -- components/dns/ docker/Dockerfile.dns docker/entrypoints/dns-entrypoint.sh scripts/install-openflare-dns.sh scripts/update-openflare-dns.sh scripts/uninstall-openflare-dns.sh .github/workflows/build-release-openflare-dns.yml .github/workflows/publish-release-openflare-dns.yml .github/workflows/build-image-openflare-dns.yml; then
                 echo "No changes under components/dns/ between $BEFORE and $source_sha; skipping DNS canary build."
                 exit 0
               fi

@@ -97,7 +97,10 @@ jobs:
                 scripts/install-openflare-edge.sh \
                 scripts/update-openflare-edge.sh \
                 scripts/uninstall-openflare-edge.sh \
-                scripts/fetch-agent-geoip-mmdb.sh; then
+                scripts/fetch-agent-geoip-mmdb.sh \
+                .github/workflows/build-release-openflare-edge.yml \
+                .github/workflows/publish-release-openflare-edge.yml \
+                .github/workflows/build-image-openflare-edge.yml; then
                 echo "No changes under Edge paths between $BEFORE and $source_sha; skipping Edge canary build."
                 exit 0
               fi

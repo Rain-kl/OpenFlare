@@ -376,8 +376,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(dist/*)
-          if [[ ${#files[@]} -eq 0 ]]; then
-            echo "no release assets downloaded" >&2
+          if [[ ${#files[@]} -ne 20 ]]; then
+            echo "expected 20 release assets (5 targets x 4 files), got ${#files[@]}" >&2
             exit 1
           fi
           ls -lh dist/
