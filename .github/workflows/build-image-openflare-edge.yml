@@ -63,6 +63,7 @@ jobs:
     if: needs.prepare.outputs.docker == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
+      actions: read
       contents: read
       packages: write
     strategy:
@@ -81,56 +82,19 @@ jobs:
           sparse-checkout: |
             .dockerignore
             docker/Dockerfile.edge
-            components/edge
-            components/shared/probe
-            components/shared/mesh
-            components/shared/ofc
-            components/shared/security
-            components/shared/compute-call
-            components/shared/rathole-client
-            components/tunnel
-            components/shared/edgeassets
             docker/entrypoints/edge-entrypoint.sh
           sparse-checkout-cone-mode: false
 
-      - name: Restore musl Cargo cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Download Edge binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: |
-            .ci-cache/cargo/registry
-            .ci-cache/cargo/git
-            .ci-cache/target
-          key: musl-openflare-edge-${{ matrix.arch }}-${{ hashFiles('components/edge/Cargo.lock', 'docker/Dockerfile.edge') }}
-          restore-keys: |
-            musl-openflare-edge-${{ matrix.arch }}-
+          name: edge-binary-${{ matrix.arch }}
+          path: .ci-prebuilt/out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
-      - name: Build static musl binary
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p .ci-cache/cargo .ci-cache/target .ci-prebuilt/out
-          docker run --rm \
-            -e OPENFLARE_EDGE_VERSION="${VERSION#edge-v}" \
-            -e CARGO_HOME=/cargo \
-            -e CARGO_TARGET_DIR=/target \
-            -e CARGO_INCREMENTAL=0 \
-            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
-            -e HOST_UID="$(id -u)" \
-            -e HOST_GID="$(id -g)" \
-            -v "${{ github.workspace }}:/work" \
-            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
-            -v "${{ github.workspace }}/.ci-cache/target:/target" \
-            -w /work/components/edge \
-            rust:1.95-alpine3.23 \
-            sh -ec '
-              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/.ci-prebuilt'\'' EXIT
-              apk add --no-cache build-base ca-certificates cmake git perl pkgconf
-              cargo build --locked --release
-              install -D -m 0755 /target/release/openflare-edge /work/.ci-prebuilt/out/openflare-edge
-              elf="$(readelf --program-headers --dynamic --wide /work/.ci-prebuilt/out/openflare-edge)"
-              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
-            '
+      - name: Mark Edge binary executable
+        run: chmod 0755 .ci-prebuilt/out/openflare-edge
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 

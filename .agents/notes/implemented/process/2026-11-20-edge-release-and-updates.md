@@ -20,9 +20,9 @@ Server 与 Edge 共用一份 GitHub 发行列表：Server 工作流校验 `vX.Y.
 
 ### 构建、测试与发布拆分
 
-保留原构建工作流路径以延续 Canary 运行编号；构建产物记录同一次运行的版本、源码提交与发布渠道。Release 与 Docker 工作流经 `workflow_run` 从同仓库的成功构建下载双架构二进制再分别发布，两个发布工作流须存在于默认分支。测试按边缘节点相关路径触发，使用独立的调试编译与缓存。
+保留原构建工作流路径以延续 Canary 运行编号；构建产物记录同一次运行的版本、源码提交与发布渠道。构建任务在 `rust:1.95-alpine3.23` 容器中编译静态链接 musl 的双架构二进制（开启 `CARGO_PROFILE_RELEASE_STRIP=symbols`，并通过 `readelf` 断言不含 `INTERP` 与 `(NEEDED)` 动态依赖），避免发布包绑定构建机 glibc 版本。Release 与 Docker 工作流经 `workflow_run` 从同仓库的成功构建下载同一份 `edge-binary-{amd64,arm64}` 产物再分别发布（Docker 工作流通过 `build-contexts: builder=.ci-prebuilt` 注入预编译二进制并恢复可执行位，不再重复编译），两个发布工作流须存在于默认分支。测试按边缘节点相关路径触发，使用独立的调试编译与缓存。
 
-Rust 依赖缓存按目标架构与 Release/测试用途区分；默认分支上的依赖与构建配置变更在缓存未命中时填充 Release 缓存，Canary 也可写入本分支缓存，标签构建复用默认分支缓存。Docker 发布从 GHCR 读写分架构的 BuildKit 缓存，容器依赖与入口文件在版本变化时仍可复用。手动重建沿用已有标签与源码，Docker 发布只更新该版本的镜像标签。
+Rust 依赖缓存按目标架构与 Release/测试用途区分；Release 构建使用 `actions/cache` 复用 `.ci-cache/cargo` 与 `.ci-cache/target`（按 `components/edge/Cargo.lock` 与 `docker/Dockerfile.edge` 哈希隔离）。默认分支上的依赖与构建配置变更在缓存未命中时填充 Release 缓存，标签与发布构建复用缓存。手动重建沿用已有标签与源码，Docker 发布只更新该版本的镜像标签。
 
 ### 单二进制安装
 

@@ -168,8 +168,15 @@ PACKAGE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name "openflare-
 [[ -n "$PACKAGE_DIR" ]] || die "release archive layout is invalid"
 [[ -x "$PACKAGE_DIR/openflare-edge" ]] || die "release binary is not executable"
 (cd "$PACKAGE_DIR" && sha256sum -c SHA256SUMS)
-[[ "$("$PACKAGE_DIR/openflare-edge" config-sync-version 2>/dev/null || true)" == 1 ]] ||
-  die "${VERSION} does not support configuration sync protocol v1"
+sync_stderr="$TMP_DIR/config-sync-version.stderr"
+sync_status=0
+sync_version="$("$PACKAGE_DIR/openflare-edge" config-sync-version 2>"$sync_stderr")" || sync_status=$?
+if [[ "$sync_status" -ne 0 ]]; then
+  sync_err="$(tr '\r\n' '  ' < "$sync_stderr" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  die "failed to execute ${VERSION} config-sync-version (exit ${sync_status})${sync_err:+: ${sync_err}}"
+fi
+[[ "$sync_version" == 1 ]] ||
+  die "${VERSION} does not support configuration sync protocol v1 (got: ${sync_version})"
 
 exec 9>"$INSTALL_DIR/.install.lock"
 flock -n 9 || die "another Edge installation or update holds $INSTALL_DIR/.install.lock"
