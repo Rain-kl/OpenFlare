@@ -10,7 +10,7 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
-if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && grep -q ' 00 ' /proc/net/if_inet6; then
+if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && awk '$4 == "00" { found=1; exit } END { exit !found }' /proc/net/if_inet6; then
   HTTP_LISTEN="[::]:80"
   TLS_LISTEN="[::]:443"
 fi

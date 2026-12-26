@@ -52,6 +52,7 @@ func collectHeartbeatChanges(previous, current RuntimeState) map[string]any {
 	}
 	appendIfChanged("name", previous.Name, current.Name)
 	appendIfChanged("ip", previous.IP, current.IP)
+	appendIfChanged("ip_manual_override", previous.IPManualOverride, current.IPManualOverride)
 	appendIfChanged("asn", previous.ASN, current.ASN)
 	appendIfChanged("asn_org", previous.ASNOrg, current.ASNOrg)
 	appendIfChanged("geo_name", previous.GeoName, current.GeoName)

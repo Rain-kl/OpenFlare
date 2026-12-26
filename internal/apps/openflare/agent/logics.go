@@ -75,6 +75,7 @@ func runtimeState(record *cpnode.OpenFlareNode) cpnode.RuntimeState {
 		EdgeStatus:            record.EdgeStatus,
 		Name:                  record.Name,
 		IP:                    record.IP,
+		IPManualOverride:      record.IPManualOverride,
 		ASN:                   record.ASN,
 		ASNOrg:                record.ASNOrg,
 		GeoName:               record.GeoName,

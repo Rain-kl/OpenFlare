@@ -18,6 +18,7 @@ type RuntimeState struct {
 	EdgeStatus            string
 	Name                  string
 	IP                    string
+	IPManualOverride      bool
 	ASN                   uint32
 	ASNOrg                string
 	GeoName               string

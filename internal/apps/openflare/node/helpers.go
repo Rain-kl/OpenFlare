@@ -122,7 +122,16 @@ func resolveNodeIPManualOverride(input Input, existing *cpnode.OpenFlareNode, no
 }
 
 func setNodeAddresses(n *cpnode.OpenFlareNode, input Input, ip string, reported cpnode.Addresses) error {
-	if input.IPv4Override == nil && input.IPv6Override == nil {
+	legacy := input.IPv4Override == nil && input.IPv6Override == nil
+	edge := n.NodeType == nodeTypeEdgeNode || n.NodeType == ""
+	// An old client can clear just the primary lock without sending its IP.
+	if legacy && edge && n.IPManualOverride && input.IPManualOverride != nil && !*input.IPManualOverride && (ip == "" || ip == n.IP) {
+		if strings.Contains(n.IP, ":") {
+			input.IPv6Override = new(string)
+		} else {
+			input.IPv4Override = new(string)
+		}
+	} else if legacy {
 		if n.ID != 0 && ip == "" && input.IPManualOverride == nil {
 			return nil
 		}
@@ -131,7 +140,7 @@ func setNodeAddresses(n *cpnode.OpenFlareNode, input Input, ip string, reported 
 			locked = resolveNodeIPManualOverride(input, nil, ip)
 		}
 		n.IP, n.IPManualOverride = ip, locked
-		if n.NodeType != nodeTypeEdgeNode && n.NodeType != "" {
+		if !edge {
 			return nil
 		}
 		target := &n.IPv4Override
@@ -170,7 +179,7 @@ func setNodeAddresses(n *cpnode.OpenFlareNode, input Input, ip string, reported 
 	if v6 == "" {
 		v6 = reported.IPv6
 	}
-	if !n.IPManualOverride && n.IP != "" && n.IP != "0.0.0.0" {
+	if !n.HasCapability(cpnode.ListenerReport) && !n.IPManualOverride && n.IP != "" && n.IP != "0.0.0.0" {
 		if strings.Contains(n.IP, ":") && v6 == "" {
 			v6 = n.IP
 		}

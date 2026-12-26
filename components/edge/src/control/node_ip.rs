@@ -424,13 +424,11 @@ fn interface_addresses(addrs: &[InterfaceAddr]) -> (Option<IpAddr>, Option<IpAdd
     )
 }
 
-pub(super) fn reported_addresses(primary: &str) -> [Option<IpAddr>; 2] {
+// Only locally assigned addresses qualify for automatic publication. The
+// legacy primary IP may be a NAT egress address or a cached discovery result.
+pub(super) fn reported_addresses() -> [Option<IpAddr>; 2] {
     let (v4, v6, _) = interface_addresses(&read_interface_addrs());
-    let mut result = [v4, v6];
-    if let Some(ip) = parse_public_ip(primary) {
-        result[usize::from(ip.is_ipv6())] = Some(ip);
-    }
-    result
+    [v4, v6]
 }
 
 fn select_interface_ip(addrs: &[InterfaceAddr]) -> InterfaceResolution {

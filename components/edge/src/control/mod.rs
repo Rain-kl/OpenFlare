@@ -929,7 +929,7 @@ impl Runtime {
             schema_version: EDGE_SCHEMA_VERSION,
             name: "openflare-edge",
             ip: &node_ip,
-            listener_families: None,
+            listener_families: Some([false, false]),
             version: EDGE_VERSION,
             current_version: self
                 .state
@@ -1017,7 +1017,7 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
-        let addresses = node_ip::reported_addresses(&node_ip);
+        let addresses = node_ip::reported_addresses();
         let v6_only = self
             .performance
             .current()

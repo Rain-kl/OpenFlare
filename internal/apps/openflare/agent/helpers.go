@@ -113,6 +113,13 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 	previousIP := strings.TrimSpace(node.IP)
 	if !node.IPManualOverride {
 		node.IP = strings.TrimSpace(payload.IP)
+		override := node.IPv4Override
+		if strings.Contains(node.IP, ":") {
+			override = node.IPv6Override
+		}
+		if override != "" {
+			node.IP, node.IPManualOverride = override, true
+		}
 	}
 	if strings.TrimSpace(node.IP) != previousIP {
 		node.ASN = 0
