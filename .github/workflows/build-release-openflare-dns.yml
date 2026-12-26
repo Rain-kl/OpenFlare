@@ -138,47 +138,72 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
           - arch: arm64
             runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache release dependencies
+      - name: Restore musl Cargo cache
         id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          workspaces: components/dns
-          shared-key: openflare-dns-release-${{ matrix.target }}
-          cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: musl-openflare-dns-${{ matrix.arch }}-${{ hashFiles('components/dns/Cargo.lock', '.github/workflows/build-release-openflare-dns.yml') }}
+          restore-keys: |
+            musl-openflare-dns-${{ matrix.arch }}-
 
       - name: Compile SmartDNS binary
         if: needs.prepare.outputs.publish == 'true' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           version="${VERSION:-dev}"
-          export OPENFLARE_DNS_VERSION="${version#dns-v}"
-          cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          binary="components/dns/target/${TARGET}/release/openflare-dns"
-          actual_version="$("$binary" --version)"
-          [[ "$actual_version" == "openflare-dns $OPENFLARE_DNS_VERSION" ]] || {
-            echo "unexpected binary version: $actual_version" >&2
-            exit 1
-          }
-          install -D -m 0755 "$binary" dist/openflare-dns
+          mkdir -p .ci-cache/cargo .ci-cache/target dist
+          docker run --rm \
+            -e OPENFLARE_DNS_VERSION="${version#dns-v}" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -v "${{ github.workspace }}:/work" \
+            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
+            -v "${{ github.workspace }}/.ci-cache/target:/target" \
+            -w /work/components/dns \
+            rust:1.95-alpine3.23 \
+            sh -ec '
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/dist'\'' EXIT
+              apk add --no-cache build-base ca-certificates cmake git perl pkgconf
+              cargo build --locked --release
+              install -D -m 0755 /target/release/openflare-dns /work/dist/openflare-dns
+              elf="$(readelf --program-headers --dynamic --wide /work/dist/openflare-dns)"
+              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
+              actual_version="$(/work/dist/openflare-dns --version)"
+              [ "$actual_version" = "openflare-dns $OPENFLARE_DNS_VERSION" ] || {
+                echo "unexpected binary version: $actual_version" >&2
+                exit 1
+              }
+            '
+
+      - name: Save musl Cargo cache
+        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Upload SmartDNS binary
         if: needs.prepare.outputs.publish == 'true'

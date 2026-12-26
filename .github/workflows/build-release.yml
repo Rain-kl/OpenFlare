@@ -31,43 +31,33 @@ permissions:
   contents: read
 
 jobs:
-  prepare-message:
+  prepare:
+    name: Prepare Release Metadata
     runs-on: ubuntu-latest
     outputs:
       commit_msg: ${{ steps.message.outputs.commit_msg }}
+      version: ${{ steps.metadata.outputs.version }}
+      version_without_v: ${{ steps.metadata.outputs.version_without_v }}
+      build_date: ${{ steps.metadata.outputs.build_date }}
+      prerelease: ${{ steps.metadata.outputs.prerelease }}
+      previous_tag: ${{ steps.metadata.outputs.previous_tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           ref: ${{ github.ref }}
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Read release commit message
         id: message
         shell: bash
         run: |
           msg=$(git log -1 --pretty=%B)
-          echo "commit_msg<<EOF" >> "$GITHUB_OUTPUT"
+          echo "commit_msg<<OPENFLARE_COMMIT_MSG_EOF" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$msg" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-  create-release:
-    name: Create Release
-    permissions:
-      contents: write
-    needs: prepare-message
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.metadata.outputs.version }}
-      version_without_v: ${{ steps.metadata.outputs.version_without_v }}
-      build_date: ${{ steps.metadata.outputs.build_date }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
+          echo "OPENFLARE_COMMIT_MSG_EOF" >> "$GITHUB_OUTPUT"
 
       - name: Set release metadata
         id: metadata
@@ -123,22 +113,10 @@ jobs:
             echo "previous_tag=$previous_tag"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Create release
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
-        with:
-          tag: ${{ steps.metadata.outputs.version }}
-          name: ${{ steps.metadata.outputs.version }}
-          body: ${{ needs.prepare-message.outputs.commit_msg }}
-          generateReleaseNotes: true
-          generateReleaseNotesPreviousTag: ${{ steps.metadata.outputs.previous_tag }}
-          prerelease: ${{ steps.metadata.outputs.prerelease }}
-          makeLatest: ${{ steps.metadata.outputs.prerelease == 'false' }}
-          token: ${{ github.token }}
-
   build-frontend:
     name: Build Embedded Frontend
     runs-on: ubuntu-latest
-    needs: create-release
+    needs: prepare
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -164,8 +142,8 @@ jobs:
 
       - name: Build frontend
         env:
-          NEXT_PUBLIC_APP_VERSION: ${{ needs.create-release.outputs.version }}
-          NEXT_PUBLIC_APP_BUILD_DATE: ${{ needs.create-release.outputs.build_date }}
+          NEXT_PUBLIC_APP_VERSION: ${{ needs.prepare.outputs.version }}
+          NEXT_PUBLIC_APP_BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
         run: ${{ env.FRONTEND_BUILD_COMMAND }}
         working-directory: ${{ env.FRONTEND_DIR }}
 
@@ -188,7 +166,7 @@ jobs:
   fetch-netintel:
     name: Fetch NetIntel Databases
     runs-on: ubuntu-latest
-    needs: create-release
+    needs: prepare
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -214,11 +192,9 @@ jobs:
 
   build-binaries:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     needs:
-      - create-release
+      - prepare
       - build-frontend
       - fetch-netintel
     strategy:
@@ -270,8 +246,8 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
-          VERSION: ${{ needs.create-release.outputs.version }}
-          BUILD_DATE: ${{ needs.create-release.outputs.build_date }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
         run: |
           set -euo pipefail
 
@@ -304,7 +280,7 @@ jobs:
         id: package
         shell: bash
         env:
-          VERSION: ${{ needs.create-release.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           ARCHIVE_FORMAT: ${{ matrix.archive }}
@@ -364,10 +340,60 @@ jobs:
           (cd dist && sha256sum "${cli_artifact#dist/}" > "${cli_artifact#dist/}.sha256")
           echo "cli_artifact=$cli_artifact" >> "$GITHUB_OUTPUT"
 
-      - name: Upload release artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.create-release.outputs.version }}
-          ARTIFACT: ${{ steps.package.outputs.artifact }}
-          CLI_ARTIFACT: ${{ steps.package.outputs.cli_artifact }}
-        run: gh release upload "$RELEASE_TAG" "$ARTIFACT" "$ARTIFACT.sha256" "$CLI_ARTIFACT" "$CLI_ARTIFACT.sha256" --clobber
+      - name: Upload packaged release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-assets-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            ${{ steps.package.outputs.artifact }}
+            ${{ steps.package.outputs.artifact }}.sha256
+            ${{ steps.package.outputs.cli_artifact }}
+            ${{ steps.package.outputs.cli_artifact }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  publish-release:
+    name: Publish Release
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    needs:
+      - prepare
+      - build-binaries
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-assets-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "no release assets downloaded" >&2
+            exit 1
+          fi
+          ls -lh dist/
+
+      - name: Publish release
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
+        with:
+          tag: ${{ needs.prepare.outputs.version }}
+          name: ${{ needs.prepare.outputs.version }}
+          body: ${{ needs.prepare.outputs.commit_msg }}
+          generateReleaseNotes: true
+          generateReleaseNotesPreviousTag: ${{ needs.prepare.outputs.previous_tag }}
+          prerelease: ${{ needs.prepare.outputs.prerelease }}
+          makeLatest: ${{ needs.prepare.outputs.prerelease == 'false' }}
+          allowUpdates: true
+          replacesArtifacts: true
+          artifacts: "dist/*"
+          artifactErrorsFailBuild: true
+          token: ${{ github.token }}

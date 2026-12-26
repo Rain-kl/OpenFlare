@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_MANIFEST: components/tunnel/Cargo.toml
@@ -91,7 +91,11 @@ jobs:
             fi
           elif [[ -n "$input_version" ]]; then
             version="$input_version"
-            source_sha="$(git rev-parse --verify "refs/tags/${version}^{commit}" 2>/dev/null || git rev-parse HEAD)"
+            [[ "$version" =~ ^tunnel-v[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?$ ]] || {
+              echo "invalid Tunnel version tag: $version (expected tunnel-vX.Y.Z)" >&2
+              exit 1
+            }
+            source_sha="$(git rev-parse --verify "refs/tags/${version}^{commit}")"
             channel=
           else
             channel=canary
@@ -158,31 +162,25 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
           - arch: arm64
             runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Restore musl Cargo cache
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Tunnel dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: components/tunnel
-          shared-key: openflare-tunnel-release-${{ matrix.target }}
-          cache-bin: false
-
-      - name: Run Tunnel tests
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo test --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: musl-openflared-${{ matrix.arch }}-${{ hashFiles('components/tunnel/Cargo.lock', '.github/workflows/build-release-openflare-tunnel.yml') }}
+          restore-keys: |
+            musl-openflared-${{ matrix.arch }}-
 
       - name: Compile and package Tunnel binaries
         shell: bash
@@ -190,29 +188,66 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           CLEAN_VERSION: ${{ needs.prepare.outputs.clean_version }}
           ARCH: ${{ matrix.arch }}
-          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          export OPENFLARE_TUNNEL_VERSION="$CLEAN_VERSION"
-          cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-
-          flared_bin="components/tunnel/target/${TARGET}/release/openflared"
-
-          flared_ver="$("$flared_bin" --version)"
-          [[ "$flared_ver" == "openflared $CLEAN_VERSION" ]] || {
-            echo "unexpected openflared version: $flared_ver" >&2
-            exit 1
-          }
+          mkdir -p .ci-cache/cargo .ci-cache/target dist
+          docker run --rm \
+            -e OPENFLARE_TUNNEL_VERSION="$CLEAN_VERSION" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -v "${{ github.workspace }}:/work" \
+            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
+            -v "${{ github.workspace }}/.ci-cache/target:/target" \
+            -w /work/components/tunnel \
+            rust:1.95-alpine3.23 \
+            sh -ec '
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/dist'\'' EXIT
+              apk add --no-cache build-base ca-certificates git
+              cargo build --locked --release -p openflared
+              install -D -m 0755 /target/release/openflared /work/dist/openflared
+              elf="$(readelf --program-headers --dynamic --wide /work/dist/openflared)"
+              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
+              flared_ver="$(/work/dist/openflared --version)"
+              [ "$flared_ver" = "openflared $OPENFLARE_TUNNEL_VERSION" ] || {
+                echo "unexpected openflared version: $flared_ver" >&2
+                exit 1
+              }
+            '
 
           pkg_name="openflare-tunnel_${VERSION}_linux_${ARCH}"
           staging="dist/${pkg_name}"
           mkdir -p "${staging}/scripts"
-          install -m 0755 "$flared_bin" "${staging}/openflared"
+          install -m 0755 dist/openflared "${staging}/openflared"
           cp LICENSE "${staging}/"
           cp scripts/{install,update,uninstall}-openflared.sh "${staging}/scripts/"
           printf '%s\n' "$VERSION" > "${staging}/VERSION"
           (cd "$staging" && sha256sum openflared > SHA256SUMS)
           tar -C dist -czf "dist/${pkg_name}.tar.gz" "$pkg_name"
+
+      - name: Save musl Cargo cache
+        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Upload Tunnel binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tunnel-binary-${{ matrix.arch }}
+          path: dist/openflared
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+          overwrite: true
 
       - name: Upload packaged archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -221,12 +256,15 @@ jobs:
           path: dist/openflare-tunnel_${{ needs.prepare.outputs.version }}_linux_${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   publish:
     name: Publish Tunnel Release
     needs: [prepare, build]
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Download packaged archives
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

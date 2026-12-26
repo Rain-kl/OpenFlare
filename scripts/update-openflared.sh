@@ -168,7 +168,13 @@ PACKAGE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name "${ASSET%.t
 CHECKSUM_LINE="$(grep -E "^[0-9a-fA-F]{64}[[:space:]]+\*?openflared$" "$PACKAGE_DIR/SHA256SUMS" | head -n1 || true)"
 [[ -n "$CHECKSUM_LINE" ]] || die "SHA256SUMS missing entry for openflared"
 (cd "$PACKAGE_DIR" && printf '%s\n' "$CHECKSUM_LINE" | sha256sum -c -)
-VER_OUT="$("$PACKAGE_DIR/openflared" --version 2>/dev/null || true)"
+ver_stderr="$TMP_DIR/version-check.stderr"
+ver_status=0
+VER_OUT="$("$PACKAGE_DIR/openflared" --version 2>"$ver_stderr")" || ver_status=$?
+if [[ "$ver_status" -ne 0 ]]; then
+  ver_err="$(tr '\r\n' '  ' < "$ver_stderr" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  die "failed to execute ${VERSION} --version (exit ${ver_status})${ver_err:+: ${ver_err}}"
+fi
 [[ "$VER_OUT" == *"openflared"* && "$VER_OUT" == *"${VERSION#tunnel-v}"* ]] ||
   die "unexpected openflared --version output: $VER_OUT"
 

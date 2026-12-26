@@ -55,7 +55,6 @@ jobs:
               components/tunnel/Cargo.toml components/tunnel/common/Cargo.toml \
               components/tunnel/relay/Cargo.toml \
               .cargo rust-toolchain rust-toolchain.toml components/edge/rust-toolchain.toml \
-              docker/Dockerfile.edge \
               .github/workflows/build-release-openflare-edge.yml; then
               exit 0
             fi
@@ -169,13 +168,13 @@ jobs:
 
       - name: Restore musl Cargo cache
         id: cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             .ci-cache/cargo/registry
             .ci-cache/cargo/git
             .ci-cache/target
-          key: musl-openflare-edge-${{ matrix.arch }}-${{ hashFiles('components/edge/Cargo.lock', 'docker/Dockerfile.edge') }}
+          key: musl-openflare-edge-${{ matrix.arch }}-${{ hashFiles('components/edge/Cargo.lock', '.github/workflows/build-release-openflare-edge.yml') }}
           restore-keys: |
             musl-openflare-edge-${{ matrix.arch }}-
 
@@ -214,6 +213,17 @@ jobs:
                 exit 1
               }
             '
+
+      - name: Save musl Cargo cache
+        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Upload Edge binary
         if: needs.prepare.outputs.publish == 'true'
