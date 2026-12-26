@@ -295,9 +295,8 @@ fn extract(package: impl Read, state_dir: &Path, asset_name: &str) -> Result<Nam
     Ok(NamedTempFile::from_parts(file, path))
 }
 
-fn format_check_detail(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .split_whitespace()
+fn format_check_detail(text: &str) -> String {
+    text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
@@ -326,7 +325,7 @@ async fn validate_executable(path: &Path, version: &str) -> Result<()> {
         .context("staged Edge binary compatibility check timed out")?
         .context("could not execute staged Edge binary")?;
         if !output.status.success() {
-            let stderr = format_check_detail(&output.stderr);
+            let stderr = format_check_detail(&String::from_utf8_lossy(&output.stderr));
             if stderr.is_empty() {
                 bail!(
                     "Edge executable failed the {arg} check (status: {})",
@@ -342,7 +341,7 @@ async fn validate_executable(path: &Path, version: &str) -> Result<()> {
         if stdout.trim() != expected {
             bail!(
                 "Edge executable failed the {arg} compatibility check (got: {})",
-                format_check_detail(&output.stdout)
+                format_check_detail(&stdout)
             );
         }
     }

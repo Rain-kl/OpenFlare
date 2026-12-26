@@ -6,6 +6,7 @@ on:
     - cron: '0 3 * * *'
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -40,7 +41,12 @@ jobs:
           set -euo pipefail
 
           # Get all local/remote git tags for managed release prefixes
-          mapfile -t GIT_TAGS < <(git tag --list 'v*' 'edge-v*' 'compute-v*' 'tunnel-v*' 'dns-v*' | sort -V)
+          tags_raw="$(git tag --list 'v*' 'edge-v*' 'compute-v*' 'tunnel-v*' 'dns-v*' | sort -V)"
+          if [[ -n "$tags_raw" ]]; then
+            mapfile -t GIT_TAGS <<< "$tags_raw"
+          else
+            GIT_TAGS=()
+          fi
 
           # Fetch all GitHub releases via paginated API; abort immediately on API/network failure
           # so an empty list can never cause formal release tags to be deleted.
@@ -50,6 +56,19 @@ jobs:
           else
             GH_RELEASES=()
           fi
+
+          # Collect refs currently being built so in-flight release tags are never deleted mid-build.
+          in_progress_raw="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs?status=in_progress&per_page=100" --jq '.workflow_runs[] | select(.head_branch != null and .head_branch != "") | .head_branch')"
+          queued_raw="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs?status=queued&per_page=100" --jq '.workflow_runs[] | select(.head_branch != null and .head_branch != "") | .head_branch')"
+          active_runs_raw="$(printf '%s\n%s\n' "$in_progress_raw" "$queued_raw" | awk 'NF' | sort -u)"
+          if [[ -n "$active_runs_raw" ]]; then
+            mapfile -t ACTIVE_RUN_REFS <<< "$active_runs_raw"
+          else
+            ACTIVE_RUN_REFS=()
+          fi
+
+          NOW_TS="$(date +%s)"
+          FORMAL_TAG_GRACE_SECONDS=$((24 * 60 * 60))
 
           # Helper function to check array containment
           contains_element() {
@@ -67,6 +86,15 @@ jobs:
             if [[ "$TAG" =~ ^(edge-|tunnel-|compute-|dns-)?v[0-9]+(\.[0-9]+){2}$ ]]; then
               # Formal release tag
               if ! contains_element "$TAG" "${GH_RELEASES[@]}"; then
+                if contains_element "$TAG" "${ACTIVE_RUN_REFS[@]}"; then
+                  echo "Keep formal release tag with active workflow run: $TAG"
+                  continue
+                fi
+                tag_ts="$(git for-each-ref --format='%(creatordate:unix)' "refs/tags/$TAG")"
+                if [[ "$tag_ts" =~ ^[0-9]+$ ]] && (( NOW_TS - tag_ts < FORMAL_TAG_GRACE_SECONDS )); then
+                  echo "Keep recent unbound formal release tag (within 24h grace period): $TAG"
+                  continue
+                fi
                 echo "Delete formal tag not bound to any GitHub release: $TAG"
                 if gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"; then
                   git tag -d "$TAG" >/dev/null 2>&1 || true

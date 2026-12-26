@@ -210,17 +210,15 @@ PACKAGE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name "openflare-
 [[ -n "$PACKAGE_DIR" ]] || die "release archive layout is invalid"
 [[ -x "$PACKAGE_DIR/openflare-edge" ]] || die "release binary is not executable"
 (cd "$PACKAGE_DIR" && sha256sum -c SHA256SUMS)
-run_package_edge() {
-  local err_file="$TMP_DIR/edge-check.stderr" status=0 err
-  EDGE_CMD_OUTPUT="$("$PACKAGE_DIR/openflare-edge" "$@" 2>"$err_file")" || status=$?
-  if [[ "$status" -ne 0 ]]; then
-    err="$(tr '\r\n' '  ' < "$err_file" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-    die "failed to execute ${VERSION} $* (exit ${status})${err:+: ${err}}"
-  fi
-}
-run_package_edge config-sync-version
-[[ "$EDGE_CMD_OUTPUT" == 1 ]] ||
-  die "${VERSION} does not support configuration sync protocol v1 (got: ${EDGE_CMD_OUTPUT})"
+sync_stderr="$TMP_DIR/config-sync-version.stderr"
+sync_status=0
+sync_version="$("$PACKAGE_DIR/openflare-edge" config-sync-version 2>"$sync_stderr")" || sync_status=$?
+if [[ "$sync_status" -ne 0 ]]; then
+  sync_err="$(tr '\r\n' '  ' < "$sync_stderr" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  die "failed to execute ${VERSION} config-sync-version (exit ${sync_status})${sync_err:+: ${sync_err}}"
+fi
+[[ "$sync_version" == 1 ]] ||
+  die "${VERSION} does not support configuration sync protocol v1 (got: ${sync_version})"
 
 mkdir -p "$INSTALL_DIR" "$STATE_DIR"
 exec 9>"$INSTALL_DIR/.install.lock"
@@ -278,8 +276,7 @@ if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
 fi
 
 # Older Edge releases receive this port from the controller's performance resource.
-run_package_edge run --help
-if [[ "$EDGE_CMD_OUTPUT" == *--ofc-peer-port* ]]; then
+if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)" == *--ofc-peer-port* ]]; then
   RUN_ARGS+=(--ofc-peer-port "$OFC_PEER_PORT")
 fi
 

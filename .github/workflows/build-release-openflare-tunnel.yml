@@ -59,7 +59,9 @@ jobs:
                 docker/Dockerfile.flared \
                 scripts/install-openflared.sh \
                 scripts/update-openflared.sh \
-                scripts/uninstall-openflared.sh; then
+                scripts/uninstall-openflared.sh \
+                .github/workflows/build-release-openflare-tunnel.yml \
+                .github/workflows/build-image-openflared.yml; then
                 echo "No changes under Tunnel paths between $BEFORE and $source_sha; skipping Tunnel canary build."
                 echo "build=false" >> "$GITHUB_OUTPUT"
                 exit 0
@@ -207,6 +209,7 @@ jobs:
             sh -ec '
               trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/dist'\'' EXIT
               apk add --no-cache build-base ca-certificates git
+              cargo test --locked --release
               cargo build --locked --release -p openflared
               install -D -m 0755 /target/release/openflared /work/dist/openflared
               elf="$(readelf --program-headers --dynamic --wide /work/dist/openflared)"
@@ -225,7 +228,7 @@ jobs:
           cp LICENSE "${staging}/"
           cp scripts/{install,update,uninstall}-openflared.sh "${staging}/scripts/"
           printf '%s\n' "$VERSION" > "${staging}/VERSION"
-          (cd "$staging" && sha256sum openflared > SHA256SUMS)
+          (cd "$staging" && sha256sum openflared scripts/install-openflared.sh > SHA256SUMS)
           tar -C dist -czf "dist/${pkg_name}.tar.gz" "$pkg_name"
 
       - name: Save musl Cargo cache

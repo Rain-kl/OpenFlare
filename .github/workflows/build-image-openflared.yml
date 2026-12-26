@@ -156,6 +156,7 @@ jobs:
           sparse-checkout: |
             .dockerignore
             docker/Dockerfile.flared
+            .github/workflows/build-release-openflare-tunnel.yml
             components/tunnel
             components/shared/compute-call
             components/shared/rathole-client
@@ -173,6 +174,49 @@ jobs:
       - name: Mark Tunnel binary executable
         if: github.event_name == 'workflow_run'
         run: chmod 0755 .ci-prebuilt/out/openflared
+
+      - name: Restore musl Cargo cache (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: musl-openflared-${{ matrix.arch }}-${{ hashFiles('components/tunnel/Cargo.lock', '.github/workflows/build-release-openflare-tunnel.yml') }}
+          restore-keys: |
+            musl-openflared-${{ matrix.arch }}-
+
+      - name: Build static musl binary (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-cache/cargo .ci-cache/target .ci-prebuilt/out
+          ver="${VERSION#tunnel-v}"
+          ver="${ver#v}"
+          docker run --rm \
+            -e OPENFLARE_TUNNEL_VERSION="$ver" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -v "${{ github.workspace }}:/work" \
+            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
+            -v "${{ github.workspace }}/.ci-cache/target:/target" \
+            -w /work/components/tunnel \
+            rust:1.95-alpine3.23 \
+            sh -ec '
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/.ci-prebuilt'\'' EXIT
+              apk add --no-cache build-base ca-certificates git
+              cargo build --locked --release -p openflared
+              install -D -m 0755 /target/release/openflared /work/.ci-prebuilt/out/openflared
+              elf="$(readelf --program-headers --dynamic --wide /work/.ci-prebuilt/out/openflared)"
+              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
+            '
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -195,7 +239,8 @@ jobs:
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          build-contexts: ${{ github.event_name == 'workflow_run' && 'builder=.ci-prebuilt' || '' }}
+          build-contexts: |
+            builder=.ci-prebuilt
 
       - name: Export digest
         shell: bash
