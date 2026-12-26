@@ -17,7 +17,7 @@ func ListDNSCandidateRows(ctx context.Context) ([]OpenFlareNode, error) {
 	}
 	var rows []openFlareNodeRow
 	err := conn.Table("of_nodes").
-		Select("node_id, name, ip, status, owner_user_id, quarantined_at, last_seen_at, asn, geo_latitude, geo_longitude, "+
+		Select("node_id, name, ip, ip_manual_override, ipv4_override, ipv6_override, capabilities_json, status, owner_user_id, quarantined_at, last_seen_at, asn, geo_latitude, geo_longitude, "+
 			"capacity_bandwidth_mbps, capacity_connections, capacity_weight, edge_connections").
 		Where("node_type IN ?", []string{"edge_node", ""}).Order("id DESC").Find(&rows).Error
 	if err != nil {

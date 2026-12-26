@@ -9,8 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -319,7 +317,6 @@ func (m *DNSSnapshotManager) collectSnapshotNodes(ctx context.Context) ([]protoc
 }
 
 func buildSnapshotNode(n node.DNSCandidate, metric observability.NodeMetric, country string, now time.Time) protocol.DNSSnapshotNode {
-	ipv4, ipv6 := splitNodeIPs(n.IP)
 	status := resolveSnapshotNodeStatus(n, now)
 	snapTags := make([]protocol.DNSSnapshotTag, 0, len(n.Tags))
 	for _, tag := range n.Tags {
@@ -337,8 +334,8 @@ func buildSnapshotNode(n node.DNSCandidate, metric observability.NodeMetric, cou
 	return protocol.DNSSnapshotNode{
 		NodeID:                n.NodeID,
 		Name:                  n.Name,
-		IPv4:                  ipv4,
-		IPv6:                  ipv6,
+		IPv4:                  n.IPv4,
+		IPv6:                  n.IPv6,
 		Status:                status,
 		Quarantined:           n.Quarantined,
 		ASN:                   n.ASN,
@@ -387,17 +384,6 @@ func loadQualitySnapshotWithFallback(ctx context.Context, edgeNodeIDs []string) 
 	}
 	fallback, _ := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, edgeNodeIDs)
 	return fallback
-}
-
-func splitNodeIPs(raw string) (string, string) {
-	ip := net.ParseIP(strings.TrimSpace(raw))
-	if ip == nil || ip.IsUnspecified() {
-		return "", ""
-	}
-	if v4 := ip.To4(); v4 != nil {
-		return v4.String(), ""
-	}
-	return "", ip.String()
 }
 
 func computeSnapshotContentETag(env *protocol.DNSSnapshotEnvelope, qualityHashJSON json.RawMessage) (string, error) {

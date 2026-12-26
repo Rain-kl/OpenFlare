@@ -44,6 +44,26 @@ func (SystemProfile) TableName() string {
 	return "of_node_system_profiles"
 }
 
+// ListAddresses loads both families in one query for node lists and DNS publication.
+func ListAddresses(ctx context.Context, ids []string) (map[string]SystemProfile, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []SystemProfile
+	if err := conn.Select(columnNodeID, "ipv4", "ipv6").Where("node_id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[string]SystemProfile, len(rows))
+	for _, p := range rows {
+		result[p.NodeID] = p
+	}
+	return result, nil
+}
+
 // ListOperatingSystems returns OS names for the requested nodes.
 func ListOperatingSystems(ctx context.Context, nodeIDs []string) (map[string]string, error) {
 	conn := db.DB(ctx)

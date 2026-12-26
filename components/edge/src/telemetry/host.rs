@@ -21,18 +21,8 @@ impl HostCollector {
         }
     }
 
-    fn collect_host(&mut self, node_ip: &str) -> HostSample {
-        let ipv4 = if node_ip.contains('.') && node_ip != "0.0.0.0" {
-            Some(node_ip.to_owned())
-        } else {
-            None
-        };
-        let ipv6 = if node_ip.contains(':') {
-            Some(node_ip.to_owned())
-        } else {
-            None
-        };
-
+    fn collect_host(&mut self, addresses: [Option<std::net::IpAddr>; 2]) -> HostSample {
+        let [ipv4, ipv6] = addresses.map(|ip| ip.map(|ip| ip.to_string()));
         let basic = self
             .probe
             .collect_basic_info(&self.probe_version, ipv4, ipv6);
@@ -48,12 +38,17 @@ impl HostCollector {
         })
     }
 
-    pub fn sample(&mut self, last_error: &str, node_ip: &str, interval: Duration) -> HostTelemetry {
+    pub fn sample(
+        &mut self,
+        last_error: &str,
+        addresses: [Option<std::net::IpAddr>; 2],
+        interval: Duration,
+    ) -> HostTelemetry {
         // Configuration wakes can arrive between scheduled reports. Only host
         // metrics need a sampling interval; connections and health are live.
         let host = if self.next_report_in(interval).is_zero() {
             self.last_sample = Some(Instant::now());
-            Some(self.collect_host(node_ip))
+            Some(self.collect_host(addresses))
         } else {
             None
         };
@@ -99,9 +94,26 @@ struct HealthEvent {
 }
 
 pub(crate) struct TcpSocket {
-    pub(crate) port: u16,
+    pub(crate) address: std::net::SocketAddr,
     pub(crate) listening: bool,
     connected: bool,
+}
+
+// Linux exposes the address as native-endian 32-bit words.
+#[cfg(any(target_os = "linux", test))]
+fn proc_ip(raw: &str) -> Option<std::net::IpAddr> {
+    let word = |s: &str| u32::from_str_radix(s, 16).ok().map(u32::to_ne_bytes);
+    match raw.len() {
+        8 => Some(word(raw)?.into()),
+        32 if raw.is_ascii() => {
+            let mut bytes = [0; 16];
+            for (i, part) in bytes.chunks_exact_mut(4).enumerate() {
+                part.copy_from_slice(&word(&raw[i * 8..i * 8 + 8])?);
+            }
+            Some(bytes.into())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -131,14 +143,15 @@ pub(crate) fn tcp_sockets() -> Vec<TcpSocket> {
             if fields.len() < 10 || !inodes.contains(fields[9]) {
                 continue;
             }
-            let Some(port) = fields[1]
-                .split_once(':')
-                .and_then(|(_, value)| u16::from_str_radix(value, 16).ok())
-            else {
+            let Some((raw, port)) = fields[1].split_once(':') else {
                 continue;
             };
+            let Ok(port) = u16::from_str_radix(port, 16) else {
+                continue;
+            };
+            let Some(ip) = proc_ip(raw) else { continue };
             sockets.push(TcpSocket {
-                port,
+                address: std::net::SocketAddr::new(ip, port),
                 listening: fields[3] == "0A",
                 connected: fields[3] == "01",
             });
@@ -157,11 +170,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn listener_families_follow_bound_addresses() {
+        use crate::runtime::Listeners;
+        let v4 = std::net::Ipv4Addr::LOCALHOST;
+        let v6 = std::net::Ipv6Addr::LOCALHOST;
+        let raw = format!("{:08X}", u32::from_ne_bytes(v4.octets()));
+        assert_eq!(proc_ip(&raw), Some(v4.into()));
+        let bind = Listeners::new("[::]:80", Some("[::]:443")).unwrap();
+        assert!(bind.covers(v4.into(), false));
+        assert!(bind.covers(v6.into(), true));
+        assert!(!bind.covers(v4.into(), true));
+        let mixed = Listeners::new("[::]:80", Some("0.0.0.0:443")).unwrap();
+        assert!(!mixed.covers(v6.into(), false));
+    }
+
+    #[test]
     fn config_wake_reports_health_without_resampling_the_host() {
         let mut collector = HostCollector::new(std::env::temp_dir());
         let interval = Duration::from_secs(60);
         let mut report = |error: &str, interval| {
-            serde_json::to_value(collector.sample(error, "127.0.0.1", interval)).unwrap()
+            serde_json::to_value(collector.sample(error, [None, None], interval)).unwrap()
         };
         assert!(report("", interval)["host_metrics"].is_object());
         let wake = report("sync failed", interval);

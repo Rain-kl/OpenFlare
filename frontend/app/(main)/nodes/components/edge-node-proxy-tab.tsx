@@ -62,6 +62,7 @@ import {
   getNodeStatusLabel,
   getNodeStatusTone,
   isMeaningfulTime,
+  nodeAddresses,
 } from './node-utils';
 
 type HealthEventFilter = 'all' | 'active' | 'resolved';
@@ -493,10 +494,13 @@ export function EdgeNodeProxyTab({ node }: { node: NodeItem }) {
                 : t('na')}
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.ip')}>
-              <Sensitive className='font-mono tabular-nums' fallback='—'>
-                {node.ip}
-              </Sensitive>
-              {node.ip_manual_override ? t('lockedSuffix') : ''}
+              {nodeAddresses(node).map(({ ip, locked }) => (
+                <div key={ip} className='break-all'>
+                  <Sensitive className='font-mono tabular-nums'>{ip}</Sensitive>
+                  {locked ? t('lockedSuffix') : ''}
+                </div>
+              ))}
+              {!node.ip && !node.ipv4 && !node.ipv6 && t('notConfigured')}
             </NodeInfoRow>
             <NodeInfoRow label={t('edge.geo')}>
               {node.geo_name || t('notConfigured')}

@@ -5,15 +5,78 @@ package node
 
 import (
 	"context"
+	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
+const (
+	ListenerReport = "listener_families"
+	ListenerIPv4   = "listener_ipv4"
+	ListenerIPv6   = "listener_ipv6"
+)
+
+type Addresses struct{ IPv4, IPv6 string }
+
+func ReportedAddresses(ctx context.Context, nodes []OpenFlareNode) (map[string]Addresses, error) {
+	var ids []string
+	for i := range nodes {
+		if nodes[i].HasCapability(ListenerReport) {
+			ids = append(ids, nodes[i].NodeID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	profiles, err := store.ListAddresses(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Addresses, len(profiles))
+	for id, p := range profiles {
+		out[id] = Addresses{p.IPv4, p.IPv6}
+	}
+	return out, nil
+}
+
+func familyAddress(raw string, v6 bool) string {
+	ip, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.Unmap().Is6() != v6 {
+		return ""
+	}
+	return ip.Unmap().String()
+}
+
+// EffectiveAddresses preserves single-address agents and applies each explicit override independently.
+func (a Addresses) EffectiveAddresses(n *OpenFlareNode, publication bool) Addresses {
+	if !n.HasCapability(ListenerReport) {
+		a = Addresses{familyAddress(n.IP, false), familyAddress(n.IP, true)}
+	} else {
+		a.IPv4 = familyAddress(a.IPv4, false)
+		a.IPv6 = familyAddress(a.IPv6, true)
+		if publication && !n.HasCapability(ListenerIPv4) {
+			a.IPv4 = ""
+		}
+		if publication && !n.HasCapability(ListenerIPv6) {
+			a.IPv6 = ""
+		}
+	}
+	if n.IPv4Override != "" {
+		a.IPv4 = familyAddress(n.IPv4Override, false)
+	}
+	if n.IPv6Override != "" {
+		a.IPv6 = familyAddress(n.IPv6Override, true)
+	}
+	return a
+}
+
 // DNSCandidate contains the address, status and load limits eligible for DNS publication.
 type DNSCandidate struct {
+	Addresses
 	NodeID                string
 	Name                  string
 	IP                    string
@@ -56,6 +119,13 @@ func ListDNSCandidates(ctx context.Context) ([]DNSCandidate, error) {
 			CapacityWeight: row.CapacityWeight, Connections: row.EdgeConnections,
 		})
 		ids = append(ids, row.NodeID)
+	}
+	addresses, err := ReportedAddresses(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out[i].Addresses = addresses[rows[i].NodeID].EffectiveAddresses(&rows[i], true)
 	}
 	tags, err := store.ListRoutingTags(ctx, ids)
 	if err != nil {

@@ -10,6 +10,10 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
+if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && grep -q ' 00 ' /proc/net/if_inet6; then
+  HTTP_LISTEN="[::]:80"
+  TLS_LISTEN="[::]:443"
+fi
 HTTP3_LISTEN=""
 HTTP3_ADVERTISE_PORT=""
 OFC_PEER_PORT="19943"
@@ -39,8 +43,8 @@ Options:
   --repo OWNER/NAME              Release repository (default: Rain-kl/OpenFlare)
   --install-dir DIR              Default: /opt/openflare-edge
   --state-dir DIR                Default: /var/lib/openflare-edge
-  --http-listen ADDR             Default: 0.0.0.0:80
-  --tls-listen ADDR              Default: 0.0.0.0:443; use "none" to disable TLS
+  --http-listen ADDR             Default: wildcard port 80 (dual stack when available)
+  --tls-listen ADDR              Default: wildcard port 443 (dual stack when available); use "none" to disable TLS
   --http3-listen ADDR            Opt-in HTTP/3 UDP listener (requires HTTPS/TCP)
   --http3-advertise-port PORT    Public UDP port for Alt-Svc behind NAT (optional)
   --ofc-peer-port PORT          OFC QUIC UDP listener (default: 19943)

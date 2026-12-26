@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { useSensitiveVisibility } from '@/contexts/sensitive-visibility-context';
 import { ErrorInline } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,8 @@ function buildNodeSchema(t: (key: string) => string) {
   return z
     .object({
       name: z.string().trim().min(1, t('editor.errName')).max(255),
+      ipv4_override: z.union([z.literal(''), z.ipv4(t('invalidAddress'))]),
+      ipv6_override: z.union([z.literal(''), z.ipv6(t('invalidAddress'))]),
       ip: z.string(),
       ip_manual_override: z.boolean(),
       auto_update_enabled: z.boolean(),
@@ -69,6 +72,8 @@ type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
 
 const defaultForm: NodeFormValues = {
   name: '',
+  ipv4_override: '',
+  ipv6_override: '',
   ip: '',
   ip_manual_override: false,
   auto_update_enabled: false,
@@ -87,6 +92,8 @@ function buildFormValues(node: NodeItem | null): NodeFormValues {
 
   return {
     name: node.name,
+    ipv4_override: node.ipv4_override ?? '',
+    ipv6_override: node.ipv6_override ?? '',
     ip: node.ip,
     ip_manual_override: node.ip_manual_override,
     auto_update_enabled: node.auto_update_enabled,
@@ -136,6 +143,8 @@ function toPayload(
     node_type: nodeType,
     ...(nodeType === 'edge_node' && {
       ofc_peer_listen_port: Number(form.ofc_peer_listen_port),
+      ipv4_override: form.ipv4_override,
+      ipv6_override: form.ipv6_override,
     }),
     name: form.name.trim(),
     ip: form.ip.trim(),
@@ -207,6 +216,8 @@ export function NodeEditorDialog({
     setTagsChanged(false);
   }, [form, node, open]);
 
+  const { revealed } = useSensitiveVisibility();
+  const [ipv4, ipv6] = form.watch(['ipv4_override', 'ipv6_override']);
   const ipManualOverride = form.watch('ip_manual_override');
   const geoManualOverride = form.watch('geo_manual_override');
 
@@ -260,19 +271,80 @@ export function NodeEditorDialog({
             ) : null}
           </div>
 
-          <div className='space-y-2'>
-            <Label htmlFor='node-ip'>{t('editor.ip')}</Label>
-            <Input
-              id='node-ip'
-              placeholder={t('editor.ipPlaceholder')}
-              {...form.register('ip')}
-            />
-            {form.formState.errors.ip ? (
-              <p className='text-xs text-destructive'>
-                {form.formState.errors.ip.message}
-              </p>
-            ) : null}
-          </div>
+          {nodeType === 'edge_node' ? (
+            <div className='grid gap-2'>
+              {(['ipv4', 'ipv6'] as const).map((family) => {
+                const field =
+                  family === 'ipv4' ? 'ipv4_override' : 'ipv6_override';
+                const manual = family === 'ipv4' ? ipv4 : ipv6;
+                const detected = node?.[field] ? undefined : node?.[family];
+                return (
+                  <div key={family} className='space-y-1'>
+                    <div className='flex h-6 items-center justify-between gap-2'>
+                      <Label htmlFor={field}>
+                        {family === 'ipv4' ? 'IPv4' : 'IPv6'}{' '}
+                        <span className='text-xs font-normal text-muted-foreground'>
+                          {manual ? t('manual') : t('addressAuto')}
+                        </span>
+                      </Label>
+                      {manual && (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='xs'
+                          data-testid={field + '-reset'}
+                          onClick={() =>
+                            form.setValue(field, '', {
+                              shouldDirty: true,
+                              shouldValidate: true,
+                            })
+                          }
+                        >
+                          {t('restoreAuto')}
+                        </Button>
+                      )}
+                    </div>
+                    <Input
+                      id={field}
+                      data-testid={field}
+                      autoComplete='off'
+                      type={revealed ? 'text' : 'password'}
+                      className='font-mono'
+                      placeholder={
+                        detected
+                          ? revealed
+                            ? detected
+                            : '••••••'
+                          : t('editor.ipPlaceholder')
+                      }
+                      {...form.register(field, {
+                        setValueAs: (s: string) => s.trim(),
+                      })}
+                    />
+                    {form.formState.errors[field] && (
+                      <p className='text-xs text-destructive'>
+                        {form.formState.errors[field]?.message}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className='space-y-2'>
+              <Label htmlFor='node-ip'>{t('editor.ip')}</Label>
+              <Input
+                id='node-ip'
+                placeholder={t('editor.ipPlaceholder')}
+                {...form.register('ip')}
+              />
+              {form.formState.errors.ip ? (
+                <p className='text-xs text-destructive'>
+                  {form.formState.errors.ip.message}
+                </p>
+              ) : null}
+            </div>
+          )}
 
           {!isCompute && (
             <div className='space-y-1.5'>
@@ -431,20 +503,22 @@ export function NodeEditorDialog({
             )}
           </div>
 
-          <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
-            <div>
-              <p className='text-sm font-medium'>{t('editor.lockIp')}</p>
-              <p className='text-xs text-muted-foreground'>
-                {t('editor.lockIpDesc')}
-              </p>
+          {nodeType !== 'edge_node' && (
+            <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
+              <div>
+                <p className='text-sm font-medium'>{t('editor.lockIp')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t('editor.lockIpDesc')}
+                </p>
+              </div>
+              <Switch
+                checked={ipManualOverride}
+                onCheckedChange={(checked) =>
+                  form.setValue('ip_manual_override', checked)
+                }
+              />
             </div>
-            <Switch
-              checked={ipManualOverride}
-              onCheckedChange={(checked) =>
-                form.setValue('ip_manual_override', checked)
-              }
-            />
-          </div>
+          )}
 
           {!isCompute && (
             <div className='flex items-center justify-between rounded-lg border px-3 py-2'>

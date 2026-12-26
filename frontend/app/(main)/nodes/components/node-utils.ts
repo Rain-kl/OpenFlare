@@ -92,6 +92,22 @@ export function getEdgeStatusLabel(status: EdgeStatus, t: NodeMessageT) {
   return t('health.unknown');
 }
 
+export function nodeAddresses(node: NodeItem) {
+  if (!node.ipv4 && !node.ipv6)
+    return node.ip ? [{ ip: node.ip, locked: node.ip_manual_override }] : [];
+  return (['ipv4', 'ipv6'] as const).flatMap((key) => {
+    const ip = node[key];
+    return ip
+      ? [
+          {
+            ip,
+            locked: !!node[key === 'ipv4' ? 'ipv4_override' : 'ipv6_override'],
+          },
+        ]
+      : [];
+  });
+}
+
 export function getNodeDetailHref(node: Pick<NodeItem, 'id' | 'node_type'>) {
   const base =
     node.node_type === 'compute_node' ? computeInstancesPath : '/nodes';

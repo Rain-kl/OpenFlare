@@ -53,6 +53,17 @@ impl Listeners {
         })
     }
 
+    pub(crate) fn covers(&self, ip: std::net::IpAddr, v6_only: bool) -> bool {
+        [Some(self.http), self.tls]
+            .into_iter()
+            .flatten()
+            .all(|bind| {
+                bind.ip() == ip
+                    || (bind.ip().is_unspecified()
+                        && (bind.is_ipv6() == ip.is_ipv6() || (bind.is_ipv6() && !v6_only)))
+            })
+    }
+
     pub async fn ready(&self) -> bool {
         if self.http3.is_some()
             && self
@@ -70,7 +81,7 @@ impl Listeners {
                 .all(|address| {
                     sockets
                         .iter()
-                        .any(|socket| socket.listening && socket.port == address.port())
+                        .any(|socket| socket.listening && socket.address == address)
                 });
         }
         for mut address in [Some(self.http), self.tls].into_iter().flatten() {

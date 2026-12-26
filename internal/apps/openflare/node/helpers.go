@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -118,6 +119,71 @@ func resolveNodeIPManualOverride(input Input, existing *cpnode.OpenFlareNode, no
 		return true
 	}
 	return strings.TrimSpace(normalizedIP) != "" && strings.TrimSpace(normalizedIP) != strings.TrimSpace(existing.IP)
+}
+
+func setNodeAddresses(n *cpnode.OpenFlareNode, input Input, ip string, reported cpnode.Addresses) error {
+	if input.IPv4Override == nil && input.IPv6Override == nil {
+		if n.ID != 0 && ip == "" && input.IPManualOverride == nil {
+			return nil
+		}
+		locked := resolveNodeIPManualOverride(input, n, ip)
+		if n.ID == 0 {
+			locked = resolveNodeIPManualOverride(input, nil, ip)
+		}
+		n.IP, n.IPManualOverride = ip, locked
+		if n.NodeType != nodeTypeEdgeNode && n.NodeType != "" {
+			return nil
+		}
+		target := &n.IPv4Override
+		if strings.Contains(ip, ":") {
+			target = &n.IPv6Override
+		}
+		*target = ""
+		if locked {
+			*target = ip
+		}
+		return nil
+	}
+	for _, item := range []struct {
+		value, dest *string
+		v6          bool
+	}{
+		{input.IPv4Override, &n.IPv4Override, false}, {input.IPv6Override, &n.IPv6Override, true},
+	} {
+		if item.value == nil {
+			continue
+		}
+		raw := strings.TrimSpace(*item.value)
+		if raw != "" {
+			addr, err := netip.ParseAddr(raw)
+			if err != nil || addr.Is6() != item.v6 || addr.Is4In6() || addr.Zone() != "" || !addr.IsGlobalUnicast() {
+				return newValidationError(errNodeIPInvalid)
+			}
+			raw = addr.String()
+		}
+		*item.dest = raw
+	}
+	v4, v6 := n.IPv4Override, n.IPv6Override
+	if v4 == "" {
+		v4 = reported.IPv4
+	}
+	if v6 == "" {
+		v6 = reported.IPv6
+	}
+	if !n.IPManualOverride && n.IP != "" && n.IP != "0.0.0.0" {
+		if strings.Contains(n.IP, ":") && v6 == "" {
+			v6 = n.IP
+		}
+		if !strings.Contains(n.IP, ":") && v4 == "" {
+			v4 = n.IP
+		}
+	}
+	if v6 != "" && (v4 == "" || strings.Contains(n.IP, ":")) {
+		n.IP, n.IPManualOverride = v6, n.IPv6Override != ""
+	} else {
+		n.IP, n.IPManualOverride = v4, n.IPv4Override != ""
+	}
+	return nil
 }
 
 func normalizeNodeInput(input Input) (string, string, string, *float64, *float64, bool, error) {
@@ -247,6 +313,7 @@ func buildNodeView(node *cpnode.OpenFlareNode) *View {
 		TunnelIngressPort:     node.TunnelIngressPort,
 		TunnelIngressLivePort: node.TunnelIngressLivePort,
 		IPManualOverride:      node.IPManualOverride,
+		IPv4Override:          node.IPv4Override, IPv6Override: node.IPv6Override,
 		ASN:                   node.ASN,
 		ASNOrg:                strings.TrimSpace(node.ASNOrg),
 		GeoName:               strings.TrimSpace(node.GeoName),

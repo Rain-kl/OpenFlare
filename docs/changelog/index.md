@@ -26,6 +26,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- Edge 可分别上报 IPv4、IPv6 和本地监听情况，支持独立指定和恢复自动地址。同一台双栈节点可同时参与 SmartDNS 的 A 和 AAAA 调度。
+
 - 将 SmartDNS 权威解析与选点求值收敛为 Rust `openflare-dns` 单一实现：移除控制面内嵌 Go DNS 引擎、托管子进程启动逻辑及 `smartdns.*` 启动配置项，解除对存量 `embedded` 实例记录的删除锁定；决策模拟器改为经控制 WebSocket 委派给在线 `openflare-dns` 实例执行（无在线实例或超时返回 `503`），需同步升级主控与独立 `openflare-dns` 实例。
 
 ### 🛠 修复

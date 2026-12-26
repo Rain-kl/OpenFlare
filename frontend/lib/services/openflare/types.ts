@@ -19,6 +19,10 @@ export interface NodeItem {
   name: string;
   ip: string;
   ip_manual_override: boolean;
+  ipv4?: string;
+  ipv6?: string;
+  ipv4_override?: string;
+  ipv6_override?: string;
   asn?: number;
   asn_org?: string;
   ofc_peer_listen_port?: number;
@@ -146,6 +150,8 @@ export interface NodeMutationPayload {
   name: string;
   ip: string;
   ip_manual_override: boolean;
+  ipv4_override?: string;
+  ipv6_override?: string;
   auto_update_enabled: boolean;
   ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;

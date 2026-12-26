@@ -7461,6 +7461,24 @@
         }
       },
       {
+        "name": "ipv4_override",
+        "in": "body",
+        "description": "Manual IPv4 address. Send an empty string to resume discovery.",
+        "schema": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      {
+        "name": "ipv6_override",
+        "in": "body",
+        "description": "Manual IPv6 address. Send an empty string to resume discovery.",
+        "schema": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      {
         "name": "name",
         "in": "body",
         "required": true,

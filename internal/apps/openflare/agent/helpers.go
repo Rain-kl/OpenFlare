@@ -106,6 +106,10 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 			node.Name = strings.TrimSpace(payload.Name)
 		}
 	}
+	families := payload.ListenerFamilies
+	updateNodeCapability(ctx, node, cpnode.ListenerReport, families != nil)
+	updateNodeCapability(ctx, node, cpnode.ListenerIPv4, families != nil && families[0])
+	updateNodeCapability(ctx, node, cpnode.ListenerIPv6, families != nil && families[1])
 	previousIP := strings.TrimSpace(node.IP)
 	if !node.IPManualOverride {
 		node.IP = strings.TrimSpace(payload.IP)

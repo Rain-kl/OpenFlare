@@ -50,8 +50,8 @@ sudo bash install-openflare-edge.sh \
 | `--token-type TYPE` | 令牌类型：`node` 或 `discovery` | `discovery` |
 | `--version TAG` | 指定 `edge-v*` 发布标签（如 `edge-v0.1.6`） | 最新稳定版 |
 | `--repo OWNER/NAME` | GitHub 发布仓库 | `Rain-kl/OpenFlare` |
-| `--http-listen ADDR` | HTTP 监听地址 | `0.0.0.0:80` |
-| `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | `0.0.0.0:443` |
+| `--http-listen ADDR` | HTTP 监听地址 | 支持双栈时安装器默认 `[::]:80`，否则 `0.0.0.0:80` |
+| `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | 支持双栈时安装器默认 `[::]:443`，否则 `0.0.0.0:443` |
 | `--http3-listen ADDR` | 可选 HTTP/3 UDP 地址，通常与 `--tls-listen` 共用端口号但使用 UDP；需要 HTTPS/TCP | 不启用 |
 | `--http3-advertise-port PORT` | 经 NAT 映射时 `Alt-Svc` 使用的外部 UDP 端口 | 监听端口 |
 | `--install-dir DIR` | 二进制安装目录 | `/opt/openflare-edge` |

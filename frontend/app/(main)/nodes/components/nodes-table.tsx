@@ -35,6 +35,7 @@ import {
   getNodeDetailHref,
   getNodeStatusLabel,
   getNodeStatusTone,
+  nodeAddresses,
 } from './node-utils';
 
 export type NodeListView = 'list' | 'grid';
@@ -109,19 +110,22 @@ function NodeIdentity({ node }: { node: NodeItem }) {
           {node.geo_name}
         </p>
       )}
-      {node.ip && (
-        <p className='truncate text-xs leading-relaxed text-muted-foreground'>
+      {nodeAddresses(node).map(({ ip, locked }) => (
+        <p
+          key={ip}
+          className='truncate text-xs leading-relaxed text-muted-foreground'
+        >
           {t.rich('ipLine', {
-            ip: node.ip,
+            ip,
             sensitive: (chunks) => (
-              <Sensitive className='font-mono tabular-nums' title={node.ip}>
+              <Sensitive className='font-mono tabular-nums' title={ip}>
                 {chunks}
               </Sensitive>
             ),
           })}
-          {node.ip_manual_override ? t('lockedSuffix') : ''}
+          {locked ? t('lockedSuffix') : ''}
         </p>
-      )}
+      ))}
       {node.tags && node.tags.length > 0 && (
         <div className='flex flex-wrap gap-1 pt-0.5'>
           {node.tags.slice(0, 3).map((tag) => (

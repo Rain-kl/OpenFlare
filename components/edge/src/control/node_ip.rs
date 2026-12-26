@@ -367,7 +367,7 @@ fn is_link_local_or_unspecified_v4(ip: Ipv4Addr) -> bool {
         || ipv4_in_cidr(addr, u32::from_be_bytes([169, 254, 0, 0]), 16)
 }
 
-fn select_interface_ip(addrs: &[InterfaceAddr]) -> InterfaceResolution {
+fn interface_addresses(addrs: &[InterfaceAddr]) -> (Option<IpAddr>, Option<IpAddr>, bool) {
     let mut public_v4: Vec<&InterfaceAddr> = Vec::new();
     let mut public_v6: Vec<&InterfaceAddr> = Vec::new();
     let mut has_non_loopback_v4 = false;
@@ -417,16 +417,27 @@ fn select_interface_ip(addrs: &[InterfaceAddr]) -> InterfaceResolution {
         ))
     });
 
-    if let Some(best_v4) = public_v4
-        .first()
-        .and_then(|item| normalize_public_ip(item.ip))
-    {
-        return InterfaceResolution::Found(best_v4);
-    }
+    (
+        public_v4.first().and_then(|v| normalize_public_ip(v.ip)),
+        public_v6.first().map(|v| v.ip),
+        has_non_loopback_v4,
+    )
+}
 
-    let best_v6 = public_v6
-        .first()
-        .and_then(|item| normalize_public_ip(item.ip));
+pub(super) fn reported_addresses(primary: &str) -> [Option<IpAddr>; 2] {
+    let (v4, v6, _) = interface_addresses(&read_interface_addrs());
+    let mut result = [v4, v6];
+    if let Some(ip) = parse_public_ip(primary) {
+        result[usize::from(ip.is_ipv6())] = Some(ip);
+    }
+    result
+}
+
+fn select_interface_ip(addrs: &[InterfaceAddr]) -> InterfaceResolution {
+    let (v4, best_v6, has_non_loopback_v4) = interface_addresses(addrs);
+    if let Some(ip) = v4 {
+        return InterfaceResolution::Found(ip);
+    }
     if !has_non_loopback_v4 {
         if let Some(v6) = best_v6 {
             return InterfaceResolution::Found(v6);

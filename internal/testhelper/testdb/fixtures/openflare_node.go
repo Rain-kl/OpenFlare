@@ -56,6 +56,8 @@ type OpenFlareNode struct {
 	Name                  string     `json:"name" gorm:"size:128;not null"`
 	IP                    string     `json:"ip" gorm:"size:64;not null;default:''"`
 	IPManualOverride      bool       `json:"ip_manual_override" gorm:"not null;default:false"`
+	IPv4Override          string     `json:"ipv4_override" gorm:"column:ipv4_override;size:64;not null;default:''"`
+	IPv6Override          string     `json:"ipv6_override" gorm:"column:ipv6_override;size:64;not null;default:''"`
 	GeoName               string     `json:"geo_name" gorm:"size:128;not null;default:''"`
 	GeoLatitude           *float64   `json:"geo_latitude"`
 	GeoLongitude          *float64   `json:"geo_longitude"`

@@ -40,7 +40,7 @@ func setupNodeTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNode{}, &fixtures.SystemProfile{},
 		&fixtures.OpenFlareNodeTag{},
 		&fixtures.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
@@ -75,6 +75,36 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, nodeStatusPending, view.Status)
 	assert.True(t, view.AutoUpdateEnabled)
 	assert.Equal(t, cpnode.DefaultTunnelIngressPort, view.TunnelIngressPort)
+}
+
+func TestDualStackAddressPublication(t *testing.T) {
+	defer setupNodeTestDB(t)()
+	ctx := t.Context()
+	v4, v6 := "1.1.1.1", "2606:4700:4700::1111"
+	n, err := CreateNode(ctx, Input{Name: "dual", IPv4Override: &v4, IPv6Override: &v6})
+	require.NoError(t, err)
+	require.Equal(t, v4, n.IP)
+	conn := db.DB(ctx)
+	require.NoError(t, conn.Model(&fixtures.OpenFlareNode{}).Where("id = ?", n.ID).Update("capabilities_json", `["listener_families","listener_ipv4"]`).Error)
+	require.NoError(t, conn.Create(&fixtures.SystemProfile{NodeID: n.NodeID, IPv4: v4, IPv6: "2606:4700:4700::1001"}).Error)
+	candidates, err := cpnode.ListDNSCandidates(ctx)
+	require.NoError(t, err)
+	require.Equal(t, v6, candidates[0].IPv6)
+	auto := ""
+	updated, err := UpdateNode(ctx, n.ID, Input{Name: n.Name, IPv6Override: &auto})
+	require.NoError(t, err)
+	require.Equal(t, v4, updated.IPv4Override)
+	require.Equal(t, "2606:4700:4700::1001", updated.IPv6)
+	candidates, err = cpnode.ListDNSCandidates(ctx)
+	require.NoError(t, err)
+	require.Empty(t, candidates[0].IPv6)
+	require.Equal(t, v4, candidates[0].IPv4)
+	require.NoError(t, conn.Model(&fixtures.OpenFlareNode{}).Where("id = ?", n.ID).Update("capabilities_json", `["listener_families","listener_ipv4","listener_ipv6"]`).Error)
+	candidates, err = cpnode.ListDNSCandidates(ctx)
+	require.NoError(t, err)
+	require.Equal(t, updated.IPv6, candidates[0].IPv6)
+	_, err = UpdateNode(ctx, n.ID, Input{Name: n.Name, IPv6Override: &v4})
+	require.Error(t, err)
 }
 
 func TestCreateNodeRequiresName(t *testing.T) {

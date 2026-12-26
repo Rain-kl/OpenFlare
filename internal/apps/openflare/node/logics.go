@@ -44,6 +44,8 @@ type Input struct {
 	IP                    string            `json:"ip"`
 	OFCPeerListenPort     *uint16           `json:"ofc_peer_listen_port"`
 	IPManualOverride      *bool             `json:"ip_manual_override"`
+	IPv4Override          *string           `json:"ipv4_override,omitempty"`
+	IPv6Override          *string           `json:"ipv6_override,omitempty"`
 	AutoUpdateEnabled     bool              `json:"auto_update_enabled"`
 	GeoName               string            `json:"geo_name"`
 	GeoLatitude           *float64          `json:"geo_latitude"`
@@ -93,6 +95,10 @@ type View struct {
 	TunnelIngressPort         uint16                    `json:"tunnel_ingress_port"`
 	TunnelIngressLivePort     uint16                    `json:"tunnel_ingress_live_port"`
 	IPManualOverride          bool                      `json:"ip_manual_override"`
+	IPv4Override              string                    `json:"ipv4_override"`
+	IPv4                      string                    `json:"ipv4"`
+	IPv6Override              string                    `json:"ipv6_override"`
+	IPv6                      string                    `json:"ipv6"`
 	ASN                       uint32                    `json:"asn"`
 	ASNOrg                    string                    `json:"asn_org"`
 	GeoName                   string                    `json:"geo_name"`
@@ -172,9 +178,15 @@ func buildNodeViews(ctx context.Context, nodes []cpnode.OpenFlareNode, now time.
 	if err != nil {
 		return nil, err
 	}
+	addresses, err := cpnode.ReportedAddresses(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]*View, 0, len(nodes))
 	for _, node := range nodes {
 		view := buildNodeView(&node)
+		addr := addresses[node.NodeID].EffectiveAddresses(&node, false)
+		view.IPv4, view.IPv6 = addr.IPv4, addr.IPv6
 		view.Status = computeNodeStatusAt(&node, now)
 		if log, ok := latestLogs[node.NodeID]; ok {
 			view.LatestApplyResult = log.Result
@@ -204,7 +216,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	ipManualOverride := resolveNodeIPManualOverride(input, nil, ip)
+
 	geoSource := ""
 	if geoManualOverride {
 		geoSource = pkgnetintel.GeoSourceManual
@@ -214,10 +226,9 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		capacityWeight = defaultNodeCapacityWt
 	}
 	node := &cpnode.OpenFlareNode{
-		OwnerUserID:           input.OwnerUserID,
-		Name:                  name,
-		IP:                    ip,
-		IPManualOverride:      ipManualOverride,
+		OwnerUserID: input.OwnerUserID,
+		Name:        name,
+
 		GeoName:               geoName,
 		GeoLatitude:           geoLatitude,
 		GeoLongitude:          geoLongitude,
@@ -234,6 +245,10 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		NodeType:              normalizeNodeType(input.NodeType),
 		CapabilitiesJSON:      "[]",
 	}
+	if err := setNodeAddresses(node, input, ip, cpnode.Addresses{}); err != nil {
+		return nil, err
+	}
+	ip = node.IP
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
 		return nil, err
 	}
@@ -263,6 +278,8 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		listener.EmitNodeRegistered(ctx, node.NodeID)
 	}
 	view := buildNodeView(node)
+	addr := cpnode.Addresses{}.EffectiveAddresses(node, false)
+	view.IPv4, view.IPv6 = addr.IPv4, addr.IPv6
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil
 }
@@ -289,11 +306,17 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
 		return nil, err
 	}
-	ipManualOverride := resolveNodeIPManualOverride(input, node, ip)
-	ipChanged := strings.TrimSpace(node.IP) != strings.TrimSpace(ip)
+	oldIP := node.IP
+	before4, before6 := node.IPv4Override, node.IPv6Override
+	addresses, err := cpnode.ReportedAddresses(ctx, []cpnode.OpenFlareNode{*node})
+	if err != nil {
+		return nil, err
+	}
+	if err := setNodeAddresses(node, input, ip, addresses[node.NodeID]); err != nil {
+		return nil, err
+	}
+	ipChanged := oldIP != node.IP
 	node.Name = name
-	node.IP = ip
-	node.IPManualOverride = ipManualOverride
 	if ipChanged {
 		node.ASN = 0
 		node.ASNOrg = ""
@@ -317,7 +340,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	}
 	node.AutoUpdateEnabled = input.AutoUpdateEnabled
 	fields := []string{
-		"name", "ip", "ip_manual_override", "asn", "asn_org",
+		"name", "ip", "ip_manual_override", "ipv4_override", "ipv6_override", "asn", "asn_org",
 		"geo_name", "geo_latitude", "geo_longitude", "geo_manual_override",
 		"geo_source", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
 		"auto_update_enabled",
@@ -329,6 +352,9 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err = cpnode.UpdateNodeWithTags(ctx, node, tagSpecs, fields...); err != nil {
 		return nil, nodeTagBindingError(err)
 	}
+	if ipChanged || before4 != node.IPv4Override || before6 != node.IPv6Override {
+		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "node_addresses"})
+	}
 	if previousRouting != nodeRoutingSettings(node) || input.Tags != nil {
 		ofws.NotifyAgentConfigChanged(ctx)
 	}
@@ -338,6 +364,8 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		}
 	}
 	view := buildNodeView(node)
+	addr := addresses[node.NodeID].EffectiveAddresses(node, false)
+	view.IPv4, view.IPv6 = addr.IPv4, addr.IPv6
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil
 }

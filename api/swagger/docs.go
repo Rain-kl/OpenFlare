@@ -39993,6 +39993,16 @@ const docTemplate = `{
                     "description": "Lock the configured IP against automatic heartbeat overwrites.",
                     "type": "boolean"
                 },
+                "ipv4_override": {
+                    "description": "Manual IPv4 address. Send an empty string to resume discovery.",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "ipv6_override": {
+                    "description": "Manual IPv6 address. Send an empty string to resume discovery.",
+                    "type": "string",
+                    "maxLength": 64
+                },
                 "name": {
                     "description": "Node display name.",
                     "type": "string",
@@ -44738,6 +44748,12 @@ const docTemplate = `{
                 "ip_manual_override": {
                     "type": "boolean"
                 },
+                "ipv4_override": {
+                    "type": "string"
+                },
+                "ipv6_override": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -45085,6 +45101,18 @@ const docTemplate = `{
                 },
                 "ip_manual_override": {
                     "type": "boolean"
+                },
+                "ipv4": {
+                    "type": "string"
+                },
+                "ipv4_override": {
+                    "type": "string"
+                },
+                "ipv6": {
+                    "type": "string"
+                },
+                "ipv6_override": {
+                    "type": "string"
                 },
                 "is_quarantined": {
                     "type": "boolean"
@@ -55163,6 +55191,13 @@ const docTemplate = `{
                 "latest_config_version": {
                     "type": "string"
                 },
+                "listener_families": {
+                    "description": "IPv4 and IPv6, absent on single-address agents.",
+                    "type": "array",
+                    "items": {
+                        "type": "boolean"
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -55554,6 +55589,13 @@ const docTemplate = `{
                 },
                 "latest_config_version": {
                     "type": "string"
+                },
+                "listener_families": {
+                    "description": "IPv4 and IPv6, absent on single-address agents.",
+                    "type": "array",
+                    "items": {
+                        "type": "boolean"
+                    }
                 },
                 "name": {
                     "type": "string"

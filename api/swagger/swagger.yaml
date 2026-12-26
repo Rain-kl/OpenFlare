@@ -2336,6 +2336,14 @@ definitions:
       ip_manual_override:
         description: Lock the configured IP against automatic heartbeat overwrites.
         type: boolean
+      ipv4_override:
+        description: Manual IPv4 address. Send an empty string to resume discovery.
+        maxLength: 64
+        type: string
+      ipv6_override:
+        description: Manual IPv6 address. Send an empty string to resume discovery.
+        maxLength: 64
+        type: string
       name:
         description: Node display name.
         maxLength: 128
@@ -5554,6 +5562,10 @@ definitions:
         type: string
       ip_manual_override:
         type: boolean
+      ipv4_override:
+        type: string
+      ipv6_override:
+        type: string
       name:
         type: string
       node_type:
@@ -5782,6 +5794,14 @@ definitions:
         type: string
       ip_manual_override:
         type: boolean
+      ipv4:
+        type: string
+      ipv4_override:
+        type: string
+      ipv6:
+        type: string
+      ipv6_override:
+        type: string
       is_quarantined:
         type: boolean
       last_error:
@@ -12446,6 +12466,11 @@ definitions:
         type: string
       latest_config_version:
         type: string
+      listener_families:
+        description: IPv4 and IPv6, absent on single-address agents.
+        items:
+          type: boolean
+        type: array
       name:
         type: string
       ofc_peer:
@@ -12705,6 +12730,11 @@ definitions:
         type: string
       latest_config_version:
         type: string
+      listener_families:
+        description: IPv4 and IPv6, absent on single-address agents.
+        items:
+          type: boolean
+        type: array
       name:
         type: string
       ofc_peer:

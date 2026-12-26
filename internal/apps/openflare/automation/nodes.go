@@ -42,6 +42,10 @@ type NodeWriteBody struct {
 	IP string `json:"ip,omitempty" maxLength:"64"`
 	// Lock the configured IP against automatic heartbeat overwrites.
 	IPManualOverride *bool `json:"ip_manual_override,omitempty"`
+	// Manual IPv4 address. Send an empty string to resume discovery.
+	IPv4Override *string `json:"ipv4_override,omitempty" maxLength:"64"`
+	// Manual IPv6 address. Send an empty string to resume discovery.
+	IPv6Override *string `json:"ipv6_override,omitempty" maxLength:"64"`
 	// Enable automatic agent updates.
 	AutoUpdateEnabled bool `json:"auto_update_enabled,omitempty"`
 	// Optional OFC peer listen port for edge_node.
@@ -137,11 +141,11 @@ func registerNodeBindings(handlers map[string]operationFunc) {
 
 func mapNodeWriteInput(actor identity, body NodeWriteBody) (node.Input, error) {
 	out := node.Input{
-		OwnerUserID:           actor.userID,
-		Name:                  body.Name,
-		NodeType:              body.NodeType,
-		IP:                    body.IP,
-		IPManualOverride:      body.IPManualOverride,
+		OwnerUserID:      actor.userID,
+		Name:             body.Name,
+		NodeType:         body.NodeType,
+		IP:               body.IP,
+		IPManualOverride: body.IPManualOverride, IPv4Override: body.IPv4Override, IPv6Override: body.IPv6Override,
 		AutoUpdateEnabled:     body.AutoUpdateEnabled,
 		GeoName:               body.GeoName,
 		GeoManualOverride:     body.GeoManualOverride,

@@ -245,6 +245,7 @@ const EdgeSchemaVersion = 3
 
 // NodePayload is the shared Edge registration and heartbeat report.
 type NodePayload struct {
+	ListenerFamilies         *[2]bool                           `json:"listener_families,omitempty"` // IPv4 and IPv6, absent on single-address agents.
 	SchemaVersion            int                                `json:"schema_version"`
 	Name                     string                             `json:"name"`
 	IP                       string                             `json:"ip"`
