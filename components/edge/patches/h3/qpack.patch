@@ -1,0 +1,228 @@
+--- a/src/qpack/block.rs
++++ b/src/qpack/block.rs
+@@ -128,40 +128,55 @@
+         total_inserted: usize,
+         max_table_size: usize,
+     ) -> Result<(usize, usize), ParseError> {
+-        if max_table_size == 0 {
+-            return Ok((0, 0));
+-        }
+-
+-        // 4.5.1.1. Required Insert Count
+-        let required = if self.encoded_insert_count == 0 {
++        // RFC 9204 §4.5.1.1 uses MaxEntries = floor(MaxTableCapacity / 32).
++        // Compute in u128 so untrusted encoded integers cannot overflow or
++        // underflow while the Required Insert Count wraps.
++        let max_entries = (max_table_size / 32) as u128;
++        let encoded = self.encoded_insert_count as u128;
++        let required = if encoded == 0 {
+             0
+         } else {
+-            let mut insert_count = self.encoded_insert_count - 1;
+-            let max_entries = max_table_size / 32;
+-            let mut wrapped = total_inserted % (2 * max_entries);
+-
+-            if wrapped >= insert_count + max_entries {
+-                insert_count += 2 * max_entries;
+-            } else if wrapped + max_entries < insert_count {
+-                wrapped += 2 * max_entries;
+-            }
+-
+-            insert_count + total_inserted - wrapped
++            let full_range = max_entries * 2;
++            if full_range == 0 || encoded > full_range {
++                return Err(ParseError::InvalidRequiredInsertCount(
++                    self.encoded_insert_count,
++                ));
++            }
++
++            let max_value = total_inserted as u128 + max_entries;
++            let max_wrapped = (max_value / full_range) * full_range;
++            let mut required = max_wrapped + encoded - 1;
++            if required > max_value {
++                if required <= full_range {
++                    return Err(ParseError::InvalidRequiredInsertCount(
++                        self.encoded_insert_count,
++                    ));
++                }
++                required -= full_range;
++            }
++            // Zero Required Insert Count MUST be encoded as zero, not one.
++            if required == 0 {
++                return Err(ParseError::InvalidRequiredInsertCount(
++                    self.encoded_insert_count,
++                ));
++            }
++            required
+         };
+
+-        let base = if required == 0 {
+-            0
+-        } else if !self.sign_negative {
+-            required + self.delta_base
++        // RFC 9204 §4.5.1.2: Base can be any non-negative value when no
++        // dynamic references are present, but a negative Base is always invalid.
++        let delta = self.delta_base as u128;
++        let base = if self.sign_negative {
++            required
++                .checked_sub(delta + 1)
++                .ok_or(ParseError::InvalidBase(-1))?
+         } else {
+-            if self.delta_base + 1 > required {
+-                return Err(ParseError::InvalidBase(
+-                    required as isize - self.delta_base as isize - 1,
+-                ));
+-            }
+-            required - self.delta_base - 1
++            required + delta
+         };
+
++        let required = usize::try_from(required)
++            .map_err(|_| ParseError::InvalidRequiredInsertCount(self.encoded_insert_count))?;
++        let base = usize::try_from(base).map_err(|_| ParseError::InvalidBase(-1))?;
+         Ok((required, base))
+     }
+
+@@ -479,6 +494,92 @@
+     }
+
+     #[test]
++    fn rfc9204_zero_capacity_rejects_nonzero_required_insert_count() {
++        // With a zero-capacity dynamic table there are zero possible
++        // insertions. Encoded Required Insert Count 1 is impossible.
++        for capacity in (0usize..32).step_by(31) {
++            let mut prefix = &[0x01u8, 0x00][..];
++            let parsed = HeaderPrefix::decode(&mut prefix).unwrap();
++            assert!(parsed.get(0, capacity).is_err());
++        }
++    }
++
++    #[test]
++    fn rfc9204_zero_capacity_rejects_negative_base() {
++        // Required Insert Count 0 with sign bit 1 produces Base = -1.
++        let mut prefix = &[0x00u8, 0x80][..];
++        let parsed = HeaderPrefix::decode(&mut prefix).unwrap();
++        assert!(parsed.get(0, 0).is_err());
++    }
++
++    #[test]
++    fn rfc9204_zero_capacity_allows_positive_base_without_dynamic_refs() {
++        // RFC 9204 §4.5.1.2 permits arbitrary non-negative Base when no
++        // dynamic references are present, including at zero capacity.
++        let mut prefix = &[0x00u8, 0x03][..];
++        let parsed = HeaderPrefix::decode(&mut prefix).unwrap();
++        assert_eq!(parsed.get(0, 0), Ok((0, 3)));
++    }
++
++    #[test]
++    fn rfc9204_nonzero_capacity_rejects_encoded_count_beyond_full_range() {
++        // MaxEntries = 1 for 32 bytes, so FullRange = 2; 3 is impossible.
++        let mut wire = &[0x03u8, 0x00][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert_eq!(
++            prefix.get(0, 32),
++            Err(ParseError::InvalidRequiredInsertCount(3))
++        );
++    }
++
++    #[test]
++    fn rfc9204_nonzero_capacity_rejects_zero_required_count_encoded_as_one() {
++        // With no dynamic inserts, EncodedInsertCount=1 must not decode to
++        // RequiredInsertCount=0; zero has only one encoding (0).
++        let mut wire = &[0x01u8, 0x00][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert_eq!(
++            prefix.get(0, 100),
++            Err(ParseError::InvalidRequiredInsertCount(1))
++        );
++    }
++
++    #[test]
++    fn rfc9204_nonzero_capacity_rejects_invalid_wrapped_required_count() {
++        // MaxEntries=3, FullRange=6, TotalInserts=0. Encoded count 6
++        // would require a wrapped count larger than MaxValue=3.
++        let mut wire = &[0x06u8, 0x00][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert_eq!(
++            prefix.get(0, 100),
++            Err(ParseError::InvalidRequiredInsertCount(6))
++        );
++    }
++
++    #[test]
++    fn rfc9204_nonzero_capacity_rejects_negative_base_when_required_is_zero() {
++        let mut wire = &[0x00u8, 0x80][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert!(prefix.get(5, 100).is_err());
++    }
++
++    #[test]
++    fn rfc9204_nonzero_capacity_allows_positive_base_without_dynamic_refs() {
++        let mut wire = &[0x00u8, 0x03][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert_eq!(prefix.get(5, 100), Ok((0, 3)));
++    }
++
++    #[test]
++    fn rfc9204_reconstructs_wrapped_required_count_per_spec_example() {
++        // RFC 9204 §4.5.1.1: maximum capacity 100, 10 inserts,
++        // EncodedInsertCount=4 reconstructs RequiredInsertCount=9.
++        let mut wire = &[0x04u8, 0x00][..];
++        let prefix = HeaderPrefix::decode(&mut wire).unwrap();
++        assert_eq!(prefix.get(10, 100), Ok((9, 9)));
++    }
++
++    #[test]
+     fn header_prefix_table_size_0() {
+         HeaderPrefix::new(10, 5, 12, 0).get(1, 0).unwrap();
+     }
+--- a/src/qpack/decoder.rs
++++ b/src/qpack/decoder.rs
+@@ -35,6 +35,7 @@
+     UnknownPrefix(u8),
+     MissingRefs(usize),
+     BadBaseIndex(isize),
++    InvalidRequiredInsertCount(usize),
+     UnexpectedEnd,
+     HeaderTooLong(u64),
+     BufSize(TryFromIntError),
+@@ -53,6 +54,9 @@
+             DecoderError::UnknownPrefix(p) => write!(f, "unknown instruction code: 0x{}", p),
+             DecoderError::MissingRefs(n) => write!(f, "missing {} refs to decode bloc", n),
+             DecoderError::BadBaseIndex(i) => write!(f, "out of bounds base index: {}", i),
++            DecoderError::InvalidRequiredInsertCount(i) => {
++                write!(f, "invalid required insert count: {}", i)
++            }
+             DecoderError::UnexpectedEnd => write!(f, "unexpected end"),
+             DecoderError::HeaderTooLong(_) => write!(f, "header too long"),
+             DecoderError::BufSize(_) => write!(f, "number in buffer wrong size"),
+@@ -329,6 +333,9 @@
+             ParseError::Integer(x) => DecoderError::InvalidInteger(x),
+             ParseError::String(x) => DecoderError::InvalidString(x),
+             ParseError::InvalidPrefix(p) => DecoderError::UnknownPrefix(p),
++            ParseError::InvalidRequiredInsertCount(n) => {
++                DecoderError::InvalidRequiredInsertCount(n)
++            }
+             ParseError::InvalidBase(b) => DecoderError::BadBaseIndex(b),
+         }
+     }
+--- a/src/qpack/mod.rs
++++ b/src/qpack/mod.rs
+@@ -9,7 +9,7 @@
+ mod field;
+ mod parse_error;
+ mod static_;
+-mod stream;
++pub(crate) mod stream;
+ mod vas;
+
+ mod decoder;
+--- a/src/qpack/parse_error.rs
++++ b/src/qpack/parse_error.rs
+@@ -5,5 +5,6 @@
+     Integer(prefix_int::Error),
+     String(prefix_string::Error),
+     InvalidPrefix(u8),
++    InvalidRequiredInsertCount(usize),
+     InvalidBase(isize),
+ }

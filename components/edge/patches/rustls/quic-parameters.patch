@@ -1,0 +1,36 @@
+--- a/src/client/tls13.rs
++++ b/src/client/tls13.rs
+@@ -537,11 +537,9 @@
+
+         // QUIC transport parameters
+         if cx.common.is_quic() {
+-            match exts
+-                .transport_parameters
+-                .as_ref()
+-                .or(exts.transport_parameters_draft.as_ref())
+-            {
++            // RFC 9001 §8.2 does not permit the old 0xffa5 draft
++            // extension in place of QUIC transport parameters 0x0039.
++            match exts.transport_parameters.as_ref() {
+                 Some(params) => cx.common.quic.params = Some(params.clone().into_vec()),
+                 None => {
+                     return Err(cx
+--- a/src/server/hs.rs
++++ b/src/server/hs.rs
+@@ -136,12 +136,10 @@
+                 ));
+             }
+
+-            let transport_params = hello
+-                .transport_parameters
+-                .as_ref()
+-                .or(hello
+-                    .transport_parameters_draft
+-                    .as_ref());
++            // RFC 9001 §8.2 requires the final QUIC transport parameter
++            // extension 0x0039. The obsolete draft extension 0xffa5
++            // cannot satisfy this requirement.
++            let transport_params = hello.transport_parameters.as_ref();
+             match transport_params {
+                 Some(params) => cx.common.quic.params = Some(params.to_owned().into_vec()),
+                 None => {

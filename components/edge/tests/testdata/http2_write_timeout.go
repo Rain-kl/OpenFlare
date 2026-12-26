@@ -257,7 +257,7 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 }
 
 func checkIdleUpload(client *http.Client, host string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer writer.Close()
@@ -272,7 +272,9 @@ func checkIdleUpload(client *http.Client, host string) error {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || time.Since(started) < 20*time.Second {
+			elapsed := time.Since(started)
+			// A five-second site read timeout should leave four seconds to receive upload data.
+			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || elapsed < 3*time.Second {
 				err = fmt.Errorf("unexpected response %s after %s", resp.Status, time.Since(started))
 			}
 		}

@@ -14,7 +14,7 @@ import time
 
 
 class UdpPortForwarder:
-    def __init__(self, target, *, loss=0.0, latency_ms=0.0, jitter_ms=0.0, seed=1907):
+    def __init__(self, target, *, listen=("127.0.0.1", 0), loss=0.0, latency_ms=0.0, jitter_ms=0.0, seed=1907):
         if not (0 <= loss <= 1 and latency_ms >= 0 and jitter_ms >= 0):
             raise ValueError("invalid UDP impairment")
         self.target = target
@@ -22,8 +22,17 @@ class UdpPortForwarder:
         self.latency_ms = latency_ms
         self.jitter_ms = jitter_ms
         self.rng = random.Random(seed)
-        self.listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.listener.bind(("127.0.0.1", 0))
+        family = socket.AF_INET6 if ":" in listen[0] else socket.AF_INET
+        self.listener = socket.socket(family, socket.SOCK_DGRAM)
+        try:
+            if family == socket.AF_INET6:
+                # Bind ::1 without shadowing the Edge's IPv4 listener on
+                # the same UDP port. The relay still forwards to IPv4 Edge.
+                self.listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            self.listener.bind(listen)
+        except OSError:
+            self.listener.close()
+            raise
         self.listener.setblocking(False)
         self.listen = self.listener.getsockname()
         self.selector = selectors.DefaultSelector()
