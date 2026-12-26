@@ -80,14 +80,12 @@ jobs:
           input_version="${INPUT_VERSION//[[:space:]]/}"
           if [[ -n "$input_version" ]]; then
             version="$input_version"
-            source_sha="$(git rev-parse --verify "refs/tags/${version}^{commit}" 2>/dev/null || git rev-parse HEAD)"
-            if [[ "$version" == *canary* ]]; then
-              channel=canary
-            elif [[ "$version" =~ (alpha|beta|rc) ]]; then
-              channel=beta
-            else
-              channel=latest
-            fi
+            [[ "$version" =~ ^tunnel-v[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?$ ]] || {
+              echo "invalid Tunnel version tag: $version (expected tunnel-vX.Y.Z)" >&2
+              exit 1
+            }
+            source_sha="$(git rev-parse --verify "refs/tags/${version}^{commit}")"
+            channel=
           else
             version=canary
             source_sha="$(git rev-parse HEAD)"
@@ -138,7 +136,19 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout code
+      - name: Checkout Docker metadata
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .dockerignore
+            docker/Dockerfile.flared
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout Tunnel sources
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -151,46 +161,18 @@ jobs:
             components/shared/rathole-client
           sparse-checkout-cone-mode: false
 
-      - name: Restore musl Cargo cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Download Tunnel binary
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: |
-            .ci-cache/cargo/registry
-            .ci-cache/cargo/git
-            .ci-cache/target
-          key: musl-${{ env.IMAGE_NAME }}-${{ matrix.arch }}-${{ hashFiles('components/tunnel/Cargo.lock', 'docker/Dockerfile.flared') }}
-          restore-keys: |
-            musl-${{ env.IMAGE_NAME }}-${{ matrix.arch }}-
+          name: tunnel-binary-${{ matrix.arch }}
+          path: .ci-prebuilt/out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
-      - name: Build static musl binary
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p .ci-cache/cargo .ci-cache/target .ci-prebuilt/out
-          ver="${VERSION#tunnel-v}"
-          ver="${ver#v}"
-          docker run --rm \
-            -e OPENFLARE_TUNNEL_VERSION="$ver" \
-            -e CARGO_HOME=/cargo \
-            -e CARGO_TARGET_DIR=/target \
-            -e CARGO_INCREMENTAL=0 \
-            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
-            -e HOST_UID="$(id -u)" \
-            -e HOST_GID="$(id -g)" \
-            -v "${{ github.workspace }}:/work" \
-            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
-            -v "${{ github.workspace }}/.ci-cache/target:/target" \
-            -w /work/components/tunnel \
-            rust:1.95-alpine3.23 \
-            sh -ec '
-              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/.ci-prebuilt'\'' EXIT
-              apk add --no-cache build-base ca-certificates git
-              cargo build --locked --release -p openflared
-              install -D -m 0755 /target/release/openflared /work/.ci-prebuilt/out/openflared
-              elf="$(readelf --program-headers --dynamic --wide /work/.ci-prebuilt/out/openflared)"
-              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
-            '
+      - name: Mark Tunnel binary executable
+        if: github.event_name == 'workflow_run'
+        run: chmod 0755 .ci-prebuilt/out/openflared
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -213,8 +195,7 @@ jobs:
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          build-contexts: |
-            builder=.ci-prebuilt
+          build-contexts: ${{ github.event_name == 'workflow_run' && 'builder=.ci-prebuilt' || '' }}
 
       - name: Export digest
         shell: bash

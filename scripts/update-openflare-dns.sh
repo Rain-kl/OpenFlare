@@ -261,7 +261,13 @@ PACKAGE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name "openflare-
 [[ -x "$PACKAGE_DIR/openflare-dns" ]] || die "release binary is not executable"
 [[ -r "$PACKAGE_DIR/SHA256SUMS" ]] || die "release archive missing SHA256SUMS"
 (cd "$PACKAGE_DIR" && sha256sum -c SHA256SUMS)
-VER_OUT="$("$PACKAGE_DIR/openflare-dns" --version 2>/dev/null || true)"
+ver_stderr="$TMP_DIR/version-check.stderr"
+ver_status=0
+VER_OUT="$("$PACKAGE_DIR/openflare-dns" --version 2>"$ver_stderr")" || ver_status=$?
+if [[ "$ver_status" -ne 0 ]]; then
+  ver_err="$(tr '\r\n' '  ' < "$ver_stderr" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  die "failed to execute ${VERSION} --version (exit ${ver_status})${ver_err:+: ${ver_err}}"
+fi
 [[ "$VER_OUT" == *"openflare-dns"* && "$VER_OUT" == *"${VERSION#dns-v}"* ]] ||
   die "unexpected openflare-dns --version output: $VER_OUT"
 
