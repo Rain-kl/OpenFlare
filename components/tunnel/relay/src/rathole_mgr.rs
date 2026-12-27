@@ -11,7 +11,7 @@ use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, Mutex, OwnedSemaphorePermit, Semaphore};
@@ -24,7 +24,7 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKEND_CONNECT_ATTEMPTS: usize = 20;
 const BACKEND_CONNECT_BACKOFF: Duration = Duration::from_millis(25);
 const MAX_PENDING_HANDSHAKES: usize = 128;
-const OVERLOAD_WARN_INTERVAL_SECS: u64 = 30;
+const OVERLOAD_WARN_INTERVAL: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 // Must stay aligned with `openflare_rathole_client::NOISE_PROBE_{REQUEST,RESPONSE}`.
@@ -53,7 +53,7 @@ struct NoiseCounters {
     invalid_frames: AtomicU64,
     rejected_overloaded: AtomicU64,
     tunnel_connections: AtomicU64,
-    last_overload_warn_secs: AtomicU64,
+    last_overload_warn: std::sync::Mutex<Option<Instant>>,
 }
 
 impl NoiseCounters {
@@ -70,17 +70,11 @@ impl NoiseCounters {
 
     fn record_overload(&self, peer_addr: SocketAddr) {
         self.rejected_overloaded.fetch_add(1, Ordering::Relaxed);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs())
-            .unwrap_or(0);
-        let previous = self.last_overload_warn_secs.load(Ordering::Relaxed);
-        if now.saturating_sub(previous) >= OVERLOAD_WARN_INTERVAL_SECS
-            && self
-                .last_overload_warn_secs
-                .compare_exchange(previous, now, Ordering::Relaxed, Ordering::Relaxed)
-                .is_ok()
-        {
+        let mut last = self
+            .last_overload_warn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if should_log_overload(&mut last, Instant::now(), OVERLOAD_WARN_INTERVAL) {
             tracing::warn!(
                 %peer_addr,
                 limit = MAX_PENDING_HANDSHAKES,
@@ -88,6 +82,14 @@ impl NoiseCounters {
             );
         }
     }
+}
+
+fn should_log_overload(last_warn: &mut Option<Instant>, now: Instant, interval: Duration) -> bool {
+    if last_warn.is_some_and(|prev| now.duration_since(prev) < interval) {
+        return false;
+    }
+    *last_warn = Some(now);
+    true
 }
 
 pub struct RatholeRelayManager {
@@ -177,12 +179,17 @@ impl RatholeRelayManager {
         self.metrics.snapshot()
     }
 
-    pub async fn is_listening(&self, port: u16) -> bool {
+    pub async fn internal_port(&self, port: u16) -> Option<u16> {
         let guard = self.state.lock().await;
         guard
             .instance
             .as_ref()
-            .is_some_and(|running| running.port == port && running.is_running())
+            .filter(|running| running.port == port && running.is_running())
+            .map(|running| running.internal_addr.port())
+    }
+
+    pub async fn is_listening(&self, port: u16) -> bool {
+        self.internal_port(port).await.is_some()
     }
 
     pub async fn apply_config(
@@ -285,9 +292,17 @@ impl RatholeRelayManager {
             let doc = build_server_doc(running.internal_addr, services);
             let toml_text = toml::to_string_pretty(&doc)?;
             write_file_in_place_0600(&path, &toml_text)?;
+            remove_legacy_noise_config(&self.dir);
         } else {
-            if let Some(old) = guard.instance.take() {
-                old.stop(SHUTDOWN_TIMEOUT).await;
+            // Only stop the old instance first when rebinding the same port.
+            let same_port = guard
+                .instance
+                .as_ref()
+                .is_some_and(|running| running.port == port);
+            if same_port {
+                if let Some(old) = guard.instance.take() {
+                    old.stop(SHUTDOWN_TIMEOUT).await;
+                }
             }
             let internal_addr = allocate_free_loopback_port()?;
             let listener = TcpListener::bind(("0.0.0.0", port))
@@ -296,6 +311,10 @@ impl RatholeRelayManager {
             let doc = build_server_doc(internal_addr, services);
             let toml_text = toml::to_string_pretty(&doc)?;
             write_file_in_place_0600(&path, &toml_text)?;
+            remove_legacy_noise_config(&self.dir);
+            if let Some(old) = guard.instance.take() {
+                old.stop(SHUTDOWN_TIMEOUT).await;
+            }
             guard.instance = Some(spawn_ingress_server(
                 port,
                 listener,
@@ -316,7 +335,7 @@ impl RatholeRelayManager {
     pub async fn shutdown(&self) {
         let mut guard = self.state.lock().await;
         if let Some(old) = guard.instance.take() {
-            old.stop(Duration::ZERO).await;
+            old.stop(SHUTDOWN_TIMEOUT).await;
         }
         self.attachments.replace_connectors(HashMap::new()).await;
     }
@@ -436,22 +455,24 @@ async fn handle_noise_connection(
             return;
         }
     };
-    let mut noise = match tokio::time::timeout(
+    let handshake = tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         NoiseStream::handshake(stream, responder),
-    )
-    .await
-    {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(err)) => {
-            metrics.handshake_failures.fetch_add(1, Ordering::Relaxed);
-            tracing::debug!(%peer_addr, %err, "tunnel noise handshake failed");
-            return;
-        }
-        Err(_) => {
-            metrics.handshake_failures.fetch_add(1, Ordering::Relaxed);
-            tracing::debug!(%peer_addr, "tunnel noise handshake timed out");
-            return;
+    );
+    let mut noise = tokio::select! {
+        _ = shutdown_rx.recv() => return,
+        result = handshake => match result {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                metrics.handshake_failures.fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(%peer_addr, %err, "tunnel noise handshake failed");
+                return;
+            }
+            Err(_) => {
+                metrics.handshake_failures.fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(%peer_addr, "tunnel noise handshake timed out");
+                return;
+            }
         }
     };
     drop(permit);
@@ -468,7 +489,11 @@ async fn handle_noise_connection(
         }
         Ok(filled)
     };
-    match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_prefix).await {
+    let read_result = tokio::select! {
+        _ = shutdown_rx.recv() => return,
+        result = tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_prefix) => result,
+    };
+    match read_result {
         Ok(Ok(0)) => {
             metrics.legacy_probes.fetch_add(1, Ordering::Relaxed);
             tracing::debug!(%peer_addr, mode = "legacy", "handled tunnel noise probe");
@@ -514,6 +539,12 @@ async fn handle_noise_connection(
     let Some(mut backend) = connect_backend(internal_addr, peer_addr, &mut shutdown_rx).await else {
         return;
     };
+    tracing::debug!(
+        %peer_addr,
+        backend_local = ?backend.local_addr().ok(),
+        %internal_addr,
+        "forwarding tunnel noise connection"
+    );
     if let Err(err) = backend.write_all(&prefix).await {
         if !is_benign_disconnect(&err) {
             tracing::error!(%peer_addr, %internal_addr, %err, "failed to forward tunnel hello prefix");
@@ -591,6 +622,15 @@ fn build_server_doc(
     }
 }
 
+fn remove_legacy_noise_config(dir: &std::path::Path) {
+    let legacy = dir.join("relay-noise.toml");
+    if let Err(err) = std::fs::remove_file(&legacy) {
+        if err.kind() != ErrorKind::NotFound {
+            tracing::warn!(path = %legacy.display(), %err, "failed to remove legacy relay-noise.toml");
+        }
+    }
+}
+
 fn allocate_free_loopback_port() -> Result<SocketAddr> {
     let listener = StdTcpListener::bind("127.0.0.1:0")?;
     Ok(listener.local_addr()?)
@@ -640,6 +680,8 @@ mod tests {
     #[tokio::test]
     async fn demuxes_explicit_legacy_invalid_and_bad_handshake_without_backend_errors() {
         let temp = tempfile::tempdir().expect("tempdir");
+        let legacy_file = temp.path().join("relay-noise.toml");
+        std::fs::write(&legacy_file, "stale-secret").expect("seed legacy file");
         let port = allocate_free_loopback_port().expect("free port").port();
         let manager = RatholeRelayManager::new(temp.path().to_path_buf(), Arc::default());
         assert!(!manager.is_listening(port).await);
@@ -648,6 +690,8 @@ mod tests {
             .await
             .expect("apply_config");
         assert!(manager.is_listening(port).await);
+        assert!(manager.internal_port(port).await.is_some());
+        assert!(!legacy_file.exists(), "legacy relay-noise.toml should be deleted");
 
         // Explicit probe receives OFOK.
         let mut explicit = connect_test_noise(port).await;
@@ -669,6 +713,12 @@ mod tests {
         let mut eof = [0u8; 1];
         assert_eq!(invalid.read(&mut eof).await.expect("read eof"), 0);
 
+        // Truncated 2-byte frame before EOF is rejected as invalid.
+        let mut truncated = connect_test_noise(port).await;
+        truncated.write_all(&NOISE_PROBE_REQUEST[..2]).await.expect("write partial");
+        truncated.flush().await.expect("flush partial");
+        drop(truncated);
+
         // Raw non-Noise bytes fail handshake without crashing listener.
         let mut scanner = TcpStream::connect(("127.0.0.1", port))
             .await
@@ -681,7 +731,7 @@ mod tests {
                 let m = manager.metrics();
                 if m.explicit_probes == 1
                     && m.legacy_probes == 1
-                    && m.invalid_frames == 1
+                    && m.invalid_frames == 2
                     && m.handshake_failures == 1
                 {
                     assert_eq!(m.tunnel_connections, 0);
@@ -694,7 +744,27 @@ mod tests {
         .await
         .expect("expected noise ingress counters");
 
+        // Switching to an occupied different port must preserve the active listener.
+        let occupied = TcpListener::bind("0.0.0.0:0").await.expect("bind occupied");
+        let occupied_port = occupied.local_addr().expect("addr").port();
+        assert!(manager
+            .apply_config(occupied_port, TEST_NOISE_PRIV, &[])
+            .await
+            .is_err());
+        assert!(manager.is_listening(port).await);
+        drop(occupied);
+
         manager.shutdown().await;
         assert!(!manager.is_listening(port).await);
+    }
+
+    #[test]
+    fn overload_warn_throttles_monotonically() {
+        let mut last = None;
+        let t0 = Instant::now();
+        let interval = Duration::from_secs(30);
+        assert!(should_log_overload(&mut last, t0, interval));
+        assert!(!should_log_overload(&mut last, t0 + Duration::from_secs(29), interval));
+        assert!(should_log_overload(&mut last, t0 + Duration::from_secs(30), interval));
     }
 }

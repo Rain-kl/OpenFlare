@@ -24,7 +24,7 @@ Status: implemented
 
 Edge 用现有 Agent 配置同步开启单个 TCP Noise 接入端口（新建 Pingora Edge 默认 `19944/TCP`）。`openflare-relay` 直接持有该公网 `0.0.0.0:{port}` 监听并按连接异步终止 `Noise_NK_25519_ChaChaPoly_BLAKE2s`（并发握手信号量上限 128，握手与首帧超时各 5 秒），再将合法的 `rathole` `Hello` 连接转发至本机回环 TCP `rathole` 实例（`relay-tcp.toml`，`transport.type = "tcp"`，`openflare-relay` 不再启用 `rathole` 的 `noise` feature）。
 
-该单端口以首 4 字节显式区分探测与隧道流量：`OFPB` 返回 `OFOK` 作为一等公民探测（经 `tunnel-ingress-probe-v1` / `probe_supported` 能力协商启用，未声明该能力的旧 Edge 自动回退旧握手探测以保持滚动升级兼容）；旧客户端握手后 0 字节正常断开也按 `legacy_probes` 静音处理。探测、扫描握手失败、非法首帧与过载拒绝分别记入 `NoiseIngressMetrics` 并以 `debug!`（过载为限频 `warn!`）输出，仅真正的监听绑定或本机后端连接故障记录 `error!`。Edge 本机就绪检查（`TunnelIngress`）直接校验 `RatholeRelayManager` 任务存活与 Linux 监听表，不再每隔 5 秒向本机端口发起回环 Noise 握手，`openflare-edge` 因此移除 `openflare-rathole-client` 依赖。
+该单端口以首 4 字节显式区分探测与隧道流量：`OFPB` 返回 `OFOK` 作为一等公民探测（经 `tunnel-ingress-probe-v1` / `probe_supported` 能力协商启用，未声明该能力的旧 Edge 自动回退旧握手探测以保持滚动升级兼容）；旧客户端握手后 0 字节正常断开也按 `legacy_probes` 静音处理。启动写入 `relay-tcp.toml` 时自动清理旧版 `relay-noise.toml`，切换不同端口失败时保留既有监听，握手与首帧读取均响应关闭信号；探测、扫描握手失败、非法首帧与过载拒绝分别记入 `NoiseIngressMetrics`，在 `TunnelIngress` 中每 5 分钟仅于增量非零时输出一条 `info!` 汇总（明细为 `debug!`，过载告警以单调时钟 `Instant` 限频 30 秒输出 `warn!`，转发时在 `debug!` 记录 `peer_addr` 与回环源端口对应关系），仅真正的监听绑定或本机后端连接故障记录 `error!`。Edge 本机就绪检查（`TunnelIngress`）校验 `RatholeRelayManager` 内部任务存活与 Linux 上 `rathole` 回环端口 `internal_addr` 监听状态，不再每隔 5 秒向本机端口发起回环 Noise 握手，`openflare-edge` 因此移除 `openflare-rathole-client` 依赖。
 
 连接器完成真实 HTTP 探活后，主控才把该 Edge 发布为转发目标。同机请求走回环连接，其他入口复用已验证的 Mesh 链路。
 
@@ -38,7 +38,7 @@ Mesh 流在写业务字节前等待目标确认，因此接入失败可以重试
 
 ### 候选与主备
 
-新版 `openflared` 每轮探测稳定目标与一个轮换候选，约每 60 秒评估健康主连接，主路径失效时入口立即尝试备用。`n` 条稳定连接是完整验证过的 rathole Noise 会话（由 Edge 控制通道 `http_ingress` 确认）；`m = 1` 的轮换探测只做短 Noise 探测测 RTT（支持 `tunnel-ingress-probe-v1` 时走 `OFPB`/`OFOK` 往返确认），**不承载流量、不占 `n` 槽位**——保持短探测可以避免连接与凭据抖动。`openflared` 与 `openflare-compute` 复用 `ProbeSchedule` 将探测频率与心跳解耦：已建链健康态每 60 秒巡检一次，未建链或失败时按 10s → 20s → 40s → 60s 退避，候选变更、配置强制同步或主路径丢失时立即探测。主备晋升按 60 秒节奏评审，仅在显著更快（≥ 25% 且 ≥ 15 ms）时切换；主连接变为未验证或丢失时立即切到已验证备用。
+新版 `openflared` 每轮探测稳定目标与一个轮换候选，约每 60 秒评估健康主连接，主路径失效时入口立即尝试备用。`n` 条稳定连接是完整验证过的 rathole Noise 会话（由 Edge 控制通道 `http_ingress` 确认）；`m = 1` 的轮换探测只做短 Noise 探测测 RTT（支持 `tunnel-ingress-probe-v1` 时走 `OFPB`/`OFOK` 往返确认），**不承载流量、不占 `n` 槽位**——保持短探测可以避免连接与凭据抖动。`openflared` 与 `openflare-compute` 复用 `ProbeSchedule` 将探测频率与心跳解耦：仅在目标槽位均已激活/已验证时进入 60 秒稳态巡检（不把控制面 HTTP 错误混入探测退避），未建链、半降级、验证失效或失败时按 10s → 20s → 40s → 60s 退避并及时清理失败/移除节点的陈旧 RTT，候选变更、配置强制同步或主路径丢失时立即探测。主备晋升按 60 秒节奏评审，仅在显著更快（≥ 25% 且 ≥ 15 ms）时切换；主连接变为未验证或丢失时立即切到已验证备用。
 
 L4 固定到某台 Edge 的服务（`svc.relay_id >= EDGE_TARGET_BASE`）必须始终进入探测、选择与保留集合，不能被 RTT Top-K 或轮换采样淘汰。
 

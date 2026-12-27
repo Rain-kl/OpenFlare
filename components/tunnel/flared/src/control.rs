@@ -44,6 +44,70 @@ fn candidate_key(candidates: &[openflare_tunnel_common::protocol::TunnelRelayCan
     key
 }
 
+fn is_fully_healthy(cfg: &TunnelConnectorConfigResponse, active_edge_lost: bool) -> bool {
+    if active_edge_lost {
+        return false;
+    }
+    let eligible = cfg
+        .candidate_relays
+        .iter()
+        .filter(|c| !c.draining && (!cfg.edge_ingress || c.id >= EDGE_TARGET_BASE))
+        .count();
+    if eligible == 0 {
+        return false;
+    }
+    let max_k = if cfg.edge_ingress { 10 } else { 5 };
+    let target_k = cfg.ha_relay_count.clamp(1, max_k).min(eligible);
+    let active_count = cfg
+        .attachments
+        .iter()
+        .filter(|a| a.state == "active" && (!cfg.edge_ingress || a.relay_id >= EDGE_TARGET_BASE))
+        .count();
+    if active_count < target_k {
+        return false;
+    }
+    cfg.services
+        .iter()
+        .filter(|svc| svc.relay_id != 0 && (!cfg.edge_ingress || svc.relay_id >= EDGE_TARGET_BASE))
+        .all(|svc| {
+            cfg.attachments
+                .iter()
+                .any(|a| a.relay_id == svc.relay_id && a.state == "active")
+        })
+}
+
+fn update_probe_rtts(
+    cache: &mut HashMap<u64, i64>,
+    candidates: &[openflare_tunnel_common::protocol::TunnelRelayCandidate],
+    probed: &[crate::discovery::ProbedRelay],
+) {
+    cache.retain(|id, _| candidates.iter().any(|c| c.id == *id));
+    for sample in probed {
+        match sample.rtt_ms {
+            Some(rtt) => {
+                cache.insert(sample.relay.id, rtt);
+            }
+            None => {
+                cache.remove(&sample.relay.id);
+            }
+        }
+    }
+}
+
+fn cached_desired(
+    current_attached: &HashMap<u64, String>,
+    rtts: &HashMap<u64, i64>,
+) -> Vec<TunnelDesiredAttachment> {
+    current_attached
+        .iter()
+        .map(|(&relay_id, transport)| TunnelDesiredAttachment {
+            relay_id,
+            transport: transport.clone(),
+            rtt_ms: rtts.get(&relay_id).copied().unwrap_or(0),
+        })
+        .collect()
+}
+
 pub fn spawn_wake_client(
     identity: &ConnectorIdentity,
     tx: mpsc::Sender<WakeSignal>,
@@ -106,7 +170,6 @@ pub async fn run_control_loop(
         if is_terminal_error(&err) {
             return Err(err);
         }
-        probe_schedule.record(false, Instant::now());
         last_error = err.to_string();
         tracing::warn!(%err, "initial tunnel config sync deferred to retry loop");
     }
@@ -143,7 +206,6 @@ pub async fn run_control_loop(
                                 if is_terminal_error(&err) {
                                     return Err(err);
                                 }
-                                probe_schedule.record(false, Instant::now());
                                 last_error = err.to_string();
                                 tracing::warn!(%err, "wake config sync failed");
                             }
@@ -202,10 +264,9 @@ pub async fn run_control_loop(
                         if hb.disabled {
                             rathole_pool.shutdown_all().await;
                         }
-                        let healthy_attached = last_cfg.as_ref().is_some_and(|cfg| {
-                            !active_edge_lost
-                                && cfg.attachments.iter().any(|att| att.state == "active")
-                        });
+                        let healthy_attached = last_cfg
+                            .as_ref()
+                            .is_some_and(|cfg| is_fully_healthy(cfg, active_edge_lost));
                         let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (lease_ttl_secs.max(20) as u64 / 2);
                         let probe_due = probe_schedule.should_probe(false, false, healthy_attached, Instant::now());
                         let should_sync = hb.force_sync
@@ -235,7 +296,6 @@ pub async fn run_control_loop(
                                     if is_terminal_error(&err) {
                                         return Err(err);
                                     }
-                                    probe_schedule.record(false, Instant::now());
                                     last_error = err.to_string();
                                     tracing::warn!(%err, "periodic config reconcile failed");
                                 }
@@ -299,7 +359,7 @@ async fn sync_and_reconcile(
             .filter(|a| a.state != "stale" && (!cfg.edge_ingress || (a.relay_id >= EDGE_TARGET_BASE && a.state != "draining")))
             .map(|a| (a.relay_id, a.transport.clone()))
             .collect();
-        let healthy_attached = cfg.attachments.iter().any(|a| a.state == "active");
+        let healthy_attached = is_fully_healthy(&cfg, false);
         let missing_required = required_ids
             .iter()
             .any(|id| !current_attached.contains_key(id));
@@ -337,11 +397,7 @@ async fn sync_and_reconcile(
             let now = Instant::now();
             probe_schedule.record(probed.iter().any(|p| p.healthy), now);
             *last_probe_key = Some(key);
-            for sample in &probed {
-                if let Some(rtt) = sample.rtt_ms {
-                    last_probe_rtts.insert(sample.relay.id, rtt);
-                }
-            }
+            update_probe_rtts(last_probe_rtts, &cfg.candidate_relays, &probed);
             let desired_selection = select_closest_k_with_required(&probed, target_k, &required_ids);
             let mut desired = rebalance.decide_with_required(
                 &probed,
@@ -355,14 +411,7 @@ async fn sync_and_reconcile(
             }
             desired
         } else {
-            current_attached
-                .iter()
-                .map(|(&relay_id, transport)| TunnelDesiredAttachment {
-                    relay_id,
-                    transport: transport.clone(),
-                    rtt_ms: last_probe_rtts.get(&relay_id).copied().unwrap_or(1),
-                })
-                .collect()
+            cached_desired(&current_attached, last_probe_rtts)
         };
         let primary_changed = cfg.edge_ingress && rebalance.order_primary(
             &mut final_desired,
@@ -554,4 +603,109 @@ fn connector_capabilities() -> Vec<String> {
         "http-ingress".into(),
         "tunnel-ingress-v1".into(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::ProbedRelay;
+    use openflare_tunnel_common::protocol::{
+        TunnelConnectorAttachmentGrant, TunnelL4ServiceRule, TunnelRelayCandidate,
+    };
+
+    fn mk_candidate(id: u64) -> TunnelRelayCandidate {
+        TunnelRelayCandidate {
+            id,
+            relay_id: format!("edge-{id}"),
+            pool_id: 0,
+            name: format!("Edge {id}"),
+            public_addr: "192.0.2.1".into(),
+            transport_port: 19944,
+            ws_port: 0,
+            gateway_addr: String::new(),
+            gateway_port: 0,
+            gateway_tls: false,
+            health_path: "/_openflare/health".into(),
+            supported_transports: vec!["noise".into()],
+            probe_supported: true,
+            noise_public_key: "pub".into(),
+            geo_name: String::new(),
+            geo_latitude: None,
+            geo_longitude: None,
+            zone_tag: String::new(),
+            weight: 100,
+            draining: false,
+        }
+    }
+
+    fn mk_grant(relay_id: u64, state: &str) -> TunnelConnectorAttachmentGrant {
+        TunnelConnectorAttachmentGrant {
+            relay_id,
+            relay_public_id: format!("edge-{relay_id}"),
+            service_name: format!("svc-{relay_id}"),
+            session_token: "tok".into(),
+            transport: "noise".into(),
+            state: state.into(),
+            lease_expires_at_unix: 9999999999,
+        }
+    }
+
+    #[test]
+    fn full_health_requires_target_slots_and_required_l4_edges() {
+        let e1 = EDGE_TARGET_BASE + 1;
+        let e2 = EDGE_TARGET_BASE + 2;
+        let e3 = EDGE_TARGET_BASE + 3;
+        let mut cfg = TunnelConnectorConfigResponse {
+            edge_ingress: true,
+            ha_relay_count: 2,
+            candidate_relays: vec![mk_candidate(e1), mk_candidate(e2), mk_candidate(e3)],
+            attachments: vec![mk_grant(e1, "active"), mk_grant(e2, "connecting")],
+            ..Default::default()
+        };
+        assert!(!is_fully_healthy(&cfg, false));
+        cfg.attachments[1].state = "active".into();
+        assert!(is_fully_healthy(&cfg, false));
+        assert!(!is_fully_healthy(&cfg, true));
+
+        cfg.services.push(TunnelL4ServiceRule {
+            id: 9,
+            name: "tcp".into(),
+            service_type: "tcp".into(),
+            relay_id: e3,
+            listen_port: 9000,
+            target_addr: "127.0.0.1:9001".into(),
+            options_json: "{}".into(),
+        });
+        assert!(!is_fully_healthy(&cfg, false));
+        cfg.attachments.push(mk_grant(e3, "active"));
+        assert!(is_fully_healthy(&cfg, false));
+    }
+
+    #[test]
+    fn prunes_stale_rtts_and_avoids_fake_1ms_on_cache_miss() {
+        let mut cache = HashMap::from([(1u64, 15), (2u64, 25), (3u64, 35)]);
+        let candidates = vec![mk_candidate(1), mk_candidate(2)];
+        let probed = vec![
+            ProbedRelay {
+                relay: mk_candidate(1),
+                healthy: true,
+                rtt_ms: Some(18),
+                picked_transport: Some("noise".into()),
+            },
+            ProbedRelay {
+                relay: mk_candidate(2),
+                healthy: false,
+                rtt_ms: None,
+                picked_transport: None,
+            },
+        ];
+        update_probe_rtts(&mut cache, &candidates, &probed);
+        assert_eq!(cache, HashMap::from([(1u64, 18)]));
+
+        let attached = HashMap::from([(1u64, "noise".to_owned()), (2u64, "noise".to_owned())]);
+        let desired = cached_desired(&attached, &cache);
+        let by_id: HashMap<u64, i64> = desired.into_iter().map(|d| (d.relay_id, d.rtt_ms)).collect();
+        assert_eq!(by_id.get(&1), Some(&18));
+        assert_eq!(by_id.get(&2), Some(&0));
+    }
 }

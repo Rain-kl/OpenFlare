@@ -107,6 +107,35 @@ func TestApplyNodeRuntimeRespectsGeoManualOverride(t *testing.T) {
 	}
 }
 
+func TestApplyNodeRuntimeSyncsTunnelIngressProbeCapability(t *testing.T) {
+	node := &cpnode.OpenFlareNode{IP: "203.0.113.10"}
+	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
+		IP:      "203.0.113.10",
+		Version: "1.0.0",
+		TunnelIngress: &protocol.TunnelIngressReport{
+			ComputeSupported: true,
+			ProbeSupported:   true,
+			Port:             19944,
+		},
+	}, true)
+	if !cpnode.HasCapability(node.CapabilitiesJSON, protocol.TunnelIngressProbeCapability) {
+		t.Fatalf("expected probe capability to be recorded, got %s", node.CapabilitiesJSON)
+	}
+
+	applyNodeRuntime(context.Background(), node, protocol.NodePayload{
+		IP:      "203.0.113.10",
+		Version: "1.0.0",
+		TunnelIngress: &protocol.TunnelIngressReport{
+			ComputeSupported: true,
+			ProbeSupported:   false,
+			Port:             19944,
+		},
+	}, true)
+	if cpnode.HasCapability(node.CapabilitiesJSON, protocol.TunnelIngressProbeCapability) {
+		t.Fatalf("expected probe capability to be cleared when unsupported, got %s", node.CapabilitiesJSON)
+	}
+}
+
 func TestResolveReportedNodeIP(t *testing.T) {
 	cases := []struct {
 		name     string
