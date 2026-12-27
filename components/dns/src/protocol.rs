@@ -295,6 +295,7 @@ pub struct WsOutboundMessage<T> {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SimulateWsRequest {
+    pub at_unix: Option<u64>,
     pub request_id: String,
     pub domain: String,
     #[serde(default)]
@@ -388,6 +389,10 @@ fn is_zero_f64(value: &f64) -> bool {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SelectionTrace {
+    pub record_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cname_target: Option<String>,
+    pub rcode: &'static str,
     pub policy_id: u64,
     pub policy_name: String,
     pub mode: String,

@@ -214,7 +214,8 @@
       "leaveTitle": "放弃未保存的更改？",
       "leaveDescription": "返回策略列表后，本次编辑的内容将丢失。",
       "leaveConfirm": "放弃更改并返回",
-      "editCompiledJson": "使用此 JSON 编辑"
+      "editCompiledJson": "使用此 JSON 编辑",
+      "publishImpact": "保存后将向权威实例发布策略。以下分组及域名会受影响。"
     },
     "flow": {
       "addCondition": "添加条件节点",
@@ -338,11 +339,15 @@
       },
       "canvasLabel": "决策流画布",
       "canvasKeyboardHint": "将节点拖入画布。选中节点或连线后，按 Delete 或 Backspace 删除。",
-      "placeNodeHint": "在画布中选择放置位置，或按 Enter 放在画布中央。按 Esc 取消。"
+      "placeNodeHint": "在画布中选择放置位置，或按 Enter 放在画布中央。按 Esc 取消。",
+      "cnameTarget": "目标主机名",
+      "cnameHint": "请先在 CDN 绑定分组中的每个站点域名并配置证书，回源地址应避开这条解析链。",
+      "ttlInheritance": "TTL 留空继承策略设置。",
+      "missingTarget": "请填写「{node}」的 CNAME 目标。"
     },
     "simulator": {
       "title": "SmartDNS 决策模拟器",
-      "description": "输入查询域名和客户端 IP，查看命中的策略、候选节点评分和最终应答。",
+      "description": "输入站点域名或 SmartDNS 接入名和客户端 IP，查看权威应答。",
       "domain": "查询域名",
       "clientIp": "客户端 / ECS IP",
       "qtype": "记录类型",
@@ -353,8 +358,8 @@
       "matchedPolicy": "命中策略",
       "hysteresisBadge": "已触发 5% 防抖粘滞保护",
       "fallbackBadge": "已触发回退",
-      "selectedAnswers": "最终应答 IP",
-      "noAnswers": "当前无符合条件的可应答节点 IP。",
+      "selectedAnswers": "最终应答",
+      "noAnswers": "NODATA（无记录）",
       "candidateTrace": "候选节点评分明细",
       "colNode": "节点",
       "colTier": "质量层级",
@@ -364,7 +369,10 @@
       "colState": "结果状态",
       "stateSelected": "已选中",
       "stateOverloaded": "过载",
-      "stateCandidate": "候选"
+      "stateCandidate": "候选",
+      "time": "模拟时间（本地时间，可选）",
+      "preview": "停用策略 · 仅模拟",
+      "copyDig": "复制 dig 命令"
     },
     "kpiInstances": "在线权威实例",
     "trendsTitle": "解析趋势",

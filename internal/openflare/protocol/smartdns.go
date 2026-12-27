@@ -20,6 +20,7 @@ const (
 
 // DNSSimulateRequestPayload asks an online openflare-dns instance to simulate routing over the control WebSocket.
 type DNSSimulateRequestPayload struct {
+	AtUnix    *uint64            `json:"at_unix,omitempty"`
 	RequestID string             `json:"request_id"`
 	Domain    string             `json:"domain"`
 	QType     string             `json:"qtype"`
@@ -89,6 +90,9 @@ type DNSCandidateTrace struct {
 
 // DNSSelectionResult contains the selected DNS answers, matched policy branch, and scoring trace.
 type DNSSelectionResult struct {
+	RecordType        string              `json:"record_type"`
+	CNAMETarget       string              `json:"cname_target,omitempty"`
+	RCode             string              `json:"rcode"`
 	PolicyID          uint                `json:"policy_id"`
 	PolicyName        string              `json:"policy_name"`
 	Mode              string              `json:"mode"`

@@ -145,6 +145,11 @@ func SaveSettings(ctx context.Context, input SettingsInput) (*SettingsView, erro
 	if err := applySettingsInput(&cur, input); err != nil {
 		return nil, err
 	}
+	if input.DelegationDomain != nil {
+		if err := cpdns.CheckAliasRoutes(ctx, cur.DelegationDomain, 0, nil, nil); err != nil {
+			return nil, err
+		}
+	}
 	updates, err := buildSettingsUpdates(cur)
 	if err != nil {
 		return nil, err

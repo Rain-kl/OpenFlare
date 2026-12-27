@@ -139,7 +139,10 @@ pub async fn pull_snapshot(
     let url = format!("{base}/api/v1/dns-agent/snapshot");
     let (_, etag) = store.current_version_and_etag();
 
-    let mut req = client.get(&url).header("X-DNS-Token", token);
+    let mut req = client
+        .get(&url)
+        .header("X-DNS-Token", token)
+        .header("X-DNS-Features", "cname");
     if !etag.is_empty() {
         req = req.header(IF_NONE_MATCH, etag.as_str());
     }

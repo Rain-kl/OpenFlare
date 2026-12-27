@@ -502,6 +502,7 @@ export function CloudflareGroupDetailPageClient() {
         open={editOpen}
         onOpenChange={(open) => !open && setEditingGroup(null)}
         group={editingGroup}
+        members={members}
         nodes={nodesQuery.data ?? []}
         smartdnsPolicies={smartdnsPoliciesQuery.data ?? emptySmartDNSPolicies}
         pending={updateGroupMutation.isPending}

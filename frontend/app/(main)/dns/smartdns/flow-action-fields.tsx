@@ -56,28 +56,77 @@ export function FlowActionFields({
     { key: 'load', label: t('wLoad') },
     { key: 'geo', label: t('wGeo') },
   ] as const;
+  const alias = data.target_cname !== undefined;
   const scoped = backup !== undefined || filters.exclude !== undefined;
   return (
     <FieldGroup className='gap-4'>
       <Field>
         <FieldLabel htmlFor='sdns-flow-outcome'>{t('outcome')}</FieldLabel>
         <Select
-          value={data.no_data ? 'empty' : 'resolve'}
-          onValueChange={(value) => onChange({ no_data: value === 'empty' })}
+          value={alias ? 'cname' : data.no_data ? 'empty' : 'resolve'}
+          onValueChange={(value) => {
+            setWeightText({ latency: '0.55', load: '0.3', geo: '0.15' });
+            onChange({
+              mode: undefined,
+              filters: undefined,
+              weights: undefined,
+              use_tag_weights: undefined,
+              max_answers: undefined,
+              strict_pool: undefined,
+              backup: undefined,
+              ttl: value === 'empty' ? undefined : data.ttl,
+              target_cname: value === 'cname' ? '' : undefined,
+              no_data: value === 'empty' ? true : undefined,
+            });
+          }}
         >
-          <SelectTrigger id='sdns-flow-outcome' className='w-full'>
+          <SelectTrigger
+            id='sdns-flow-outcome'
+            data-testid='flow-outcome'
+            className='w-full'
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
               <SelectItem value='resolve'>{t('resolve')}</SelectItem>
-              <SelectItem value='empty'>{t('noData')}</SelectItem>
+              <SelectItem value='cname' data-testid='flow-outcome-cname'>
+                CNAME
+              </SelectItem>
+              <SelectItem value='empty' data-testid='flow-outcome-empty'>
+                {t('noData')}
+              </SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
         {data.no_data && <FieldDescription>{t('noDataHint')}</FieldDescription>}
       </Field>
-      {!data.no_data && (
+      {alias && (
+        <>
+          <Field>
+            <FieldLabel htmlFor='sdns-cname'>{t('cnameTarget')}</FieldLabel>
+            <Input
+              id='sdns-cname'
+              data-testid='flow-cname-target'
+              value={data.target_cname}
+              placeholder='abc.cdn.example.net'
+              autoCapitalize='none'
+              spellCheck={false}
+              onChange={(event) =>
+                onChange({ target_cname: event.target.value })
+              }
+            />
+            <FieldDescription>{t('cnameHint')}</FieldDescription>
+          </Field>
+          <AnswerFields
+            id='sdns-cname'
+            data={data}
+            ttlOnly
+            onChange={onChange}
+          />
+        </>
+      )}
+      {!data.no_data && !alias && (
         <>
           <Field>
             <FieldLabel htmlFor='sdns-flow-action-mode'>
@@ -272,11 +321,13 @@ function AnswerFields({
   id,
   data,
   backup = false,
+  ttlOnly = false,
   onChange,
 }: {
   id: string;
   data: AnswerSettings;
   backup?: boolean;
+  ttlOnly?: boolean;
   onChange: (patch: AnswerSettings) => void;
 }) {
   const t = useTranslations('smartdns.flow');
@@ -289,10 +340,17 @@ function AnswerFields({
   return (
     <>
       <FieldDescription id={inheritanceId}>
-        {t(backup ? 'backupInheritance' : 'answerInheritance')}
+        {t(
+          ttlOnly
+            ? 'ttlInheritance'
+            : backup
+              ? 'backupInheritance'
+              : 'answerInheritance',
+        )}
       </FieldDescription>
       <div className='grid grid-cols-2 gap-3'>
         {answerFields.map(({ key, label }) => {
+          if (ttlOnly && key !== 'ttl') return null;
           const inputId = `${id}-${key}`;
           const value = data[key];
           const invalid =
@@ -302,6 +360,7 @@ function AnswerFields({
               <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
               <Input
                 id={inputId}
+                data-testid={inputId}
                 type='number'
                 inputMode='numeric'
                 step={1}

@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
@@ -280,6 +282,9 @@ func groupFromInput(ctx context.Context, existing *pointing.CFPointingGroup, inp
 	existing.BackupNodeID = backupNodeID
 	existing.DefaultProxied = defaultProxied
 	existing.Enabled = input.Enabled
+	if err := checkGroupAliases(ctx, existing); err != nil {
+		return nil, err
+	}
 	return existing, nil
 }
 
@@ -308,8 +313,8 @@ func resolveSmartDNSGroupTarget(
 	if err != nil {
 		return nil, "", err
 	}
-	if err := validateSmartDNSPolicyRef(ctx, input.SmartDNSPolicyID); err != nil {
-		return nil, "", err
+	if input.SmartDNSPolicyID == nil || *input.SmartDNSPolicyID == 0 {
+		return nil, "", newValidationError(errSmartDNSPolicyInvalid)
 	}
 	policyID := *input.SmartDNSPolicyID
 	host := resolveSmartDNSTargetHost(existing, delegation, groupName, input.SmartDNSTargetHost)
@@ -331,16 +336,62 @@ func loadSmartDNSDelegationDomain(ctx context.Context) (string, error) {
 	return delegation, nil
 }
 
-func validateSmartDNSPolicyRef(ctx context.Context, policyID *uint) error {
-	if policyID == nil || *policyID == 0 {
+func aliasBindingError(err error) error {
+	var problem interface{ StatusCode() int }
+	if errors.As(err, &problem) {
+		return newValidationError(err.Error())
+	}
+	return err
+}
+
+func checkGroupAliases(ctx context.Context, group *pointing.CFPointingGroup, extraIDs ...uint) error {
+	if group.TargetMode != pointing.CFPointingTargetModeSmartDNS {
+		return nil
+	}
+	if group.SmartDNSPolicyID == nil {
 		return newValidationError(errSmartDNSPolicyInvalid)
 	}
-	_, exists, err := cpdns.LookupPolicyName(ctx, *policyID)
+	policy, err := cpdns.GetPolicy(ctx, *group.SmartDNSPolicyID)
+	if err != nil {
+		return aliasBindingError(err)
+	}
+	if group.Enabled && !policy.Enabled {
+		return newValidationError(errSmartDNSPolicyInvalid)
+	}
+	targets := policy.CNAMETargets
+	if len(targets) == 0 {
+		return nil
+	}
+	var ids []uint
+	if group.ID != 0 {
+		members, err := pointing.ListCFPointingMembersByGroupID(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		for _, member := range members {
+			ids = append(ids, member.ZoneDomainID)
+		}
+	}
+	ids = append(ids, extraIDs...)
+	domains, err := cpsite.DomainNames(ctx, ids)
 	if err != nil {
 		return err
 	}
-	if !exists {
-		return newValidationError(errSmartDNSPolicyInvalid)
+	delegation, err := loadSmartDNSDelegationDomain(ctx)
+	if err != nil {
+		return err
+	}
+	route := protocol.DNSSnapshotDomainRoute{GroupID: group.ID, PolicyID: policy.ID, TargetHost: group.SmartDNSTargetHost}
+	for _, domain := range domains {
+		route.MemberDomains = append(route.MemberDomains, cpdns.NormalizeDomain(domain))
+	}
+	if err := cpdns.CheckAliasRoutes(ctx, delegation, policy.ID, targets, &route); err != nil {
+		return aliasBindingError(err)
+	}
+	if group.Enabled {
+		if err := cpdns.CheckAliasWorkers(ctx, websocket.DNSInstanceSupportsAliases); err != nil {
+			return aliasBindingError(err)
+		}
 	}
 	return nil
 }

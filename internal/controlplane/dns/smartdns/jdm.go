@@ -94,6 +94,7 @@ type AnswerPool struct {
 
 // BranchRouting limits a resolved action to its pools or returns no records.
 type BranchRouting struct {
+	CNAME   *string       `json:"cname,omitempty"`
 	Primary PolicyFilters `json:"primary"`
 	Backup  *AnswerPool   `json:"backup,omitempty"`
 	NoData  bool          `json:"no_data,omitempty"`
@@ -133,6 +134,7 @@ type FlowPosition struct {
 
 // FlowNodeData holds typed configuration for condition/action visual nodes.
 type FlowNodeData struct {
+	TargetCNAME   *string          `json:"target_cname,omitempty"`
 	HitPolicy     string           `json:"hit_policy,omitempty"`
 	Cases         []FlowSwitchCase `json:"cases,omitempty"`
 	Mode          string           `json:"mode,omitempty"`
@@ -362,6 +364,13 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 		jNode.Content = sw
 	case "action", "expression", "expressionnode":
 		data := n.Data
+		if data.TargetCNAME != nil {
+			target, err := canonicalAlias(*data.TargetCNAME)
+			if err != nil || data.NoData || data.StrictPool || data.Filters != nil || data.Backup != nil || data.MaxAnswers != nil || data.Weights != nil || data.UseTagWeights != nil || data.Mode != "" {
+				return JDMNode{}, newDomainError(http.StatusBadRequest, n.ID+": CNAME requires a complete hostname and optional TTL only")
+			}
+			data.TargetCNAME = &target
+		}
 		if data.NoData {
 			data.MaxAnswers, data.TTL, data.Backup = nil, nil, nil
 		}
@@ -369,14 +378,14 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 			return JDMNode{}, err
 		}
 		jNode.Type = jdmNodeExpression
-		routing := data.NoData || data.StrictPool || data.Backup != nil || (data.Filters != nil && data.Filters.Exclude != nil)
+		routing := data.TargetCNAME != nil || data.NoData || data.StrictPool || data.Backup != nil || (data.Filters != nil && data.Filters.Exclude != nil)
 		primary := data.Filters
 		if routing {
 			data.Filters = nil
 		}
 		expressions := buildExpressionsFromAction(data)
 		if routing {
-			pool := BranchRouting{Backup: data.Backup, NoData: data.NoData}
+			pool := BranchRouting{CNAME: data.TargetCNAME, Backup: data.Backup, NoData: data.NoData}
 			if primary != nil {
 				pool.Primary = *primary
 			}

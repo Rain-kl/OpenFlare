@@ -22,11 +22,12 @@ const (
 
 // SimulateInput requests an offline/debug SmartDNS routing simulation on a connected openflare-dns instance.
 type SimulateInput struct {
-	Domain   string `json:"domain"`
-	QType    string `json:"qtype"` // "A" or "AAAA"
-	ClientIP string `json:"client_ip"`
-	PolicyID *uint  `json:"policy_id,omitempty"`
-	HasECS   *bool  `json:"has_ecs,omitempty"`
+	AtUnix   *uint64 `json:"at_unix,omitempty"`
+	Domain   string  `json:"domain"`
+	QType    string  `json:"qtype"` // A, AAAA or CNAME
+	ClientIP string  `json:"client_ip"`
+	PolicyID *uint   `json:"policy_id,omitempty"`
+	HasECS   *bool   `json:"has_ecs,omitempty"`
 }
 
 // SimulatorClientContext exposes resolved client Geo/ASN metadata reported by openflare-dns.
@@ -48,11 +49,12 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 	if qtype == "" {
 		qtype = qtypeA
 	}
-	if qtype != qtypeA && qtype != qtypeAAAA {
+	if qtype != qtypeA && qtype != qtypeAAAA && qtype != "CNAME" {
 		return nil, newLogicError(http.StatusBadRequest, errSimulatorQTypeInvalid)
 	}
 
 	req := protocol.DNSSimulateRequestPayload{
+		AtUnix:   input.AtUnix,
 		Domain:   domain,
 		QType:    qtype,
 		ClientIP: strings.TrimSpace(input.ClientIP),
@@ -67,8 +69,21 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 		req.Policy = &policy
 	}
 
-	resp, err := websocket.SimulateDNS(ctx, req)
+	requiresAlias := qtype == "CNAME" || input.AtUnix != nil
+	if req.Policy != nil {
+		requiresAlias = requiresAlias || len(cpdns.AliasTargets(req.Policy.JDMJSON)) > 0
+	} else if !requiresAlias {
+		bundle, err := defaultSnapshotManager.EnsureCurrent(ctx)
+		if err != nil {
+			return nil, err
+		}
+		requiresAlias = bundle.RequiresCNAME
+	}
+	resp, err := websocket.SimulateDNS(ctx, req, requiresAlias)
 	if err != nil {
+		if requiresAlias && errors.Is(err, websocket.ErrNoDNSInstanceConnected) {
+			return nil, newLogicError(http.StatusServiceUnavailable, cpdns.AliasUpgradeMessage)
+		}
 		if errors.Is(err, websocket.ErrNoDNSInstanceConnected) ||
 			errors.Is(err, websocket.ErrDNSSimulateTimeout) ||
 			errors.Is(err, websocket.ErrDNSSimulateDisconnected) {

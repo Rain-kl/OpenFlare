@@ -29,6 +29,7 @@ var (
 )
 
 type dnsInstanceClient struct {
+	supportsAliases bool
 	wsClientCore
 	pendingMu   sync.Mutex
 	pendingSims map[string]chan *protocol.DNSSimulateResponsePayload
@@ -54,6 +55,7 @@ func ServeDNSInstance(c *gin.Context, instanceID string) {
 		return
 	}
 	client := &dnsInstanceClient{
+		supportsAliases: SupportsDNSAliases(c),
 		wsClientCore: wsClientCore{
 			nodeID: instanceID,
 			conn:   conn,
@@ -108,23 +110,36 @@ func SendDNSMessage(instanceID string, message Message) bool {
 	return client.enqueue(message)
 }
 
-func pickConnectedDNSClient() *dnsInstanceClient {
+// SupportsDNSAliases checks the authenticated worker's declared wire capability.
+func SupportsDNSAliases(c *gin.Context) bool { return c.GetHeader("X-DNS-Features") == "cname" }
+
+func DNSInstanceSupportsAliases(id string) bool {
 	defaultDNSInstanceHub.mu.RLock()
 	defer defaultDNSInstanceHub.mu.RUnlock()
-	if len(defaultDNSInstanceHub.clients) == 0 {
-		return nil
-	}
+	client := defaultDNSInstanceHub.clients[id]
+	return client != nil && client.supportsAliases
+}
+
+func pickConnectedDNSClient(requiresAlias bool) *dnsInstanceClient {
+	defaultDNSInstanceHub.mu.RLock()
+	defer defaultDNSInstanceHub.mu.RUnlock()
 	ids := make([]string, 0, len(defaultDNSInstanceHub.clients))
-	for id := range defaultDNSInstanceHub.clients {
+	for id, client := range defaultDNSInstanceHub.clients {
+		if requiresAlias && !client.supportsAliases {
+			continue
+		}
 		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	sort.Strings(ids)
 	return defaultDNSInstanceHub.clients[ids[0]]
 }
 
 // SimulateDNS forwards a simulation request to a connected openflare-dns instance and awaits its response.
-func SimulateDNS(ctx context.Context, req protocol.DNSSimulateRequestPayload) (*protocol.DNSSimulateResponsePayload, error) {
-	client := pickConnectedDNSClient()
+func SimulateDNS(ctx context.Context, req protocol.DNSSimulateRequestPayload, requiresAlias bool) (*protocol.DNSSimulateResponsePayload, error) {
+	client := pickConnectedDNSClient(requiresAlias)
 	if client == nil {
 		return nil, ErrNoDNSInstanceConnected
 	}

@@ -40,6 +40,7 @@ pub struct CompiledPolicy {
     pub raw: SnapshotPolicy,
     decision: Result<Option<Arc<Decision>>, String>,
     pub context: PolicyContext,
+    pub has_cname: bool,
 }
 
 impl CompiledPolicy {
@@ -66,6 +67,7 @@ impl CompiledPolicy {
         Self {
             raw: policy,
             decision,
+            has_cname: context.has_cname(),
             context,
         }
     }
@@ -225,6 +227,7 @@ pub struct SelectedIp {
 
 #[derive(Debug, Clone)]
 pub struct SelectionOutput {
+    pub cname_target: Option<String>,
     pub answers: Vec<SelectedIp>,
     pub ttl: u32,
     #[allow(dead_code)]
@@ -450,7 +453,16 @@ pub async fn simulate_resolution(
     req: SimulateWsRequest,
     now_unix_secs: u64,
 ) -> Result<SimulateResult, SimulateError> {
-    let domain = normalize_domain(&req.domain);
+    let now_unix_secs = req.at_unix.unwrap_or(now_unix_secs);
+    let mut domain = normalize_domain(&req.domain);
+    if let Some(route) = snap.raw.domain_routes.iter().find(|route| {
+        route
+            .member_domains
+            .iter()
+            .any(|pattern| match_domain_pattern(pattern, &domain))
+    }) {
+        domain = normalize_domain(&route.target_host);
+    }
     if domain.is_empty() {
         return Err(SimulateError::new(
             400,
@@ -470,10 +482,10 @@ pub async fn simulate_resolution(
             trimmed
         }
     };
-    if qtype != "A" && qtype != "AAAA" {
+    if !matches!(qtype.as_str(), "A" | "AAAA" | "CNAME") {
         return Err(SimulateError::new(
             400,
-            "only A and AAAA record types are supported for simulation",
+            "only A, AAAA and CNAME record types are supported for simulation",
         ));
     }
 
@@ -535,11 +547,25 @@ pub async fn simulate_resolution(
     .await
     .map_err(|err| SimulateError::new(500, err.to_string()))?;
 
+    let mut selection = run.trace.expect("simulation trace requested");
+    if selection.cname_target.is_some() && domain == normalize_domain(&snap.raw.delegation_domain) {
+        selection.cname_target = None;
+        selection.record_type.clear();
+    }
+    if selection.record_type.is_empty() {
+        let plain_negative = qtype == "CNAME"
+            && (!policy.has_cname || domain == normalize_domain(&snap.raw.delegation_domain));
+        selection.ttl = if run.output.branch_scoped && !plain_negative {
+            0
+        } else {
+            snap.raw.default_ttl.max(60) as u32
+        };
+    }
     Ok(SimulateResult {
         domain,
         qtype,
         client: client_ctx,
-        selection: run.trace.expect("simulation trace requested"),
+        selection,
     })
 }
 
@@ -608,18 +634,32 @@ async fn evaluate_and_select_inner(
         );
         params.apply_jdm_result(eval.value)?;
     }
-    if params
+    let cname = params
         .routing
         .as_ref()
-        .is_some_and(|routing| routing.no_data)
+        .and_then(|route| route.cname.as_deref());
+    if cname.is_some()
+        || params.routing.as_ref().is_some_and(|route| route.no_data)
+        || !matches!(upper_qtype.as_str(), "A" | "AAAA")
     {
+        let cname_target = cname
+            .map(normalize_domain)
+            .filter(|target| !target.is_empty() && target != &clean_domain);
         let output = SelectionOutput {
+            cname_target: cname_target.clone(),
             answers: Vec::new(),
             ttl: params.ttl,
             exploration_used: false,
             branch_scoped: true,
         };
         let trace = collect_trace.then(|| SelectionTrace {
+            record_type: if cname_target.is_some() {
+                "CNAME".into()
+            } else {
+                String::new()
+            },
+            cname_target,
+            rcode: "NOERROR",
             policy_id: policy.raw.id,
             policy_name: policy.raw.name.clone(),
             mode: params.mode.clone(),
@@ -892,6 +932,7 @@ async fn evaluate_and_select_inner(
         .collect();
 
     let output = SelectionOutput {
+        cname_target: None,
         answers,
         ttl: out_ttl,
         exploration_used,
@@ -905,6 +946,13 @@ async fn evaluate_and_select_inner(
             }
         }
         SelectionTrace {
+            record_type: if output.answers.is_empty() {
+                String::new()
+            } else {
+                upper_qtype
+            },
+            cname_target: None,
+            rcode: "NOERROR",
             policy_id: policy.raw.id,
             policy_name: policy.raw.name.clone(),
             mode: params.mode,

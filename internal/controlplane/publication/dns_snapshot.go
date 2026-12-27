@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
@@ -37,9 +38,10 @@ const (
 
 // CompiledDNSSnapshot holds an immutable serialized snapshot payload.
 type CompiledDNSSnapshot struct {
-	Envelope  protocol.DNSSnapshotEnvelope
-	JSONBytes []byte
-	ETag      string
+	RequiresCNAME bool
+	Envelope      protocol.DNSSnapshotEnvelope
+	JSONBytes     []byte
+	ETag          string
 }
 
 // DNSSnapshotSettings contains the current settings needed to publish DNS snapshots.
@@ -125,6 +127,10 @@ func (m *DNSSnapshotManager) Build(ctx context.Context) (*CompiledDNSSnapshot, e
 		JSONBytes: jsonBytes,
 		ETag:      contentETag,
 	}
+	bundle.RequiresCNAME, err = cpdns.ValidateSnapshotAliases(env)
+	if err != nil {
+		return nil, err
+	}
 	m.current.Store(bundle)
 
 	if prev != nil {
@@ -209,7 +215,7 @@ func (m *DNSSnapshotManager) assembleSnapshotEnvelope(ctx context.Context) (*pro
 	if err != nil {
 		return nil, "", nil, err
 	}
-	domainRoutes, err := ListSmartDNSDomainRoutes(ctx)
+	domainRoutes, err := pointing.ListSmartDNSDomainRoutes(ctx)
 	if err != nil {
 		return nil, "", nil, err
 	}

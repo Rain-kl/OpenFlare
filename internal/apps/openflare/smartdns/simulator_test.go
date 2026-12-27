@@ -23,6 +23,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
@@ -130,7 +131,7 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 		MaxAnswers:       1,
 		IsDefault:        new(true),
 		Config:           cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart),
-	})
+	}, CheckAliasPublication)
 	require.NoError(t, err)
 	assert.True(t, p.IsDefault)
 
@@ -210,7 +211,7 @@ func TestSimulateResolutionDelegatesOverWebSocket(t *testing.T) {
 		MaxAnswers:       1,
 		IsDefault:        new(true),
 		Config:           cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart),
-	})
+	}, CheckAliasPublication)
 	require.NoError(t, err)
 
 	gin.SetMode(gin.TestMode)
@@ -330,4 +331,62 @@ func TestSnapshotOmitsQualityWhenFallbackProviderActive(t *testing.T) {
 		{Slug: "legacy", Name: "Legacy", EffectiveWeight: 2},
 		{Slug: fmt.Sprintf("tag:%d", ownerTag.ID), Name: "Region", EffectiveWeight: 3},
 	}, loaded.Tags)
+}
+
+func TestCNAMEPublicationRequiresCompatibleWorkers(t *testing.T) {
+	defer setupSmartDNSTestDB(t)()
+	ctx := t.Context()
+	worker, err := cpdns.CreateInstance(ctx, cpdns.InstanceInput{Name: "authority", ListenAddr: ":53"})
+	require.NoError(t, err)
+	target := "cdn.example.net"
+	input := cpdns.PolicyInput{Name: "CDN", StrategyType: "custom", Enabled: new(false), Config: cpdns.PolicyConfig{Graph: &cpdns.FlowGraph{
+		Nodes: []cpdns.FlowNode{{ID: "in", Type: "input"}, {ID: "alias", Type: "action", Data: cpdns.FlowNodeData{TargetCNAME: &target}}, {ID: "out", Type: "output"}},
+		Edges: []cpdns.FlowEdge{{Source: "in", Target: "alias"}, {Source: "alias", Target: "out"}},
+	}}}
+	draft, err := cpdns.CreatePolicy(ctx, input, CheckAliasPublication)
+	require.NoError(t, err)
+	require.ErrorContains(t, cpdns.SetDefaultPolicy(ctx, draft.ID, CheckAliasPublication), worker.InstanceID)
+	input.Enabled = new(true)
+	_, err = cpdns.UpdatePolicy(ctx, draft.ID, input, CheckAliasPublication)
+	require.ErrorContains(t, err, worker.InstanceID)
+	saved, err := cpdns.GetPolicy(ctx, draft.ID)
+	require.NoError(t, err)
+	require.False(t, saved.Enabled)
+	before, err := defaultSnapshotManager.Build(ctx)
+	require.NoError(t, err)
+	require.False(t, before.RequiresCNAME)
+	require.NotContains(t, string(before.JSONBytes), target)
+	require.Equal(t, draft.Revision, saved.Revision)
+
+	router := gin.New()
+	router.Use(response.ErrorHandlerMiddleware())
+	router.GET("/ws", func(c *gin.Context) { websocket.ServeDNSInstance(c, worker.InstanceID) })
+	router.GET("/snapshot", AgentPullSnapshotHandler)
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	conn, resp, err := gorillaws.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", http.Header{"X-Dns-Features": {"cname"}})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	defer conn.Close()
+	require.Eventually(t, func() bool { return websocket.DNSInstanceSupportsAliases(worker.InstanceID) }, time.Second, 10*time.Millisecond)
+	_, err = cpdns.UpdatePolicy(ctx, draft.ID, input, CheckAliasPublication)
+	require.NoError(t, err)
+	bundle, err := defaultSnapshotManager.Build(ctx)
+	require.NoError(t, err)
+	require.True(t, bundle.RequiresCNAME)
+	for _, supported := range []bool{false, true} {
+		req := httptest.NewRequest(http.MethodGet, "/snapshot", nil)
+		if supported {
+			req.Header.Set("X-DNS-Features", "cname")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if supported {
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), target)
+		} else {
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.NotContains(t, w.Body.String(), target)
+		}
+	}
 }

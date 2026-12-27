@@ -23,7 +23,7 @@ type Policy struct {
 	Priority            int       `json:"priority" gorm:"not null;default:100;index:idx_of_dns_policies_priority"`
 	TTL                 int       `json:"ttl" gorm:"not null;default:60"`
 	MaxAnswers          int       `json:"max_answers" gorm:"not null;default:1"`
-	Enabled             bool      `json:"enabled" gorm:"not null;default:true;index:idx_of_dns_policies_priority"`
+	Enabled             bool      `json:"enabled" gorm:"not null;index:idx_of_dns_policies_priority"`
 	IsDefault           bool      `json:"is_default" gorm:"not null;default:false"`
 	FallbackStrategy    string    `json:"fallback_strategy" gorm:"size:24;not null;default:'smart'"`
 	FallbackNodeIDsJSON string    `json:"fallback_node_ids_json" gorm:"column:fallback_node_ids_json;type:text;not null;default:'[]'"`

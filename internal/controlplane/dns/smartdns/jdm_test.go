@@ -126,10 +126,12 @@ func TestValidateJDMRejectsCyclesAndBrokenGraphs(t *testing.T) {
 }
 
 func TestVisualBranchRouting(t *testing.T) {
+	target := " ABC.CDN.Example.NET. "
 	graph := FlowGraph{
 		Nodes: []FlowNode{
 			{ID: "in", Type: "input"},
 			{ID: "routes", Type: "condition", Data: FlowNodeData{Cases: []FlowSwitchCase{
+				{ID: "cdn", Match: []FlowPredicate{{Field: "ip", Values: []string{"203.0.113.5"}}}},
 				{ID: "suppress", Match: []FlowPredicate{
 					{Field: "area", Values: []string{"mainland_china"}},
 					{Field: "qtype", Values: []string{"AAAA"}},
@@ -161,6 +163,7 @@ func TestVisualBranchRouting(t *testing.T) {
 				Filters:    &PolicyFilters{Exclude: &PoolExclusions{Tags: []string{"hk-cn2", "us-cn2"}, NodeIDs: []string{"pinned"}}},
 				MaxAnswers: intPtr(1),
 			}},
+			{ID: "cdn-action", Type: "action", Data: FlowNodeData{TargetCNAME: &target, TTL: intPtr(90)}},
 			{ID: "out", Type: "output"},
 		},
 		Edges: []FlowEdge{{ID: "input", Source: "in", Target: "routes"}},
@@ -178,7 +181,54 @@ func TestVisualBranchRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, string(fixture), compiled)
 
-	graph.Nodes[1].Data.Cases[3].Match[2].Values = []string{"["}
+	require.Equal(t, []string{"abc.cdn.example.net"}, AliasTargets(compiled))
+	cases := graph.Nodes[1].Data.Cases
+	cases[0], cases[1] = cases[1], cases[0]
+	_, err = CompileFlowGraphToJDM(graph)
+	require.ErrorContains(t, err, "qtype")
+	cases[0], cases[1] = cases[1], cases[0]
+	graph.Nodes[1].Data.Cases[4].Match[2].Values = []string{"["}
 	_, err = CompileFlowGraphToJDM(graph)
 	require.ErrorContains(t, err, "invalid ASN name pattern")
+}
+
+func TestAliasDefaultAndNestedFamilyConditions(t *testing.T) {
+	target := "external.example.net"
+	graph := FlowGraph{
+		Nodes: []FlowNode{
+			{ID: "in", Type: "input"},
+			{ID: "place", Type: "condition", Data: FlowNodeData{Cases: []FlowSwitchCase{{ID: "local", Condition: `client.country == "CN"`}, {ID: "external"}}}},
+			{ID: "family", Type: "condition", Data: FlowNodeData{Cases: []FlowSwitchCase{{ID: "v6", Condition: `qtype == "AAAA"`}, {ID: "other"}}}},
+			{ID: "empty", Type: "action", Data: FlowNodeData{NoData: true}},
+			{ID: "ip", Type: "action", Data: FlowNodeData{Filters: &PolicyFilters{Tags: []string{"cn2"}}}},
+			{ID: "alias", Type: "action", Data: FlowNodeData{TargetCNAME: &target}},
+			{ID: "out", Type: "output"},
+		},
+		Edges: []FlowEdge{
+			{Source: "in", Target: "place"},
+			{Source: "place", SourceHandle: "local", Target: "family"},
+			{Source: "place", SourceHandle: "external", Target: "alias"},
+			{Source: "family", SourceHandle: "v6", Target: "empty"},
+			{Source: "family", SourceHandle: "other", Target: "ip"},
+			{Source: "empty", Target: "out"}, {Source: "ip", Target: "out"}, {Source: "alias", Target: "out"},
+		},
+	}
+	compiled, err := CompileFlowGraphToJDM(graph)
+	require.NoError(t, err)
+	require.Equal(t, []string{target}, AliasTargets(compiled))
+	_, err = buildPolicyModel(nil, PolicyInput{Name: "self", ScopeType: "domains", ScopeDomains: []string{target}, StrategyType: "custom", Config: PolicyConfig{Graph: &graph}})
+	require.ErrorContains(t, err, "CNAME target matches")
+	graph.Nodes[1].Data.Cases[0].Condition = `client.ip_family == "ipv4"`
+	_, err = CompileFlowGraphToJDM(graph)
+	require.ErrorContains(t, err, "place/local")
+	graph.Nodes[1].Data.Cases[0].Condition = `client.country == "CN"`
+	graph.Nodes[5].Data.NoData = true
+	_, err = CompileFlowGraphToJDM(graph)
+	require.ErrorContains(t, err, "alias")
+	graph.Nodes[5].Data.NoData = false
+	for _, bad := range []string{"", "x", "*.example.net", "https://cdn.example.org", "example.net:80", "example.net/path", "1.2.3.4", "::1", "-cdn.example.net"} {
+		target = bad
+		_, err = CompileFlowGraphToJDM(graph)
+		require.ErrorContains(t, err, "alias")
+	}
 }

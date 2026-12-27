@@ -1,20 +1,19 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package publication
+package pointing
 
 import (
 	"context"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
 // ListSmartDNSDomainRoutes connects enabled pointing policies to their current site domains.
 func ListSmartDNSDomainRoutes(ctx context.Context) ([]protocol.DNSSnapshotDomainRoute, error) {
-	bindings, err := pointing.ListSmartDNSBindings(ctx)
+	bindings, err := ListSmartDNSBindings(ctx)
 	if err != nil {
 		return nil, err
 	}

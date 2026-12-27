@@ -3196,6 +3196,7 @@ export interface SmartDNSFlowSwitchCase {
 }
 
 export interface SmartDNSFlowNodeData {
+  target_cname?: string;
   hit_policy?: string;
   cases?: SmartDNSFlowSwitchCase[];
   mode?: string;
@@ -3240,6 +3241,7 @@ export interface SmartDNSPolicyConfig {
 }
 
 export interface SmartDNSPolicy {
+  cname_targets?: string[];
   id: number;
   name: string;
   description: string;
@@ -3278,6 +3280,7 @@ export interface SmartDNSPolicyInput {
 }
 
 export interface SmartDNSPolicyValidateInput {
+  policy_id?: number;
   strategy_type: string;
   config: SmartDNSPolicyConfig;
   jdm_json: string;
@@ -3289,6 +3292,7 @@ export interface SmartDNSPolicyValidateResult {
 }
 
 export interface SmartDNSSimulateInput {
+  at_unix?: number;
   domain: string;
   qtype: 'A' | 'AAAA' | string;
   client_ip: string;
@@ -3344,6 +3348,9 @@ export interface SmartDNSCandidateTrace {
 }
 
 export interface SmartDNSSelectionResult {
+  record_type?: string;
+  cname_target?: string;
+  rcode?: string;
   policy_id: number;
   policy_name: string;
   mode: string;

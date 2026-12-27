@@ -13217,6 +13217,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
                         }
                     },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -13265,11 +13271,12 @@ const docTemplate = `{
                     {
                         "enum": [
                             "A",
-                            "AAAA"
+                            "AAAA",
+                            "CNAME"
                         ],
                         "type": "string",
                         "default": "A",
-                        "description": "DNS record type: A or AAAA (defaults to A)",
+                        "description": "DNS record type: A, AAAA or CNAME (defaults to A)",
                         "name": "qtype",
                         "in": "query"
                     },
@@ -13286,6 +13293,13 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Optional explicit decimal policy_id to test against",
                         "name": "policy_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Simulation time as Unix seconds",
+                        "name": "at_unix",
                         "in": "query"
                     },
                     {
@@ -29099,6 +29113,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -29390,6 +29410,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -29468,6 +29494,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "策略不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -29771,7 +29803,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限",
+                "description": "按客户端 IP、域名、查询类型和可选时间在在线权威实例上模拟，返回命中路径、实际应答和节点分支评分，需要管理员权限",
                 "consumes": [
                     "application/json"
                 ],
@@ -34787,6 +34819,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "实例支持的能力。目前为 cname",
+                        "name": "X-DNS-Features",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "客户端当前快照 ETag",
                         "name": "If-None-Match",
                         "in": "header"
@@ -34822,6 +34860,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "实例已被隔离",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -47718,6 +47762,9 @@ const docTemplate = `{
                 "strict_pool": {
                     "type": "boolean"
                 },
+                "target_cname": {
+                    "type": "string"
+                },
                 "ttl": {
                     "type": "integer"
                 },
@@ -48141,6 +48188,9 @@ const docTemplate = `{
                 "jdm_json": {
                     "type": "string"
                 },
+                "policy_id": {
+                    "type": "integer"
+                },
                 "strategy_type": {
                     "type": "string"
                 }
@@ -48160,6 +48210,12 @@ const docTemplate = `{
         "apps_openflare_smartdns.PolicyView": {
             "type": "object",
             "properties": {
+                "cname_targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "config": {
                     "$ref": "#/definitions/apps_openflare_smartdns.PolicyConfig"
                 },
@@ -48299,6 +48355,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/apps_openflare_smartdns.CandidateTrace"
                     }
                 },
+                "cname_target": {
+                    "type": "string"
+                },
                 "exploration_used": {
                     "type": "boolean"
                 },
@@ -48333,6 +48392,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "policy_name": {
+                    "type": "string"
+                },
+                "rcode": {
+                    "type": "string"
+                },
+                "record_type": {
                     "type": "string"
                 },
                 "ttl": {
@@ -48398,6 +48463,9 @@ const docTemplate = `{
         "apps_openflare_smartdns.SimulateInput": {
             "type": "object",
             "properties": {
+                "at_unix": {
+                    "type": "integer"
+                },
                 "client_ip": {
                     "type": "string"
                 },
@@ -48411,7 +48479,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "qtype": {
-                    "description": "\"A\" or \"AAAA\"",
+                    "description": "A, AAAA or CNAME",
                     "type": "string"
                 }
             }
@@ -53096,6 +53164,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/apps_openflare_smartdns.CandidateTrace"
                     }
                 },
+                "cname_target": {
+                    "type": "string"
+                },
                 "exploration_used": {
                     "type": "boolean"
                 },
@@ -53130,6 +53201,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "policy_name": {
+                    "type": "string"
+                },
+                "rcode": {
+                    "type": "string"
+                },
+                "record_type": {
                     "type": "string"
                 },
                 "ttl": {

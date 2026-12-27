@@ -24,6 +24,10 @@ pub struct PolicyContext {
 }
 
 impl PolicyContext {
+    pub fn has_cname(&self) -> bool {
+        self.pools.iter().any(|p| p.get("cname").is_some())
+    }
+
     pub fn request(
         &self,
         client: &ClientProfile,
@@ -103,6 +107,7 @@ fn address_bits(client: &ClientProfile) -> String {
 
 #[derive(Debug, Deserialize)]
 pub struct BranchRouting {
+    pub cname: Option<String>,
     pub primary: PoolFilters,
     pub backup: Option<BackupPool>,
     #[serde(default)]

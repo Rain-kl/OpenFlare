@@ -48,9 +48,11 @@ func validateJDMDocument(doc *JDMDocument) error {
 		if err := validateJDMRequestFields(doc.Request); err != nil {
 			return err
 		}
-		return validateSinglePathFlow(doc, inputID)
+		if err := validateSinglePathFlow(doc, inputID); err != nil {
+			return err
+		}
 	}
-	return nil
+	return validateAliasPaths(doc)
 }
 
 func validateJDMRequestFields(request *JDMRequestFields) error {

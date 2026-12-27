@@ -19,12 +19,22 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 SmartDNS 仅保留 **独立 Rust 高性能实例 (`openflare-dns`)** 作为唯一权威解析与选点求值实现，控制面不再内嵌 Go DNS 服务：
 
-* **网络监听与协议合规（`components/dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
-* **EDNS0 ECS、RRL 与 L1 缓存**。独立 Rust 实例的每份快照都有独立的 L1 应答缓存。请求通过来源限流后，实例按域名、记录类型、标准化客户端前缀和 ECS 来源前缀长度查找 A、AAAA 应答。命中时直接返回记录，未命中时再检查权威范围并匹配策略。含客户端 IP/CIDR 或时段条件的策略不写入应答缓存。IP/CIDR 只检查 ECS 已提供的地址位数，作用域结合该策略的最长匹配前缀与请求的 ECS 长度计算。分支空应答的 SOA 负缓存 TTL 为 `0`。
-* **JDM 求值**。控制面从流程图编译 JDM 条件及动作。JDM 内的 `smartdns_request` 提供字符串参数、时区、ECS 作用域和节点池，由 Go 与 Rust 填入各自的求值上下文。独立实例在阻塞线程池中运行 `zen-engine` 的 `!Send` 求值。求值失败返回 `SERVFAIL`。
+* **网络监听与协议合规（`components/dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`CNAME`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
+* **EDNS0 ECS、RRL 与 L1 缓存**。独立 Rust 实例的每份快照都有独立的 L1 应答缓存。请求通过来源限流后，实例按域名、记录类型、标准化客户端前缀和 ECS 来源前缀长度查找 A、AAAA、CNAME 应答。命中时直接返回记录，未命中时再检查权威范围并匹配策略。含客户端 IP/CIDR 或时段条件的策略不写入应答缓存。IP/CIDR 只检查 ECS 已提供的地址位数，作用域结合该策略的最长匹配前缀与请求的 ECS 长度计算。分支空应答的 SOA 负缓存 TTL 为 `0`。
+* **JDM 求值**。控制面从流程图编译 JDM 条件及动作。JDM 内的 `smartdns_request` 提供字符串参数、时区、ECS 作用域和节点池，由 Rust 实例填入求值上下文。独立实例在阻塞线程池中运行 `zen-engine` 的 `!Send` 求值。求值失败返回 `SERVFAIL`。
 * **远程自更新与双模式运行**：`openflare-dns` 支持静态配置、心跳携带 `UpdateReceipt` 以及在托管环境下接收远程升级指令（`update.rs`）平滑切换版本。
 
 ---
+
+### 地址和应答类型
+
+Edge 在心跳里上报网卡地址及本机 HTTP、HTTPS 监听覆盖的地址族。控制面复用 `of_node_system_profiles` 和节点能力字段，按族选择 `of_nodes.ipv4_override`、`ipv6_override` 或自动值。自动值必须有本地监听，手动值允许使用 NAT 入口。两族共享节点 ID 和容量。主控无需 IPv6，也不会发起公网入站验证。
+
+可视化动作 `target_cname` 编译为 `smartdns_request.pools` 中的 `cname`。校验沿连线回溯到输入，检查每层首个匹配分支及之前的条件，避免别名随 `qtype` 或 `client.ip_family` 变化。策略、分组和快照校验会检查接入名、成员域名和已知别名之间的循环。委派根域保留 NS、SOA。
+
+权威实例通过控制连接和快照请求的 `X-DNS-Features: cname` 声明支持。当前控制面必须能确认所有未隔离实例均支持，才允许启用或改绑含别名的策略。停用策略可保存并在新版实例试算。旧实例拉取含别名的快照会收到 HTTP 409，继续使用原快照。多主控部署需要保证负责变更的主控能看到全部相关实例的控制连接。
+
+命中 CNAME 时直接返回目标与 TTL，跳过节点评分。A、AAAA、CNAME 和 HTTPS 等普通查询遵守同一个别名。节点分支仅为 A 和 AAAA 选点，分别使用 IPv4 和 IPv6。查询期间不查库，不代查第三方地址。模拟器与线上共用权威引擎，`qtype` 保存查询类型，`selection.record_type` 表示应答类型，空应答使用 `rcode` 和空答案表示。
 
 ## 3. JDM 编排与 4 阶段选点算法
 

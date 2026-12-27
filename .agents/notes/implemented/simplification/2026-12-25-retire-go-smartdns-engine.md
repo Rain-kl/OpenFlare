@@ -5,7 +5,7 @@ Status: implemented
 <!--
   相关参考：
   - 原双端设计与性能基准：[2026-11-27-smartdns-policy-plane.md](../feature/2026-11-27-smartdns-policy-plane.md)
-  - 后续 CNAME 分流提案：[2026-12-25-smartdns-cname-routing.md](../../proposed/feature/2026-12-25-smartdns-cname-routing.md)
+  - 双栈与 CNAME 分流：[2026-12-25-smartdns-cname-routing.md](../feature/2026-12-25-smartdns-cname-routing.md)
 -->
 
 ## Problem

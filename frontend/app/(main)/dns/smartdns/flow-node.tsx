@@ -15,7 +15,10 @@ import type { SmartDNSFlowNode } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 import { flowNodeType } from './flow-graph';
 
-export type CanvasNode = Node<{ node: SmartDNSFlowNode }, 'smartdnsNode'>;
+export type CanvasNode = Node<
+  { node: SmartDNSFlowNode; policyTTL?: number },
+  'smartdnsNode'
+>;
 
 const icons = {
   input: LogIn,
@@ -26,7 +29,7 @@ const icons = {
 
 export function FlowNode({
   id,
-  data: { node },
+  data: { node, policyTTL },
   selected,
 }: NodeProps<CanvasNode>) {
   const t = useTranslations('smartdns.flow');
@@ -59,7 +62,24 @@ export function FlowNode({
             {node.label || t(`nodeTypes.${type}`)}
           </p>
           <p className='text-xs text-muted-foreground'>
-            {t(`nodeTypes.${type}`)}
+            {type !== 'action' ? (
+              t(`nodeTypes.${type}`)
+            ) : node.data.no_data ? (
+              'NODATA'
+            ) : (
+              <>
+                {node.data.target_cname !== undefined ? 'CNAME' : t('resolve')}{' '}
+                · TTL {node.data.ttl ?? policyTTL}s
+                {node.data.target_cname && (
+                  <span
+                    className='block truncate font-mono'
+                    title={node.data.target_cname}
+                  >
+                    {node.data.target_cname}
+                  </span>
+                )}
+              </>
+            )}
           </p>
         </div>
       </div>

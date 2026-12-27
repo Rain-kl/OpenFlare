@@ -7517,6 +7517,8 @@ definitions:
         type: boolean
       strict_pool:
         type: boolean
+      target_cname:
+        type: string
       ttl:
         type: integer
       use_tag_weights:
@@ -7795,6 +7797,8 @@ definitions:
         $ref: '#/definitions/apps_openflare_smartdns.PolicyConfig'
       jdm_json:
         type: string
+      policy_id:
+        type: integer
       strategy_type:
         type: string
     type: object
@@ -7807,6 +7811,10 @@ definitions:
     type: object
   apps_openflare_smartdns.PolicyView:
     properties:
+      cname_targets:
+        items:
+          type: string
+        type: array
       config:
         $ref: '#/definitions/apps_openflare_smartdns.PolicyConfig'
       created_at:
@@ -7898,6 +7906,8 @@ definitions:
         items:
           $ref: '#/definitions/apps_openflare_smartdns.CandidateTrace'
         type: array
+      cname_target:
+        type: string
       exploration_used:
         type: boolean
       explored_node_id:
@@ -7921,6 +7931,10 @@ definitions:
       policy_id:
         type: integer
       policy_name:
+        type: string
+      rcode:
+        type: string
+      record_type:
         type: string
       ttl:
         type: integer
@@ -7963,6 +7977,8 @@ definitions:
     type: object
   apps_openflare_smartdns.SimulateInput:
     properties:
+      at_unix:
+        type: integer
       client_ip:
         type: string
       domain:
@@ -7972,7 +7988,7 @@ definitions:
       policy_id:
         type: integer
       qtype:
-        description: '"A" or "AAAA"'
+        description: A, AAAA or CNAME
         type: string
     type: object
   apps_openflare_smartdns.SimulateResult:
@@ -11077,6 +11093,8 @@ definitions:
         items:
           $ref: '#/definitions/apps_openflare_smartdns.CandidateTrace'
         type: array
+      cname_target:
+        type: string
       exploration_used:
         type: boolean
       explored_node_id:
@@ -11100,6 +11118,10 @@ definitions:
       policy_id:
         type: integer
       policy_name:
+        type: string
+      rcode:
+        type: string
+      record_type:
         type: string
       ttl:
         type: integer
@@ -22481,6 +22503,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -22511,10 +22537,11 @@ paths:
         required: true
         type: string
       - default: A
-        description: 'DNS record type: A or AAAA (defaults to A)'
+        description: 'DNS record type: A, AAAA or CNAME (defaults to A)'
         enum:
         - A
         - AAAA
+        - CNAME
         in: query
         name: qtype
         type: string
@@ -22529,6 +22556,11 @@ paths:
         in: query
         name: policy_id
         type: string
+      - description: Simulation time as Unix seconds
+        in: query
+        minimum: 0
+        name: at_unix
+        type: integer
       - description: Simulate EDNS Client Subnet presence
         in: query
         name: has_ecs
@@ -32244,6 +32276,10 @@ paths:
           description: 无权限
           schema:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 权威实例未连接或不支持 CNAME 分流
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "500":
           description: 服务器错误
           schema:
@@ -32374,6 +32410,10 @@ paths:
           description: 策略不存在
           schema:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 权威实例未连接或不支持 CNAME 分流
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "500":
           description: 服务器错误
           schema:
@@ -32422,6 +32462,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "404":
           description: 策略不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 权威实例未连接或不支持 CNAME 分流
           schema:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "500":
@@ -32651,7 +32695,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限
+      description: 按客户端 IP、域名、查询类型和可选时间在在线权威实例上模拟，返回命中路径、实际应答和节点分支评分，需要管理员权限
       parameters:
       - description: 模拟参数
         in: body
@@ -35682,6 +35726,10 @@ paths:
         name: X-DNS-Token
         required: true
         type: string
+      - description: 实例支持的能力。目前为 cname
+        in: header
+        name: X-DNS-Features
+        type: string
       - description: 客户端当前快照 ETag
         in: header
         name: If-None-Match
@@ -35706,6 +35754,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "403":
           description: 实例已被隔离
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 权威实例未连接或不支持 CNAME 分流
           schema:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
         "500":

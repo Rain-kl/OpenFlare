@@ -328,7 +328,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_smartdns_policy_validate`<br/>`GET /smartdns/policies/validate` | 已移除（归还控制台） | `dns:read` · read<br/>原 CLI: `openflare smartdns policy-validate` | 策略编辑器草稿校验属于控制台实时辅助能力 |
 | `openflare_smartdns_settings_get`<br/>`GET /smartdns/settings` | 已移除（归还控制台） | `dns:read` · read<br/>原 CLI: `openflare smartdns settings-get` | SmartDNS 全局初始化配置含敏感体系细节，收归控制台 |
 | `openflare_smartdns_settings_update`<br/>`PATCH /smartdns/settings` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns settings-update` | SmartDNS 全局配置属于部署初始化动作，收归控制台 |
-| `openflare_smartdns_simulate`<br/>`GET /smartdns/simulate` | **MCP + CLI** | `dns:read` · read<br/>`smartdns simulate` | 按来源 IP/地区/ASN 仿真智能解析结果 |
+| `openflare_smartdns_simulate`<br/>`GET /smartdns/simulate` | **MCP + CLI** | `dns:read` · read<br/>`smartdns simulate` | 按来源 IP 模拟 A、AAAA 或 CNAME，支持指定停用策略和 `at_unix`（Unix 秒）。结果含实际记录类型、别名目标和 TTL |
 | `openflare_smartdns_instance_control`<br/>`POST /smartdns/instances/control` | **MCP + CLI（新增聚合）** | `dns:write` · write<br/>`smartdns instance-control` | 聚合替代 `quarantine` + `request_update`（仅保留实例运维动作，遵循闭环凭证约束） |
 | `openflare_cf_sync`<br/>`POST /cloudflare/groups/{group_id}/sync` | **MCP + CLI（新增聚合）** | `dns:write` · write<br/>`cf sync` | 聚合替代 `openflare_cf_group_sync` + `openflare_cf_member_sync`（传 `member_id` 即单成员同步） |
 

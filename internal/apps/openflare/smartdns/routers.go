@@ -5,11 +5,11 @@ package smartdns
 
 import (
 	"compress/gzip"
-	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net/http"
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -393,6 +393,7 @@ func GetPolicyHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
+// @Failure 409 {object} response.Any "权威实例未连接或不支持 CNAME 分流"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/policies [post]
 func CreatePolicyHandler(c *gin.Context) {
@@ -400,7 +401,7 @@ func CreatePolicyHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := cpdns.CreatePolicy(c.Request.Context(), input)
+	view, err := cpdns.CreatePolicy(c.Request.Context(), input, CheckAliasPublication)
 	if err != nil {
 		abortSmartDNSError(c, err, errCreatePolicyFailed)
 		return
@@ -421,6 +422,7 @@ func CreatePolicyHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "策略不存在"
+// @Failure 409 {object} response.Any "权威实例未连接或不支持 CNAME 分流"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/policies/{id}/update [post]
 func UpdatePolicyHandler(c *gin.Context) {
@@ -432,7 +434,7 @@ func UpdatePolicyHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := cpdns.UpdatePolicy(c.Request.Context(), id, input)
+	view, err := cpdns.UpdatePolicy(c.Request.Context(), id, input, CheckAliasPublication)
 	if err != nil {
 		abortSmartDNSError(c, err, errUpdatePolicyFailed)
 		return
@@ -477,6 +479,7 @@ func DeletePolicyHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "策略不存在"
+// @Failure 409 {object} response.Any "权威实例未连接或不支持 CNAME 分流"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/policies/{id}/set-default [post]
 func SetDefaultPolicyHandler(c *gin.Context) {
@@ -484,7 +487,7 @@ func SetDefaultPolicyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := cpdns.SetDefaultPolicy(c.Request.Context(), id); err != nil {
+	if err := cpdns.SetDefaultPolicy(c.Request.Context(), id, CheckAliasPublication); err != nil {
 		abortSmartDNSError(c, err, errUpdatePolicyFailed)
 		return
 	}
@@ -511,6 +514,11 @@ func ValidatePolicyHandler(c *gin.Context) {
 		return
 	}
 	res, err := cpdns.ValidatePolicyGraph(input)
+	if err == nil {
+		if targets := cpdns.AliasTargets(res.CompiledJDM); len(targets) > 0 {
+			err = cpdns.CheckAliasRoutes(c.Request.Context(), snapshotSettings(c.Request.Context()).DelegationDomain, input.PolicyID, targets, nil)
+		}
+	}
 	if err != nil {
 		abortSmartDNSError(c, err, cpdns.PolicyGraphInvalidMessage)
 		return
@@ -520,7 +528,7 @@ func ValidatePolicyHandler(c *gin.Context) {
 
 // SimulateHandler delegates SmartDNS routing simulation to an online openflare-dns instance.
 // @Summary 模拟 SmartDNS 智能解析结果
-// @Description 将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限
+// @Description 按客户端 IP、域名、查询类型和可选时间在在线权威实例上模拟，返回命中路径、实际应答和节点分支评分，需要管理员权限
 // @Tags openflare-smartdns
 // @Accept json
 // @Produce json
@@ -613,11 +621,13 @@ func AgentHeartbeatHandler(c *gin.Context) {
 // @Tags openflare-dns-agent
 // @Produce json
 // @Param X-DNS-Token header string true "DNS 实例令牌"
+// @Param X-DNS-Features header string false "实例支持的能力。目前为 cname"
 // @Param If-None-Match header string false "客户端当前快照 ETag"
 // @Success 200 {object} response.Any{data=protocol.DNSSnapshotEnvelope} "快照载荷"
 // @Success 304 "快照未变更"
 // @Failure 401 {object} response.Any "认证失败"
 // @Failure 403 {object} response.Any "实例已被隔离"
+// @Failure 409 {object} response.Any "权威实例未连接或不支持 CNAME 分流"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/dns-agent/snapshot [get]
 func AgentPullSnapshotHandler(c *gin.Context) {
@@ -626,6 +636,10 @@ func AgentPullSnapshotHandler(c *gin.Context) {
 	if err != nil {
 		logger.ErrorF(ctx, "smartdns snapshot ensure failed: %v", err)
 		response.AbortInternal(c, errSnapshotLoadFailed)
+		return
+	}
+	if bundle.RequiresCNAME && !websocket.SupportsDNSAliases(c) {
+		response.AbortConflict(c, cpdns.AliasUpgradeMessage)
 		return
 	}
 	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match != "" && match == bundle.ETag {

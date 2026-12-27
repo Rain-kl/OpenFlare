@@ -2,6 +2,7 @@
   "nodes": [
     {"id":"in","name":"in","type":"inputNode","position":{"x":0,"y":0}},
     {"id":"routes","name":"routes","type":"switchNode","content":{"hitPolicy":"first","statements":[
+      {"id":"cdn","condition":"(startsWith(client.ip_bits, \"411001011000000000111000100000101\"))"},
       {"id":"suppress","condition":"(client.country == \"CN\") and qtype in [\"AAAA\"]"},
       {"id":"pinned","condition":"(startsWith(client.ip_bits, \"411001011000000000111000100000100\") or startsWith(client.ip_bits, \"6001000000000000100001101101110000000000100000000\"))"},
       {"id":"peak","condition":"(client.country == \"CN\") and clock.t0 >= 1200"},
@@ -13,10 +14,13 @@
     {"id":"peak-action","name":"peak-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"max_answers","key":"max_answers","value":"1"},{"id":"ttl","key":"ttl","value":"30"},{"id":"routing","key":"routing","value":"pools.r2"}],"passThrough":true},"position":{"x":0,"y":0}},
     {"id":"domestic-action","name":"domestic-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"load_balance\""},{"id":"max_answers","key":"max_answers","value":"3"},{"id":"ttl","key":"ttl","value":"60"},{"id":"routing","key":"routing","value":"pools.r3"}],"passThrough":true},"position":{"x":0,"y":0}},
     {"id":"international-action","name":"international-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"max_answers","key":"max_answers","value":"1"},{"id":"routing","key":"routing","value":"pools.r4"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"cdn-action","name":"cdn-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"ttl","key":"ttl","value":"90"},{"id":"routing","key":"routing","value":"pools.r5"}],"passThrough":true},"position":{"x":0,"y":0}},
     {"id":"out","name":"out","type":"outputNode","position":{"x":0,"y":0}}
   ],
   "edges": [
     {"id":"input","sourceId":"in","targetId":"routes"},
+    {"id":"cdn","sourceId":"routes","sourceHandle":"cdn","targetId":"cdn-action"},
+    {"id":"cdn-action","sourceId":"cdn-action","targetId":"out"},
     {"id":"suppress","sourceId":"routes","sourceHandle":"suppress","targetId":"suppress-action"},
     {"id":"suppress-action","sourceId":"suppress-action","targetId":"out"},
     {"id":"pinned","sourceId":"routes","sourceHandle":"pinned","targetId":"pinned-action"},
@@ -39,7 +43,8 @@
       {"primary":{"node_ids":["pinned"],"countries":null,"tags":null}},
       {"primary":{"node_ids":["us-cn2"],"countries":null,"tags":null}},
       {"primary":{"node_ids":null,"countries":null,"tags":["hk-cn2"]},"backup":{"filters":{"node_ids":null,"countries":null,"tags":["us-cn2"]},"max_answers":1,"ttl":30,"overflow":true}},
-      {"primary":{"node_ids":null,"countries":null,"tags":null,"exclude":{"node_ids":["pinned"],"countries":null,"tags":["hk-cn2","us-cn2"]}}}
+      {"primary":{"node_ids":null,"countries":null,"tags":null,"exclude":{"node_ids":["pinned"],"countries":null,"tags":["hk-cn2","us-cn2"]}}},
+      {"primary":{"node_ids":null,"countries":null,"tags":null},"cname":"abc.cdn.example.net"}
     ]
   }
 }

@@ -26,6 +26,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  CloudflareService,
+  cloudflareQueryKey,
   SmartDNSService,
   smartdnsQueryKey,
   type SmartDNSPolicy,
@@ -112,6 +114,23 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
   }, [dirty]);
 
   const payload = buildPolicyPayload(draft, policy);
+  const impact = useQuery({
+    queryKey: [...cloudflareQueryKey, 'policy-impact', policy?.id],
+    enabled: !!policy && dirty && (draft.enabled || policy.enabled),
+    queryFn: async () => {
+      const groups = await CloudflareService.listGroups();
+      return Promise.all(
+        groups
+          .filter(
+            (g) =>
+              g.enabled &&
+              g.target_mode === 'smartdns' &&
+              g.smartdns_policy_id === policy?.id,
+          )
+          .map((g) => CloudflareService.getGroup(g.id)),
+      );
+    },
+  });
   const validationKey = JSON.stringify([
     payload.strategy_type,
     payload.config,
@@ -152,6 +171,16 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
     : undefined;
   const checkBranchAnswers = () => {
     if (draft.mode !== 'flow') return true;
+    const emptyAlias = draft.graph.nodes.find(
+      (node) => node.data.target_cname?.trim() === '',
+    );
+    if (emptyAlias) {
+      setSection('routing');
+      setFormError(
+        flow('missingTarget', { node: emptyAlias.label || emptyAlias.id }),
+      );
+      return false;
+    }
     const invalidNode = draft.graph.nodes.find((node) => {
       if (flowNodeType(node) !== 'action' || node.data.no_data) return false;
       return [node.data, node.data.backup].some(
@@ -178,6 +207,7 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
     validateMutation.mutate({
       key: validationKey,
       input: {
+        policy_id: policy?.id,
         strategy_type: payload.strategy_type,
         config: payload.config,
         jdm_json: payload.jdm_json,
@@ -276,7 +306,11 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
                 {draft.mode === 'flow' ? t('validateFlow') : t('validateJson')}
               </Button>
             )}
-          <Button size='sm' disabled={busy} onClick={validateAndSave}>
+          <Button
+            size='sm'
+            disabled={busy || impact.isFetching || (dirty && impact.isError)}
+            onClick={validateAndSave}
+          >
             {saveMutation.isPending ? (
               <Spinner />
             ) : (
@@ -286,6 +320,25 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
           </Button>
         </div>
       </div>
+      {dirty && impact.isError && (
+        <ErrorInline
+          message={getErrorMessage(impact.error)}
+          onRetry={() => void impact.refetch()}
+        />
+      )}
+      {dirty && !!impact.data?.length && (
+        <Alert>
+          <AlertDescription>
+            {t('publishImpact')}
+            {impact.data.map(({ group, members }) => (
+              <p key={group.id} className='wrap-anywhere'>
+                <strong>{group.name}</strong> · {group.smartdns_target_host} ·{' '}
+                {members.map((m) => m.domain).join(', ')}
+              </p>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
       {formError && (
         <Alert variant='destructive'>
           <AlertDescription>{formError}</AlertDescription>
@@ -334,6 +387,7 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
             {draft.mode === 'flow' ? (
               <>
                 <PolicyFlowEditor
+                  policyTTL={payload.ttl}
                   graph={draft.graph}
                   onChange={(update) => {
                     setFormError('');

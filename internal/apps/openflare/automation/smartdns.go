@@ -222,9 +222,10 @@ func getSmartDNSOverview(ctx context.Context, _ identity, input map[string]strin
 // @Produce json
 // @Security AutomationBearer
 // @Param domain query string true "Target hostname to simulate" minlength(1) maxlength(253)
-// @Param qtype query string false "DNS record type: A or AAAA (defaults to A)" Enums(A,AAAA) default(A)
+// @Param qtype query string false "DNS record type: A, AAAA or CNAME (defaults to A)" Enums(A,AAAA,CNAME) default(A)
 // @Param client_ip query string true "Simulated client IPv4 or IPv6 address" minlength(1) maxlength(64)
 // @Param policy_id query string false "Optional explicit decimal policy_id to test against"
+// @Param at_unix query integer false "Simulation time as Unix seconds" minimum(0)
 // @Param has_ecs query boolean false "Simulate EDNS Client Subnet presence"
 // @Success 200 {object} OperationResponse{data=SmartDNSSimulateSummary}
 // @Failure 400,401,403,404,500,502,503 {object} OperationResponse
@@ -243,7 +244,16 @@ func simulateSmartDNS(ctx context.Context, _ identity, input map[string]string) 
 		}
 		hasECS = &parsedECS
 	}
+	var at *uint64
+	if raw := strings.TrimSpace(input["at_unix"]); raw != "" {
+		value, parseErr := strconv.ParseUint(raw, 10, 64)
+		if parseErr != nil {
+			return nil, invalidArguments(errors.New("at_unix must be Unix seconds"))
+		}
+		at = &value
+	}
 	res, err := smartdns.SimulateResolution(ctx, smartdns.SimulateInput{
+		AtUnix:   at,
 		Domain:   input["domain"],
 		QType:    input["qtype"],
 		ClientIP: input["client_ip"],
@@ -378,7 +388,7 @@ func listSmartDNSPolicies(ctx context.Context, _ identity, input map[string]stri
 // @Security AutomationBearer
 // @Param policy_id path string true "Decimal SmartDNS policy ID"
 // @Success 200 {object} OperationResponse{data=SmartDNSResourceState}
-// @Failure 400,401,403,404,500 {object} OperationResponse
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
 // @x-automation {"cli":"smartdns policy-default","scope":"dns:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
 // @Router /api/v1/automation/smartdns/policies/{policy_id}/default [post]
 func setDefaultSmartDNSPolicy(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
@@ -386,7 +396,7 @@ func setDefaultSmartDNSPolicy(ctx context.Context, _ identity, input map[string]
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
-	if err := cpdns.SetDefaultPolicy(ctx, id); err != nil {
+	if err := cpdns.SetDefaultPolicy(ctx, id, smartdns.CheckAliasPublication); err != nil {
 		return nil, resourceFailure(ctx, "set default smartdns policy", err)
 	}
 	return SmartDNSResourceState{TargetID: decimalID(id), State: "default"}, nil

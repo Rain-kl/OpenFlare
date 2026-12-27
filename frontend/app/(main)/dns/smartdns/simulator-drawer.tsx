@@ -38,7 +38,7 @@ import {
   smartdnsQueryKey,
   type SmartDNSSimulateInput,
 } from '@/lib/services/openflare';
-import { getErrorMessage } from '../../websites/components/website-utils';
+import { copyTextToClipboard, getErrorMessage } from '@/lib/utils';
 
 export function SmartDNSSimulatorDrawer({
   open,
@@ -51,7 +51,9 @@ export function SmartDNSSimulatorDrawer({
 }) {
   const t = useTranslations('smartdns.simulator');
   const [domain, setDomain] = useState('www.example.com');
-  const [qtype, setQType] = useState<'A' | 'AAAA'>('A');
+  const [qtype, setQType] = useState('both');
+  const [at, setAt] = useState('');
+  const instances = useTranslations('smartdns.instances');
   const [clientIP, setClientIP] = useState('223.5.5.5');
   const [policyId, setPolicyId] = useState<string>('auto');
 
@@ -67,18 +69,24 @@ export function SmartDNSSimulatorDrawer({
 
   const simulateMutation = useMutation({
     mutationFn: (input: SmartDNSSimulateInput) =>
-      SmartDNSService.simulate(input),
+      Promise.all(
+        (input.qtype === 'both' ? ['A', 'AAAA'] : [input.qtype]).map((type) =>
+          SmartDNSService.simulate({ ...input, qtype: type }),
+        ),
+      ),
     onError: (error) => toast.error(getErrorMessage(error)),
   });
   const input: SmartDNSSimulateInput = {
     domain: domain.trim(),
+    at_unix: at ? Math.floor(new Date(at).getTime() / 1000) : undefined,
     qtype,
     client_ip: clientIP.trim(),
     policy_id: policyId === 'auto' ? undefined : Number(policyId),
   };
   const submitted = simulateMutation.variables;
-  const result =
+  const results =
     submitted?.domain === input.domain &&
+    submitted?.at_unix === input.at_unix &&
     submitted?.qtype === input.qtype &&
     submitted?.client_ip === input.client_ip &&
     submitted?.policy_id === input.policy_id
@@ -129,14 +137,13 @@ export function SmartDNSSimulatorDrawer({
             </div>
             <div className='space-y-1.5'>
               <Label htmlFor='sim-qtype'>{t('qtype')}</Label>
-              <Select
-                value={qtype}
-                onValueChange={(v) => setQType(v as 'A' | 'AAAA')}
-              >
+              <Select value={qtype} onValueChange={setQType}>
                 <SelectTrigger id='sim-qtype' className='w-full'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value='both'>A + AAAA</SelectItem>
+                  <SelectItem value='CNAME'>CNAME</SelectItem>
                   <SelectItem value='A'>A (IPv4)</SelectItem>
                   <SelectItem value='AAAA'>AAAA (IPv6)</SelectItem>
                 </SelectContent>
@@ -158,8 +165,22 @@ export function SmartDNSSimulatorDrawer({
                 </SelectContent>
               </Select>
             </div>
-            <div className='sm:col-span-2 flex justify-end'>
-              <Button type='submit' disabled={!canRun}>
+            <div className='space-y-1.5'>
+              <Label htmlFor='sim-at'>{t('time')}</Label>
+              <Input
+                id='sim-at'
+                type='datetime-local'
+                min='1970-01-02T00:00'
+                value={at}
+                onChange={(event) => setAt(event.target.value)}
+              />
+            </div>
+            <div className='flex items-end justify-end'>
+              <Button
+                data-testid='dns-simulate'
+                type='submit'
+                disabled={!canRun}
+              >
                 {simulateMutation.isPending ? (
                   <Loader2 data-icon='inline-start' className='animate-spin' />
                 ) : (
@@ -170,135 +191,227 @@ export function SmartDNSSimulatorDrawer({
             </div>
           </form>
 
-          {result ? (
-            <div className='space-y-4'>
-              <div className='grid gap-3 rounded-lg border border-dashed p-3 text-xs sm:grid-cols-2'>
-                <div>
-                  <span className='text-muted-foreground'>
-                    {t('clientPrefix')}:{' '}
-                  </span>
-                  <span className='font-mono'>
-                    {result.client.client_prefix}
-                  </span>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Geo / ASN: </span>
-                  <span>
-                    {result.client.country_iso || '-'}
-                    {result.client.region_code
-                      ? `-${result.client.region_code}`
-                      : ''}{' '}
-                    · AS{result.client.asn} {result.client.asn_name ?? ''}
-                  </span>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>
-                    {t('matchedPolicy')}:{' '}
-                  </span>
-                  <span className='font-medium'>
-                    {result.selection.policy_name} ({result.selection.mode}, TTL{' '}
-                    {result.selection.ttl}s)
-                  </span>
-                </div>
-                <div className='flex flex-wrap gap-1.5'>
-                  {result.selection.hysteresis_applied ? (
-                    <Badge variant='secondary'>{t('hysteresisBadge')}</Badge>
-                  ) : null}
-                  {result.selection.fallback_used &&
-                  result.selection.answers.length > 0 ? (
-                    <Badge variant='destructive'>{t('fallbackBadge')}</Badge>
-                  ) : null}
-                </div>
-              </div>
+          {results && (
+            <>
+              {policiesQuery.data?.some(
+                (policy) => policy.id === input.policy_id && !policy.enabled,
+              ) && <Badge variant='warning'>{t('preview')}</Badge>}
+              <div
+                className={
+                  results.length > 1
+                    ? 'grid gap-3 sm:grid-cols-2'
+                    : 'grid gap-3'
+                }
+              >
+                {results.map((result) => {
+                  const graph = policiesQuery.data?.find(
+                    (p) => p.id === result.selection.policy_id,
+                  )?.config?.graph;
+                  const path = (result.selection.matched_nodes ?? []).map(
+                    (id) => {
+                      const node = graph?.nodes.find((item) => item.id === id);
+                      const branch = node?.data.cases?.find((item) =>
+                        result.selection.matched_conditions?.includes(
+                          id + ':' + item.id,
+                        ),
+                      );
+                      return branch?.label || node?.label || id;
+                    },
+                  );
+                  const command =
+                    /^[a-z0-9_][a-z0-9._-]*$/i.test(result.domain) &&
+                    ['A', 'AAAA', 'CNAME'].includes(result.qtype) &&
+                    /^[a-f0-9.:]+$/i.test(result.client.client_ip)
+                      ? `dig ${result.domain} ${result.qtype} +subnet=${result.client.client_ip}/${result.client.client_ip.includes(':') ? 128 : 32}`
+                      : '';
+                  return (
+                    <div
+                      key={result.qtype}
+                      data-testid={`dns-answer-${result.qtype}`}
+                      className='min-w-0 space-y-3 rounded-lg border border-dashed p-3'
+                    >
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <Badge variant='outline'>{result.qtype}</Badge>
+                        <span className='font-mono text-xs wrap-anywhere'>
+                          {result.domain}
+                        </span>
+                      </div>
+                      <div className='grid gap-1.5 text-xs'>
+                        <div>
+                          <span className='text-muted-foreground'>
+                            {t('clientPrefix')}:{' '}
+                          </span>
+                          <span className='font-mono'>
+                            {result.client.client_prefix}
+                          </span>
+                        </div>
+                        <div>
+                          <span className='text-muted-foreground'>
+                            Geo / ASN:{' '}
+                          </span>
+                          <span>
+                            {result.client.country_iso || '-'}
+                            {result.client.region_code
+                              ? `-${result.client.region_code}`
+                              : ''}{' '}
+                            · AS{result.client.asn}{' '}
+                            {result.client.asn_name ?? ''}
+                          </span>
+                        </div>
+                        <div>
+                          <span className='text-muted-foreground'>
+                            {t('matchedPolicy')}:{' '}
+                          </span>
+                          <span className='font-medium'>
+                            {result.selection.policy_name} · TTL{' '}
+                            {result.selection.ttl}s
+                          </span>
+                        </div>
+                        <div className='flex flex-wrap gap-1.5'>
+                          {result.selection.hysteresis_applied ? (
+                            <Badge variant='secondary'>
+                              {t('hysteresisBadge')}
+                            </Badge>
+                          ) : null}
+                          {result.selection.fallback_used &&
+                          result.selection.answers.length > 0 ? (
+                            <Badge variant='destructive'>
+                              {t('fallbackBadge')}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
 
-              <div className='space-y-2'>
-                <h3 className='text-sm font-medium'>{t('selectedAnswers')}</h3>
-                {result.selection.answers.length === 0 ? (
-                  <p className='text-xs text-muted-foreground'>
-                    {t('noAnswers')}
-                  </p>
-                ) : (
-                  <div className='flex flex-wrap gap-2'>
-                    {result.selection.answers.map((ans) => (
-                      <Badge
-                        key={`${ans.node_id}-${ans.ip}`}
-                        variant='default'
-                        className='font-mono'
-                      >
-                        {ans.name} →{' '}
-                        <Sensitive className='tabular-nums'>{ans.ip}</Sensitive>{' '}
-                        ({ans.score.toFixed(3)})
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </div>
+                      <div className='space-y-2'>
+                        <h3 className='text-sm font-medium'>
+                          {t('selectedAnswers')}
+                        </h3>
+                        {result.selection.cname_target ? (
+                          <p className='font-mono text-sm wrap-anywhere'>
+                            CNAME → {result.selection.cname_target}
+                          </p>
+                        ) : result.selection.answers.length === 0 ? (
+                          <p className='text-xs text-muted-foreground'>
+                            {result.selection.rcode &&
+                              result.selection.rcode + ' · '}
+                            {t('noAnswers')}
+                          </p>
+                        ) : (
+                          <div className='flex flex-wrap gap-2'>
+                            {result.selection.answers.map((ans) => (
+                              <Badge
+                                key={`${ans.node_id}-${ans.ip}`}
+                                variant='default'
+                                className='font-mono'
+                              >
+                                {ans.name} →{' '}
+                                <Sensitive className='tabular-nums'>
+                                  {ans.ip}
+                                </Sensitive>{' '}
+                                ({ans.score.toFixed(3)})
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                      </div>
 
-              {result.selection.candidates.length > 0 && (
-                <div className='space-y-2'>
-                  <h3 className='text-sm font-medium'>{t('candidateTrace')}</h3>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('colNode')}</TableHead>
-                        <TableHead>{t('colTier')}</TableHead>
-                        <TableHead>{t('colRttLoss')}</TableHead>
-                        <TableHead>{t('colLoad')}</TableHead>
-                        <TableHead>{t('colScore')}</TableHead>
-                        <TableHead>{t('colState')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {result.selection.candidates.map((c) => (
-                        <TableRow key={c.node_id}>
-                          <TableCell>
-                            <div className='font-medium text-xs'>{c.name}</div>
-                            <div className='font-mono text-[11px] text-muted-foreground'>
-                              <Sensitive className='tabular-nums' fallback='-'>
-                                {c.ip}
-                              </Sensitive>
-                            </div>
-                          </TableCell>
-                          <TableCell className='text-xs'>
-                            {c.source_tier || '-'}
-                          </TableCell>
-                          <TableCell className='text-xs tabular-nums'>
-                            {c.effective_rtt_ms.toFixed(1)} ms /{' '}
-                            {(c.loss_rate * 100).toFixed(1)}%
-                          </TableCell>
-                          <TableCell className='text-xs tabular-nums'>
-                            {(c.load_index * 100).toFixed(0)}%
-                          </TableCell>
-                          <TableCell className='font-mono text-xs tabular-nums'>
-                            {c.final_score.toFixed(3)}
-                          </TableCell>
-                          <TableCell>
-                            {c.selected ? (
-                              <Badge variant='default'>
-                                {t('stateSelected')}
-                              </Badge>
-                            ) : c.overloaded ? (
-                              <Badge variant='destructive'>
-                                {t('stateOverloaded')}
-                              </Badge>
-                            ) : c.exclusion_reason ? (
-                              <Badge variant='outline'>
-                                {c.exclusion_reason}
-                              </Badge>
-                            ) : (
-                              <Badge variant='secondary'>
-                                {t('stateCandidate')}
-                              </Badge>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                      <p className='wrap-anywhere text-xs text-muted-foreground'>
+                        {path.join(' → ')}
+                      </p>
+                      {command && (
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          title={command}
+                          onClick={async () => {
+                            if (await copyTextToClipboard(command))
+                              toast.success(instances('copied'));
+                            else toast.error(instances('copyFailed'));
+                          }}
+                        >
+                          {t('copyDig')}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {results.map(
+                (result) =>
+                  result.selection.candidates.length > 0 && (
+                    <div key={result.qtype} className='space-y-2'>
+                      <h3 className='text-sm font-medium'>
+                        {result.qtype} · {t('candidateTrace')}
+                      </h3>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t('colNode')}</TableHead>
+                            <TableHead>{t('colTier')}</TableHead>
+                            <TableHead>{t('colRttLoss')}</TableHead>
+                            <TableHead>{t('colLoad')}</TableHead>
+                            <TableHead>{t('colScore')}</TableHead>
+                            <TableHead>{t('colState')}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {result.selection.candidates.map((c) => (
+                            <TableRow key={c.node_id}>
+                              <TableCell>
+                                <div className='font-medium text-xs'>
+                                  {c.name}
+                                </div>
+                                <div className='font-mono text-[11px] text-muted-foreground'>
+                                  <Sensitive
+                                    className='tabular-nums'
+                                    fallback='-'
+                                  >
+                                    {c.ip}
+                                  </Sensitive>
+                                </div>
+                              </TableCell>
+                              <TableCell className='text-xs'>
+                                {c.source_tier || '-'}
+                              </TableCell>
+                              <TableCell className='text-xs tabular-nums'>
+                                {c.effective_rtt_ms.toFixed(1)} ms /{' '}
+                                {(c.loss_rate * 100).toFixed(1)}%
+                              </TableCell>
+                              <TableCell className='text-xs tabular-nums'>
+                                {(c.load_index * 100).toFixed(0)}%
+                              </TableCell>
+                              <TableCell className='font-mono text-xs tabular-nums'>
+                                {c.final_score.toFixed(3)}
+                              </TableCell>
+                              <TableCell>
+                                {c.selected ? (
+                                  <Badge variant='default'>
+                                    {t('stateSelected')}
+                                  </Badge>
+                                ) : c.overloaded ? (
+                                  <Badge variant='destructive'>
+                                    {t('stateOverloaded')}
+                                  </Badge>
+                                ) : c.exclusion_reason ? (
+                                  <Badge variant='outline'>
+                                    {c.exclusion_reason}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant='secondary'>
+                                    {t('stateCandidate')}
+                                  </Badge>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  ),
               )}
-            </div>
-          ) : null}
+            </>
+          )}
         </div>
       </SheetContent>
     </Sheet>

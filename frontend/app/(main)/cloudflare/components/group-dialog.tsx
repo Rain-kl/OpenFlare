@@ -34,6 +34,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type {
   CloudflareGroup,
   CloudflareGroupPayload,
+  CloudflareMember,
   NodeItem,
   SmartDNSPolicy,
 } from '@/lib/services/openflare';
@@ -44,14 +45,16 @@ export function GroupDialog({
   open,
   onOpenChange,
   group,
+  members,
   nodes,
-  smartdnsPolicies = emptySmartDNSPolicies,
+  smartdnsPolicies: policies = emptySmartDNSPolicies,
   pending,
   onSubmit,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   group?: CloudflareGroup | null;
+  members?: CloudflareMember[];
   nodes: NodeItem[];
   smartdnsPolicies?: SmartDNSPolicy[];
   pending: boolean;
@@ -59,6 +62,11 @@ export function GroupDialog({
 }) {
   const t = useTranslations('cloudflare.groupDialog');
   const tCommon = useTranslations('common');
+  const flow = useTranslations('smartdns.flow');
+  const smartdnsPolicies = useMemo(
+    () => policies.filter((policy) => policy.enabled),
+    [policies],
+  );
   const edgeNodes = useMemo(
     () => nodes.filter((node) => node.node_type === 'edge_node'),
     [nodes],
@@ -146,6 +154,9 @@ export function GroupDialog({
     }
   }, [open, smartdnsPolicies, smartdnsPolicyID, targetMode]);
 
+  const aliases = smartdnsPolicies.find(
+    (policy) => String(policy.id) === smartdnsPolicyID,
+  )?.cname_targets;
   const effectiveDefaultProxied =
     targetMode === 'smartdns' ? false : defaultProxied;
   const submitDisabled =
@@ -156,7 +167,9 @@ export function GroupDialog({
       ? !primaryNodeID
       : targetMode === 'custom'
         ? !recordContent.trim()
-        : !smartdnsPolicyID);
+        : !smartdnsPolicies.some(
+            (policy) => String(policy.id) === smartdnsPolicyID,
+          ));
 
   return (
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
@@ -331,6 +344,14 @@ export function GroupDialog({
                     </SelectGroup>
                   </SelectContent>
                 </Select>
+                {!!aliases?.length && (
+                  <FieldDescription className='wrap-anywhere'>
+                    CNAME → {aliases.join(', ')}
+                    <br />
+                    {flow('cnameHint')}{' '}
+                    {members?.map((m) => m.domain).join(', ')}
+                  </FieldDescription>
+                )}
                 {smartdnsPolicies.length === 0 ? (
                   <FieldDescription>{t('smartdnsNoPolicies')}</FieldDescription>
                 ) : null}

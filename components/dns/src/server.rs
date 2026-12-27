@@ -167,7 +167,7 @@ impl RequestHandler for SmartDnsHandler {
 
         let qtype = info.query.query_type();
         // Only authoritative, prefix-cacheable answers enter this snapshot's cache.
-        let cache_key = if matches!(qtype, RecordType::A | RecordType::AAAA) {
+        let cache_key = if matches!(qtype, RecordType::A | RecordType::AAAA | RecordType::CNAME) {
             let key = AnswerCacheKey {
                 qname: info.query.name().clone(),
                 qtype,
@@ -215,7 +215,10 @@ impl RequestHandler for SmartDnsHandler {
             return out;
         }
 
-        if qtype == RecordType::SOA {
+        let policy = match_policy(&snap.raw, &snap.policies, &clean_qname);
+        let alias_possible = policy.is_some_and(|p| p.has_cname)
+            && clean_qname != normalize_domain(&snap.raw.delegation_domain);
+        if !alias_possible && qtype == RecordType::SOA {
             let answers: Vec<Record> = build_soa_record(&clean_qname, &snap.raw)
                 .into_iter()
                 .collect();
@@ -234,7 +237,7 @@ impl RequestHandler for SmartDnsHandler {
             return out;
         }
 
-        if qtype == RecordType::NS {
+        if !alias_possible && qtype == RecordType::NS {
             let ttl = snap.raw.default_ttl.max(60) as u32;
             let ns_records: Vec<Record> = snap
                 .raw
@@ -268,7 +271,7 @@ impl RequestHandler for SmartDnsHandler {
             return out;
         }
 
-        if qtype != RecordType::A && qtype != RecordType::AAAA {
+        if !alias_possible && qtype != RecordType::A && qtype != RecordType::AAAA {
             let soa: Vec<Record> = build_soa_record(&clean_qname, &snap.raw)
                 .into_iter()
                 .collect();
@@ -287,13 +290,12 @@ impl RequestHandler for SmartDnsHandler {
             return out;
         }
 
-        let (qtype_str, answer_family) = if qtype == RecordType::AAAA {
-            ("AAAA", "ipv6")
+        let answer_family = if qtype == RecordType::AAAA {
+            "ipv6"
         } else {
-            ("A", "ipv4")
+            "ipv4"
         };
-
-        let Some(policy) = match_policy(&snap.raw, &snap.policies, &clean_qname) else {
+        let Some(policy) = policy else {
             self.metrics
                 .queries_nxdomain
                 .fetch_add(1, Ordering::Relaxed);
@@ -361,7 +363,7 @@ impl RequestHandler for SmartDnsHandler {
             policy,
             &client,
             &clean_qname,
-            qtype_str,
+            qtype.into(),
             Some(&self.hysteresis),
             now,
             now_unix_secs,
@@ -371,6 +373,17 @@ impl RequestHandler for SmartDnsHandler {
             Ok(selection) => {
                 let ttl = selection.ttl.max(5);
                 let mut answers = Vec::with_capacity(selection.answers.len());
+                if let Some(target) = &selection.cname_target {
+                    if !alias_possible {
+                        warn!("suppressed invalid SmartDNS CNAME at {clean_qname}");
+                    } else if let Some(name) = parse_fqdn(target) {
+                        answers.push(Record::from_rdata(
+                            qname_orig.clone(),
+                            ttl,
+                            RData::CNAME(rdata::CNAME(name)),
+                        ));
+                    }
+                }
                 for sel in &selection.answers {
                     match (qtype, sel.ip) {
                         (RecordType::A, IpAddr::V4(v4)) => {

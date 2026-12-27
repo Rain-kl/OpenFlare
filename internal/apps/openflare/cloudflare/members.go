@@ -57,6 +57,9 @@ func CreateMember(ctx context.Context, groupID uint, input MemberCreateInput) (*
 	if memberIDs[domain.ID] != 0 {
 		return nil, &conflictError{msg: errMemberExists}
 	}
+	if err := checkGroupAliases(ctx, group, domain.ID); err != nil {
+		return nil, err
+	}
 	proxied := group.DefaultProxied
 	if input.Proxied != nil {
 		proxied = *input.Proxied
@@ -157,6 +160,9 @@ func MoveMember(ctx context.Context, sourceGroupID, memberID, targetGroupID uint
 	if err != nil {
 		return nil, err
 	}
+	if err := checkGroupAliases(ctx, targetGroup, member.ZoneDomainID); err != nil {
+		return nil, err
+	}
 	member.GroupID = targetGroupID
 	if targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		member.Proxied = false
@@ -201,6 +207,8 @@ func BatchMoveMembers(ctx context.Context, sourceGroupID uint, input MemberBatch
 		return err
 	}
 	var batchErrs []error
+	var moving []*pointing.CFPointingMember
+	var domainIDs []uint
 	for _, memberID := range uniqueIDs(input.MemberIDs) {
 		member, getErr := pointing.GetCFPointingMember(ctx, sourceGroupID, memberID)
 		if getErr != nil {
@@ -209,6 +217,14 @@ func BatchMoveMembers(ctx context.Context, sourceGroupID uint, input MemberBatch
 			}
 			continue
 		}
+		moving = append(moving, member)
+		domainIDs = append(domainIDs, member.ZoneDomainID)
+	}
+	if err := checkGroupAliases(ctx, targetGroup, domainIDs...); err != nil {
+		return err
+	}
+	for _, member := range moving {
+		memberID := member.ID
 		member.GroupID = input.TargetGroupID
 		if targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 			member.Proxied = false

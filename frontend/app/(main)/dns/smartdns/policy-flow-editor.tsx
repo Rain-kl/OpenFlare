@@ -60,6 +60,7 @@ const addableNodes: AddableNode[] = ['condition', 'action'];
 
 function canvasNodes(
   graph: SmartDNSFlowGraph,
+  policyTTL: number,
   selectedID?: string,
   current: CanvasNode[] = [],
 ): CanvasNode[] {
@@ -72,23 +73,25 @@ function canvasNodes(
       type: 'smartdnsNode',
       position: cached?.dragging ? cached.position : node.position,
       selected: node.id === selectedID,
-      data: { node },
+      data: { node, policyTTL },
     };
   });
 }
 
 export function PolicyFlowEditor({
+  policyTTL = 60,
   graph,
   onChange,
 }: {
   graph: SmartDNSFlowGraph;
+  policyTTL?: number;
   onChange: (update: (current: SmartDNSFlowGraph) => SmartDNSFlowGraph) => void;
 }) {
   const t = useTranslations('smartdns.flow');
   const [selection, setSelection] = useState<Selection>(null);
   const [placement, setPlacement] = useState<AddableNode | null>(null);
   const [nodes, setNodes, updateCanvasNodes] = useNodesState<CanvasNode>(
-    canvasNodes(graph),
+    canvasNodes(graph, policyTTL),
   );
   const instance = useRef<ReactFlowInstance<CanvasNode, Edge> | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -109,8 +112,8 @@ export function PolicyFlowEditor({
   );
 
   useEffect(() => {
-    setNodes((current) => canvasNodes(graph, nodeID, current));
-  }, [graph, nodeID, setNodes]);
+    setNodes((current) => canvasNodes(graph, policyTTL, nodeID, current));
+  }, [graph, policyTTL, nodeID, setNodes]);
 
   const fit = useCallback(
     () => void instance.current?.fitView({ ...fitViewOptions, duration: 180 }),

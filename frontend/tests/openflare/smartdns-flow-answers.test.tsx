@@ -9,7 +9,12 @@ import {
   buildPolicyPayload,
   createPolicyDraft,
 } from '@/app/(main)/dns/smartdns/policies/editor/policy-draft';
-import { nodeTagQueryKey } from '@/lib/services/openflare';
+import { SmartDNSSimulatorDrawer } from '@/app/(main)/dns/smartdns/simulator-drawer';
+import {
+  nodeTagQueryKey,
+  SmartDNSService,
+  smartdnsQueryKey,
+} from '@/lib/services/openflare';
 import messages from '@/messages/zh-CN.json';
 
 it('keeps answer overrides on their own action nodes and omits cleared values', async () => {
@@ -105,6 +110,20 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
   expect(actions[1].data).not.toHaveProperty('backup');
   expect(payload).toMatchObject({ max_answers: 1, ttl: 60 });
 
+  selected = 'action-cn';
+  rendered.rerender(view());
+  await user.click(screen.getByTestId('flow-outcome'));
+  await user.click(screen.getByTestId('flow-outcome-cname'));
+  await user.type(screen.getByTestId('flow-cname-target'), 'cdn.example.net');
+  const savedAction = () =>
+    JSON.parse(
+      JSON.stringify(buildPolicyPayload(draft)),
+    ).config.graph.nodes.find((node: { id: string }) => node.id === selected)
+      .data;
+  expect(savedAction()).toEqual({ target_cname: 'cdn.example.net', ttl: 120 });
+  await user.click(screen.getByTestId('flow-outcome'));
+  await user.click(screen.getByTestId('flow-outcome-empty'));
+  expect(savedAction()).toEqual({ no_data: true });
   selected = 'cond-1';
   rendered.rerender(view());
   await user.click(
@@ -140,4 +159,68 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
       { field: 'asn_name', operator: 'regex', values: ['(?i)chinanet'] },
     ],
   });
+});
+
+it('simulates both address families and renders the actual CNAME on the access host', async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  queryClient.setQueryData(
+    [...smartdnsQueryKey, 'policies'],
+    [{ id: 7, name: 'Draft', enabled: false }],
+  );
+  const simulate = vi
+    .spyOn(SmartDNSService, 'simulate')
+    .mockImplementation(async (input) => ({
+      qtype: input.qtype,
+      domain: 'global.sdns.example.com',
+      client: {
+        client_ip: input.client_ip,
+        client_prefix: '223.5.5.0/24',
+        asn: 0,
+        ip_family: 'ipv4',
+        country_iso: '',
+        geo_accuracy_km: 0,
+        geo_source: 'unknown',
+      },
+      selection: {
+        policy_id: 7,
+        policy_name: 'Draft',
+        mode: 'smart',
+        record_type: 'CNAME',
+        cname_target: 'abc.cdn.example.net',
+        ttl: 90,
+        answers: [],
+        candidates: [],
+        matched_nodes: ['alias'],
+        matched_conditions: [],
+        fallback_used: false,
+        hysteresis_applied: false,
+      },
+    }));
+  try {
+    render(
+      <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
+        <QueryClientProvider client={queryClient}>
+          <SmartDNSSimulatorDrawer
+            open
+            onOpenChange={vi.fn()}
+            initialPolicyId={7}
+          />
+        </QueryClientProvider>
+      </NextIntlClientProvider>,
+    );
+    await userEvent.setup().click(screen.getByTestId('dns-simulate'));
+    for (const qtype of ['A', 'AAAA']) {
+      const result = await screen.findByTestId('dns-answer-' + qtype);
+      expect(result).toHaveTextContent('global.sdns.example.com');
+      expect(result).toHaveTextContent('abc.cdn.example.net');
+      expect(result).toHaveTextContent('TTL 90s');
+      expect(simulate).toHaveBeenCalledWith(
+        expect.objectContaining({ qtype, policy_id: 7 }),
+      );
+    }
+  } finally {
+    simulate.mockRestore();
+  }
 });

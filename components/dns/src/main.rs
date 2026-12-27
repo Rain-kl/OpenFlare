@@ -411,6 +411,34 @@ mod tests {
         );
         compiled.raw.nodes = drained;
 
+        let simulated = crate::engine::simulate_resolution(
+            &compiled,
+            &GeoLookup::empty(),
+            crate::protocol::SimulateWsRequest {
+                request_id: "alias".into(),
+                domain: "bench.example.com".into(),
+                qtype: "AAAA".into(),
+                client_ip: "203.0.113.5".into(),
+                policy_id: None,
+                policy: None,
+                at_unix: Some(today(16, 0)),
+                has_ecs: Some(true),
+            },
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(simulated.domain, "bench.sdns.example.com");
+        assert_eq!(simulated.qtype, "AAAA");
+        assert_eq!(simulated.selection.record_type, "CNAME");
+        assert_eq!(
+            simulated.selection.cname_target.as_deref(),
+            Some("abc.cdn.example.net")
+        );
+        assert_eq!(simulated.selection.ttl, 90);
+        assert!(simulated.selection.candidates.is_empty());
+        assert!(simulated.selection.answers.is_empty());
+
         let metrics = Arc::new(DnsMetrics::new());
         let handler = SmartDnsHandler::new(
             Arc::new(SnapshotStore::with_snapshot(compiled)),
@@ -436,6 +464,24 @@ mod tests {
             .unwrap();
         assert!(matches!(subnet, EdnsOption::Subnet(subnet) if subnet.scope_prefix() == 32));
         assert_eq!(prefix.answers[0].data.to_string(), "192.0.2.5");
+        let cdn = "203.0.113.5".parse().unwrap();
+        for kind in [
+            RecordType::A,
+            RecordType::AAAA,
+            RecordType::CNAME,
+            RecordType::HTTPS,
+        ] {
+            let reply = udp_query(addr, name, kind, Some((cdn, 32))).await;
+            assert_eq!(reply.answers.len(), 1);
+            assert!(matches!(reply.answers[0].data, RData::CNAME(_)));
+            assert_eq!(reply.answers[0].data.to_string(), "abc.cdn.example.net.");
+            assert_eq!(reply.answers[0].ttl, simulated.selection.ttl);
+        }
+        let apex = udp_query(addr, "sdns.example.com.", RecordType::A, Some((cdn, 32))).await;
+        assert!(apex.answers.is_empty());
+        let direct = udp_query(addr, name, RecordType::CNAME, Some((exact, 32))).await;
+        assert_eq!(direct.metadata.response_code, ResponseCode::NoError);
+        assert!(direct.answers.is_empty());
         let pinned = udp_query(addr, name, RecordType::A, Some((exact, 32))).await;
         assert_eq!(pinned.answers[0].data.to_string(), "192.0.2.6");
         let nodata = udp_query(addr, name, RecordType::AAAA, Some((exact, 32))).await;
@@ -721,6 +767,25 @@ mod tests {
         .await;
         assert_eq!(updated.answers[0].data.to_string(), "192.0.2.42");
         assert_eq!(metrics.cache_hits.load(Ordering::Relaxed), 1);
+
+        // A mixed fleet still has four physical nodes and one capacity per node.
+        let mut mixed = build_bench_snapshot();
+        mixed.etag = "mixed".into();
+        mixed.policies[0].jdm_json.clear();
+        mixed.policies[0].max_answers = 4;
+        mixed.nodes = vec![
+            test_node("one", "192.0.2.1", "2001:db8::1", "", 20.0, false),
+            test_node("two", "192.0.2.2", "2001:db8::2", "", 20.0, false),
+            test_node("three", "192.0.2.3", "", "", 20.0, false),
+            test_node("four", "192.0.2.4", "", "", 20.0, false),
+        ];
+        store.update_from_envelope(mixed);
+        let name = "bench.sdns.example.com.";
+        for (kind, count) in [(RecordType::A, 4), (RecordType::AAAA, 2)] {
+            let reply = udp_query(addr, name, kind, None).await;
+            assert_eq!(reply.answers.len(), count);
+            assert!(reply.answers.iter().all(|rr| rr.data.record_type() == kind));
+        }
 
         server.shutdown_gracefully().await.unwrap();
     }
@@ -1074,6 +1139,7 @@ mod tests {
             &snap,
             &geo,
             crate::protocol::SimulateWsRequest {
+                at_unix: None,
                 request_id: "req-1".to_string(),
                 domain: "app.example.com".to_string(),
                 qtype: "A".to_string(),
@@ -1106,6 +1172,7 @@ mod tests {
             &snap,
             &geo,
             crate::protocol::SimulateWsRequest {
+                at_unix: None,
                 request_id: "req-2".to_string(),
                 domain: "app.example.com".to_string(),
                 qtype: "AAAA".to_string(),
@@ -1127,6 +1194,7 @@ mod tests {
             &snap,
             &geo,
             crate::protocol::SimulateWsRequest {
+                at_unix: None,
                 request_id: "req-3".to_string(),
                 domain: "app.example.com".to_string(),
                 qtype: "TXT".to_string(),
@@ -1145,6 +1213,7 @@ mod tests {
             &snap,
             &geo,
             crate::protocol::SimulateWsRequest {
+                at_unix: None,
                 request_id: "req-4".to_string(),
                 domain: "app.example.com".to_string(),
                 qtype: "A".to_string(),
@@ -1165,6 +1234,7 @@ mod tests {
             &snap,
             &geo,
             crate::protocol::SimulateWsRequest {
+                at_unix: None,
                 request_id: "req-5".to_string(),
                 domain: "app.example.com".to_string(),
                 qtype: "A".to_string(),

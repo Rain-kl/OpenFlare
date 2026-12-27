@@ -214,7 +214,8 @@
       "leaveTitle": "Discard unsaved changes?",
       "leaveDescription": "Your edits will be lost if you return to the policy list.",
       "leaveConfirm": "Discard and return",
-      "editCompiledJson": "Edit this JSON"
+      "editCompiledJson": "Edit this JSON",
+      "publishImpact": "Saving publishes the policy to authoritative servers. The following groups and domains are affected."
     },
     "flow": {
       "outcome": "DNS response",
@@ -338,11 +339,15 @@
       },
       "canvasLabel": "Decision flow canvas",
       "canvasKeyboardHint": "Drag nodes onto the canvas. Select a node or connection and press Delete or Backspace to remove it.",
-      "placeNodeHint": "Choose a position on the canvas or press Enter to place the node in the center. Press Esc to cancel."
+      "placeNodeHint": "Choose a position on the canvas or press Enter to place the node in the center. Press Esc to cancel.",
+      "cnameTarget": "Target hostname",
+      "cnameHint": "Add every site domain in the group to the CDN and configure TLS. Keep the origin outside this DNS chain.",
+      "ttlInheritance": "Leave TTL empty to inherit the policy TTL.",
+      "missingTarget": "Enter a CNAME target for {node}."
     },
     "simulator": {
       "title": "SmartDNS Decision Simulator",
-      "description": "Enter a domain and client IP to see the matched policy, candidate scores, and DNS answers.",
+      "description": "Enter a site domain or SmartDNS hostname and a client IP to preview the authoritative response.",
       "domain": "Domain",
       "clientIp": "Client / ECS IP",
       "qtype": "Record Type",
@@ -353,8 +358,8 @@
       "matchedPolicy": "Matched Policy",
       "hysteresisBadge": "5% Hysteresis Retained",
       "fallbackBadge": "Fallback Triggered",
-      "selectedAnswers": "Selected Answer IPs",
-      "noAnswers": "No eligible candidate IPs available.",
+      "selectedAnswers": "DNS answer",
+      "noAnswers": "NODATA (no records)",
       "candidateTrace": "Candidate Scoring Trace",
       "colNode": "Node",
       "colTier": "Quality Tier",
@@ -364,7 +369,10 @@
       "colState": "State",
       "stateSelected": "Selected",
       "stateOverloaded": "Overloaded",
-      "stateCandidate": "Candidate"
+      "stateCandidate": "Candidate",
+      "time": "Simulation time (local, optional)",
+      "preview": "Disabled policy · Preview only",
+      "copyDig": "Copy dig command"
     },
     "kpiInstances": "Online authoritative instances",
     "trendsTitle": "Resolution trends",

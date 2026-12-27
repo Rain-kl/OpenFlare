@@ -39,6 +39,7 @@ type PolicyInput struct {
 
 // PolicyView is the admin-facing SmartDNS policy representation.
 type PolicyView struct {
+	CNAMETargets     []string     `json:"cname_targets,omitempty"`
 	ID               uint         `json:"id"`
 	Name             string       `json:"name"`
 	Description      string       `json:"description"`
@@ -61,6 +62,7 @@ type PolicyView struct {
 
 // PolicyValidateInput validates a visual flow graph or raw JDM JSON payload.
 type PolicyValidateInput struct {
+	PolicyID     uint         `json:"policy_id,omitempty"`
 	StrategyType string       `json:"strategy_type"`
 	Config       PolicyConfig `json:"config"`
 	JDMJSON      string       `json:"jdm_json"`
@@ -81,6 +83,7 @@ func toPolicyView(p *store.Policy) *PolicyView {
 		_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
 	}
 	return &PolicyView{
+		CNAMETargets:     AliasTargets(p.JDMJSON),
 		ID:               p.ID,
 		Name:             p.Name,
 		Description:      p.Description,
@@ -128,9 +131,12 @@ func GetPolicy(ctx context.Context, id uint) (*PolicyView, error) {
 }
 
 // CreatePolicy validates, compiles, and persists a new SmartDNS routing policy.
-func CreatePolicy(ctx context.Context, input PolicyInput) (*PolicyView, error) {
+func CreatePolicy(ctx context.Context, input PolicyInput, check AliasCheck) (*PolicyView, error) {
 	item, err := buildPolicyModel(nil, input)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPublication(ctx, item.ID, item.JDMJSON, item.Enabled, check); err != nil {
 		return nil, err
 	}
 	if err := store.CreateDNSPolicy(ctx, item); err != nil {
@@ -141,7 +147,7 @@ func CreatePolicy(ctx context.Context, input PolicyInput) (*PolicyView, error) {
 }
 
 // UpdatePolicy validates, recompiles, and saves updates to an existing SmartDNS policy.
-func UpdatePolicy(ctx context.Context, id uint, input PolicyInput) (*PolicyView, error) {
+func UpdatePolicy(ctx context.Context, id uint, input PolicyInput, check AliasCheck) (*PolicyView, error) {
 	existing, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -151,6 +157,9 @@ func UpdatePolicy(ctx context.Context, id uint, input PolicyInput) (*PolicyView,
 	}
 	item, err := buildPolicyModel(existing, input)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPublication(ctx, item.ID, item.JDMJSON, item.Enabled, check); err != nil {
 		return nil, err
 	}
 	item.Revision = existing.Revision + 1
@@ -191,7 +200,14 @@ func DeletePolicy(ctx context.Context, id uint) error {
 }
 
 // SetDefaultPolicy marks a policy as the default enabled fallback policy.
-func SetDefaultPolicy(ctx context.Context, id uint) error {
+func SetDefaultPolicy(ctx context.Context, id uint, check AliasCheck) error {
+	policy, err := GetStoredSnapshotPolicy(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := checkPublication(ctx, id, policy.JDMJSON, true, check); err != nil {
+		return err
+	}
 	if err := store.SetDefaultDNSPolicy(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
@@ -242,6 +258,15 @@ func buildPolicyModel(existing *store.Policy, input PolicyInput) (*store.Policy,
 	jdmJSON, err := resolveAndCompilePolicyJDM(core.strategyType, input.Config, input.JDMJSON)
 	if err != nil {
 		return nil, err
+	}
+	if core.scopeType == model.DNSPolicyScopeDomains {
+		for _, target := range AliasTargets(jdmJSON) {
+			for _, scope := range core.scopeDomains {
+				if scope == target || (strings.HasPrefix(scope, "*.") && strings.HasSuffix(target, scope[1:])) {
+					return nil, newDomainError(http.StatusBadRequest, "CNAME target matches the policy domain: "+target)
+				}
+			}
+		}
 	}
 	cfg := normalizePolicyConfig(core.strategyType, input.Config)
 	return assemblePolicyModel(existing, input, core, cfg, jdmJSON), nil
@@ -400,8 +425,13 @@ func resolveAndCompilePolicyJDM(strategyType string, cfg PolicyConfig, rawJDM st
 		return CompileFlowGraphToJDM(*cfg.Graph)
 	}
 	if trimmed := strings.TrimSpace(rawJDM); trimmed != "" && trimmed != "{}" {
-		if _, err := ValidateJDMJSON(trimmed); err != nil {
+		doc, err := ValidateJDMJSON(trimmed)
+		if err != nil {
 			return "", err
+		}
+		if len(doc.aliases()) > 0 {
+			normalized, err := json.Marshal(doc)
+			return string(normalized), err
 		}
 		return trimmed, nil
 	}

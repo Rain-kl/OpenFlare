@@ -17,10 +17,10 @@ const (
 	errInstanceQuarantined     = cpdns.InstanceQuarantinedMessage
 	errTokenInvalid            = cpdns.InstanceTokenInvalidMessage
 	errDiscoveryTokenInvalid   = "invalid DNS discovery token" //nolint:gosec // user-facing error message, not a credential
-	errSimulatorDomainInvalid = "valid domain is required for DNS resolution simulation"
-	errSimulatorIPInvalid     = "valid IPv4 or IPv6 client address is required"
-	errSimulatorQTypeInvalid  = "only A and AAAA record types are supported for simulation"
-	errSimulatorEmptyResponse = "openflare-dns returned an empty simulation response"
+	errSimulatorDomainInvalid  = "valid domain is required for DNS resolution simulation"
+	errSimulatorIPInvalid      = "valid IPv4 or IPv6 client address is required"
+	errSimulatorQTypeInvalid   = "only A, AAAA and CNAME record types are supported for simulation"
+	errSimulatorEmptyResponse  = "openflare-dns returned an empty simulation response"
 	errSettingsInvalid         = "invalid SmartDNS configuration parameters"
 	errDelegationDomainInvalid = "invalid global delegation domain format"
 	errOverviewQueryFailed     = "failed to load SmartDNS overview statistics"

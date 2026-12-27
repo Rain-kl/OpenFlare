@@ -336,6 +336,8 @@ async fn run_ws_loop(
         };
         if let Ok(val) = HeaderValue::from_str(token) {
             req.headers_mut().insert("X-DNS-Token", val);
+            req.headers_mut()
+                .insert("X-DNS-Features", HeaderValue::from_static("cname"));
         }
 
         match connect_async(req).await {
