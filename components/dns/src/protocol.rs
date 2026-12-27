@@ -124,6 +124,10 @@ pub struct SnapshotNode {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
+    pub ipv4_issue: String,
+    #[serde(default)]
+    pub ipv6_issue: String,
+    #[serde(default)]
     pub ipv4: String,
     #[serde(default)]
     pub ipv6: String,

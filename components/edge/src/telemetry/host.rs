@@ -185,6 +185,37 @@ mod tests {
     }
 
     #[test]
+    fn dual_stack_requires_both_ports_and_preserves_custom_binds() {
+        use crate::runtime::Listeners;
+        use std::net::TcpListener;
+        assert!(Listeners::new("0.0.0.0:80", Some("0.0.0.0:443"))
+            .unwrap()
+            .standard_ipv4());
+        assert!(!Listeners::new("127.0.0.1:80", Some("0.0.0.0:443"))
+            .unwrap()
+            .standard_ipv4());
+        assert!(!Listeners::new("0.0.0.0:80", None).unwrap().standard_ipv4());
+        let Ok(occupied) = TcpListener::bind("[::]:0") else {
+            return;
+        };
+        let http = TcpListener::bind("[::]:0").unwrap();
+        let mut pair = Listeners::new(
+            &format!("0.0.0.0:{}", http.local_addr().unwrap().port()),
+            Some(&format!(
+                "0.0.0.0:{}",
+                occupied.local_addr().unwrap().port()
+            )),
+        )
+        .unwrap();
+        drop(http);
+        assert!(pair.try_dual_stack().is_err());
+        assert!(pair.http.is_ipv4() && pair.tls.unwrap().is_ipv4());
+        drop(occupied);
+        pair.try_dual_stack().unwrap();
+        assert!(pair.http.is_ipv6() && pair.tls.unwrap().is_ipv6());
+    }
+
+    #[test]
     fn config_wake_reports_health_without_resampling_the_host() {
         let mut collector = HostCollector::new(std::env::temp_dir());
         let interval = Duration::from_secs(60);

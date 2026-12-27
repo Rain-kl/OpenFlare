@@ -152,6 +152,8 @@ struct NodePayload<'a> {
     name: &'a str,
     ip: &'a str,
     listener_families: Option<[bool; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ipv4_probe: Option<&'static str>,
     version: &'a str,
     current_version: &'a str,
     latest_config_version: &'a str,
@@ -389,6 +391,30 @@ impl Runtime {
         self.compute_routes.clone()
     }
 
+    fn v6_only(&self) -> bool {
+        self.performance
+            .current()
+            .policy
+            .settings
+            .as_ref()
+            .map_or_else(
+                || {
+                    std::fs::read_to_string("/proc/sys/net/ipv6/bindv6only")
+                        .map_or(true, |v| v.trim() != "0")
+                },
+                |settings| settings.startup.ipv6_only,
+            )
+    }
+
+    pub fn startup_listeners(&mut self, auto: bool) -> &Listeners {
+        if auto && self.listeners.standard_ipv4() && !self.v6_only() && node_ip::has_public_ipv6() {
+            if let Err(error) = self.listeners.try_dual_stack() {
+                tracing::warn!(%error, "dual-stack listeners unavailable, retaining IPv4");
+            }
+        }
+        &self.listeners
+    }
+
     pub fn performance(&self) -> LivePolicy {
         self.performance.clone()
     }
@@ -453,7 +479,7 @@ impl Runtime {
             }
         }
         tokio::join!(
-            self.node_ip.initialize(),
+            self.node_ip.refresh_once(),
             self.hydrate_persisted_keys(),
             self.pages_ofpd.initialize_disk(&self.state_dir),
         );
@@ -930,6 +956,7 @@ impl Runtime {
             name: "openflare-edge",
             ip: &node_ip,
             listener_families: Some([false, false]),
+            ipv4_probe: None,
             version: EDGE_VERSION,
             current_version: self
                 .state
@@ -1017,20 +1044,7 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
-        let addresses = node_ip::reported_addresses();
-        let v6_only = self
-            .performance
-            .current()
-            .policy
-            .settings
-            .as_ref()
-            .map_or_else(
-                || {
-                    std::fs::read_to_string("/proc/sys/net/ipv6/bindv6only")
-                        .map_or(true, |v| v.trim() != "0")
-                },
-                |settings| settings.startup.ipv6_only,
-            );
+        let report = self.node_ip.report(&self.listeners, self.v6_only());
         let (compute_capacity, compute_metrics) = match &self.compute_executor {
             Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
             None => (None, Vec::new()),
@@ -1040,10 +1054,8 @@ impl Runtime {
                 schema_version: EDGE_SCHEMA_VERSION,
                 name: "openflare-edge",
                 ip: &node_ip,
-                listener_families: Some(
-                    addresses
-                        .map(|ip| ready && ip.is_some_and(|ip| self.listeners.covers(ip, v6_only))),
-                ),
+                listener_families: Some(report.listening.map(|listening| ready && listening)),
+                ipv4_probe: report.probe_status,
                 version: EDGE_VERSION,
                 current_version: current.map_or("", |config| config.version.as_str()),
                 latest_config_version: latest_version,
@@ -1071,7 +1083,7 @@ impl Runtime {
                 access_log_batches,
                 access_log_details,
                 last_error,
-                telemetry: Some(collector.sample(last_error, addresses, interval)),
+                telemetry: Some(collector.sample(last_error, report.addresses, interval)),
             };
         let response = match self
             .client

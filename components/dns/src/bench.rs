@@ -134,6 +134,8 @@ pub fn build_bench_snapshot() -> SnapshotEnvelope {
             SnapshotNode {
                 node_id: "node-cn".to_string(),
                 name: "CN Edge".to_string(),
+                ipv4_issue: String::new(),
+                ipv6_issue: String::new(),
                 ipv4: "203.0.113.10".to_string(),
                 ipv6: String::new(),
                 status: "online".to_string(),
@@ -159,6 +161,8 @@ pub fn build_bench_snapshot() -> SnapshotEnvelope {
             SnapshotNode {
                 node_id: "node-us".to_string(),
                 name: "US Edge".to_string(),
+                ipv4_issue: String::new(),
+                ipv6_issue: String::new(),
                 ipv4: "203.0.113.20".to_string(),
                 ipv6: String::new(),
                 status: "online".to_string(),

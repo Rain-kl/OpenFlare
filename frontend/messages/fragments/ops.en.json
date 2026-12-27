@@ -269,6 +269,7 @@
     "notApplied": "Not applied",
     "enabled": "Enabled",
     "manual": "Manual",
+    "addressProbed": "Automatic · Public IP probe",
     "addressAuto": "Automatic",
     "restoreAuto": "Restore automatic",
     "invalidAddress": "Enter a valid address for this IP version.",

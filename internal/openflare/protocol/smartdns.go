@@ -206,6 +206,8 @@ type DNSSnapshotTag struct {
 type DNSSnapshotNode struct {
 	NodeID                string           `json:"node_id"`
 	Name                  string           `json:"name"`
+	IPv4Issue             string           `json:"ipv4_issue,omitempty"`
+	IPv6Issue             string           `json:"ipv6_issue,omitempty"`
 	IPv4                  string           `json:"ipv4"`
 	IPv6                  string           `json:"ipv6,omitempty"`
 	Status                string           `json:"status"`

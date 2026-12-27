@@ -699,7 +699,12 @@ async fn evaluate_and_select_inner(
         }
         let Some(ip) = pick_node_ip(node, is_v6) else {
             if collect_trace {
-                let reason = if is_v6 { "missing_aaaa" } else { "missing_a" };
+                let reason = match is_v6 {
+                    true if !node.ipv6_issue.is_empty() => node.ipv6_issue.as_str(),
+                    false if !node.ipv4_issue.is_empty() => node.ipv4_issue.as_str(),
+                    true => "missing_aaaa",
+                    false => "missing_a",
+                };
                 candidate_traces.push(empty_candidate_trace(node, None, reason));
             }
             continue;

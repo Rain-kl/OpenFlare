@@ -50,8 +50,8 @@ sudo bash install-openflare-edge.sh \
 | `--token-type TYPE` | 令牌类型：`node` 或 `discovery` | `discovery` |
 | `--version TAG` | 指定 `edge-v*` 发布标签（如 `edge-v0.1.6`） | 最新稳定版 |
 | `--repo OWNER/NAME` | GitHub 发布仓库 | `Rain-kl/OpenFlare` |
-| `--http-listen ADDR` | HTTP 监听地址 | 支持双栈时安装器默认 `[::]:80`，否则 `0.0.0.0:80` |
-| `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | 支持双栈时安装器默认 `[::]:443`，否则 `0.0.0.0:443` |
+| `--http-listen ADDR` | HTTP 监听地址 | 双栈可用时使用 `[::]:80`，否则 `0.0.0.0:80` |
+| `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | 双栈可用时使用 `[::]:443`，否则 `0.0.0.0:443` |
 | `--http3-listen ADDR` | 可选 HTTP/3 UDP 地址，通常与 `--tls-listen` 共用端口号但使用 UDP；需要 HTTPS/TCP | 不启用 |
 | `--http3-advertise-port PORT` | 经 NAT 映射时 `Alt-Svc` 使用的外部 UDP 端口 | 监听端口 |
 | `--install-dir DIR` | 二进制安装目录 | `/opt/openflare-edge` |
@@ -59,6 +59,12 @@ sudo bash install-openflare-edge.sh \
 | `--offline-tls-key-file PATH` | 指向独立的 32 字节密钥文件，启用加密的离线 HTTPS 恢复 | 不启用 |
 | `--offline-tls-lease-secs SEC` | 离线信任期限（1–604800 秒），需与密钥文件配合使用 | `3600` |
 | `--no-service` | 仅安装文件，不创建 systemd 服务 | `false` |
+
+### 自动双栈监听
+
+默认安装和旧节点常规升级均在 Edge 启动时判断。原参数为 `0.0.0.0:80` 和 `0.0.0.0:443`、网卡有公网 IPv6 且允许双栈时，Edge 尝试同时绑定 `[::]:80` 和 `[::]:443`。任一端口预检失败就保留原 IPv4 监听。指定具体 IP、自定义端口、禁用 TLS 或使用仅 IPv6 策略时保留原配置。HTTP/3 的 UDP 监听独立配置。
+
+旧安装无法区分手动填写的同一组通配地址和默认值。升级可能让 IPv6 客户端直接访问这两个端口，请先检查 IPv6 防火墙。若需保持 IPv4 单栈，用新版安装器显式传入 `--http-listen 0.0.0.0:80 --tls-listen 0.0.0.0:443`。直接运行新版二进制时可在 `run` 后添加 `--keep-ipv4-listeners`。自更新不会改写 systemd 服务或防火墙。
 
 ## HTTP/2 响应写入超时
 

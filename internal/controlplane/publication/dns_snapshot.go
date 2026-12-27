@@ -340,6 +340,8 @@ func buildSnapshotNode(n node.DNSCandidate, metric observability.NodeMetric, cou
 	return protocol.DNSSnapshotNode{
 		NodeID:                n.NodeID,
 		Name:                  n.Name,
+		IPv4Issue:             n.IPv4Issue,
+		IPv6Issue:             n.IPv6Issue,
 		IPv4:                  n.IPv4,
 		IPv6:                  n.IPv6,
 		Status:                status,

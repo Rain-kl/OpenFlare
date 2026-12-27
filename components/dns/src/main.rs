@@ -67,6 +67,8 @@ mod tests {
         SnapshotNode {
             node_id: id.to_string(),
             name: id.to_string(),
+            ipv4_issue: String::new(),
+            ipv6_issue: String::new(),
             ipv4: ipv4.to_string(),
             ipv6: ipv6.to_string(),
             status: "online".to_string(),
@@ -1110,6 +1112,7 @@ mod tests {
             revision: 1,
         };
         let mut hk = test_node("hk-1", "192.0.2.1", "", "HK", 10.0, false);
+        hk.ipv6_issue = "ipv6_not_listening".into();
         hk.tags.push(SnapshotTag {
             slug: "hk-cn2".to_string(),
             name: "HK CN2".to_string(),
@@ -1185,6 +1188,13 @@ mod tests {
         )
         .await
         .expect("override ok");
+        let candidates = &override_res.selection.candidates;
+        assert!(candidates.iter().any(|c| {
+            c.node_id == "hk-1" && c.exclusion_reason == "ipv6_not_listening"
+        }));
+        assert!(candidates.iter().any(|c| {
+            c.node_id == "pinned" && c.exclusion_reason == "missing_aaaa"
+        }));
         assert_eq!(override_res.selection.policy_id, 99);
         assert_eq!(override_res.selection.answers[0].node_id, "intl");
         assert_eq!(override_res.client.client_prefix, "2001:db8:0::/48");

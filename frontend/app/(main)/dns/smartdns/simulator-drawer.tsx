@@ -50,6 +50,13 @@ export function SmartDNSSimulatorDrawer({
   initialPolicyId?: number;
 }) {
   const t = useTranslations('smartdns.simulator');
+  const reasons: Record<string, string> = {
+    missing_a: t('missingIPv4'),
+    missing_aaaa: t('missingIPv6'),
+    ipv4_not_listening: t('notListeningIPv4'),
+    ipv6_not_listening: t('notListeningIPv6'),
+    ipv4_probe_expired: t('probeExpired'),
+  };
   const [domain, setDomain] = useState('www.example.com');
   const [qtype, setQType] = useState('both');
   const [at, setAt] = useState('');
@@ -372,17 +379,20 @@ export function SmartDNSSimulatorDrawer({
                                 </div>
                               </TableCell>
                               <TableCell className='text-xs'>
-                                {c.source_tier || '-'}
+                                {c.source_tier || '—'}
                               </TableCell>
                               <TableCell className='text-xs tabular-nums'>
-                                {c.effective_rtt_ms.toFixed(1)} ms /{' '}
-                                {(c.loss_rate * 100).toFixed(1)}%
+                                {c.source_tier
+                                  ? `${c.effective_rtt_ms.toFixed(1)} ms / ${(c.loss_rate * 100).toFixed(1)}%`
+                                  : '—'}
                               </TableCell>
                               <TableCell className='text-xs tabular-nums'>
-                                {(c.load_index * 100).toFixed(0)}%
+                                {c.source_tier
+                                  ? `${(c.load_index * 100).toFixed(0)}%`
+                                  : '—'}
                               </TableCell>
                               <TableCell className='font-mono text-xs tabular-nums'>
-                                {c.final_score.toFixed(3)}
+                                {c.source_tier ? c.final_score.toFixed(3) : '—'}
                               </TableCell>
                               <TableCell>
                                 {c.selected ? (
@@ -395,7 +405,8 @@ export function SmartDNSSimulatorDrawer({
                                   </Badge>
                                 ) : c.exclusion_reason ? (
                                   <Badge variant='outline'>
-                                    {c.exclusion_reason}
+                                    {reasons[c.exclusion_reason] ??
+                                      c.exclusion_reason}
                                   </Badge>
                                 ) : (
                                   <Badge variant='secondary'>

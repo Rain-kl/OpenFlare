@@ -10,10 +10,7 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
-if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && awk '$4 == "00" { found=1; exit } END { exit !found }' /proc/net/if_inet6; then
-  HTTP_LISTEN="[::]:80"
-  TLS_LISTEN="[::]:443"
-fi
+EXPLICIT_LISTEN=false
 HTTP3_LISTEN=""
 HTTP3_ADVERTISE_PORT=""
 OFC_PEER_PORT="19943"
@@ -118,8 +115,8 @@ while [[ $# -gt 0 ]]; do
     --repo) REPO="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
     --state-dir) STATE_DIR="$2"; shift 2 ;;
-    --http-listen) HTTP_LISTEN="$2"; shift 2 ;;
-    --tls-listen) TLS_LISTEN="$2"; shift 2 ;;
+    --http-listen) HTTP_LISTEN="$2"; EXPLICIT_LISTEN=true; shift 2 ;;
+    --tls-listen) TLS_LISTEN="$2"; EXPLICIT_LISTEN=true; shift 2 ;;
     --http3-listen) HTTP3_LISTEN="$2"; shift 2 ;;
     --http3-advertise-port) HTTP3_ADVERTISE_PORT="$2"; shift 2 ;;
     --ofc-peer-port) OFC_PEER_PORT="$2"; shift 2 ;;
@@ -264,10 +261,17 @@ service_ready() {
     grep -Fq '"binary_version":"'${VERSION#edge-v}'"' "$STATE_DIR/ready.json"
 }
 
-for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN" "$HTTP3_LISTEN" "$OFFLINE_TLS_KEY_FILE"; do
+for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$OFFLINE_TLS_KEY_FILE"; do
   [[ "$value" != *[[:space:]\'\"*?\[\]\{\}\$\`\;\&\|\<\>\#]* ]] || die "argument contains unsupported shell or systemd characters: $value"
 done
+for value in "$HTTP_LISTEN" "$TLS_LISTEN" "$HTTP3_LISTEN"; do
+  [[ -z "$value" || "$value" == none || "$value" =~ ^([0-9.]+|\[[0-9a-fA-F:.]+\]):[0-9]+$ ]] || die "invalid listener: $value"
+done
+RUN_HELP="$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)"
 RUN_ARGS=(run --server-url "$SERVER_URL" --token-type "$TOKEN_TYPE" --token-file "$INSTALL_TOKEN_FILE" --state-dir "$STATE_DIR" --http-listen "$HTTP_LISTEN")
+if [[ "$EXPLICIT_LISTEN" == true && "$HTTP_LISTEN" == 0.0.0.0:80 && "$TLS_LISTEN" == 0.0.0.0:443 && "$RUN_HELP" == *--keep-ipv4-listeners* ]]; then
+  RUN_ARGS+=(--keep-ipv4-listeners)
+fi
 if [[ "$TLS_LISTEN" != "none" ]]; then RUN_ARGS+=(--tls-listen "$TLS_LISTEN"); fi
 if [[ -n "$HTTP3_LISTEN" ]]; then RUN_ARGS+=(--http3-listen "$HTTP3_LISTEN"); fi
 if [[ -n "$HTTP3_ADVERTISE_PORT" ]]; then RUN_ARGS+=(--http3-advertise-port "$HTTP3_ADVERTISE_PORT"); fi
@@ -276,7 +280,7 @@ if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
 fi
 
 # Older Edge releases receive this port from the controller's performance resource.
-if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)" == *--ofc-peer-port* ]]; then
+if [[ "$RUN_HELP" == *--ofc-peer-port* ]]; then
   RUN_ARGS+=(--ofc-peer-port "$OFC_PEER_PORT")
 fi
 

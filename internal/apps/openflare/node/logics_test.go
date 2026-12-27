@@ -98,6 +98,7 @@ func TestDualStackAddressPublication(t *testing.T) {
 	candidates, err = cpnode.ListDNSCandidates(ctx)
 	require.NoError(t, err)
 	require.Empty(t, candidates[0].IPv6)
+	require.Equal(t, "ipv6_not_listening", candidates[0].IPv6Issue)
 	require.Equal(t, v4, candidates[0].IPv4)
 	require.NoError(t, conn.Model(&fixtures.OpenFlareNode{}).Where("id = ?", n.ID).Update("capabilities_json", `["listener_families","listener_ipv4","listener_ipv6"]`).Error)
 	candidates, err = cpnode.ListDNSCandidates(ctx)

@@ -53,6 +53,30 @@ impl Listeners {
         })
     }
 
+    pub(crate) fn standard_ipv4(&self) -> bool {
+        self.http == ([0, 0, 0, 0], 80).into() && self.tls == Some(([0, 0, 0, 0], 443).into())
+    }
+
+    pub(crate) fn try_dual_stack(&mut self) -> std::io::Result<()> {
+        use socket2::{Domain, Socket, Type};
+        let bind = |port| -> std::io::Result<_> {
+            let addr = SocketAddr::from(([0u16; 8], port));
+            let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+            socket.set_reuse_address(true)?;
+            socket.set_only_v6(false)?;
+            socket.bind(&addr.into())?;
+            socket.listen(1)?;
+            Ok((addr, socket))
+        };
+        // Test both ports together before changing the addresses used by Pingora and readiness.
+        let Some(https) = self.tls else { return Ok(()) };
+        let (http, _http_socket) = bind(self.http.port())?;
+        let (tls, _tls_socket) = bind(https.port())?;
+        self.http = http;
+        self.tls = Some(tls);
+        Ok(())
+    }
+
     pub(crate) fn covers(&self, ip: std::net::IpAddr, v6_only: bool) -> bool {
         [Some(self.http), self.tls]
             .into_iter()

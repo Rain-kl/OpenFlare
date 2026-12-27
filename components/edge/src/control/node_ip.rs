@@ -6,7 +6,7 @@ use std::{
     ffi::CStr,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::{Arc, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const UNSPECIFIED_IP: &str = "0.0.0.0";
@@ -20,7 +20,7 @@ const CURL_COMPAT_USER_AGENT: &str = "curl/8.5.0";
 
 #[derive(Clone)]
 pub(crate) struct NodeIpResolver {
-    current: Arc<RwLock<String>>,
+    current: Arc<RwLock<ResolvedIp>>,
     endpoints: ProbeEndpoints,
     v4_client: Client,
     v6_client: Client,
@@ -84,7 +84,10 @@ impl NodeIpResolver {
             .user_agent(user_agent)
             .build()?;
         Ok(Self {
-            current: Arc::new(RwLock::new(UNSPECIFIED_IP.to_owned())),
+            current: Arc::new(RwLock::new(ResolvedIp {
+                primary: UNSPECIFIED_IP.to_owned(),
+                probe: None,
+            })),
             endpoints: ProbeEndpoints::for_controller(base_url),
             v4_client,
             v6_client,
@@ -94,34 +97,7 @@ impl NodeIpResolver {
     pub(crate) fn current(&self) -> String {
         self.current
             .read()
-            .map_or_else(|_| UNSPECIFIED_IP.to_owned(), |value| value.clone())
-    }
-
-    pub(crate) async fn initialize(&self) {
-        let probe = select_interface_ip(&read_interface_addrs());
-        match probe {
-            InterfaceResolution::Found(ip) => {
-                let resolved = ip.to_string();
-                self.store_ip(&resolved);
-                tracing::info!(ip = %resolved, source = "interface", "resolved edge node IP");
-            }
-            InterfaceResolution::NotFound {
-                has_global_v6,
-                fallback_v6,
-            } => {
-                let (resolved, source) = self.resolve_http(has_global_v6, fallback_v6).await;
-                self.store_ip(&resolved);
-                if resolved == UNSPECIFIED_IP {
-                    tracing::warn!(
-                        ip = %resolved,
-                        source,
-                        "failed to resolve public edge node IP; reporting fallback IP"
-                    );
-                } else {
-                    tracing::info!(ip = %resolved, source, "resolved edge node IP");
-                }
-            }
-        }
+            .map_or_else(|_| UNSPECIFIED_IP.to_owned(), |value| value.primary.clone())
     }
 
     pub(crate) async fn refresh_loop(&self) {
@@ -134,8 +110,13 @@ impl NodeIpResolver {
         }
     }
 
-    async fn refresh_once(&self) {
-        let (resolved, source) = match select_interface_ip(&read_interface_addrs()) {
+    pub(super) async fn refresh_once(&self) {
+        self.refresh_from(select_interface_ip(&read_interface_addrs()))
+            .await;
+    }
+
+    async fn refresh_from(&self, local: InterfaceResolution) {
+        let (resolved, source) = match local {
             InterfaceResolution::Found(ip) => (ip.to_string(), "interface"),
             InterfaceResolution::NotFound {
                 has_global_v6,
@@ -143,7 +124,14 @@ impl NodeIpResolver {
             } => self.resolve_http(has_global_v6, fallback_v6).await,
         };
         let previous = self.current();
-        self.store_ip(&resolved);
+        if let Ok(mut state) = self.current.write() {
+            state.primary.clone_from(&resolved);
+            if matches!(local, InterfaceResolution::Found(_)) {
+                state.probe = None;
+            } else if let Some(ip @ IpAddr::V4(_)) = parse_public_ip(&resolved) {
+                state.probe = Some((ip, Instant::now()));
+            }
+        }
         if resolved != previous {
             if resolved == UNSPECIFIED_IP {
                 tracing::warn!(
@@ -165,10 +153,13 @@ impl NodeIpResolver {
         }
     }
 
-    fn store_ip(&self, ip: &str) {
-        if let Ok(mut guard) = self.current.write() {
-            *guard = ip.to_owned();
-        }
+    pub(super) fn report(
+        &self,
+        listeners: &crate::runtime::Listeners,
+        v6_only: bool,
+    ) -> AddressReport {
+        let probe = self.current.read().ok().and_then(|state| state.probe);
+        address_report(&read_interface_addrs(), probe, listeners, v6_only)
     }
 
     async fn resolve_http(
@@ -176,14 +167,14 @@ impl NodeIpResolver {
         has_global_v6: bool,
         fallback_v6: Option<IpAddr>,
     ) -> (String, &'static str) {
-        if let Some((ip, source)) = self.probe_external(&self.v4_client).await {
+        if let Some((ip @ IpAddr::V4(_), source)) = self.probe_external(&self.v4_client).await {
             return (ip.to_string(), source);
         }
-        if let Some(ip) = self.probe_controller_geoip(&self.v4_client).await {
+        if let Some(ip @ IpAddr::V4(_)) = self.probe_controller_geoip(&self.v4_client).await {
             return (ip.to_string(), "controller:/api/geoip");
         }
         if has_global_v6 {
-            if let Some((ip, source)) = self.probe_external(&self.v6_client).await {
+            if let Some((ip @ IpAddr::V6(_), source)) = self.probe_external(&self.v6_client).await {
                 return (ip.to_string(), source);
             }
         }
@@ -191,7 +182,7 @@ impl NodeIpResolver {
             return (ip.to_string(), "interface_v6");
         }
         if has_global_v6 || controller_may_use_ipv6(&self.endpoints.controller_geoip) {
-            if let Some(ip) = self.probe_controller_geoip(&self.v6_client).await {
+            if let Some(ip @ IpAddr::V6(_)) = self.probe_controller_geoip(&self.v6_client).await {
                 return (ip.to_string(), "controller:/api/geoip");
             }
         }
@@ -424,11 +415,58 @@ fn interface_addresses(addrs: &[InterfaceAddr]) -> (Option<IpAddr>, Option<IpAdd
     )
 }
 
-// Only locally assigned addresses qualify for automatic publication. The
-// legacy primary IP may be a NAT egress address or a cached discovery result.
-pub(super) fn reported_addresses() -> [Option<IpAddr>; 2] {
-    let (v4, v6, _) = interface_addresses(&read_interface_addrs());
-    [v4, v6]
+struct ResolvedIp {
+    primary: String,
+    probe: Option<(IpAddr, Instant)>,
+}
+
+pub(super) struct AddressReport {
+    pub addresses: [Option<IpAddr>; 2],
+    pub listening: [bool; 2],
+    pub probe_status: Option<&'static str>,
+}
+
+pub(super) fn has_public_ipv6() -> bool {
+    interface_addresses(&read_interface_addrs()).1.is_some()
+}
+
+fn address_report(
+    addrs: &[InterfaceAddr],
+    probe: Option<(IpAddr, Instant)>,
+    listeners: &crate::runtime::Listeners,
+    v6_only: bool,
+) -> AddressReport {
+    let (mut v4, v6, _) = interface_addresses(addrs);
+    let mut probe_status = None;
+    let mut listens_v4 = v4.is_some_and(|ip| listeners.covers(ip, v6_only));
+    // A NAT gateway's external address is not bound locally. Both enabled
+    // listeners must cover the same local IPv4 interface behind it.
+    if let (None, Some((ip, at))) = (v4, probe) {
+        for addr in addrs {
+            let IpAddr::V4(local) = addr.ip else { continue };
+            if !local.is_private() && !ipv4_in_cidr(u32::from(local), 0x64400000, 10) {
+                continue;
+            }
+            if at.elapsed() >= Duration::from_secs(300) {
+                probe_status = Some("expired");
+                break;
+            }
+            v4 = Some(ip);
+            probe_status = Some("detected");
+            if listeners.covers(addr.ip, v6_only) {
+                listens_v4 = true;
+                break;
+            }
+        }
+    }
+    AddressReport {
+        addresses: [v4, v6],
+        listening: [
+            listens_v4,
+            v6.is_some_and(|ip| listeners.covers(ip, v6_only)),
+        ],
+        probe_status,
+    }
 }
 
 fn select_interface_ip(addrs: &[InterfaceAddr]) -> InterfaceResolution {
@@ -518,6 +556,41 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn nat_publication_checks_local_bind_and_expires_only_the_probe() {
+        use crate::runtime::Listeners;
+        let addrs = ["10.0.0.100", "2606:4700:4700::1111"].map(|ip| InterfaceAddr {
+            name: "eth0".into(),
+            is_point_to_point: false,
+            ip: ip.parse().unwrap(),
+        });
+        let public = "1.1.1.1".parse().unwrap();
+        let probe = Some((public, Instant::now()));
+        let dual = Listeners::new("[::]:80", Some("[::]:443")).unwrap();
+        let report = address_report(&addrs, probe, &dual, false);
+        assert_eq!(report.addresses, [Some(public), Some(addrs[1].ip)]);
+        assert_eq!(report.listening, [true, true]);
+        assert_eq!(
+            address_report(&addrs, probe, &dual, true).listening,
+            [false, true]
+        );
+        let local = Listeners::new("10.0.0.100:80", Some("0.0.0.0:443")).unwrap();
+        assert_eq!(
+            address_report(&addrs, probe, &local, false).listening,
+            [true, false]
+        );
+        let private = Listeners::new("127.0.0.1:80", Some("0.0.0.0:443")).unwrap();
+        assert!(!address_report(&addrs, probe, &private, false).listening[0]);
+        let expired = address_report(
+            &addrs,
+            Some((public, Instant::now() - Duration::from_secs(301))),
+            &dual,
+            false,
+        );
+        assert_eq!(expired.addresses, [None, Some(addrs[1].ip)]);
+        assert_eq!(expired.probe_status, Some("expired"));
+    }
 
     #[test]
     fn excludes_private_and_reserved_cidrs() {
@@ -717,10 +790,22 @@ mod tests {
             ip2location: ip2loc,
             controller_geoip: format!("{ctrl}/api/geoip"),
         });
-        assert_eq!(
-            resolver.resolve_http(false, None).await,
-            ("82.22.26.203".into(), "ip.sb")
-        );
+        let nat = InterfaceResolution::NotFound {
+            has_global_v6: false,
+            fallback_v6: None,
+        };
+        resolver.refresh_from(nat.clone()).await;
+        assert_eq!(resolver.current(), "82.22.26.203");
+        let detected = resolver.current.read().unwrap().probe.unwrap();
+        assert_eq!(detected.0, "82.22.26.203".parse::<IpAddr>().unwrap());
+        let mut resolver = resolver;
+        resolver.endpoints.ip_sb = resolver.endpoints.ip_me.clone();
+        resolver.refresh_from(nat).await;
+        assert_eq!(resolver.current.read().unwrap().probe, Some(detected));
+        resolver
+            .refresh_from(InterfaceResolution::Found("1.1.1.1".parse().unwrap()))
+            .await;
+        assert!(resolver.current.read().unwrap().probe.is_none());
 
         // 2. ip.sb returns private IP -> falls back to ip.me (verifying curl UA).
         let ip_sb = spawn_mock_http(|_| (200, "text/plain", "172.27.0.1\n".into())).await;
