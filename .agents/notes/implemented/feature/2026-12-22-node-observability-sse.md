@@ -24,6 +24,7 @@ Status: implemented
 - `AccessLogStore.NodePerformanceBuckets` 按 `(node_id, bucket_epoch)` 返回请求数、4xx/5xx 计数与延迟/TCP RTT 的 `SUM` 与有效样本计数，保证群组与单节点均值均为加权精确值，避免均值再平均的偏差。
 - `AccessLogStore.LatencyQuantiles` 返回整体、分桶与分节点 P95：ClickHouse 用 `quantileTDigest(0.95)`，PostgreSQL 用 `percentile_cont(0.95) WITHIN GROUP`，SQLite 在 `maxSQLiteQuantileRows=20000` 上限内取正样本并在 Go 内做线性插值（与 PostgreSQL `percentile_cont` 同公式）。当 `geo` 筛选激活时，全局 P95 字段置 `nil`（界面显示 `—`），避免误导为全局值。后续节点观察的延迟主展示与告警口径已切换为边缘与回源网络 RTT，见 [节点观察延迟指标切换为边缘与回源网络 RTT](../bug-fix/2026-12-22-node-observability-network-rtt.md)。
 - `ObservabilityStore.NodeMetricBuckets` 返回分节点分桶采样存在性与 CPU/内存/磁盘比率累计（仅统计 `ram_total > 0` / `disk_total > 0` 行），同时驱动集群平均水位曲线与单节点 24–30 段在线率条。`untracked`（节点创建前）与 `quarantined`（隔离维护时段）不计入离线率。
+- `uptime_traffic` 与 `uptime_segments`、`trends` 按下标对齐。每个节点复用请求聚合结果填入每段的请求数和 5xx 数，空档补零，RPS 迷你图也读取同一序列。在线率仍只看心跳，避免回源失败拉低在线率。在线时按该段的请求成功率阈值着色，悬停显示样本数，低流量也能定位短时故障。整行健康分级保留原有的最小请求量限制。
 - 「当前 RPS」独立取近 5 分钟窗口请求量计算，避免在 `24h/7d/30d` 视图下被长周期平均摊平。
 
 ### 控制台独占边界

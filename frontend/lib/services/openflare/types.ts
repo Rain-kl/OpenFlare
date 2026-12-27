@@ -416,6 +416,7 @@ export interface NodeFleetThresholds {
   storage_warning_pct: number;
   storage_critical_pct: number;
   success_rate_slo_pct: number;
+  success_rate_critical_pct?: number;
   latency_warning_ms: number;
 }
 
@@ -496,6 +497,10 @@ export interface NodeFleetRow {
   warning_alert_count: number;
   uptime_percent: number | null;
   uptime_segments: NodeFleetUptimeSegment[];
+  uptime_traffic?: Pick<
+    NodeFleetTrendPoint,
+    'request_count' | 'status_5xx_count'
+  >[];
   request_count: number;
   status_4xx_count: number;
   status_5xx_count: number;

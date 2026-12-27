@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,8 +143,12 @@ const sampleFleet: NodeFleetObservability = {
       active_alert_count: 1,
       critical_alert_count: 1,
       warning_alert_count: 0,
-      uptime_percent: 99.0,
+      uptime_percent: 100.0,
       uptime_segments: ['online', 'warning'],
+      uptime_traffic: [
+        { request_count: 100, status_5xx_count: 80 },
+        { request_count: 6900, status_5xx_count: 10 },
+      ],
       request_count: 7000,
       status_4xx_count: 80,
       status_5xx_count: 90,
@@ -181,8 +186,12 @@ const sampleFleet: NodeFleetObservability = {
       active_alert_count: 0,
       critical_alert_count: 0,
       warning_alert_count: 0,
-      uptime_percent: 100.0,
-      uptime_segments: ['online', 'online'],
+      uptime_percent: 50.0,
+      uptime_segments: ['online', 'offline'],
+      uptime_traffic: [
+        { request_count: 3000, status_5xx_count: 17 },
+        { request_count: 2000, status_5xx_count: 1 },
+      ],
       request_count: 5000,
       status_4xx_count: 60,
       status_5xx_count: 18,
@@ -225,7 +234,7 @@ afterEach(() => {
 });
 
 describe('NodeObservabilityPageClient (SSE)', () => {
-  it('subscribes via SSE, renders pushed KPIs/table, filters anomalies, and opens live node sheet', () => {
+  it('subscribes via SSE, renders pushed KPIs/table, filters anomalies, and opens live node sheet', async () => {
     const fleetHandlers: Array<{
       onData: (d: NodeFleetObservability) => void;
       onError: (reconnecting?: boolean) => void;
@@ -274,6 +283,31 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     );
     expect(screen.queryByTestId('stream-freshness')).toBeNull();
     expect(screen.getByTestId('stream-status-dot')).toBeTruthy();
+
+    const first = within(screen.getByTestId('fleet-node-row-2')).getByTestId(
+      'uptime-strip',
+    );
+    const second = within(screen.getByTestId('fleet-node-row-5')).getByTestId(
+      'uptime-strip',
+    );
+    const bars = (strip: HTMLElement) =>
+      Array.from(strip.children, (slot) => slot.firstElementChild?.className);
+    expect(bars(first)).toEqual([
+      expect.stringContaining('bg-destructive'),
+      expect.stringContaining('bg-success'),
+    ]);
+    expect(bars(second)).toEqual([
+      expect.stringContaining('bg-warning'),
+      expect.stringContaining('bg-muted-foreground'),
+    ]);
+    fireEvent.focus(first);
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    const detail = await screen.findByTestId('uptime-detail');
+    expect(detail.textContent).toContain('80.00%');
+    expect(detail.textContent).toContain('80/100');
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    expect(detail.textContent).toContain('0.14%');
+    fireEvent.blur(first);
 
     // Clicking resource alert KPI shortcut filters to only hk-edge-02
     fireEvent.click(screen.getByTestId('kpi-resource-shortcut'));

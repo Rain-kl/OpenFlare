@@ -1,7 +1,7 @@
 'use client';
 
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -107,6 +107,24 @@ export function NodeObservabilityPageClient() {
   };
 
   const allNodes = useMemo(() => data?.nodes ?? [], [data?.nodes]);
+  const locale = useLocale();
+  const periods = useMemo(() => {
+    if (!data) return [];
+    const formatter = new Intl.DateTimeFormat(locale, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: data.range === '1h' ? '2-digit' : undefined,
+      hourCycle: 'h23',
+    });
+    return data.trends.map((point, i) =>
+      formatter.formatRange(
+        new Date(point.bucket_started_at),
+        new Date(data.trends[i + 1]?.bucket_started_at ?? data.generated_at),
+      ),
+    );
+  }, [data, locale]);
   const thresholds = data?.thresholds ?? {
     cpu_warning_pct: 75,
     cpu_critical_pct: 90,
@@ -393,6 +411,7 @@ export function NodeObservabilityPageClient() {
           ) : null}
 
           <FleetKpiStrip
+            periods={periods}
             summary={data.summary}
             trends={data.trends}
             thresholds={thresholds}
@@ -421,6 +440,7 @@ export function NodeObservabilityPageClient() {
 
           <div ref={tableRef}>
             <FleetNodesTable
+              periods={periods}
               allNodes={allNodes}
               rows={filteredRows}
               thresholds={thresholds}

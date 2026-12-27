@@ -197,6 +197,7 @@ type FleetThresholds struct {
 	StorageWarningPct  float64 `json:"storage_warning_pct"`
 	StorageCriticalPct float64 `json:"storage_critical_pct"`
 	SuccessRateSLOPct  float64 `json:"success_rate_slo_pct"`
+	SuccessRateCritPct float64 `json:"success_rate_critical_pct"`
 	LatencyWarningMs   float64 `json:"latency_warning_ms"`
 }
 
@@ -263,6 +264,12 @@ type FleetTrendPoint struct {
 	HasOffline         bool      `json:"has_offline"`
 }
 
+// FleetNodeTraffic holds request counts for the matching uptime segment and trend point.
+type FleetNodeTraffic struct {
+	RequestCount   int64 `json:"request_count"`
+	Status5xxCount int64 `json:"status_5xx_count"`
+}
+
 // FleetNodeRow summarizes one edge node's availability, request health, throughput, latency, and resource pressure.
 type FleetNodeRow struct {
 	ID                  uint                `json:"id"`
@@ -280,6 +287,7 @@ type FleetNodeRow struct {
 	WarningAlertCount   int                 `json:"warning_alert_count"`
 	UptimePercent       *float64            `json:"uptime_percent"`
 	UptimeSegments      []string            `json:"uptime_segments"`
+	UptimeTraffic       []FleetNodeTraffic  `json:"uptime_traffic"`
 	RequestCount        int64               `json:"request_count"`
 	Status4xxCount      int64               `json:"status_4xx_count"`
 	Status5xxCount      int64               `json:"status_5xx_count"`
@@ -350,7 +358,7 @@ type fleetInputs struct {
 	resByBucket      map[int64]*fleetResourceAcc
 	accessByBucket   map[int64]*fleetAccessAcc
 	accessByNode     map[string]*fleetAccessAcc
-	nodeBucketReq    map[string]map[int64]int64
+	trafficByNode    map[string][]FleetNodeTraffic
 	quantiles        analyticsmodel.NodeAccessLogLatencyQuantiles
 }
 
@@ -380,6 +388,7 @@ func defaultFleetThresholds() FleetThresholds {
 		StorageWarningPct:  fleetResourceWarningPct,
 		StorageCriticalPct: fleetResourceCriticalPct,
 		SuccessRateSLOPct:  fleetSuccessRateSLOPct,
+		SuccessRateCritPct: fleetSuccessRateCritPct,
 		LatencyWarningMs:   fleetLatencyWarnMs,
 	}
 }
@@ -489,7 +498,7 @@ func loadFleetInputs(
 		liveReqByNode[agg.NodeID] = agg.RequestCount
 	}
 	metricByNode, resByBucket := indexFleetMetricBuckets(metricBuckets, nodeIDSet, spec.bucketCount)
-	accessByBucket, accessByNode, nodeBucketReq := indexFleetAccessBuckets(accessBuckets, nodeIDSet, spec.bucketCount)
+	accessByBucket, accessByNode, trafficByNode := indexFleetAccessBuckets(accessBuckets, nodeIDSet, startBucketEpoch, spec)
 
 	return &fleetInputs{
 		spec:             spec,
@@ -504,7 +513,7 @@ func loadFleetInputs(
 		resByBucket:      resByBucket,
 		accessByBucket:   accessByBucket,
 		accessByNode:     accessByNode,
-		nodeBucketReq:    nodeBucketReq,
+		trafficByNode:    trafficByNode,
 		quantiles:        quantiles,
 	}, nil
 }
@@ -542,23 +551,28 @@ func indexFleetMetricBuckets(
 func indexFleetAccessBuckets(
 	rows []analyticsmodel.NodeAccessLogPerformanceBucket,
 	nodeIDSet map[string]struct{},
-	bucketCount int,
-) (map[int64]*fleetAccessAcc, map[string]*fleetAccessAcc, map[string]map[int64]int64) {
-	byBucket := make(map[int64]*fleetAccessAcc, bucketCount)
+	startEpoch int64,
+	spec fleetRangeSpec,
+) (map[int64]*fleetAccessAcc, map[string]*fleetAccessAcc, map[string][]FleetNodeTraffic) {
+	byBucket := make(map[int64]*fleetAccessAcc, spec.bucketCount)
 	byNode := make(map[string]*fleetAccessAcc)
-	nodeBucketReq := make(map[string]map[int64]int64)
+	trafficByNode := make(map[string][]FleetNodeTraffic, len(nodeIDSet))
+	for id := range nodeIDSet {
+		trafficByNode[id] = make([]FleetNodeTraffic, spec.bucketCount)
+	}
 	for _, row := range rows {
-		if _, ok := nodeIDSet[row.NodeID]; !ok {
+		traffic := trafficByNode[row.NodeID]
+		offset := row.BucketEpoch - startEpoch
+		if traffic == nil || offset < 0 || offset >= int64(spec.bucketCount)*spec.bucketSeconds {
 			continue
 		}
 		addAccessRow(&byBucket, row.BucketEpoch, row)
 		addAccessRow(&byNode, row.NodeID, row)
-		if nodeBucketReq[row.NodeID] == nil {
-			nodeBucketReq[row.NodeID] = make(map[int64]int64)
-		}
-		nodeBucketReq[row.NodeID][row.BucketEpoch] = row.RequestCount
+		point := &traffic[offset/spec.bucketSeconds]
+		point.RequestCount += row.RequestCount
+		point.Status5xxCount += row.Status5xxCount
 	}
-	return byBucket, byNode, nodeBucketReq
+	return byBucket, byNode, trafficByNode
 }
 
 func addAccessRow[K comparable](dst *map[K]*fleetAccessAcc, key K, row analyticsmodel.NodeAccessLogPerformanceBucket) {
@@ -646,12 +660,13 @@ func buildFleetNodeRow(
 		WarningAlertCount:   warnAlerts,
 		UptimePercent:       uptimePtr,
 		UptimeSegments:      segments,
+		UptimeTraffic:       in.trafficByNode[n.NodeID],
 		RequestCount:        reqStats.reqCount,
 		Status4xxCount:      reqStats.s4xxCount,
 		Status5xxCount:      reqStats.s5xxCount,
 		SuccessRatePercent:  reqStats.successRate,
 		CurrentRPS:          currentRPS,
-		RPSSparkline:        buildNodeRPSSparkline(in.nodeBucketReq[n.NodeID], in.startBucketEpoch, in.spec.bucketCount, in.spec.bucketSeconds),
+		RPSSparkline:        buildNodeRPSSparkline(in.trafficByNode[n.NodeID], in.spec.bucketSeconds),
 		AvgRequestTimeMs:    reqStats.avgLat,
 		P95RequestTimeMs:    reqStats.p95Lat,
 		AvgTCPRTTMs:         reqStats.avgRTT,
@@ -1012,15 +1027,11 @@ func filterEdgeNodesForFleet(allNodes []cpnode.OpenFlareNode, geoFilter string) 
 	return edgeNodes, geos, scoped
 }
 
-func buildNodeRPSSparkline(buckets map[int64]int64, startEpoch int64, bucketCount int, bucketSeconds int64) []float64 {
-	startIdx := 0
-	if bucketCount > fleetRPSSparklinePoints {
-		startIdx = bucketCount - fleetRPSSparklinePoints
-	}
-	out := make([]float64, 0, bucketCount-startIdx)
-	for i := startIdx; i < bucketCount; i++ {
-		epoch := startEpoch + int64(i)*bucketSeconds
-		out = append(out, float64(buckets[epoch])/float64(bucketSeconds))
+func buildNodeRPSSparkline(traffic []FleetNodeTraffic, bucketSeconds int64) []float64 {
+	recent := traffic[max(0, len(traffic)-fleetRPSSparklinePoints):]
+	out := make([]float64, len(recent))
+	for i, point := range recent {
+		out[i] = float64(point.RequestCount) / float64(bucketSeconds)
 	}
 	return out
 }

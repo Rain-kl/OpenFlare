@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +36,32 @@ func TestParseFleetRangeSpec(t *testing.T) {
 	_, err = parseFleetRangeSpec("invalid")
 	require.Error(t, err)
 	assert.True(t, IsValidationError(err))
+}
+
+func TestFleetNodeTrafficAlignsWithHeartbeatBuckets(t *testing.T) {
+	spec := fleetRangeSpec{bucketCount: 4, bucketSeconds: 150}
+	start := int64(1500)
+	rows := []analyticsmodel.NodeAccessLogPerformanceBucket{
+		{NodeID: "a", BucketEpoch: 1950, RequestCount: 300, Status4xxCount: 120},
+		{NodeID: "b", BucketEpoch: 1500, RequestCount: 50},
+		{NodeID: "a", BucketEpoch: 1500, RequestCount: 5, Status5xxCount: 4},
+		{NodeID: "a", BucketEpoch: 1800, RequestCount: 1, Status5xxCount: 1},
+	}
+	_, access, traffic := indexFleetAccessBuckets(rows, map[string]struct{}{"a": {}, "b": {}}, start, spec)
+	in := &fleetInputs{
+		spec: spec, startBucketEpoch: start, accessByNode: access, trafficByNode: traffic,
+		metricByNode: map[string]map[int64]analyticsmodel.NodeMetricPerformanceBucket{
+			"a": {1500: {}, 1650: {}, 1950: {}},
+		},
+	}
+	row := buildFleetNodeRow(cpnode.OpenFlareNode{NodeID: "a"}, make([]FleetTrendPoint, spec.bucketCount), in, &FleetObservabilitySummary{}, &fleetOnlineAccum{})
+	assert.Equal(t, []string{"online", "online", "offline", "online"}, row.UptimeSegments)
+	require.NotNil(t, row.UptimePercent)
+	assert.Equal(t, 75.0, *row.UptimePercent)
+	assert.Equal(t, []FleetNodeTraffic{
+		{RequestCount: 5, Status5xxCount: 4}, {}, {RequestCount: 1, Status5xxCount: 1}, {RequestCount: 300},
+	}, row.UptimeTraffic)
+	assert.Equal(t, []float64{5.0 / 150, 0, 1.0 / 150, 2}, row.RPSSparkline)
 }
 
 func TestClassifyFleetNodeHealth(t *testing.T) {

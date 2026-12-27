@@ -12,12 +12,12 @@ import type {
 } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
+import { FleetUptimeStrip } from './fleet-uptime-strip';
 import {
   buildSparklinePolyline,
   formatCompact,
   formatNumber,
   formatPercentValue,
-  getUptimeSegmentClass,
 } from './fleet-utils';
 
 function MiniSparkline({
@@ -56,12 +56,14 @@ function MiniSparkline({
 }
 
 export function FleetKpiStrip({
+  periods,
   summary,
   trends,
   thresholds,
   range,
   onSelectResourceAlerts,
 }: {
+  periods: string[];
   summary: NodeFleetSummary;
   trends: NodeFleetTrendPoint[];
   thresholds: NodeFleetThresholds;
@@ -80,29 +82,12 @@ export function FleetKpiStrip({
     (avgOriginRtt != null && avgOriginRtt > latencyWarnMs);
   const slo = thresholds.success_rate_slo_pct;
 
-  const uptimeSegments: NodeFleetUptimeSegment[] = trends
-    .slice(-24)
-    .map((pt) => {
-      if (pt.tracked_nodes === 0) return 'untracked';
-      if (pt.has_offline) return 'offline';
-      if (pt.has_warning) return 'warning';
-      return 'online';
-    });
-
-  const segmentLabel = (seg: NodeFleetUptimeSegment) => {
-    switch (seg) {
-      case 'online':
-        return t('table.segmentOnline');
-      case 'warning':
-        return t('table.segmentWarning');
-      case 'offline':
-        return t('table.segmentOffline');
-      case 'quarantined':
-        return t('table.segmentQuarantined');
-      default:
-        return t('table.segmentUntracked');
-    }
-  };
+  const uptimeSegments: NodeFleetUptimeSegment[] = trends.map((pt) => {
+    if (pt.tracked_nodes === 0) return 'untracked';
+    if (pt.has_offline) return 'offline';
+    if (pt.has_warning) return 'warning';
+    return 'online';
+  });
 
   return (
     <section
@@ -152,18 +137,18 @@ export function FleetKpiStrip({
               : t('kpi.noOffline')}
           </span>
         </div>
-        <div className='flex h-3 items-center gap-0.5' aria-hidden='true'>
-          {uptimeSegments.map((seg, idx) => (
-            <span
-              key={`${trends[idx]?.bucket_started_at ?? idx}-${idx}`}
-              title={segmentLabel(seg)}
-              className={cn(
-                'h-full min-w-[3px] flex-1 rounded-[2px]',
-                getUptimeSegmentClass(seg),
-              )}
-            />
-          ))}
-        </div>
+        <FleetUptimeStrip
+          periods={periods.map(
+            (period, i) =>
+              `${period} · ${t('kpi.onlineRatio', {
+                online: trends[i].online_nodes,
+                total: trends[i].tracked_nodes,
+              })}`,
+          )}
+          segments={uptimeSegments}
+          traffic={trends}
+          thresholds={thresholds}
+        />
         <div className='flex items-center justify-between gap-2 text-xs text-muted-foreground'>
           <span className='truncate'>
             {t('kpi.uptimeSub', { range: t(`rangeLabels.${range}`) })}

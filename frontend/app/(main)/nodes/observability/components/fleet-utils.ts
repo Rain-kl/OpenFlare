@@ -3,7 +3,7 @@ import type {
   NodeFleetHealthState,
   NodeFleetRange,
   NodeFleetRow,
-  NodeFleetUptimeSegment,
+  NodeFleetThresholds,
 } from '@/lib/services/openflare';
 
 export type FleetFilterKey = 'all' | 'anomaly' | 'resource' | 'offline';
@@ -73,19 +73,20 @@ export function getFleetHealthTone(state: NodeFleetHealthState): StatusTone {
   }
 }
 
-export function getUptimeSegmentClass(segment: NodeFleetUptimeSegment): string {
-  switch (segment) {
-    case 'online':
-      return 'bg-success/75';
-    case 'warning':
-      return 'bg-warning/85';
-    case 'offline':
-      return 'bg-destructive/90';
-    case 'quarantined':
-      return 'bg-info/60';
-    case 'untracked':
-      return 'bg-muted';
-  }
+const requestColors = {
+  healthy: { text: 'text-success', bar: 'h-2 bg-success/80' },
+  warning: { text: 'text-warning', bar: 'h-2.5 bg-warning' },
+  critical: { text: 'text-destructive', bar: 'h-3 bg-destructive' },
+};
+
+export function requestHealthColors(
+  success: number,
+  thresholds: NodeFleetThresholds,
+) {
+  if (success < (thresholds.success_rate_critical_pct ?? 99))
+    return requestColors.critical;
+  if (success < thresholds.success_rate_slo_pct) return requestColors.warning;
+  return requestColors.healthy;
 }
 
 export function isResourceAlertNode(
