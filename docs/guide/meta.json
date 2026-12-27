@@ -10,6 +10,7 @@
     "certificates",
     "performance-policies",
     "smartdns",
+    "smartdns-cloudflare",
     "---边缘安全防护---",
     "waf-usage",
     "pow-usage",

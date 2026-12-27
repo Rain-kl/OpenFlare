@@ -11,6 +11,7 @@
 | [TLS 证书与自动续期](./certificates.md) | 导入 PEM 证书或通过 ACME DNS-01 自动签发续期 |
 | [OpenFlare Edge 性能策略](./performance-policies.md) | 调整节点线程、连接池与缓存上限，或为站点按参数覆盖策略 |
 | [SmartDNS 智能权威解析](./smartdns.md) | 配置 NS 委派、权威实例与调度策略 |
+| [中国大陆直连，海外走 Cloudflare](./smartdns-cloudflare.md) | 选择普通橙云或 Cloudflare for SaaS，配置分流并验证回源 |
 
 ## 安全、集成与运维
 

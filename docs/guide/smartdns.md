@@ -2,6 +2,8 @@
 
 通过权威委派、区域拓扑与节点实时状态实现智能 `A`/`AAAA` 调度和外部 `CNAME` 分流，由独立部署的 Rust 权威实例 `openflare-dns` 提供解析服务。
 
+同一个域名要在中国大陆直连、海外走 Cloudflare，参见 [普通橙云与 Cloudflare for SaaS 分流配置](./smartdns-cloudflare.md)。
+
 ## 1. 部署与启用
 
 - **独立实例部署**：按 [部署 SmartDNS](../deployment/openflare-dns.md) 在目标主机或容器中部署 `openflare-dns`，并通过 Discovery Token 或实例令牌注册接入。
@@ -20,15 +22,17 @@
 
 ![DNS 解析指向分组与 SmartDNS 策略绑定](../assets/images/dns-resolution.png)
 
-## 3. 注册商委派与硬性约束
+## 3. 子域委派与接入要求
+
+在托管父域的 DNS 服务商处添加子域的 NS 记录。例如 `example.com` 已由 Cloudflare 托管，只需在该区域委派 `sdns`，保留注册商处的域名服务器设置。
 
 | 约束项 | 说明 |
 | :--- | :--- |
-| NS 主机名位置 | 委派记录中的 NS 主机名必须在被委派子域之外；若使用主域自身 NS，需配置 Glue 记录 |
+| NS 主机名位置 | 建议放在委派子域之外。例如用 `ns1.example.com` 管理 `sdns.example.com`，为 `ns1` 配置仅 DNS 的 A，支持 IPv6 时再加 AAAA |
 | 站点绑定方式 | 将站点域名通过 **仅 DNS**（关闭上游代理）的 `CNAME` 指向被委派子域（如 `www.example.com -> www.edge.example.com`） |
 | 传输协议 | SmartDNS 实例与防火墙必须同时放行 `53/UDP` 与 `53/TCP` |
 | Apex 根域名 | 标准 DNS 不允许根域直接设置 `CNAME`，需依赖注册商 ALIAS/ANAME/CNAME 展平或转用支持厂商的直接托管 |
-| 启用顺序 | 先确认实例在线并通过本地解析验证，再向注册商添加 `NS` 委派记录 |
+| 启用顺序 | 先确认实例在线且能应答委派域的 NS 和 SOA，再向父域添加 `NS` 委派记录 |
 
 ### 边缘节点双栈
 
@@ -86,6 +90,8 @@
 
 ### 部分地区使用外部 CDN
 
+使用 Cloudflare 时，先按 [中国大陆直连，海外走 Cloudflare](./smartdns-cloudflare.md) 配置回源。普通橙云需要验证回源查询命中了哪个分支，SaaS 还要检查自定义主机名与证书的状态。
+
 假设站点是 `www.example.com`，SmartDNS 委派域是 `sdns.example.com`。先在 CDN 绑定站点域名，配置证书和回源，复制厂商提供的目标主机名。回源地址应避开这条解析链。
 
 1. 打开 **调度策略 → 可视化流程**，先按地区或时段分流。每个动作可选节点 IP、CNAME 或 NODATA。选择 **CNAME** 后填入 `abc.cdn.example.net`，TTL 留空就沿用策略值。
@@ -131,7 +137,8 @@ dig +trace www.edge.example.com A
 
 | 现象 | 排查方向 |
 | :--- | :--- |
-| 解析超时 / `SERVFAIL` | 确认 `openflare-dns` 进程在线且防火墙同时放行 `53/UDP` 与 `53/TCP` |
+| 解析超时 / `SERVFAIL` | 检查父域委派和 NS 主机的 A、AAAA。只发布 IPv6 时，部分递归解析器可能无法访问。逐个检查权威地址的 `53/UDP` 和 `53/TCP` |
+| 海外解析到 Cloudflare，访问业务域名却报 Error 1000 | 检查 [Cloudflare 分流配置](./smartdns-cloudflare.md)，确认回源查询没有再次指向橙云。用业务域名验证 HTTPS |
 | 实例在线，但无法模拟或启用 CNAME 策略 | 心跳和控制连接相互独立。若启动日志出现 `Could not automatically determine the process-level CryptoProvider`，请更新并重启受影响的权威实例，确认日志出现 `connected SmartDNS control WebSocket`，再运行决策模拟。 |
 | 返回 `NXDOMAIN` | 检查委派域名是否已启用，以及站点路由或全局记录是否已绑定到 SmartDNS |
 | 命中节点与预期不符 | 确认客户端公网 IP 具备 GeoIP/ASN 信息，并检查节点状态或策略过滤条件是否排除了目标节点 |
