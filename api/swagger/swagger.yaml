@@ -3368,15 +3368,186 @@ definitions:
       window:
         type: string
     type: object
+  apps_openflare_automation.SmartDNSPolicyConfig:
+    properties:
+      filters:
+        $ref: '#/definitions/apps_openflare_smartdns.PolicyFilters'
+      graph:
+        $ref: '#/definitions/apps_openflare_smartdns.FlowGraph'
+      max_answers:
+        type: integer
+      mode:
+        type: string
+      ttl:
+        type: integer
+      use_tag_weights:
+        type: boolean
+      weights:
+        $ref: '#/definitions/apps_openflare_smartdns.PolicyWeights'
+    type: object
+  apps_openflare_automation.SmartDNSPolicyDetail:
+    properties:
+      cname_targets:
+        items:
+          type: string
+        type: array
+      config:
+        $ref: '#/definitions/apps_openflare_smartdns.PolicyConfig'
+      created_at:
+        type: string
+      description:
+        type: string
+      enabled:
+        type: boolean
+      fallback_node_ids:
+        items:
+          type: string
+        type: array
+      fallback_strategy:
+        type: string
+      id:
+        type: integer
+      is_default:
+        type: boolean
+      jdm_json:
+        type: string
+      max_answers:
+        type: integer
+      name:
+        type: string
+      priority:
+        type: integer
+      revision:
+        type: integer
+      scope_domains:
+        items:
+          type: string
+        type: array
+      scope_type:
+        type: string
+      strategy_type:
+        type: string
+      ttl:
+        type: integer
+      updated_at:
+        type: string
+    type: object
   apps_openflare_automation.SmartDNSPolicyList:
     properties:
+      detail:
+        $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicyDetail'
       results:
         items:
           $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicySummary'
         type: array
     type: object
+  apps_openflare_automation.SmartDNSPolicySaveBody:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicyConfig'
+        description: Structured scoring weights, filters/exclusions, and optional
+          flow graph (config.graph takes precedence over jdm_json).
+      description:
+        description: Optional policy description.
+        maxLength: 255
+        type: string
+      dry_run:
+        description: Validate, compile, and check CNAME route conflicts without persisting
+          changes.
+        type: boolean
+      enabled:
+        description: Whether the policy is active (defaults to true on create; preserved
+          on update when omitted).
+        type: boolean
+      fallback_node_ids:
+        description: Edge node registration IDs used when fallback_strategy is static_nodes.
+        items:
+          type: string
+        type: array
+      fallback_strategy:
+        description: 'Fallback strategy when primary candidates are empty: smart (default),
+          load_balance, static_nodes, or all_healthy.'
+        enum:
+        - smart
+        - load_balance
+        - static_nodes
+        - all_healthy
+        type: string
+      is_default:
+        description: Promote as the sole enabled default policy (defaults to false
+          on create; preserved on update when omitted).
+        type: boolean
+      jdm_json:
+        description: Raw zen-engine JDM JSON when customizing rules directly without
+          config.graph.
+        maxLength: 100000
+        type: string
+      max_answers:
+        description: Maximum A/AAAA records per response (1 to 16; omit for 1).
+        maximum: 16
+        minimum: 1
+        type: integer
+      name:
+        description: Policy display name (1 to 128 characters).
+        maxLength: 128
+        minLength: 1
+        type: string
+      policy_id:
+        description: Optional decimal policy ID; omit to create or supply to replace
+          an existing policy.
+        type: string
+      priority:
+        description: Evaluation priority (lower values evaluate earlier; 0 defaults
+          to 100).
+        maximum: 1000000
+        minimum: 0
+        type: integer
+      scope_domains:
+        description: Exact or wildcard hostnames matched when scope_type is domains.
+        items:
+          type: string
+        type: array
+      scope_type:
+        description: 'Domain scope mode: all (default) or domains.'
+        enum:
+        - all
+        - domains
+        type: string
+      strategy_type:
+        description: 'Scheduling strategy: smart (default), load_balance, or custom.'
+        enum:
+        - smart
+        - load_balance
+        - custom
+        type: string
+      ttl:
+        description: Default answer TTL in seconds (10 to 86400; omit for 60).
+        maximum: 86400
+        minimum: 10
+        type: integer
+    required:
+    - name
+    type: object
+  apps_openflare_automation.SmartDNSPolicySaveResult:
+    properties:
+      cname_targets:
+        items:
+          type: string
+        type: array
+      compiled_jdm:
+        type: string
+      policy:
+        $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicyDetail'
+      state:
+        type: string
+    type: object
   apps_openflare_automation.SmartDNSPolicySummary:
     properties:
+      cname_targets:
+        items:
+          type: string
+        type: array
       countries:
         items:
           type: string
@@ -22414,7 +22585,8 @@ paths:
   /api/v1/automation/smartdns/policies:
     get:
       description: List all configured SmartDNS routing policies in priority order,
-        or pass policy_id to read one policy and its compiled JDM model.
+        or pass policy_id to include full detail (config with flow graph/exclusions,
+        cname_targets, and compiled JDM model).
       operationId: openflare_smartdns_policy_list
       parameters:
       - description: Optional decimal SmartDNS policy ID
@@ -22465,6 +22637,134 @@ paths:
           policy_id:
             pattern: ^[1-9][0-9]{0,18}$
         scope: dns:read
+    post:
+      consumes:
+      - application/json
+      description: Create a preset or custom SmartDNS policy (flow graph in config.graph
+        or raw jdm_json), supply policy_id to replace an existing policy, or set dry_run=true
+        to validate and compile without persisting. Enabling a policy with CNAME targets
+        requires all non-quarantined openflare-dns instances to be connected and CNAME-capable.
+      operationId: openflare_smartdns_policy_save
+      parameters:
+      - description: SmartDNS routing policy definition
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicySaveBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_automation.SmartDNSPolicySaveResult'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+      security:
+      - AutomationBearer: []
+      summary: Create, update, or validate a SmartDNS routing policy
+      tags:
+      - automation
+      x-automation:
+        cli: smartdns policy-save
+        effect: write
+        parameters:
+          fallback_node_ids:
+            maxItems: 256
+            minItems: 0
+          policy_id:
+            pattern: ^[1-9][0-9]{0,18}$
+          scope_domains:
+            maxItems: 256
+            minItems: 0
+        scope: dns:write
+  /api/v1/automation/smartdns/policies/{policy_id}:
+    delete:
+      description: Delete a non-default SmartDNS policy not referenced by any Cloudflare
+        SmartDNS pointing group.
+      operationId: openflare_smartdns_policy_delete
+      parameters:
+      - description: Decimal SmartDNS policy ID
+        in: path
+        name: policy_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_automation.SmartDNSResourceState'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/apps_openflare_automation.OperationResponse'
+      security:
+      - AutomationBearer: []
+      summary: Delete a custom SmartDNS routing policy
+      tags:
+      - automation
+      x-automation:
+        cli: smartdns policy-delete
+        effect: write
+        parameters:
+          policy_id:
+            pattern: ^[1-9][0-9]{0,18}$
+        scope: dns:write
   /api/v1/automation/smartdns/policies/{policy_id}/default:
     post:
       description: Promote a SmartDNS routing policy as the cluster default policy.

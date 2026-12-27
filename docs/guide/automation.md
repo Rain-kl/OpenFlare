@@ -46,7 +46,7 @@ MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`
 
 ## 3. 常用任务速查
 
-> 全部 **94** 个同步对齐的 MCP 工具与 CLI 契约命令、6 个 CLI 扩展命令以及 242 原接口精简对照台账，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
+> 全部 **96** 个同步对齐的 MCP 工具与 CLI 契约命令、6 个 CLI 扩展命令以及 242 原接口精简对照台账，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
 
 | 任务 | CLI 命令（MCP 工具与 CLI 同步对应，前缀 `openflare_`） |
 | :--- | :--- |
@@ -58,7 +58,7 @@ MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`
 | 站点流量总览 | `site overview` 查看头部站点、请求量与状态码分布（如 `--hours 168` 查近 7 天）；全局与 Zone 流量汇总执行 `metrics traffic`，IP 维度分析执行 `logs ip-stats` |
 | 节点健康、日志与监控 | 执行 `node list --include-health`（或 `--node-record-id`）、`node control`、`node metrics --include-ping`、`node-tag list`、`logs list` 与 `apply-logs list` |
 | 边缘节点远程执行 | 按 [服务端部署](../deployment/server.md) 开启配置开关后使用 `exec run` 与 `exec list`（传 `--task-id` 轮询结果，需 `exec:write` / `exec:read`） |
-| 性能、探测与调度延伸 | 已同步支持 `origin list`/`save`/`delete`、`performance list`/`update`/`assign`、`ping list`/`save`/`delete`、`tunnel *`、`smartdns *`、`cf *` 及 `topology get`/`nettools matrix`/`nettools predict` |
+| 性能、探测与调度延伸 | 已同步支持 `origin list`/`save`/`delete`、`performance list`/`update`/`assign`、`ping list`/`save`/`delete`、`tunnel *`、`smartdns policies`/`policy-save`/`policy-delete`/`policy-default`/`simulate`/`instances`/`instance-control`/`overview`、`cf *` 及 `topology get`/`nettools matrix`/`nettools predict` |
 
 ## 4. 关键参数与权限提示
 
@@ -75,6 +75,7 @@ openflare node list --node-type edge_node --status online --include-health
 - `site update` 的 `limits` 中传 `0` 或 `""` 表示继承默认阈值，传 `-1` / `"-1"` 表示关闭该限流；`site set-auth` 支持 `--password-stdin`，切回 `off` 会清除口令。
 - WAF、攻击组、IP 组与 PoW 分别依赖 `security:read` / `security:write` 作用域；升级后已连接 OAuth 须重新授权生效。
 - `site overview` 默认返回近 24 小时前 50 个站点（大结果按 `until` + `next_offset` 翻页），并可通过 `unmatched_requests` 排查未绑定域名的访问。
+- `smartdns policies --policy-id "$ID"` 在 `detail` 返回完整 `config`（含决策流图与排除项）、`cname_targets` 与编译后 JDM；`smartdns policy-save` 可传 `--config`（`config.graph`）或 `--jdm-json` 创建/更新自定义策略，加 `--dry-run true` 预校验而不落库；启用含外部 CNAME 目标的策略前须确保所有未隔离 `openflare-dns` 实例已连接并支持 CNAME；`smartdns policy-delete` 仅允许删除非默认且未被 Cloudflare 分组引用的策略。
 
 ## 5. 生成边缘函数部署包
 

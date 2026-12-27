@@ -117,3 +117,46 @@ func TestCLIRegistersAllOperations(t *testing.T) {
 		require.Equal(t, sub[1], cmd.Name())
 	}
 }
+
+func TestSmartDNSPolicyCommandsSendExpectedRequests(t *testing.T) {
+	const instanceID = "of_cli_dns_test"
+	var method, path string
+	var body []byte
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		method = request.Method
+		path = request.URL.Path
+		body, _ = io.ReadAll(request.Body)
+		writer.Header().Set(automationcontract.InstanceHeader, instanceID)
+		_, _ = io.WriteString(writer, `{"error_msg":"","data":{"state":"validated"}}`)
+	}))
+	t.Cleanup(server.Close)
+	previous := httpClient
+	httpClient = server.Client()
+	t.Cleanup(func() { httpClient = previous })
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	keyring.MockInit()
+	require.NoError(t, storeProfile(defaultProfile, connectionProfile{
+		Origin: server.URL, Prefix: "/api", InstanceID: instanceID,
+		Token: oauthTokens{AccessToken: "dns-access", ExpiresAt: time.Now().Add(time.Minute)},
+	}))
+
+	invoke := func(arguments ...string) error {
+		command := rootCommand()
+		var output bytes.Buffer
+		command.SetOut(&output)
+		command.SetErr(&output)
+		command.SetArgs(arguments)
+		return command.ExecuteContext(t.Context())
+	}
+
+	configJSON := `{"graph":{"nodes":[{"id":"in","type":"input"},{"id":"act","type":"action","data":{"mode":"smart"}},{"id":"out","type":"output"}],"edges":[{"id":"e1","source":"in","target":"act"},{"id":"e2","source":"act","target":"out"}]}}`
+	require.NoError(t, invoke("smartdns", "policy-save", "--dry-run", "true", "--name", "Custom Policy", "--strategy-type", "custom", "--scope-domains", `["app.example.com"]`, "--config", configJSON))
+	require.Equal(t, http.MethodPost, method)
+	require.Equal(t, "/api/v1/automation/smartdns/policies", path)
+	require.JSONEq(t, `{"dry_run":true,"name":"Custom Policy","strategy_type":"custom","scope_domains":["app.example.com"],"config":`+configJSON+`}`, string(body))
+
+	require.NoError(t, invoke("smartdns", "policy-delete", "--policy-id", "7"))
+	require.Equal(t, http.MethodDelete, method)
+	require.Equal(t, "/api/v1/automation/smartdns/policies/7", path)
+}

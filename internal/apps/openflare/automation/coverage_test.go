@@ -25,7 +25,7 @@ import (
 
 func TestCatalogOperationsAndSecurityBoundaries(t *testing.T) {
 	ops := automationcontract.Operations()
-	require.Equal(t, 94, len(ops))
+	require.Equal(t, 96, len(ops))
 
 	mcpCount, cliCount := 0, 0
 	for _, op := range ops {
@@ -36,8 +36,8 @@ func TestCatalogOperationsAndSecurityBoundaries(t *testing.T) {
 			cliCount++
 		}
 	}
-	require.Equal(t, 94, mcpCount)
-	require.Equal(t, 94, cliCount)
+	require.Equal(t, 96, mcpCount)
+	require.Equal(t, 96, cliCount)
 	require.LessOrEqual(t, mcpCount, cliCount)
 
 	bound := make(map[string]struct{}, len(bindings()))

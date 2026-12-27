@@ -11449,6 +11449,42 @@
     }
   },
   {
+    "id": "openflare_smartdns_policy_delete",
+    "cli": "smartdns policy-delete",
+    "transports": [
+      "cli",
+      "mcp"
+    ],
+    "method": "DELETE",
+    "path": "/smartdns/policies/{policy_id}",
+    "scope": "dns:write",
+    "effect": "write",
+    "description": "Delete a non-default SmartDNS policy not referenced by any Cloudflare SmartDNS pointing group.",
+    "parameters": [
+      {
+        "name": "policy_id",
+        "in": "path",
+        "required": true,
+        "description": "Decimal SmartDNS policy ID",
+        "schema": {
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "type": "string"
+        }
+      }
+    ],
+    "output": {
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "id": "openflare_smartdns_policy_list",
     "cli": "smartdns policies",
     "transports": [
@@ -11459,7 +11495,7 @@
     "path": "/smartdns/policies",
     "scope": "dns:read",
     "effect": "read",
-    "description": "List all configured SmartDNS routing policies in priority order, or pass policy_id to read one policy and its compiled JDM model.",
+    "description": "List all configured SmartDNS routing policies in priority order, or pass policy_id to include full detail (config with flow graph/exclusions, cname_targets, and compiled JDM model).",
     "parameters": [
       {
         "name": "policy_id",
@@ -11473,9 +11509,409 @@
     ],
     "output": {
       "properties": {
+        "detail": {
+          "properties": {
+            "cname_targets": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "config": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "exclude": {
+                      "properties": {
+                        "countries": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "node_ids": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "tags": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "node_ids": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "graph": {
+                  "properties": {
+                    "edges": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "source_handle": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nodes": {
+                      "items": {
+                        "properties": {
+                          "data": {
+                            "properties": {
+                              "backup": {
+                                "properties": {
+                                  "filters": {
+                                    "properties": {
+                                      "countries": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "exclude": {
+                                        "properties": {
+                                          "countries": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "node_ids": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "tags": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "node_ids": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "tags": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "max_answers": {
+                                    "type": "integer"
+                                  },
+                                  "overflow": {
+                                    "type": "boolean"
+                                  },
+                                  "ttl": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "cases": {
+                                "items": {
+                                  "properties": {
+                                    "condition": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "match": {
+                                      "items": {
+                                        "properties": {
+                                          "end": {
+                                            "type": "string"
+                                          },
+                                          "field": {
+                                            "type": "string"
+                                          },
+                                          "operator": {
+                                            "type": "string"
+                                          },
+                                          "start": {
+                                            "type": "string"
+                                          },
+                                          "time_zone": {
+                                            "type": "string"
+                                          },
+                                          "values": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "filters": {
+                                "properties": {
+                                  "countries": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "exclude": {
+                                    "properties": {
+                                      "countries": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "node_ids": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "tags": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "node_ids": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "tags": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "hit_policy": {
+                                "type": "string"
+                              },
+                              "max_answers": {
+                                "type": "integer"
+                              },
+                              "mode": {
+                                "type": "string"
+                              },
+                              "no_data": {
+                                "type": "boolean"
+                              },
+                              "strict_pool": {
+                                "type": "boolean"
+                              },
+                              "target_cname": {
+                                "type": "string"
+                              },
+                              "ttl": {
+                                "type": "integer"
+                              },
+                              "use_tag_weights": {
+                                "type": "boolean"
+                              },
+                              "weights": {
+                                "properties": {
+                                  "geo": {
+                                    "type": "number"
+                                  },
+                                  "latency": {
+                                    "type": "number"
+                                  },
+                                  "load": {
+                                    "type": "number"
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "position": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": {
+                            "description": "input | condition | action | output",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "max_answers": {
+                  "type": "integer"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "ttl": {
+                  "type": "integer"
+                },
+                "use_tag_weights": {
+                  "type": "boolean"
+                },
+                "weights": {
+                  "properties": {
+                    "geo": {
+                      "type": "number"
+                    },
+                    "latency": {
+                      "type": "number"
+                    },
+                    "load": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "fallback_node_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fallback_strategy": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "is_default": {
+              "type": "boolean"
+            },
+            "jdm_json": {
+              "type": "string"
+            },
+            "max_answers": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope_domains": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "scope_type": {
+              "type": "string"
+            },
+            "strategy_type": {
+              "type": "string"
+            },
+            "ttl": {
+              "type": "integer"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "results": {
           "items": {
             "properties": {
+              "cname_targets": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "countries": {
                 "items": {
                   "type": "string"
@@ -11567,6 +12003,941 @@
             "type": "object"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "id": "openflare_smartdns_policy_save",
+    "cli": "smartdns policy-save",
+    "transports": [
+      "cli",
+      "mcp"
+    ],
+    "method": "POST",
+    "path": "/smartdns/policies",
+    "scope": "dns:write",
+    "effect": "write",
+    "description": "Create a preset or custom SmartDNS policy (flow graph in config.graph or raw jdm_json), supply policy_id to replace an existing policy, or set dry_run=true to validate and compile without persisting. Enabling a policy with CNAME targets requires all non-quarantined openflare-dns instances to be connected and CNAME-capable.",
+    "parameters": [
+      {
+        "name": "config",
+        "in": "body",
+        "description": "Structured scoring weights, filters/exclusions, and optional flow graph (config.graph takes precedence over jdm_json).",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "filters": {
+              "additionalProperties": false,
+              "properties": {
+                "countries": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "exclude": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "node_ids": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "node_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "graph": {
+              "additionalProperties": false,
+              "properties": {
+                "edges": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "source_handle": {
+                        "type": "string"
+                      },
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "nodes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "data": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "backup": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "filters": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "countries": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "exclude": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "countries": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "node_ids": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "tags": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "node_ids": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "tags": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "max_answers": {
+                                "type": "integer"
+                              },
+                              "overflow": {
+                                "type": "boolean"
+                              },
+                              "ttl": {
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "cases": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "condition": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "match": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "end": {
+                                        "type": "string"
+                                      },
+                                      "field": {
+                                        "type": "string"
+                                      },
+                                      "operator": {
+                                        "type": "string"
+                                      },
+                                      "start": {
+                                        "type": "string"
+                                      },
+                                      "time_zone": {
+                                        "type": "string"
+                                      },
+                                      "values": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "filters": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "countries": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "exclude": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "countries": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "node_ids": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "tags": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "node_ids": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "hit_policy": {
+                            "type": "string"
+                          },
+                          "max_answers": {
+                            "type": "integer"
+                          },
+                          "mode": {
+                            "type": "string"
+                          },
+                          "no_data": {
+                            "type": "boolean"
+                          },
+                          "strict_pool": {
+                            "type": "boolean"
+                          },
+                          "target_cname": {
+                            "type": "string"
+                          },
+                          "ttl": {
+                            "type": "integer"
+                          },
+                          "use_tag_weights": {
+                            "type": "boolean"
+                          },
+                          "weights": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "geo": {
+                                "type": "number"
+                              },
+                              "latency": {
+                                "type": "number"
+                              },
+                              "load": {
+                                "type": "number"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "position": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": {
+                        "description": "input | condition | action | output",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "max_answers": {
+              "type": "integer"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "ttl": {
+              "type": "integer"
+            },
+            "use_tag_weights": {
+              "type": "boolean"
+            },
+            "weights": {
+              "additionalProperties": false,
+              "properties": {
+                "geo": {
+                  "type": "number"
+                },
+                "latency": {
+                  "type": "number"
+                },
+                "load": {
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      {
+        "name": "description",
+        "in": "body",
+        "description": "Optional policy description.",
+        "schema": {
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      {
+        "name": "dry_run",
+        "in": "body",
+        "description": "Validate, compile, and check CNAME route conflicts without persisting changes.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      {
+        "name": "enabled",
+        "in": "body",
+        "description": "Whether the policy is active (defaults to true on create; preserved on update when omitted).",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      {
+        "name": "fallback_node_ids",
+        "in": "body",
+        "description": "Edge node registration IDs used when fallback_strategy is static_nodes.",
+        "schema": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      {
+        "name": "fallback_strategy",
+        "in": "body",
+        "description": "Fallback strategy when primary candidates are empty: smart (default), load_balance, static_nodes, or all_healthy.",
+        "schema": {
+          "enum": [
+            "smart",
+            "load_balance",
+            "static_nodes",
+            "all_healthy"
+          ],
+          "type": "string"
+        }
+      },
+      {
+        "name": "is_default",
+        "in": "body",
+        "description": "Promote as the sole enabled default policy (defaults to false on create; preserved on update when omitted).",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      {
+        "name": "jdm_json",
+        "in": "body",
+        "description": "Raw zen-engine JDM JSON when customizing rules directly without config.graph.",
+        "schema": {
+          "maxLength": 100000,
+          "type": "string"
+        }
+      },
+      {
+        "name": "max_answers",
+        "in": "body",
+        "description": "Maximum A/AAAA records per response (1 to 16; omit for 1).",
+        "schema": {
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      {
+        "name": "name",
+        "in": "body",
+        "required": true,
+        "description": "Policy display name (1 to 128 characters).",
+        "schema": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      {
+        "name": "policy_id",
+        "in": "body",
+        "description": "Optional decimal policy ID; omit to create or supply to replace an existing policy.",
+        "schema": {
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "type": "string"
+        }
+      },
+      {
+        "name": "priority",
+        "in": "body",
+        "description": "Evaluation priority (lower values evaluate earlier; 0 defaults to 100).",
+        "schema": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      {
+        "name": "scope_domains",
+        "in": "body",
+        "description": "Exact or wildcard hostnames matched when scope_type is domains.",
+        "schema": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      {
+        "name": "scope_type",
+        "in": "body",
+        "description": "Domain scope mode: all (default) or domains.",
+        "schema": {
+          "enum": [
+            "all",
+            "domains"
+          ],
+          "type": "string"
+        }
+      },
+      {
+        "name": "strategy_type",
+        "in": "body",
+        "description": "Scheduling strategy: smart (default), load_balance, or custom.",
+        "schema": {
+          "enum": [
+            "smart",
+            "load_balance",
+            "custom"
+          ],
+          "type": "string"
+        }
+      },
+      {
+        "name": "ttl",
+        "in": "body",
+        "description": "Default answer TTL in seconds (10 to 86400; omit for 60).",
+        "schema": {
+          "maximum": 86400,
+          "minimum": 10,
+          "type": "integer"
+        }
+      }
+    ],
+    "output": {
+      "properties": {
+        "cname_targets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "compiled_jdm": {
+          "type": "string"
+        },
+        "policy": {
+          "properties": {
+            "cname_targets": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "config": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "exclude": {
+                      "properties": {
+                        "countries": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "node_ids": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "tags": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "node_ids": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "graph": {
+                  "properties": {
+                    "edges": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "source_handle": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nodes": {
+                      "items": {
+                        "properties": {
+                          "data": {
+                            "properties": {
+                              "backup": {
+                                "properties": {
+                                  "filters": {
+                                    "properties": {
+                                      "countries": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "exclude": {
+                                        "properties": {
+                                          "countries": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "node_ids": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "tags": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "node_ids": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "tags": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "max_answers": {
+                                    "type": "integer"
+                                  },
+                                  "overflow": {
+                                    "type": "boolean"
+                                  },
+                                  "ttl": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "cases": {
+                                "items": {
+                                  "properties": {
+                                    "condition": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "match": {
+                                      "items": {
+                                        "properties": {
+                                          "end": {
+                                            "type": "string"
+                                          },
+                                          "field": {
+                                            "type": "string"
+                                          },
+                                          "operator": {
+                                            "type": "string"
+                                          },
+                                          "start": {
+                                            "type": "string"
+                                          },
+                                          "time_zone": {
+                                            "type": "string"
+                                          },
+                                          "values": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "filters": {
+                                "properties": {
+                                  "countries": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "exclude": {
+                                    "properties": {
+                                      "countries": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "node_ids": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "tags": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "node_ids": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "tags": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "hit_policy": {
+                                "type": "string"
+                              },
+                              "max_answers": {
+                                "type": "integer"
+                              },
+                              "mode": {
+                                "type": "string"
+                              },
+                              "no_data": {
+                                "type": "boolean"
+                              },
+                              "strict_pool": {
+                                "type": "boolean"
+                              },
+                              "target_cname": {
+                                "type": "string"
+                              },
+                              "ttl": {
+                                "type": "integer"
+                              },
+                              "use_tag_weights": {
+                                "type": "boolean"
+                              },
+                              "weights": {
+                                "properties": {
+                                  "geo": {
+                                    "type": "number"
+                                  },
+                                  "latency": {
+                                    "type": "number"
+                                  },
+                                  "load": {
+                                    "type": "number"
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "position": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": {
+                            "description": "input | condition | action | output",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "max_answers": {
+                  "type": "integer"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "ttl": {
+                  "type": "integer"
+                },
+                "use_tag_weights": {
+                  "type": "boolean"
+                },
+                "weights": {
+                  "properties": {
+                    "geo": {
+                      "type": "number"
+                    },
+                    "latency": {
+                      "type": "number"
+                    },
+                    "load": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "fallback_node_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fallback_strategy": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "is_default": {
+              "type": "boolean"
+            },
+            "jdm_json": {
+              "type": "string"
+            },
+            "max_answers": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope_domains": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "scope_type": {
+              "type": "string"
+            },
+            "strategy_type": {
+              "type": "string"
+            },
+            "ttl": {
+              "type": "integer"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
         }
       },
       "type": "object"

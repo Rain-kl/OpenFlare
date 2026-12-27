@@ -43,7 +43,7 @@ Isolate multiple environments with `--profile <name>`; pass JSON values for obje
 | Site traffic overview | Run `site overview` (`openflare_site_overview`) for top hosts, totals, and status codes (`--hours 168` for 7 days), `metrics traffic` (`--zone-id` supported), or `logs ip-stats` |
 | Nodes, metrics & logs | Run `node list --include-health` (or `--node-record-id`), `node control`, `node metrics --include-ping`, `node-tag list`, `logs list`, and `apply-logs list` |
 | Edge remote exec | After enabling webshell in [Server deployment](../deployment/server.md), run `exec run` and poll with `exec list --task-id TASK_ID` (`exec:write` / `exec:read`) |
-| Origins, probes & routing | Run `origin *`, `performance *`, `ping *`, `tunnel *`, `smartdns *`, `cf *`, `topology get`, `nettools matrix`, and `nettools predict` across CLI and MCP alike |
+| Origins, probes & routing | Run `origin *`, `performance *`, `ping *`, `tunnel *`, `smartdns policies`/`policy-save`/`policy-delete`/`policy-default`/`simulate`/`instances`/`instance-control`/`overview`, `cf *`, `topology get`, `nettools matrix`, and `nettools predict` across CLI and MCP alike |
 
 ## 4. Key Flags & Scope Rules
 

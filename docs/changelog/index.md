@@ -26,6 +26,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- MCP 与 `openflare` CLI 新增自定义 SmartDNS 策略控制能力：新增 `openflare_smartdns_policy_save`（`smartdns policy-save`，支持预设策略、`config.graph` 自定义决策流、原始 `jdm_json` 以及 `dry_run` 预校验）与 `openflare_smartdns_policy_delete`（`smartdns policy-delete`，阻止删除默认策略或被 Cloudflare 分组引用的策略）；`openflare_smartdns_policy_list`（`smartdns policies`）汇总返回 `cname_targets`，传入 `policy_id` 时在 `detail` 返回完整 `config`（含决策流图与排除项）便于无损回写（契约操作总数由 94 增至 96）。
 - SmartDNS 可按地区、运营商或时段返回外部 CNAME。修改调度规则时仅显示关联分组和域名数量，点击「查看详情」可展开名单。模拟器可并列查看 A、AAAA 应答，也可单查 CNAME 或指定时间。启用前请先升级并连接全部权威实例。修复新建停用策略可能被自动启用的问题。
 - Edge 可分别上报 IPv4、IPv6 和本地监听情况，支持独立指定和恢复自动地址。同一台双栈节点可同时参与 SmartDNS 的 A 和 AAAA 调度。
 

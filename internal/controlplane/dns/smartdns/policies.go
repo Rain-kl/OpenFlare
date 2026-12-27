@@ -230,6 +230,32 @@ func ValidatePolicyGraph(input PolicyValidateInput) (*PolicyValidateResult, erro
 	}, nil
 }
 
+// PreviewPolicy validates, compiles, and checks CNAME route conflicts for a policy write without persisting it.
+func PreviewPolicy(ctx context.Context, id uint, input PolicyInput, check AliasCheck) (*PolicyValidateResult, error) {
+	var existing *store.Policy
+	if id > 0 {
+		var err error
+		existing, err = store.GetDNSPolicyByID(ctx, id)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
+			}
+			return nil, err
+		}
+	}
+	item, err := buildPolicyModel(existing, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPublication(ctx, id, item.JDMJSON, true, check); err != nil {
+		return nil, err
+	}
+	return &PolicyValidateResult{
+		Valid:       true,
+		CompiledJDM: item.JDMJSON,
+	}, nil
+}
+
 const (
 	policyChangedReason     = "policy_changed"
 	maxPolicyNameLength     = 128

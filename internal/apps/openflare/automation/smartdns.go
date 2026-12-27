@@ -25,6 +25,12 @@ type SmartDNSOverview = smartdns.OverviewResult
 // SmartDNSInstanceUpdateResult aliases cpdns.InstanceUpdateResult for Swagger documentation resolution.
 type SmartDNSInstanceUpdateResult = cpdns.InstanceUpdateResult
 
+// SmartDNSPolicyConfig aliases cpdns.PolicyConfig for Swagger documentation resolution.
+type SmartDNSPolicyConfig = cpdns.PolicyConfig
+
+// SmartDNSPolicyDetail aliases cpdns.PolicyView for Swagger documentation resolution.
+type SmartDNSPolicyDetail = cpdns.PolicyView
+
 // SmartDNSInstanceSafe exposes SmartDNS worker instance metadata without access tokens or install commands.
 type SmartDNSInstanceSafe struct {
 	ID                    uint       `json:"id"`
@@ -91,13 +97,59 @@ type SmartDNSPolicySummary struct {
 	Countries        []string `json:"countries,omitempty"`
 	Tags             []string `json:"tags,omitempty"`
 	HasGraph         bool     `json:"has_graph"`
+	CNAMETargets     []string `json:"cname_targets,omitempty"`
 	JDMJSON          string   `json:"jdm_json"`
 	Revision         int      `json:"revision"`
 }
 
-// SmartDNSPolicyList wraps configured SmartDNS policies.
+// SmartDNSPolicyList wraps configured SmartDNS policies and optional single-policy detail.
 type SmartDNSPolicyList struct {
 	Results []SmartDNSPolicySummary `json:"results"`
+	Detail  *SmartDNSPolicyDetail   `json:"detail,omitempty"`
+}
+
+// SmartDNSPolicySaveBody defines create, update, or dry-run validation fields for a SmartDNS routing policy.
+type SmartDNSPolicySaveBody struct {
+	// Optional decimal policy ID; omit to create or supply to replace an existing policy.
+	PolicyID string `json:"policy_id,omitempty" pattern:"^[1-9][0-9]{0,18}$"`
+	// Validate, compile, and check CNAME route conflicts without persisting changes.
+	DryRun bool `json:"dry_run,omitempty"`
+	// Policy display name (1 to 128 characters).
+	Name string `json:"name" binding:"required" minLength:"1" maxLength:"128"`
+	// Optional policy description.
+	Description string `json:"description,omitempty" maxLength:"255"`
+	// Domain scope mode: all (default) or domains.
+	ScopeType string `json:"scope_type,omitempty" enums:"all,domains"`
+	// Exact or wildcard hostnames matched when scope_type is domains.
+	ScopeDomains []string `json:"scope_domains,omitempty"`
+	// Scheduling strategy: smart (default), load_balance, or custom.
+	StrategyType string `json:"strategy_type,omitempty" enums:"smart,load_balance,custom"`
+	// Evaluation priority (lower values evaluate earlier; 0 defaults to 100).
+	Priority int `json:"priority,omitempty" minimum:"0" maximum:"1000000"`
+	// Default answer TTL in seconds (10 to 86400; omit for 60).
+	TTL int `json:"ttl,omitempty" minimum:"10" maximum:"86400"`
+	// Maximum A/AAAA records per response (1 to 16; omit for 1).
+	MaxAnswers int `json:"max_answers,omitempty" minimum:"1" maximum:"16"`
+	// Whether the policy is active (defaults to true on create; preserved on update when omitted).
+	Enabled *bool `json:"enabled,omitempty"`
+	// Promote as the sole enabled default policy (defaults to false on create; preserved on update when omitted).
+	IsDefault *bool `json:"is_default,omitempty"`
+	// Fallback strategy when primary candidates are empty: smart (default), load_balance, static_nodes, or all_healthy.
+	FallbackStrategy string `json:"fallback_strategy,omitempty" enums:"smart,load_balance,static_nodes,all_healthy"`
+	// Edge node registration IDs used when fallback_strategy is static_nodes.
+	FallbackNodeIDs []string `json:"fallback_node_ids,omitempty"`
+	// Structured scoring weights, filters/exclusions, and optional flow graph (config.graph takes precedence over jdm_json).
+	Config *SmartDNSPolicyConfig `json:"config,omitempty"`
+	// Raw zen-engine JDM JSON when customizing rules directly without config.graph.
+	JDMJSON string `json:"jdm_json,omitempty" maxLength:"100000"`
+}
+
+// SmartDNSPolicySaveResult confirms a saved or dry-run validated SmartDNS routing policy.
+type SmartDNSPolicySaveResult struct {
+	Policy       *SmartDNSPolicyDetail `json:"policy,omitempty"`
+	CompiledJDM  string                `json:"compiled_jdm,omitempty"`
+	CNAMETargets []string              `json:"cname_targets,omitempty"`
+	State        string                `json:"state"`
 }
 
 // SmartDNSResourceState confirms state updates on a SmartDNS record.
@@ -141,6 +193,8 @@ func registerSmartDNSBindings(handlers map[string]operationFunc) {
 	handlers["openflare_smartdns_instance_list"] = listSmartDNSInstances
 	handlers["openflare_smartdns_instance_control"] = controlSmartDNSInstances
 	handlers["openflare_smartdns_policy_list"] = listSmartDNSPolicies
+	handlers["openflare_smartdns_policy_save"] = saveSmartDNSPolicy
+	handlers["openflare_smartdns_policy_delete"] = deleteSmartDNSPolicy
 	handlers["openflare_smartdns_policy_set_default"] = setDefaultSmartDNSPolicy
 }
 
@@ -190,6 +244,7 @@ func summarizeSmartDNSPolicy(p *cpdns.PolicyView) SmartDNSPolicySummary {
 		Countries:        p.Config.Filters.Countries,
 		Tags:             p.Config.Filters.Tags,
 		HasGraph:         p.Config.Graph != nil,
+		CNAMETargets:     p.CNAMETargets,
 		JDMJSON:          p.JDMJSON,
 		Revision:         p.Revision,
 	}
@@ -348,7 +403,7 @@ func controlSmartDNSInstances(ctx context.Context, _ identity, input map[string]
 
 // @ID openflare_smartdns_policy_list
 // @Summary List SmartDNS routing policies or inspect one policy
-// @Description List all configured SmartDNS routing policies in priority order, or pass policy_id to read one policy and its compiled JDM model.
+// @Description List all configured SmartDNS routing policies in priority order, or pass policy_id to include full detail (config with flow graph/exclusions, cname_targets, and compiled JDM model).
 // @Tags automation
 // @Produce json
 // @Security AutomationBearer
@@ -367,7 +422,11 @@ func listSmartDNSPolicies(ctx context.Context, _ identity, input map[string]stri
 		if err != nil {
 			return nil, resourceFailure(ctx, "get smartdns policy", err)
 		}
-		return SmartDNSPolicyList{Results: []SmartDNSPolicySummary{summarizeSmartDNSPolicy(item)}}, nil
+		normalizePolicyConfigSlices(&item.Config)
+		return SmartDNSPolicyList{
+			Results: []SmartDNSPolicySummary{summarizeSmartDNSPolicy(item)},
+			Detail:  item,
+		}, nil
 	}
 	items, err := cpdns.ListPolicies(ctx)
 	if err != nil {
@@ -378,6 +437,148 @@ func listSmartDNSPolicies(ctx context.Context, _ identity, input map[string]stri
 		results = append(results, summarizeSmartDNSPolicy(&items[i]))
 	}
 	return SmartDNSPolicyList{Results: results}, nil
+}
+
+// @ID openflare_smartdns_policy_save
+// @Summary Create, update, or validate a SmartDNS routing policy
+// @Description Create a preset or custom SmartDNS policy (flow graph in config.graph or raw jdm_json), supply policy_id to replace an existing policy, or set dry_run=true to validate and compile without persisting. Enabling a policy with CNAME targets requires all non-quarantined openflare-dns instances to be connected and CNAME-capable.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param body body SmartDNSPolicySaveBody true "SmartDNS routing policy definition"
+// @Success 200 {object} OperationResponse{data=SmartDNSPolicySaveResult}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"smartdns policy-save","scope":"dns:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"},"scope_domains":{"minItems":0,"maxItems":256},"fallback_node_ids":{"minItems":0,"maxItems":256}}}
+// @Router /api/v1/automation/smartdns/policies [post]
+func saveSmartDNSPolicy(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	var body SmartDNSPolicySaveBody
+	if err := decodeBodyFields("openflare_smartdns_policy_save", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	var id uint
+	if body.PolicyID != "" {
+		parsed, err := parseBodyID(body.PolicyID, "policy_id")
+		if err != nil {
+			return nil, invalidArguments(err)
+		}
+		id = parsed
+	}
+	req := cpdns.PolicyInput{
+		Name:             body.Name,
+		Description:      body.Description,
+		ScopeType:        body.ScopeType,
+		ScopeDomains:     body.ScopeDomains,
+		StrategyType:     body.StrategyType,
+		Priority:         body.Priority,
+		TTL:              body.TTL,
+		MaxAnswers:       body.MaxAnswers,
+		Enabled:          body.Enabled,
+		IsDefault:        body.IsDefault,
+		FallbackStrategy: body.FallbackStrategy,
+		FallbackNodeIDs:  body.FallbackNodeIDs,
+		JDMJSON:          body.JDMJSON,
+	}
+	if body.Config != nil {
+		req.Config = *body.Config
+	}
+	if body.DryRun {
+		res, err := cpdns.PreviewPolicy(ctx, id, req, smartdns.CheckPolicyAliasRoutes)
+		if err != nil {
+			return nil, resourceFailure(ctx, "validate smartdns policy", err)
+		}
+		return SmartDNSPolicySaveResult{
+			CompiledJDM:  res.CompiledJDM,
+			CNAMETargets: cpdns.AliasTargets(res.CompiledJDM),
+			State:        "validated",
+		}, nil
+	}
+	var (
+		saved *cpdns.PolicyView
+		err   error
+	)
+	if id > 0 {
+		saved, err = cpdns.UpdatePolicy(ctx, id, req, smartdns.CheckAliasPublication)
+	} else {
+		saved, err = cpdns.CreatePolicy(ctx, req, smartdns.CheckAliasPublication)
+	}
+	if err != nil {
+		return nil, resourceFailure(ctx, "save smartdns policy", err)
+	}
+	normalizePolicyConfigSlices(&saved.Config)
+	return SmartDNSPolicySaveResult{
+		Policy:       saved,
+		CompiledJDM:  saved.JDMJSON,
+		CNAMETargets: saved.CNAMETargets,
+		State:        savedState,
+	}, nil
+}
+
+// normalizePolicyConfigSlices replaces nil filter slices with empty slices so returned
+// policy configs round-trip cleanly against the closed JSON array schema in policy_save.
+func normalizePolicyConfigSlices(cfg *cpdns.PolicyConfig) {
+	if cfg == nil {
+		return
+	}
+	normalizePolicyFilters(&cfg.Filters)
+	if cfg.Graph == nil {
+		return
+	}
+	for i := range cfg.Graph.Nodes {
+		data := &cfg.Graph.Nodes[i].Data
+		normalizePolicyFilters(data.Filters)
+		if data.Backup != nil {
+			normalizePolicyFilters(&data.Backup.Filters)
+		}
+	}
+}
+
+func normalizePolicyFilters(filters *cpdns.PolicyFilters) {
+	if filters == nil {
+		return
+	}
+	if filters.NodeIDs == nil {
+		filters.NodeIDs = []string{}
+	}
+	if filters.Countries == nil {
+		filters.Countries = []string{}
+	}
+	if filters.Tags == nil {
+		filters.Tags = []string{}
+	}
+	if filters.Exclude != nil {
+		if filters.Exclude.NodeIDs == nil {
+			filters.Exclude.NodeIDs = []string{}
+		}
+		if filters.Exclude.Countries == nil {
+			filters.Exclude.Countries = []string{}
+		}
+		if filters.Exclude.Tags == nil {
+			filters.Exclude.Tags = []string{}
+		}
+	}
+}
+
+// @ID openflare_smartdns_policy_delete
+// @Summary Delete a custom SmartDNS routing policy
+// @Description Delete a non-default SmartDNS policy not referenced by any Cloudflare SmartDNS pointing group.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param policy_id path string true "Decimal SmartDNS policy ID"
+// @Success 200 {object} OperationResponse{data=SmartDNSResourceState}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"smartdns policy-delete","scope":"dns:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/smartdns/policies/{policy_id} [delete]
+func deleteSmartDNSPolicy(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "policy_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := cpdns.DeletePolicy(ctx, id); err != nil {
+		return nil, resourceFailure(ctx, "delete smartdns policy", err)
+	}
+	return SmartDNSResourceState{TargetID: decimalID(id), State: stateDeleted}, nil
 }
 
 // @ID openflare_smartdns_policy_set_default

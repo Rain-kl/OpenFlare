@@ -1,16 +1,16 @@
 # MCP 与 CLI 操作支持矩阵
 
-本文记录 OpenFlare MCP Server（`/mcp`）与运维 CLI（`openflare`）现行支持的操作清单、协议与认证差异、安全隔离边界，以及从历史 **242** 个全量基线精简至**稳健对齐版（94 个 MCP 工具 / 94 个 CLI 契约命令）**后的完整接口状态台账。
+本文记录 OpenFlare MCP Server（`/mcp`）与运维 CLI（`openflare`）现行支持的操作清单、协议与认证差异、安全隔离边界，以及从历史 **242** 个全量基线精简至**稳健对齐版（96 个 MCP 工具 / 96 个 CLI 契约命令）**后的完整接口状态台账。
 
-> **基线追溯原则**：本页**完整保留全部 242 个原始基线接口条目**（在原有行中直接标注现行支持状态或合并/移除去向），并为全部 **22** 个新命名的聚合操作新增台账行（合计 **264** 条记录）。同时系统强制遵循 **`MCP <= CLI`** 约束——所有暴露给 MCP 的操作均同步提供 CLI 命令（未来只允许通过 `transports: ["cli"]` 缩小 MCP 暴露面，绝不允许 MCP 超出 CLI）。
+> **基线追溯原则**：本页**完整保留全部 242 个原始基线接口条目**（在原有行中直接标注现行支持状态或合并/移除去向），并为全部 **23** 个新命名的聚合操作新增台账行（合计 **265** 条记录）。同时系统强制遵循 **`MCP <= CLI`** 约束——所有暴露给 MCP 的操作均同步提供 CLI 命令（未来只允许通过 `transports: ["cli"]` 缩小 MCP 暴露面，绝不允许 MCP 超出 CLI）。
 
 | 基线项 | 源码位置 / 统计 |
 | :--- | :--- |
 | 契约唯一真源 | [`internal/automationcontract/catalog.json`](../../internal/automationcontract/catalog.json)（由 `internal/apps/openflare/automation/` `@x-automation` 注解生成） |
 | CLI 实现入口 | [`cmd/openflare/`](../../cmd/openflare/) |
 | 控制面基线对照 | [`internal/router/v1/`](../../internal/router/v1/) |
-| 当前版本基线 | **2026-12-10（全同步精简版）**：现行契约共 **94** 个高内聚操作（全部 **94** 个同时开放给 MCP `/mcp` 与 CLI/REST，其中 **43** 只读 / **51** 写入；另有 **6** 个 CLI 本地命令；系统守卫强制 `MCP <= CLI`） |
-| 原始全量对照 | 2026-12-07 基线共 **242** 个接口：保留原 ID **72** 个（含参数扩展吸纳），新建聚合 ID **22** 个（替代 **50** 个细粒度接口），扩展吸纳 **28** 个原接口，移除归还控制台 **92** 个 |
+| 当前版本基线 | **2026-12-27（支持自定义 SmartDNS 策略）**：现行契约共 **96** 个高内聚操作（全部 **96** 个同时开放给 MCP `/mcp` 与 CLI/REST，其中 **43** 只读 / **53** 写入；另有 **6** 个 CLI 本地命令；系统守卫强制 `MCP <= CLI`） |
+| 原始全量对照 | 2026-12-07 基线共 **242** 个接口：保留原 ID **73** 个（含参数扩展吸纳），新建聚合 ID **23** 个（替代 **53** 个细粒度接口），扩展吸纳 **29** 个原接口，移除归还控制台 **87** 个 |
 
 > 关于 `openflare` CLI、MCP 接入配置与常用任务示例，参见 [CLI 与 MCP 自动化](../guide/automation.md)；服务端及边缘节点二进制参见 [命令与脚本参考](./cli.md)。
 
@@ -18,11 +18,11 @@
 
 ## 1. 控制面功能域覆盖概览
 
-OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚合、CLI 与 MCP 1:1 同步对齐（且未来恒定 `MCP <= CLI`）、凭证不闭环与低频系统维护归控制台**原则：将原 242 个操作收敛为 **94** 个高内聚强类型契约操作并同步暴露给 `/mcp` 与 `openflare` CLI（外加 **6** 个 CLI 本地扩展命令），并移除 MCP `tools/list` 冗余 `outputSchema`。
+OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚合、CLI 与 MCP 1:1 同步对齐（且未来恒定 `MCP <= CLI`）、凭证不闭环与低频系统维护归控制台**原则：将原 242 个操作收敛为 **96** 个高内聚强类型契约操作并同步暴露给 `/mcp` 与 `openflare` CLI（外加 **6** 个 CLI 本地扩展命令），并移除 MCP `tools/list` 冗余 `outputSchema`。
 
 | 控制面功能域 | 支持状态 | 现行 (MCP / CLI) | 精简策略与隔离边界 |
 | :--- | :--- | :---: | :--- |
-| **连接与契约发现**<br/>`/api/v1/automation/*` | **MCP + CLI** | 94 / 94（总）<br/>本域 1 / 1 | 共享 `connection info`；CLI 独有 `auth login/logout`、`operations list/describe` 与 `compute pack/verify` |
+| **连接与契约发现**<br/>`/api/v1/automation/*` | **MCP + CLI** | 96 / 96（总）<br/>本域 1 / 1 | 共享 `connection info`；CLI 独有 `auth login/logout`、`operations list/describe` 与 `compute pack/verify` |
 | **域名区、域名、源站、TLS 与 DNS 账号**<br/>`/d/zones`, `/d/origins`, `/d/tls-certificates`, `/d/dns-accounts` | **MCP + CLI** | 16 / 16 | `zone_list` 含概览；源站池收敛为 `list/save/delete`；证书收敛为 `list/manual/acme/renew/delete`；`dns_account_list` 只读；移除明文密钥写入与高危吊销（原 33 个） |
 | **站点管理与代理设置**<br/>`/d/proxy-routes` | **MCP + CLI** | 6 / 6 | `site_create` 合并直连与应用站点；`site_update` 单事务局部更新域名/上游/代理设置；`site_get` 合并详情/设置/PoW 与 WAF 绑定；`site_set_pow` 归入安全防护且同步 CLI（原 11 个） |
 | **安全防护（WAF / 攻击组 / IP 组 / 白名单 / 审计）**<br/>`/d/waf`, `/d/pow` | **MCP + CLI** | 15 / 15 | 攻击事件/日志/预览合并为 `waf_attack_logs`；白名单/攻击组/IP 组各合并为 `save`；`site_set_waf` 合并单绑与替换；`site_set_pow`、`attack_group_*`、`ip_group_*`、`waf_update_meta` 全部同步 CLI；DAG 图画布留控制台（原 29 个） |
@@ -31,7 +31,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | **可观测性与日志指标**<br/>`/d/access-logs`, `/d/apply-logs` | **MCP + CLI** | 4 / 4 | `traffic_metrics` 合并全局流量、Access 概览与 Zone 统计；`node_metrics` 合并资源与 Ping；`apply_logs_list` 与 `logs_ip_stats` 均同步 CLI；清理与大盘留控制台（原 12 个）。`GET /d/access-logs/intelligence` 与 `POST /d/access-logs/intelligence/{start,pause,replay}` 涉及全局采集策略和批量调度控制，仅限管理员控制台会话访问，不开放给自动化令牌 |
 | **边缘计算与 Pages 静态托管**<br/>`/d/compute`, `/d/pages` | **MCP + CLI** | 16 / 16 | Compute `deployments` 合并列表单查、`release` 合并部署/撤销/启停；Pages `save` 合并建改、`deployment_action` 合并激活删除、`source_update` 同步 CLI；CLI 保留离线 `compute pack/verify`（原 27 个） |
 | **内网穿透与隧道**<br/>`/d/tunnels` | **MCP + CLI（脱敏受控）** | 6 / 6 | `tunnel_list` 合并详情与网格拓扑；`control` 合并隔离/吊销/升级；`service_save` 合并服务建改；移除涉令牌的 `create` 与 `unquarantine`（原 14 个） |
-| **SmartDNS 与 Cloudflare**<br/>`/d/smartdns`, `/d/cloudflare` | **MCP + CLI（运维读写子集）** | 8 / 8 | SmartDNS 保留总览、仿真、实例查询/控制与策略列表/设默认；Cloudflare 收敛为 `cf_group_list` 与 `cf_sync` 并均同步 CLI；涉密钥与编排回归控制台（原 40 个） |
+| **SmartDNS 与 Cloudflare**<br/>`/d/smartdns`, `/d/cloudflare` | **MCP + CLI（运维读写子集）** | 10 / 10 | SmartDNS 支持总览、仿真、实例查询/控制以及策略列表/详情、保存（含预设/自定义决策流/`jdm_json` 与 `dry_run` 校验）、设默认与删除；Cloudflare 收敛为 `cf_group_list` 与 `cf_sync` 并均同步 CLI；涉密钥与委派设置回归控制台（原 40 个） |
 | **网络诊断、拓扑与 GeoIP**<br/>`/d/network-tools`, `/d/topology` | **MCP + CLI** | 6 / 6 | 聚合为 `lookup`、`probe`、`probe_result`；`topology get`、`nettools matrix`、`nettools predict`（含 AS 路径）全部同步 CLI（原 21 个） |
 | **系统选项、Uptime Kuma 与平台管理**<br/>`/d/option`, `/admin/*` | **仅保留审计只读（MCP + CLI）** | 1 / 1 | 仅保留 `openflare_admin_audit`（`admin audit`）；业务选项、磁盘缓存、系统日志与任务排程管理全部归还 Web 控制台（原 18 个） |
 
@@ -41,7 +41,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 
 | 维度 | MCP Server (`POST /mcp`) | `openflare` CLI (`/api/v1/automation/*` + 本地命令) |
 | :--- | :--- | :--- |
-| **传输约束与对齐** | 加载全部 **94** 个高内聚契约操作（系统约束 `MCP <= CLI`）；`tools/list` **不附带 `outputSchema`**（仅保留 `inputSchema` 与 `annotations`），显著降低 Agent 上下文 Token 占用 | 同步注册全部 **94** 个契约命令与 **6** 个本地扩展命令；未来仅允许通过 `transports: ["cli"]` 设为仅 CLI，严禁出现 `MCP > CLI` |
+| **传输约束与对齐** | 加载全部 **96** 个高内聚契约操作（系统约束 `MCP <= CLI`）；`tools/list` **不附带 `outputSchema`**（仅保留 `inputSchema` 与 `annotations`），显著降低 Agent 上下文 Token 占用 | 同步注册全部 **96** 个契约命令与 **6** 个本地扩展命令；未来仅允许通过 `transports: ["cli"]` 设为仅 CLI，严禁出现 `MCP > CLI` |
 | **认证机制** | 1. OAuth 2.0（RFC 7591 + S256 PKCE，支持全量活跃 Scope）<br/>2. 个人访问令牌（`at_*`，在 `/mcp` 自动映射为活跃只读 Scope，共 **43** 个只读工具） | 仅支持 OAuth 2.0（Authorization Code + S256 PKCE，`client_id=openflare-cli`）；REST 拒绝 `at_*` 个人访问令牌 |
 | **写操作幂等与重试** | 写调用可在 `tools/call` 请求头传入 `Idempotency-Key`；重放时 `_meta` 返回 `net.arctel.openflare/idempotent-replayed: true` | 写命令自动生成 UUID 作为 `Idempotency-Key`（可用 `--idempotency-key` 指定），遇瞬态故障最多自动重试 3 次 |
 | **闭环凭证原则** | **只进不出**：凡创建或解封会在控制台返回一次性安装指令、接入密钥或引导令牌的操作（Node/Tunnel/SmartDNS 建改解封、DNS/CF 密钥录入、高危吊销）不纳入自动化契约 | 与 MCP 共享同等安全边界；仅允许只写 PEM / URL 导入 / 受控状态运维 |
@@ -50,11 +50,11 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 
 ---
 
-## 3. 操作支持与历史覆盖台账（全量 264 条对比清单）
+## 3. 操作支持与历史覆盖台账（全量 265 条对比清单）
 
-### 3.1 自动化契约操作明细（94 现行 + 170 已合并/已移除原接口）
+### 3.1 自动化契约操作明细（96 现行 + 169 已合并/已移除原接口）
 
-- **状态说明**：`MCP + CLI` 表示同时在 MCP 工具与 CLI/REST 中可用；`已合并 → openflare_xxx` 表示该原始接口已整合进目标聚合接口；`已移除（归还控制台）` 表示该能力收归 Web 控制台。（系统强制约束 `MCP <= CLI`；当前全部 94 个现行操作均同步支持 `MCP + CLI`）
+- **状态说明**：`MCP + CLI` 表示同时在 MCP 工具与 CLI/REST 中可用；`已合并 → openflare_xxx` 表示该原始接口已整合进目标聚合接口；`已移除（归还控制台）` 表示该能力收归 Web 控制台。（系统强制约束 `MCP <= CLI`；当前全部 96 个现行操作均同步支持 `MCP + CLI`）
 
 #### 连接与契约发现（现行 1 个：MCP 1 / CLI 1；原始基线 1 个）
 
@@ -285,7 +285,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_tunnel_control`<br/>`POST /tunnels/{tunnel_id}/control` | **MCP + CLI（新增聚合）** | `tunnels:write` · write<br/>`tunnel control` | 聚合替代 `quarantine` + `revoke_connector` + `update_binary` |
 | `openflare_tunnel_service_save`<br/>`POST /tunnels/{tunnel_id}/services` | **MCP + CLI（新增聚合）** | `tunnels:write` · write<br/>`tunnel service-save` | 聚合替代 `openflare_tunnel_service_create` + `openflare_tunnel_service_update`（传 `service_id` 即更新） |
 
-#### SmartDNS 与 Cloudflare 指向（现行 8 个：MCP 8 / CLI 8；原始基线 40 个）
+#### SmartDNS 与 Cloudflare 指向（现行 10 个：MCP 10 / CLI 10；原始基线 40 个）
 
 | Operation ID / REST 路径 | MCP / CLI 状态 | Scope · CLI 命令 | 说明 / 参数摘要 / 变更去向 |
 | :--- | :--- | :--- | :--- |
@@ -319,17 +319,18 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare_smartdns_instance_unquarantine`<br/>`POST /smartdns/instances/{instance_record_id}/unquarantine` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns instance-unquarantine` | 违反闭环凭证原则：解封轮换实例令牌且不在自动化接口回显 |
 | `openflare_smartdns_instance_update`<br/>`PATCH /smartdns/instances/{instance_record_id}` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns instance-update` | DNS 实例网络属性初始化后很少变更，保留在控制台 |
 | `openflare_smartdns_overview`<br/>`GET /smartdns/overview` | **MCP + CLI** | `dns:read` · read<br/>`smartdns overview` | 读取 SmartDNS 全局调度概览 |
-| `openflare_smartdns_policy_create`<br/>`POST /smartdns/policies` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-create` | DNS 路由策略树结构复杂且伴随可视化编辑器，保留在控制台（`simulate`/`set_default` 仍支持自动化） |
-| `openflare_smartdns_policy_delete`<br/>`DELETE /smartdns/policies/{policy_id}` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-delete` | 高风险流量路由策略删除收归控制台 |
-| `openflare_smartdns_policy_get`<br/>`GET /smartdns/policies/{policy_id}` | 已移除（归还控制台） | `dns:read` · read<br/>原 CLI: `openflare smartdns policy-get` | 策略明细已直接包含在 `openflare_smartdns_policy_list` 返回中 |
-| `openflare_smartdns_policy_list`<br/>`GET /smartdns/policies` | **MCP + CLI** | `dns:read` · read<br/>`smartdns policies` | 查看可用 DNS 路由策略列表 |
+| `openflare_smartdns_policy_create`<br/>`POST /smartdns/policies` | 已合并 → `openflare_smartdns_policy_save` | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-create` | 合并至 `openflare_smartdns_policy_save`（不传 `policy_id` 即新建） |
+| `openflare_smartdns_policy_delete`<br/>`DELETE /smartdns/policies/{policy_id}` | **MCP + CLI** | `dns:write` · write<br/>`smartdns policy-delete` | 删除未设默认且未被 Cloudflare 分组引用的自定义 SmartDNS 策略 |
+| `openflare_smartdns_policy_get`<br/>`GET /smartdns/policies/{policy_id}` | 已合并 → `openflare_smartdns_policy_list` | `dns:read` · read<br/>原 CLI: `openflare smartdns policy-get` | 合并至 `openflare_smartdns_policy_list`（传 `policy_id` 在 `detail` 返回完整 `config`/流图/排除项与 `cname_targets`） |
+| `openflare_smartdns_policy_list`<br/>`GET /smartdns/policies` | **MCP + CLI** | `dns:read` · read<br/>`smartdns policies` | 查看可用 DNS 路由策略列表；传 `policy_id` 在 `detail` 返回完整 `config`（含决策流图与排除项）、`cname_targets` 与编译后 JDM |
 | `openflare_smartdns_policy_set_default`<br/>`POST /smartdns/policies/{policy_id}/default` | **MCP + CLI** | `dns:write` · write<br/>`smartdns policy-default` | 切换默认 SmartDNS 路由策略 |
-| `openflare_smartdns_policy_update`<br/>`PATCH /smartdns/policies/{policy_id}` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-update` | 复杂策略编排保留在控制台 |
-| `openflare_smartdns_policy_validate`<br/>`GET /smartdns/policies/validate` | 已移除（归还控制台） | `dns:read` · read<br/>原 CLI: `openflare smartdns policy-validate` | 策略编辑器草稿校验属于控制台实时辅助能力 |
+| `openflare_smartdns_policy_update`<br/>`PATCH /smartdns/policies/{policy_id}` | 已合并 → `openflare_smartdns_policy_save` | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-update` | 合并至 `openflare_smartdns_policy_save`（传 `policy_id` 即更新并递增 `revision`） |
+| `openflare_smartdns_policy_validate`<br/>`GET /smartdns/policies/validate` | 已合并 → `openflare_smartdns_policy_save` | `dns:write` · write<br/>原 CLI: `openflare smartdns policy-validate` | 合并至 `openflare_smartdns_policy_save`（传 `dry_run=true` 执行编译、域名自环与跨策略 CNAME 校验，不写入数据库） |
 | `openflare_smartdns_settings_get`<br/>`GET /smartdns/settings` | 已移除（归还控制台） | `dns:read` · read<br/>原 CLI: `openflare smartdns settings-get` | SmartDNS 全局初始化配置含敏感体系细节，收归控制台 |
 | `openflare_smartdns_settings_update`<br/>`PATCH /smartdns/settings` | 已移除（归还控制台） | `dns:write` · write<br/>原 CLI: `openflare smartdns settings-update` | SmartDNS 全局配置属于部署初始化动作，收归控制台 |
 | `openflare_smartdns_simulate`<br/>`GET /smartdns/simulate` | **MCP + CLI** | `dns:read` · read<br/>`smartdns simulate` | 按来源 IP 模拟 A、AAAA 或 CNAME，支持指定停用策略和 `at_unix`（Unix 秒）。结果含实际记录类型、别名目标和 TTL |
 | `openflare_smartdns_instance_control`<br/>`POST /smartdns/instances/control` | **MCP + CLI（新增聚合）** | `dns:write` · write<br/>`smartdns instance-control` | 聚合替代 `quarantine` + `request_update`（仅保留实例运维动作，遵循闭环凭证约束） |
+| `openflare_smartdns_policy_save`<br/>`POST /smartdns/policies` | **MCP + CLI（新增聚合）** | `dns:write` · write<br/>`smartdns policy-save` | 聚合替代 `policy_create` + `policy_update` + `policy_validate`；支持预设策略、`config.graph` 自定义决策流（含地区/ASN/时段/IP/查询类型条件、主备池、排除项、`no_data` 与外部 CNAME）、原始 `jdm_json` 与 `dry_run=true` 预校验 |
 | `openflare_cf_sync`<br/>`POST /cloudflare/groups/{group_id}/sync` | **MCP + CLI（新增聚合）** | `dns:write` · write<br/>`cf sync` | 聚合替代 `openflare_cf_group_sync` + `openflare_cf_member_sync`（传 `member_id` 即单成员同步） |
 
 #### 网络诊断与质量情报（现行 6 个：MCP 6 / CLI 6；原始基线 21 个）
@@ -391,7 +392,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `openflare auth login` | 使用 OAuth 2.0 + S256 PKCE 浏览器授权并绑定 `--server` / `--profile` |
 | `openflare auth logout` | 撤销本地与服务端 Refresh Token 授权并清理当前凭据 |
 | `openflare operations list` | 查询当前连接实例与令牌授权的全部 CLI 契约操作清单 |
-| `openflare operations describe OPERATION_ID` | 查看本地内嵌 CLI 契约的参数与校验 Schema（覆盖全部 94 个现行契约操作） |
+| `openflare operations describe OPERATION_ID` | 查看本地内嵌 CLI 契约的参数与校验 Schema（覆盖全部 96 个现行契约操作） |
 | `openflare compute pack COMPONENT OUTPUT` | 离线将 `wasi:http/proxy` Component 打包为 Edge Compute 部署 ZIP |
 | `openflare compute verify PACKAGE` | 离线校验 `.wasm` / `.zip` 部署包结构与导出接口清单 |
 
@@ -399,7 +400,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 
 ## 4. Scope 权限分组统计（28 个保留 Scope，26 个活跃）
 
-为保持已发行 OAuth 授权同意页与前端多语言翻译键完全向后兼容，原有 **28** 个 Scope 定义保留在权限体系中；其中 **26** 个为现行活跃 Scope，涵盖全部 **94** 个操作（**43** 个只读、**51** 个写入）；`admin:write` 与 `logs:write` 当前包含 0 个活跃操作。管理员个人访问令牌（`at_*`）在 `/mcp` 上自动映射到全部活跃 `*:read` Scope（**43** 个只读工具）。
+为保持已发行 OAuth 授权同意页与前端多语言翻译键完全向后兼容，原有 **28** 个 Scope 定义保留在权限体系中；其中 **26** 个为现行活跃 Scope，涵盖全部 **96** 个操作（**43** 个只读、**53** 个写入）；`admin:write` 与 `logs:write` 当前包含 0 个活跃操作。管理员个人访问令牌（`at_*`）在 `/mcp` 上自动映射到全部活跃 `*:read` Scope（**43** 个只读工具）。
 
 | Scope | 读写类型 | 现行操作数 | 覆盖范围与变更说明 |
 | :--- | :---: | :---: | :--- |
@@ -409,7 +410,7 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 | `compute:write` | write | 4 | `compute_create`、`compute_delete`、`compute_deployment_create`、`compute_release`（发布/撤销/启停） |
 | `connection:read` | read | 1 | `openflare_connection_info`（实例 ID 与连接校验） |
 | `dns:read` | read | 5 | SmartDNS 只读（`overview`、`simulate`、`instance_list`、`policy_list`）与 Cloudflare 只读（`cf_group_list`） |
-| `dns:write` | write | 3 | SmartDNS 受控写入（`instance_control`、`policy_set_default`）与 Cloudflare 同步（`cf_sync`） |
+| `dns:write` | write | 5 | SmartDNS 受控写入（`instance_control`、`policy_save`、`policy_delete`、`policy_set_default`）与 Cloudflare 同步（`cf_sync`） |
 | `exec:read` | read | 1 | `openflare_exec_list`（支持 `task_id` 查询单任务结果） |
 | `exec:write` | write | 1 | `openflare_exec_run`（下发远程命令；删除记录接口已移除） |
 | `logs:read` | read | 3 | `logs_list`、`apply_logs_list`、`logs_ip_stats` |
@@ -438,9 +439,9 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 
 1. **闭环凭证原则（核心防线）**：凡会生成或轮换明文接入密钥、引导命令（`node create/unquarantine`、`tunnel create/unquarantine`、`smartdns instance create/unquarantine`）或需要输入外部明文 API 密钥（DNS/Cloudflare 账号创建更新）的接口，不纳入 MCP / CLI，一律在 Web 控制台向导完成。
 2. **高危系统与破坏性维护隔离**：数据库运维（`/admin/db-*`）、用户权限（`/admin/users`）、全局 `system_configs`/选项开关、缓存清理、日志表清理、异步任务与 Cron 调度编排统一保留在控制台，不向自动化令牌开放。
-3. **高阶可视化编排不强行文本化**：WAF 可视化 DAG 画布编排（`SaveRuleGraph`）、SmartDNS 规则树编辑器、Cloudflare 大批量成员表格编辑留在控制台更合理。
+3. **高阶可视化编排不强行文本化**：WAF 可视化 DAG 画布编排（`SaveRuleGraph`）与 Cloudflare 大批量成员表格编辑保留在控制台；SmartDNS 自定义决策策略已通过强类型 `config.graph` 与 `jdm_json` 暴露给自动化接口（支持 `dry_run` 预校验）。
 4. **强类型静态 Schema 原则**：合并“建改”或“多动作控制”时仍须暴露清晰的扁平可选字段或强枚举 `action`/`view`/`method` + 对应具体字段，**禁止**退化为无静态类型的 `action + payload: object` 万能袋。
-5. **CLI 与 MCP 对齐及 `MCP <= CLI` 铁律**：所有开放给 MCP 的 **94** 个高内聚操作均同步开放给 `openflare` CLI，同时关闭 MCP `tools/list` 冗余 `outputSchema`；未来只允许通过 `transports: ["cli"]` 缩小 MCP 暴露面，生成器与测试禁止声明缺少 `cli` 的仅 MCP 操作。
+5. **CLI 与 MCP 对齐及 `MCP <= CLI` 铁律**：所有开放给 MCP 的 **96** 个高内聚操作均同步开放给 `openflare` CLI，同时关闭 MCP `tools/list` 冗余 `outputSchema`；未来只允许通过 `transports: ["cli"]` 缩小 MCP 暴露面，生成器与测试禁止声明缺少 `cli` 的仅 MCP 操作。
 
 ---
 
