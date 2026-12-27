@@ -26,6 +26,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 请求日志现在会显示 5xx 的具体原因，区分回源 DNS 解析失败、连接被拒绝、超时和源站返回错误等情况。展开请求可查看最后一次回源的目标及尝试次数，无需开启请求详情采集。升级主控和边缘节点后，新请求生效。
+
 - MCP 与 `openflare` CLI 新增自定义 SmartDNS 策略控制能力：新增 `openflare_smartdns_policy_save`（`smartdns policy-save`，支持预设策略、`config.graph` 自定义决策流、原始 `jdm_json` 以及 `dry_run` 预校验）与 `openflare_smartdns_policy_delete`（`smartdns policy-delete`，阻止删除默认策略或被 Cloudflare 分组引用的策略）；`openflare_smartdns_policy_list`（`smartdns policies`）汇总返回 `cname_targets`，传入 `policy_id` 时在 `detail` 返回完整 `config`（含决策流图与排除项）便于无损回写（契约操作总数由 94 增至 96）。
 - SmartDNS 可按地区、运营商或时段返回外部 CNAME。修改调度规则时仅显示关联分组和域名数量，点击「查看详情」可展开名单。模拟器可并列查看 A、AAAA 应答，也可单查 CNAME 或指定时间。启用前请先升级并连接全部权威实例。修复新建停用策略可能被自动启用的问题。
 - Edge 可分别上报 IPv4、IPv6 和本地监听情况，支持独立指定和恢复自动地址。节点编辑页统一显示「自动」或「手动」。Linux 和 Docker 一键部署命令默认跟随主控发布渠道。Linux 默认端口 80、443 和 Docker 容器端口 8080、8443 均自动尝试双栈，预检失败时保留 IPv4。NAT 节点可自动使用探测到的公网 IPv4，请确认出口与入站地址一致。升级主控和权威实例后，SmartDNS 模拟器可区分地址缺失、监听未就绪和探测过期。

@@ -46041,6 +46041,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -46674,6 +46677,9 @@ const docTemplate = `{
                 },
                 "detections_truncated": {
                     "type": "boolean"
+                },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
                 },
                 "host": {
                     "type": "string"
@@ -52290,6 +52296,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -55439,6 +55448,9 @@ const docTemplate = `{
                 "detections": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "forwarded_client_ip": {
                     "type": "boolean"
                 },
@@ -56174,6 +56186,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "task_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "origin": {
+                    "type": "string"
+                },
+                "reason": {
                     "type": "string"
                 }
             }

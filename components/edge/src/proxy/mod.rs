@@ -81,6 +81,7 @@ pub struct RequestLogContext {
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
     detail_state: Option<crate::telemetry::detail::DetailState>,
+    failure_reason: Option<&'static str>,
     origin_tcp_rtt_us: Option<u32>,
     waf_responded: bool,
 }
@@ -129,6 +130,7 @@ impl Default for RequestLogContext {
             pow_cookie: None,
             waf: None,
             detail_state: None,
+            failure_reason: None,
             origin_tcp_rtt_us: None,
             waf_responded: false,
         }
@@ -346,6 +348,13 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        if response.status.is_server_error() {
+            ctx.failure_reason = Some(if ctx.compute_deployment.is_some() {
+                "compute_response"
+            } else {
+                "origin_response"
+            });
+        }
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
             ctx.cache_validation_changed_vary =
                 session.cache.maybe_cache_meta().is_some_and(|meta| {
@@ -542,9 +551,10 @@ impl ProxyHttp for ProxyService {
     async fn proxy_upstream_filter(
         &self,
         session: &mut Session,
-        _: &mut Self::CTX,
+        ctx: &mut Self::CTX,
     ) -> Result<bool> {
         if cache::only_if_cached(session.req_header()) {
+            ctx.failure_reason = Some("cache_miss");
             return Err(Error::explain(
                 HTTPStatus(504),
                 "only-if-cached request has no usable cached response",
@@ -698,6 +708,7 @@ impl ProxyHttp for ProxyService {
         // Keep using the monotonic clock for elapsed request time.
         let logged_at_unix_us = unix_micros_now();
         let log = NodeAccessLog {
+            failure: ctx.request_failure(status, error),
             request_id: std::mem::take(&mut ctx.request_id),
             http_method: ctx.http_method.to_owned(),
             site_match: ctx.site_match.take(),

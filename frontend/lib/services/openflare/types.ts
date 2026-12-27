@@ -973,6 +973,11 @@ export interface AccessLogOverview {
 }
 
 export interface AccessLogItem {
+  failure?: {
+    reason: string;
+    origin?: string;
+    attempts?: number;
+  };
   id: string;
   node_id: string;
   node_name: string;

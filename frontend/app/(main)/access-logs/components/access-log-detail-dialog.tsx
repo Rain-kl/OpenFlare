@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { RequestFailureSummary } from './request-failure-summary';
 import { useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -74,6 +75,7 @@ export function AccessLogDetailDialog({
 
         {activeItem ? (
           <div className='grid gap-4 sm:grid-cols-2'>
+            <RequestFailureSummary item={activeItem} />
             <DetailField
               label={t('detail.logId')}
               value={activeItem.id || '—'}

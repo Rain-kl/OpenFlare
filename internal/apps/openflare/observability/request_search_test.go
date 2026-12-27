@@ -68,7 +68,10 @@ func TestRequestSearch(t *testing.T) {
 				{EventID: first, RuleID: &rule, FlowID: 1, FlowNodeID: "one", Reason: "rule", RuleLevel: "observe"},
 				{EventID: second, RuleID: &rule, FlowID: 2, FlowNodeID: "two", AttackGroupID: &attackGroupID, Reason: "rule", RuleLevel: "observe"},
 			}}
-		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row, {ID: 102, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/legacy", RemoteAddr: "192.0.2.10"}}))
+		require.NoError(t, st.AccessLogs.BatchInsertNodeAccessLogs(ctx, []m.NodeAccessLog{row, {
+			ID: 102, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/legacy", RemoteAddr: "192.0.2.10",
+			StatusCode: 502, ErrorReason: "origin_dns", ErrorOrigin: "c1:10881", OriginAttempts: 2,
+		}}))
 		router := testhelper.NewTestGinEngine(func(c *gin.Context) { oauth.SetToContext(c, oauth.UserObjKey, &user) })
 		router.GET("/requests", SearchRequestsHandler)
 		router.GET("/incidents", SecurityIncidentsHandler)
@@ -236,6 +239,13 @@ func TestRequestSearch(t *testing.T) {
 		require.EqualValues(t, 1, hits)
 		require.Empty(t, lookup("trend=true&request_id="+requestID, http.StatusOK).Trend)
 		require.EqualValues(t, 2, all.TotalRecord)
+		failures := lookup("status_code=502", http.StatusOK)
+		require.Len(t, failures.Items, 1)
+		failure := failures.Items[0].Failure
+		require.NotNil(t, failure)
+		require.Equal(t, "origin_dns", failure.Reason)
+		require.Equal(t, "c1:10881", failure.Origin)
+		require.EqualValues(t, 2, failure.Attempts)
 		summary := lookup("http_method=POST&remote_addr=192.0.2.1&waf_action=all&rule_id=101&detail_state=collected", http.StatusOK)
 		require.Len(t, summary.Items, 1)
 		require.EqualValues(t, 1, summary.TotalRecord)

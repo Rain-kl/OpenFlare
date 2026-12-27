@@ -319,6 +319,9 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		ClientASN:      record.ClientASN,
 		TCPRTTUs:       record.TCPRTTUs,
 		OriginTCPRTTUs: record.OriginTCPRTTUs,
+		ErrorReason:    record.ErrorReason,
+		ErrorOrigin:    record.ErrorOrigin,
+		OriginAttempts: record.OriginAttempts,
 		CreatedAt:      record.CreatedAt,
 	}
 }
@@ -372,6 +375,9 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			ClientASN:      row.ClientASN,
 			TCPRTTUs:       row.TCPRTTUs,
 			OriginTCPRTTUs: row.OriginTCPRTTUs,
+			ErrorReason:    row.ErrorReason,
+			ErrorOrigin:    row.ErrorOrigin,
+			OriginAttempts: row.OriginAttempts,
 			CreatedAt:      row.CreatedAt,
 		}
 	}

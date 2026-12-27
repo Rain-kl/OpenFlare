@@ -64,6 +64,8 @@ const page: RequestPage = {
       id: '2',
       request_id: other,
       path: '/two',
+      status_code: 502,
+      failure: { reason: 'origin_dns', origin: 'c1:10881', attempts: 2 },
       cache_status: 'MISS',
       detail_state: 'disabled',
     },
@@ -258,7 +260,11 @@ it('keeps rows collapsed until selected and loads protected details only on dema
   expect(read).toHaveBeenCalledWith(id);
   expect(read).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('{"page":3,"password":"raw"}')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'GET /two' }));
+  await user.click(screen.getByTestId(`request-row-toggle-${other}`));
+  const failure = await screen.findByTestId('request-failure');
+  expect(failure).toHaveTextContent(t.failure.origin_dns);
+  expect(failure).toHaveTextContent('c1:10881');
+  expect(failure).toHaveTextContent(t.failure.attempts + '2');
   expect(await screen.findByText(other)).toBeVisible();
   expect(screen.queryByText('{"page":3,"password":"raw"}')).toBeNull();
   await user.click(screen.getByRole('tab', { name: t.payload }));

@@ -55,6 +55,14 @@ def _verify_core_routing_and_auth(smoke: SmokeEdge):
     assert request("h1.edge.test", use_http2=True)[1].startswith("1")
     assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
     assert request("edge.test", "/empty-origin-error")[::3] == (503, "")
+    # The custom error page must not obscure the original upstream status.
+    failed = wait_for(lambda: next((
+        row for heartbeat in server.heartbeats for row in heartbeat["access_logs"]
+        if row["path"] == "/origin-error"
+    ), None))
+    assert failed["failure"] == {
+        "reason": "origin_response", "origin": smoke.origin.removeprefix("http://"), "attempts": 1,
+    }
     assert request("login.edge.test", "/private")[0] == 303
     assert request("login.edge.test", "/private", headers=("Range: bytes=9-0", "Request-Range: bytes=0-1"))[0] == 403
     assert "fixture sign-in" in request("login.edge.test", "/.openflare/site-auth")[3]

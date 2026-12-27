@@ -69,6 +69,33 @@ func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
 	require.NotContains(t, string(b), "DetailState")
 }
 
+func TestAccessFailureProjection(t *testing.T) {
+	var logs []protocol.NodeAccessLog
+	require.NoError(t, json.Unmarshal([]byte(`[
+        {"status_code":502,"failure":{"reason":"origin_dns","origin":"c1:10881","attempts":2}},
+        {"status_code":503,"failure":{"reason":"origin_response","origin":"[::1]:8080","attempts":1}},
+        {"status_code":500,"failure":{"reason":"waf_failed","origin":"user:secret@example.org:80/path?token=unsafe"}},
+        {"status_code":502,"failure":{"reason":"raw secret"}},
+        {"status_code":200,"failure":{"reason":"origin_dns","origin":"c1:80"}},
+        {"status_code":502}
+    ]`), &logs))
+	for _, readback := range []bool{false, true} {
+		rows, err := buildAccessRecords(t.Context(), "node", logs, time.Now(), nil, false, readback)
+		require.NoError(t, err)
+		require.Len(t, rows, len(logs))
+		require.Equal(t, "origin_dns", rows[0].ErrorReason)
+		require.Equal(t, "c1:10881", rows[0].ErrorOrigin)
+		require.EqualValues(t, 2, rows[0].OriginAttempts)
+		require.Equal(t, "[::1]:8080", rows[1].ErrorOrigin)
+		require.Equal(t, "waf_failed", rows[2].ErrorReason)
+		require.Empty(t, rows[2].ErrorOrigin)
+		for _, row := range rows[3:] {
+			require.Empty(t, row.ErrorReason)
+			require.Empty(t, row.ErrorOrigin)
+		}
+	}
+}
+
 func TestAccessMethodMetadata(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
 	for _, tc := range []struct{ raw, want string }{

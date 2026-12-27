@@ -18,6 +18,7 @@ import {
   type RequestSummary,
 } from '@/lib/services/openflare';
 import { CacheOutcomeBadge } from './cache-outcome-badge';
+import { RequestFailureSummary } from './request-failure-summary';
 import { RequestSecurity } from './request-security';
 import { RequestIdentifier } from './request-identifier';
 
@@ -36,6 +37,7 @@ function RequestOverview({ item }: { item: RequestSummary }) {
   const t = useTranslations('requestDesk');
   return (
     <div className='flex flex-col gap-3 text-sm'>
+      <RequestFailureSummary item={item} />
       <KeyValueGrid
         columns={4}
         className='grid-cols-2'

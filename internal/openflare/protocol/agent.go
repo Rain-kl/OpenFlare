@@ -512,6 +512,15 @@ type NodeAccessLog struct {
 	Detections        *DetectionBatch `json:"detections,omitempty"`
 	HTTPMethod        HTTPMethod      `json:"http_method,omitempty"`
 	DetailState       DetailCapture   `json:"detail_state,omitempty"`
+
+	Failure *RequestFailure `json:"failure,omitempty"`
+}
+
+// RequestFailure describes the final 5xx response without raw proxy errors or URLs.
+type RequestFailure struct {
+	Reason   string `json:"reason"`
+	Origin   string `json:"origin,omitempty"`
+	Attempts uint32 `json:"attempts,omitempty"`
 }
 
 // NodeHealthEvent represents a node health event.

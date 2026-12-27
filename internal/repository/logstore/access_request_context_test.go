@@ -57,6 +57,7 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 		ID: 101, NodeID: "edge-a", LoggedAt: now, RemoteAddr: "192.0.2.1", Host: "test.example", Path: "/one",
 		RequestID: id, StartedAtUnixUs: now.UnixMicro() - 100, PeerAddr: "2001:db8::1", ClientIPSource: "trusted_proxy",
 		SiteRouteID: 91, SiteReleaseSequence: 77, SitePayloadChecksum: id + id,
+		StatusCode: 502, ErrorReason: "origin_dns", ErrorOrigin: "c1:10881", OriginAttempts: 2,
 		WAFAction: "observed", DetectionCount: 2, DetectionsTruncated: 1, DetailState: "collected", HTTPMethod: "PATCH",
 		SecurityEvents: []m.RequestSecurityEvent{
 			{EventID: primaryEvent, FlowID: 7, FlowNodeID: "first", Reason: "rule", RuleID: &primaryRule, RuleLevel: "observe", AttackGroupID: &groupID},
@@ -109,6 +110,9 @@ func exerciseRequestContext(t *testing.T, s logstore.AccessLogStore) {
 	require.EqualValues(t, 1, found[0].DetectionsTruncated)
 	require.Equal(t, input.HTTPMethod, found[0].HTTPMethod)
 	require.Equal(t, input.DetailState, found[0].DetailState)
+	require.Equal(t, input.ErrorReason, found[0].ErrorReason)
+	require.Equal(t, input.ErrorOrigin, found[0].ErrorOrigin)
+	require.Equal(t, input.OriginAttempts, found[0].OriginAttempts)
 	require.Len(t, found[0].SecurityEvents, 2)
 	for i, event := range found[0].SecurityEvents {
 		want := input.SecurityEvents[i]

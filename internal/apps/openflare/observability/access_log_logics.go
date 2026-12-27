@@ -15,6 +15,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -71,6 +72,8 @@ type AccessLogView struct {
 	RequestTimeMs int64     `json:"request_time_ms"`
 	TCPRTTUs      uint32    `json:"tcp_rtt_us"`
 	CreatedAt     time.Time `json:"created_at"`
+
+	Failure *protocol.RequestFailure `json:"failure,omitempty"`
 }
 
 // AccessLogList is a paginated access log response.
@@ -650,7 +653,12 @@ func ListAccessLogs(ctx context.Context, input AccessLogQuery) (*AccessLogList, 
 }
 
 func buildAccessLogView(item *model.OpenFlareAccessLog, nodeNames map[string]string) AccessLogView {
+	var failure *protocol.RequestFailure
+	if item.StatusCode >= 500 && item.StatusCode < 600 && item.ErrorReason != "" {
+		failure = &protocol.RequestFailure{Reason: item.ErrorReason, Origin: item.ErrorOrigin, Attempts: item.OriginAttempts}
+	}
 	return AccessLogView{
+		Failure:       failure,
 		ID:            formatAccessLogID(item.ID),
 		NodeID:        item.NodeID,
 		NodeName:      nodeNames[item.NodeID],

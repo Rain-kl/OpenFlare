@@ -48,7 +48,84 @@ fn apply_peer_policy(
     }
 }
 
+fn failure_reason(error: Option<&Error>) -> &'static str {
+    use pingora_error::ErrorType::*;
+    let Some(error) = error else {
+        return "edge_response";
+    };
+    match error.etype() {
+        ConnectRefused => "origin_refused",
+        ConnectNoRoute => "origin_no_route",
+        ConnectTimedout => "origin_connect_timeout",
+        ConnectError | ConnectProxyFailure | BindError | SocketError => "origin_connect",
+        TLSHandshakeTimedout => "origin_tls_timeout",
+        TLSHandshakeFailure | HandshakeError | TLSWantX509Lookup => "origin_tls",
+        InvalidCert => "origin_certificate",
+        HTTPStatus(504) => "origin_read_timeout",
+        HTTPStatus(502) => "origin_invalid",
+        _ if error.esource() != &pingora::ErrorSource::Upstream => "edge_internal",
+        ReadTimedout => "origin_read_timeout",
+        WriteTimedout => "origin_write_timeout",
+        ReadError => "origin_read",
+        WriteError => "origin_write",
+        ConnectionClosed => "origin_closed",
+        InvalidHTTPHeader | H1Error | H2Error | InvalidH2 => "origin_protocol",
+        _ => "origin_failed",
+    }
+}
+
 impl RequestLogContext {
+    // Only record the final outcome. Raw errors can include peers, credentials or URLs.
+    pub(super) fn request_failure(
+        &self,
+        status: u16,
+        error: Option<&Error>,
+    ) -> Option<Box<crate::telemetry::RequestFailure>> {
+        if !(500..600).contains(&status) {
+            return None;
+        }
+        let route = self.matched.as_ref().map(|m| m.route());
+        let reason = self.failure_reason.unwrap_or_else(|| {
+            if route.is_some_and(|route| route.is_compute()) {
+                return if status == 504 {
+                    "compute_timeout"
+                } else {
+                    "compute_unavailable"
+                };
+            }
+            if route.is_some_and(|route| route.is_tunnel()) && status == 503 {
+                return "tunnel_unavailable";
+            }
+            failure_reason(error)
+        });
+        // Reuse the selected snapshot, including the final pool offset after retries.
+        let origin = route
+            .filter(|r| !r.is_compute() && !r.is_tunnel() && self.upstream_index > 0)
+            .and_then(|route| {
+                let target = if let Some(target) = self.pages_api.as_deref() {
+                    target
+                } else {
+                    let upstreams = route.upstreams();
+                    let index =
+                        self.upstream_start.wrapping_add(self.upstream_index - 1) % upstreams.len();
+                    upstreams[index].parsed().ok()?
+                };
+                Some(format!(
+                    "{}:{}",
+                    target.host_str()?,
+                    target.port_or_known_default()?
+                ))
+            });
+        let attempts = origin
+            .as_ref()
+            .and_then(|_| u32::try_from(self.upstream_index).ok());
+        Some(Box::new(crate::telemetry::RequestFailure {
+            reason: reason.into(),
+            origin,
+            attempts,
+        }))
+    }
+
     pub(super) fn origin_attempts_exhausted(&self) -> bool {
         self.request_policy
             .as_deref()
@@ -144,12 +221,14 @@ impl ProxyService {
             };
         }
         if let Some(error) = last_error {
+            ctx.failure_reason = Some("origin_dns");
             return Err(Error::because(
                 HTTPStatus(502),
                 "failed to resolve upstream",
                 error,
             ));
         }
+        ctx.failure_reason = Some("origin_unavailable");
         Err(Error::explain(
             HTTPStatus(502),
             "route has no available upstream",

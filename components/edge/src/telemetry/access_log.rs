@@ -46,7 +46,18 @@ pub struct SiteMatch {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct RequestFailure {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAccessLog {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<Box<RequestFailure>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub request_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -98,6 +109,11 @@ impl NodeAccessLog {
     fn heap_bytes(&self) -> usize {
         self.request_id.capacity()
             + self.http_method.capacity()
+            + self.failure.as_ref().map_or(0, |f| {
+                size_of::<RequestFailure>()
+                    + f.reason.capacity()
+                    + f.origin.as_ref().map_or(0, String::capacity)
+            })
             + self
                 .site_match
                 .as_ref()
@@ -643,6 +659,7 @@ mod tests {
 
     fn log(path: &str) -> NodeAccessLog {
         NodeAccessLog {
+            failure: None,
             request_id: String::new(),
             detail_state: None,
             http_method: String::new(),
