@@ -21,6 +21,11 @@ import {
 } from '@/components/common';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -30,6 +35,7 @@ import {
   cloudflareQueryKey,
   SmartDNSService,
   smartdnsQueryKey,
+  type CloudflareGroup,
   type SmartDNSPolicy,
   type SmartDNSPolicyValidateInput,
 } from '@/lib/services/openflare';
@@ -45,6 +51,7 @@ import {
   createPolicyDraft,
   type PolicyDraft,
   type PolicyEditorMode,
+  routingKey,
   smartWeights,
 } from './policy-draft';
 
@@ -114,22 +121,25 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
   }, [dirty]);
 
   const payload = buildPolicyPayload(draft, policy);
+  const [initialRouting] = useState(() =>
+    routingKey(buildPolicyPayload(initial, policy)),
+  );
+  const checkImpact =
+    !!policy &&
+    dirty &&
+    (draft.enabled || initial.enabled) &&
+    routingKey(payload) !== initialRouting;
   const impact = useQuery({
-    queryKey: [...cloudflareQueryKey, 'policy-impact', policy?.id],
-    enabled: !!policy && dirty && (draft.enabled || policy.enabled),
-    queryFn: async () => {
-      const groups = await CloudflareService.listGroups();
-      return Promise.all(
-        groups
-          .filter(
-            (g) =>
-              g.enabled &&
-              g.target_mode === 'smartdns' &&
-              g.smartdns_policy_id === policy?.id,
-          )
-          .map((g) => CloudflareService.getGroup(g.id)),
-      );
-    },
+    queryKey: [...cloudflareQueryKey, 'groups'],
+    enabled: checkImpact,
+    queryFn: () => CloudflareService.listGroups(),
+    select: (groups) =>
+      groups.filter(
+        (g) =>
+          g.enabled &&
+          g.target_mode === 'smartdns' &&
+          g.smartdns_policy_id === policy?.id,
+      ),
   });
   const validationKey = JSON.stringify([
     payload.strategy_type,
@@ -308,7 +318,9 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
             )}
           <Button
             size='sm'
-            disabled={busy || impact.isFetching || (dirty && impact.isError)}
+            disabled={
+              busy || (checkImpact && (impact.isFetching || impact.isError))
+            }
             onClick={validateAndSave}
           >
             {saveMutation.isPending ? (
@@ -320,24 +332,47 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
           </Button>
         </div>
       </div>
-      {dirty && impact.isError && (
+      {checkImpact && impact.isError && (
         <ErrorInline
           message={getErrorMessage(impact.error)}
           onRetry={() => void impact.refetch()}
         />
       )}
-      {dirty && !!impact.data?.length && (
-        <Alert>
-          <AlertDescription>
-            {t('publishImpact')}
-            {impact.data.map(({ group, members }) => (
-              <p key={group.id} className='wrap-anywhere'>
-                <strong>{group.name}</strong> · {group.smartdns_target_host} ·{' '}
-                {members.map((m) => m.domain).join(', ')}
-              </p>
+      {checkImpact && !!impact.data?.length && (
+        <Collapsible className='rounded-lg border border-dashed px-3 py-1 text-sm'>
+          <div className='flex flex-wrap items-center gap-x-3'>
+            <span>
+              {t('publishImpact', {
+                groups: impact.data.length,
+                domains: impact.data.reduce(
+                  (count, group) => count + group.member_count,
+                  0,
+                ),
+              })}
+            </span>
+            <CollapsibleTrigger asChild>
+              <Button
+                type='button'
+                variant='link'
+                size='sm'
+                className='group px-0'
+                data-testid='policy-impact-toggle'
+              >
+                <span className='group-data-[state=open]:hidden'>
+                  {t('showImpact')}
+                </span>
+                <span className='hidden group-data-[state=open]:inline'>
+                  {t('hideImpact')}
+                </span>
+              </Button>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent className='max-h-64 divide-y divide-dashed overflow-y-auto'>
+            {impact.data.map((group) => (
+              <ImpactGroup key={group.id} group={group} />
             ))}
-          </AlertDescription>
-        </Alert>
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {formError && (
         <Alert variant='destructive'>
@@ -461,6 +496,32 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
         tone='default'
         onConfirm={() => router.push(policiesHref)}
       />
+    </div>
+  );
+}
+
+function ImpactGroup({ group }: { group: CloudflareGroup }) {
+  const detail = useQuery({
+    queryKey: [...cloudflareQueryKey, 'groups', group.id],
+    queryFn: () => CloudflareService.getGroup(group.id),
+  });
+  return (
+    <div className='space-y-1 py-2 wrap-anywhere'>
+      <p>
+        <strong>{group.name}</strong> · {group.smartdns_target_host}
+      </p>
+      {detail.isPending && <Spinner />}
+      {detail.isError && (
+        <ErrorInline
+          message={getErrorMessage(detail.error)}
+          onRetry={() => void detail.refetch()}
+        />
+      )}
+      {detail.data && (
+        <p className='text-muted-foreground'>
+          {detail.data.members.map((m) => m.domain).join(', ')}
+        </p>
+      )}
     </div>
   );
 }

@@ -120,3 +120,26 @@ export function buildPolicyPayload(
     jdm_json: draft.mode === 'jdm' ? draft.jdm.trim() : '',
   };
 }
+
+// Compare the submitted rules, excluding editor-only labels and canvas layout.
+export function routingKey(input: SmartDNSPolicyInput) {
+  return JSON.stringify(input, (key, value) => {
+    switch (key) {
+      case 'name':
+      case 'description':
+      case 'label':
+      case 'position':
+        return undefined;
+      case 'jdm_json':
+        if (!value) return '';
+        try {
+          return JSON.parse(value);
+        } catch {
+          // Keep incomplete JSON comparable while the user is typing.
+          return value;
+        }
+      default:
+        return value;
+    }
+  });
+}

@@ -37,6 +37,7 @@ export function PolicyBasics({
               <FieldLabel htmlFor='sdns-pol-name'>{t('name')}</FieldLabel>
               <Input
                 id='sdns-pol-name'
+                data-testid='sdns-pol-name'
                 required
                 maxLength={128}
                 value={draft.name}
@@ -148,6 +149,7 @@ export function PolicyBasics({
                   <FieldLabel htmlFor={`sdns-pol-${key}`}>{label}</FieldLabel>
                   <Input
                     id={`sdns-pol-${key}`}
+                    data-testid={`sdns-pol-${key}`}
                     type='number'
                     step={1}
                     min={min}

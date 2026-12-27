@@ -215,7 +215,9 @@
       "leaveDescription": "返回策略列表后，本次编辑的内容将丢失。",
       "leaveConfirm": "放弃更改并返回",
       "editCompiledJson": "使用此 JSON 编辑",
-      "publishImpact": "保存后将向权威实例发布策略。以下分组及域名会受影响。"
+      "publishImpact": "此策略已被 {groups} 个分组、{domains} 个域名使用。",
+      "showImpact": "查看详情",
+      "hideImpact": "收起详情"
     },
     "flow": {
       "addCondition": "添加条件节点",

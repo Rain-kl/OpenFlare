@@ -215,7 +215,9 @@
       "leaveDescription": "Your edits will be lost if you return to the policy list.",
       "leaveConfirm": "Discard and return",
       "editCompiledJson": "Edit this JSON",
-      "publishImpact": "Saving publishes the policy to authoritative servers. The following groups and domains are affected."
+      "publishImpact": "Used by {groups, plural, one {# group} other {# groups}} and {domains, plural, one {# domain} other {# domains}}.",
+      "showImpact": "View details",
+      "hideImpact": "Hide details"
     },
     "flow": {
       "outcome": "DNS response",
