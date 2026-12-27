@@ -13,8 +13,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
+// AliasUpgradeMessage explains which features require compatible SmartDNS instances.
 const AliasUpgradeMessage = "Connect or upgrade SmartDNS instances for CNAME and time simulation"
 
+// CheckAliasWorkers requires at least one non-quarantined instance and CNAME support on all of them.
 func CheckAliasWorkers(ctx context.Context, supports func(string) bool) error {
 	instances, err := ListInstances(ctx)
 	if err != nil {
@@ -41,6 +43,7 @@ func CheckAliasWorkers(ctx context.Context, supports func(string) bool) error {
 	return nil
 }
 
+// CheckAliasRoutes checks delegation boundaries and alias cycles with the proposed changes applied.
 func CheckAliasRoutes(ctx context.Context, delegation string, id uint, targets []string, proposed *protocol.DNSSnapshotDomainRoute) error {
 	policies, err := ListSnapshotPolicies(ctx)
 	if err != nil {

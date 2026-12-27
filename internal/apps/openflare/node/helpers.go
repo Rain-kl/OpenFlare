@@ -4,6 +4,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -108,91 +109,88 @@ func cloneCoordinate(value *float64) *float64 {
 	return &cloned
 }
 
-func resolveNodeIPManualOverride(input Input, existing *cpnode.OpenFlareNode, normalizedIP string) bool {
-	if input.IPManualOverride != nil {
-		return *input.IPManualOverride
-	}
-	if existing == nil {
-		return strings.TrimSpace(normalizedIP) != ""
-	}
-	if existing.IPManualOverride {
-		return true
-	}
-	return strings.TrimSpace(normalizedIP) != "" && strings.TrimSpace(normalizedIP) != strings.TrimSpace(existing.IP)
-}
-
 func setNodeAddresses(n *cpnode.OpenFlareNode, input Input, ip string, reported cpnode.Addresses) error {
-	legacy := input.IPv4Override == nil && input.IPv6Override == nil
-	edge := n.NodeType == nodeTypeEdgeNode || n.NodeType == ""
-	// An old client can clear just the primary lock without sending its IP.
-	if legacy && edge && n.IPManualOverride && input.IPManualOverride != nil && !*input.IPManualOverride && (ip == "" || ip == n.IP) {
-		if strings.Contains(n.IP, ":") {
-			input.IPv6Override = new(string)
-		} else {
-			input.IPv4Override = new(string)
-		}
-	} else if legacy {
-		if n.ID != 0 && ip == "" && input.IPManualOverride == nil {
-			return nil
-		}
-		locked := resolveNodeIPManualOverride(input, n, ip)
-		if n.ID == 0 {
-			locked = resolveNodeIPManualOverride(input, nil, ip)
-		}
-		n.IP, n.IPManualOverride = ip, locked
-		if !edge {
-			return nil
-		}
-		target := &n.IPv4Override
-		if strings.Contains(ip, ":") {
-			target = &n.IPv6Override
-		}
-		*target = ""
-		if locked {
-			*target = ip
-		}
+	if input.IPv4Override == nil && input.IPv6Override == nil {
+		setLegacyNodeAddress(n, ip, input.IPManualOverride, reported)
 		return nil
 	}
-	for _, item := range []struct {
-		value, dest *string
-		v6          bool
-	}{
-		{input.IPv4Override, &n.IPv4Override, false}, {input.IPv6Override, &n.IPv6Override, true},
-	} {
-		if item.value == nil {
-			continue
-		}
-		raw := strings.TrimSpace(*item.value)
-		if raw != "" {
-			addr, err := netip.ParseAddr(raw)
-			if err != nil || addr.Is6() != item.v6 || addr.Is4In6() || addr.Zone() != "" || !addr.IsGlobalUnicast() {
-				return newValidationError(errNodeIPInvalid)
-			}
-			raw = addr.String()
-		}
-		*item.dest = raw
+	if err := applyAddressOverride(&n.IPv4Override, input.IPv4Override, false); err != nil {
+		return err
 	}
-	v4, v6 := n.IPv4Override, n.IPv6Override
-	if v4 == "" {
-		v4 = reported.IPv4
+	if err := applyAddressOverride(&n.IPv6Override, input.IPv6Override, true); err != nil {
+		return err
 	}
-	if v6 == "" {
-		v6 = reported.IPv6
+	selectPrimaryAddress(n, reported)
+	return nil
+}
+
+func setLegacyNodeAddress(n *cpnode.OpenFlareNode, ip string, manual *bool, reported cpnode.Addresses) {
+	if n.ID != 0 && ip == "" && manual == nil {
+		return
 	}
-	if !n.HasCapability(cpnode.ListenerReport) && !n.IPManualOverride && n.IP != "" && n.IP != "0.0.0.0" {
-		if strings.Contains(n.IP, ":") && v6 == "" {
-			v6 = n.IP
+	edge := n.NodeType == nodeTypeEdgeNode || n.NodeType == ""
+	// An old client can clear just the primary lock without sending its IP.
+	if edge && n.IPManualOverride && manual != nil && !*manual && (ip == "" || ip == n.IP) {
+		if strings.Contains(n.IP, ":") {
+			n.IPv6Override = ""
+		} else {
+			n.IPv4Override = ""
 		}
-		if !strings.Contains(n.IP, ":") && v4 == "" {
-			v4 = n.IP
+		selectPrimaryAddress(n, reported)
+		return
+	}
+	locked := ip != ""
+	if manual != nil {
+		locked = *manual
+	} else if n.ID != 0 {
+		locked = n.IPManualOverride || (ip != "" && ip != strings.TrimSpace(n.IP))
+	}
+	n.IP, n.IPManualOverride = ip, locked
+	if !edge {
+		return
+	}
+	target := &n.IPv4Override
+	if strings.Contains(ip, ":") {
+		target = &n.IPv6Override
+	}
+	*target = ""
+	if locked {
+		*target = ip
+	}
+}
+
+func applyAddressOverride(dest, value *string, v6 bool) error {
+	if value == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(*value)
+	if raw != "" {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || addr.Is6() != v6 || addr.Is4In6() || addr.Zone() != "" || !addr.IsGlobalUnicast() {
+			return newValidationError(errNodeIPInvalid)
+		}
+		raw = addr.String()
+	}
+	*dest = raw
+	return nil
+}
+
+func selectPrimaryAddress(n *cpnode.OpenFlareNode, reported cpnode.Addresses) {
+	v4 := cmp.Or(n.IPv4Override, reported.IPv4)
+	v6 := cmp.Or(n.IPv6Override, reported.IPv6)
+	primaryV6 := strings.Contains(n.IP, ":")
+	if !n.HasCapability(cpnode.ListenerReport) && !n.IPManualOverride && n.IP != "0.0.0.0" {
+		if primaryV6 {
+			v6 = cmp.Or(v6, n.IP)
+		} else {
+			v4 = cmp.Or(v4, n.IP)
 		}
 	}
-	if v6 != "" && (v4 == "" || strings.Contains(n.IP, ":")) {
+	if v6 != "" && (v4 == "" || primaryV6) {
 		n.IP, n.IPManualOverride = v6, n.IPv6Override != ""
 	} else {
 		n.IP, n.IPManualOverride = v4, n.IPv4Override != ""
 	}
-	return nil
 }
 
 func normalizeNodeInput(input Input) (string, string, string, *float64, *float64, bool, error) {

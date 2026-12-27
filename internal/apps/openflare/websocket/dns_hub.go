@@ -113,6 +113,7 @@ func SendDNSMessage(instanceID string, message Message) bool {
 // SupportsDNSAliases checks the authenticated worker's declared wire capability.
 func SupportsDNSAliases(c *gin.Context) bool { return c.GetHeader("X-DNS-Features") == "cname" }
 
+// DNSInstanceSupportsAliases reports whether the connected instance advertised CNAME support.
 func DNSInstanceSupportsAliases(id string) bool {
 	defaultDNSInstanceHub.mu.RLock()
 	defer defaultDNSInstanceHub.mu.RUnlock()

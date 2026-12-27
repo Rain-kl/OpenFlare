@@ -905,9 +905,7 @@ func populateFleetTrends(view *FleetObservabilityView, in *fleetInputs) {
 			pt.Status4xxCount = acc.s4xx
 			pt.Status5xxCount = acc.s5xx
 			pt.RPS = float64(acc.req) / float64(in.spec.bucketSeconds)
-			if pt.RPS > view.Summary.PeakRPS {
-				view.Summary.PeakRPS = pt.RPS
-			}
+			view.Summary.PeakRPS = max(view.Summary.PeakRPS, pt.RPS)
 			if acc.req > 0 {
 				pt.SuccessRatePercent = fleetFloatPtr((float64(acc.req-acc.s5xx) / float64(acc.req)) * percentFactor)
 				pt.Error5xxPercent = fleetFloatPtr((float64(acc.s5xx) / float64(acc.req)) * percentFactor)
@@ -944,9 +942,7 @@ func populateFleetTrends(view *FleetObservabilityView, in *fleetInputs) {
 			}
 		}
 	}
-	if view.Summary.CurrentRPS > view.Summary.PeakRPS {
-		view.Summary.PeakRPS = view.Summary.CurrentRPS
-	}
+	view.Summary.PeakRPS = max(view.Summary.PeakRPS, view.Summary.CurrentRPS)
 }
 
 func finalizeFleetSummary(summary *FleetObservabilitySummary, in *fleetInputs, acc *fleetOnlineAccum) {
@@ -1080,9 +1076,7 @@ func classifyFleetNodeHealth(
 			issues = append(issues, "error_rate_warning")
 		}
 	}
-	edgeRTTHigh := edgeRTTCount >= fleetMinRequestsForRate && edgeRTT != nil && *edgeRTT > fleetLatencyWarnMs
-	originRTTHigh := originRTTCount >= fleetMinRequestsForRate && originRTT != nil && *originRTT > fleetLatencyWarnMs
-	if edgeRTTHigh || originRTTHigh {
+	if fleetLatencyHigh(edgeRTT, edgeRTTCount) || fleetLatencyHigh(originRTT, originRTTCount) {
 		isWarn = true
 		issues = append(issues, "latency_high")
 	}
@@ -1093,6 +1087,10 @@ func classifyFleetNodeHealth(
 		return fleetHealthWarning, issues
 	}
 	return fleetHealthHealthy, issues
+}
+
+func fleetLatencyHigh(rtt *float64, count int64) bool {
+	return count >= fleetMinRequestsForRate && rtt != nil && *rtt > fleetLatencyWarnMs
 }
 
 func evalThresholdTag(val *float64, critTag, warnTag string) (bool, bool, string) {

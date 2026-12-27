@@ -69,15 +69,9 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 		req.Policy = &policy
 	}
 
-	requiresAlias := qtype == "CNAME" || input.AtUnix != nil
-	if req.Policy != nil {
-		requiresAlias = requiresAlias || len(cpdns.AliasTargets(req.Policy.JDMJSON)) > 0
-	} else if !requiresAlias {
-		bundle, err := defaultSnapshotManager.EnsureCurrent(ctx)
-		if err != nil {
-			return nil, err
-		}
-		requiresAlias = bundle.RequiresCNAME
+	requiresAlias, err := simulationRequiresAlias(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 	resp, err := websocket.SimulateDNS(ctx, req, requiresAlias)
 	if err != nil {
@@ -102,4 +96,18 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 		return nil, newLogicError(http.StatusBadGateway, errSimulatorEmptyResponse)
 	}
 	return resp.Result, nil
+}
+
+func simulationRequiresAlias(ctx context.Context, req protocol.DNSSimulateRequestPayload) (bool, error) {
+	if req.QType == "CNAME" || req.AtUnix != nil {
+		return true, nil
+	}
+	if req.Policy != nil {
+		return len(cpdns.AliasTargets(req.Policy.JDMJSON)) > 0, nil
+	}
+	bundle, err := defaultSnapshotManager.EnsureCurrent(ctx)
+	if err != nil {
+		return false, err
+	}
+	return bundle.RequiresCNAME, nil
 }

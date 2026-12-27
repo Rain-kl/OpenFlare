@@ -73,31 +73,36 @@ func AliasTargets(jdm string) []string {
 	return doc.aliases()
 }
 
-// An alias can depend on every preceding case of a first-match switch, including
-// cases on the way to its default. Later cases cannot affect the selected alias.
-func validateAliasPaths(doc *JDMDocument) error {
-	nodes, out, _ := indexJDMGraph(doc)
-	incoming := make(map[string][]JDMEdge)
-	for _, e := range doc.Edges {
-		incoming[e.TargetID] = append(incoming[e.TargetID], e)
-	}
-	aliases := len(doc.aliases()) > 0
-	if aliases {
-		for i := range doc.Request.Pools {
-			pool := &doc.Request.Pools[i]
-			if pool.CNAME == nil {
-				continue
-			}
-			target, err := canonicalAlias(*pool.CNAME)
-			if err != nil {
-				return err
-			}
-			pool.CNAME = &target
-			if pool.NoData || pool.Backup != nil || pool.Primary.Exclude != nil || hasBackupInclusion(pool.Primary) {
-				return newDomainError(http.StatusBadRequest, "CNAME cannot include node pools or NODATA")
-			}
+func normalizeAliasPools(pools []BranchRouting) (bool, error) {
+	hasAliases := false
+	for i := range pools {
+		pool := &pools[i]
+		if pool.CNAME == nil {
+			continue
 		}
+		target, err := canonicalAlias(*pool.CNAME)
+		if err != nil {
+			return false, err
+		}
+		pool.CNAME = &target
+		if pool.NoData || pool.Backup != nil || pool.Primary.Exclude != nil || hasBackupInclusion(pool.Primary) {
+			return false, newDomainError(http.StatusBadRequest, "CNAME cannot include node pools or NODATA")
+		}
+		hasAliases = true
 	}
+	return hasAliases, nil
+}
+
+func validateAliasPaths(doc *JDMDocument) error {
+	var pools []BranchRouting
+	if doc.Request != nil {
+		pools = doc.Request.Pools
+	}
+	hasAliases, err := normalizeAliasPools(pools)
+	if err != nil {
+		return err
+	}
+	nodes, out, _ := indexJDMGraph(doc)
 	var pending []string
 	for _, node := range doc.Nodes {
 		if node.Type != jdmNodeExpression {
@@ -107,21 +112,9 @@ func validateAliasPaths(doc *JDMDocument) error {
 		if err != nil {
 			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
-		isAlias := false
-		for _, item := range expr.Expressions {
-			if item.Key != jdmKeyRouting {
-				if strings.HasPrefix(item.Key, "routing.") || strings.HasPrefix(item.Key, "routing[") || (aliases && (strings.HasPrefix(item.Key, "pools.") || item.Key == "pools")) {
-					return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
-				}
-				continue
-			}
-			index, err := strconv.Atoi(strings.TrimPrefix(item.Value, "pools.r"))
-			if err != nil || item.Value != "pools.r"+strconv.Itoa(index) || doc.Request == nil || index < 0 || index >= len(doc.Request.Pools) {
-				return newDomainError(http.StatusBadRequest, node.ID+": routing must reference a fixed SmartDNS pool")
-			}
-			if doc.Request.Pools[index].CNAME != nil {
-				isAlias = true
-			}
+		isAlias, err := validateRoutingExpressions(node.ID, expr.Expressions, pools, hasAliases)
+		if err != nil {
+			return err
 		}
 		if !isAlias {
 			continue
@@ -129,20 +122,61 @@ func validateAliasPaths(doc *JDMDocument) error {
 		if len(out[node.ID]) != 1 || nodes[out[node.ID][0].TargetID].Type != jdmNodeOutput {
 			return newDomainError(http.StatusBadRequest, node.ID+": connect CNAME directly to output")
 		}
-		seen := map[string]bool{}
-		for _, item := range expr.Expressions {
-			if seen[item.Key] || (item.Key != jdmKeyTTL && item.Key != jdmKeyMode && item.Key != jdmKeyRouting) {
-				return newDomainError(http.StatusBadRequest, node.ID+": CNAME accepts only a target and TTL")
-			}
-			seen[item.Key] = true
-			if item.Key == jdmKeyTTL {
-				ttl, err := strconv.Atoi(item.Value)
-				if err != nil || validateAnswerSettings(nil, &ttl) != nil {
-					return newDomainError(http.StatusBadRequest, errPolicyTTLInvalid)
-				}
-			}
+		if err := validateAliasFields(node.ID, expr.Expressions); err != nil {
+			return err
 		}
 		pending = append(pending, node.ID)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return validateAliasConditions(nodes, doc.Edges, pending)
+}
+
+func validateRoutingExpressions(id string, items []JDMExpressionItem, pools []BranchRouting, hasAliases bool) (bool, error) {
+	isAlias := false
+	for _, item := range items {
+		if item.Key != jdmKeyRouting {
+			if strings.HasPrefix(item.Key, "routing.") || strings.HasPrefix(item.Key, "routing[") ||
+				(hasAliases && (strings.HasPrefix(item.Key, "pools.") || item.Key == "pools")) {
+				return false, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			}
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(item.Value, "pools.r"))
+		if err != nil || item.Value != "pools.r"+strconv.Itoa(index) || index < 0 || index >= len(pools) {
+			return false, newDomainError(http.StatusBadRequest, id+": routing must reference a fixed SmartDNS pool")
+		}
+		if pools[index].CNAME != nil {
+			isAlias = true
+		}
+	}
+	return isAlias, nil
+}
+
+func validateAliasFields(id string, items []JDMExpressionItem) error {
+	seen := map[string]bool{}
+	for _, item := range items {
+		if seen[item.Key] || (item.Key != jdmKeyTTL && item.Key != jdmKeyMode && item.Key != jdmKeyRouting) {
+			return newDomainError(http.StatusBadRequest, id+": CNAME accepts only a target and TTL")
+		}
+		seen[item.Key] = true
+		if item.Key == jdmKeyTTL {
+			ttl, err := strconv.Atoi(item.Value)
+			if err != nil || validateAnswerSettings(nil, &ttl) != nil {
+				return newDomainError(http.StatusBadRequest, errPolicyTTLInvalid)
+			}
+		}
+	}
+	return nil
+}
+
+// An alias can depend on every preceding case of a first-match switch, including
+// cases on the way to its default. Later cases cannot affect the selected alias.
+func validateAliasConditions(nodes map[string]JDMNode, edges []JDMEdge, pending []string) error {
+	incoming := make(map[string][]JDMEdge)
+	for _, e := range edges {
+		incoming[e.TargetID] = append(incoming[e.TargetID], e)
 	}
 	visited := map[string]bool{}
 	for len(pending) > 0 {

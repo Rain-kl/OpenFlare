@@ -14,6 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
+// Address expiry and listener capabilities used for DNS publication.
 const (
 	IPv4Expired    = "ipv4_expired"
 	ListenerReport = "listener_families"
@@ -21,8 +22,10 @@ const (
 	ListenerIPv6   = "listener_ipv6"
 )
 
+// Addresses holds one node address per IP family.
 type Addresses struct{ IPv4, IPv6 string }
 
+// ReportedAddresses returns the latest address reports keyed by node ID for nodes that report listener families.
 func ReportedAddresses(ctx context.Context, nodes []OpenFlareNode) (map[string]Addresses, error) {
 	var ids []string
 	for i := range nodes {

@@ -364,17 +364,7 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 		jNode.Content = sw
 	case "action", "expression", "expressionnode":
 		data := n.Data
-		if data.TargetCNAME != nil {
-			target, err := canonicalAlias(*data.TargetCNAME)
-			if err != nil || data.NoData || data.StrictPool || data.Filters != nil || data.Backup != nil || data.MaxAnswers != nil || data.Weights != nil || data.UseTagWeights != nil || data.Mode != "" {
-				return JDMNode{}, newDomainError(http.StatusBadRequest, n.ID+": CNAME requires a complete hostname and optional TTL only")
-			}
-			data.TargetCNAME = &target
-		}
-		if data.NoData {
-			data.MaxAnswers, data.TTL, data.Backup = nil, nil, nil
-		}
-		if err := validateAnswerSettings(data.MaxAnswers, data.TTL); err != nil {
+		if err := data.normalizeAction(n.ID); err != nil {
 			return JDMNode{}, err
 		}
 		jNode.Type = jdmNodeExpression
@@ -399,6 +389,20 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 		return JDMNode{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return jNode, nil
+}
+
+func (data *FlowNodeData) normalizeAction(id string) error {
+	if data.TargetCNAME != nil {
+		target, err := canonicalAlias(*data.TargetCNAME)
+		if err != nil || data.NoData || data.StrictPool || data.Filters != nil || data.Backup != nil || data.MaxAnswers != nil || data.Weights != nil || data.UseTagWeights != nil || data.Mode != "" {
+			return newDomainError(http.StatusBadRequest, id+": CNAME requires a complete hostname and optional TTL only")
+		}
+		data.TargetCNAME = &target
+	}
+	if data.NoData {
+		data.MaxAnswers, data.TTL, data.Backup = nil, nil, nil
+	}
+	return validateAnswerSettings(data.MaxAnswers, data.TTL)
 }
 
 func validateAnswerSettings(maxAnswers, ttl *int) error {
