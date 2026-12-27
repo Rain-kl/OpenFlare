@@ -1,13 +1,21 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Activity, Globe2, RefreshCw, Server, ShieldCheck } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Globe2,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+} from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
 import { TrendChart } from '@/components/data/trend-chart';
 import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,8 +49,23 @@ export function SmartDNSOverviewTab({
     queryFn: () => SmartDNSService.getOverview(windowRange),
     refetchInterval: 15000,
   });
+  const instancesQuery = useQuery({
+    queryKey: [...smartdnsQueryKey, 'instances'],
+    queryFn: () => SmartDNSService.listInstances(),
+    refetchInterval: 10000,
+  });
 
   const overview = overviewQuery.data;
+  const legacyEmbeddedCount = (instancesQuery.data ?? []).filter(
+    (instance) => instance.mode === 'embedded',
+  ).length;
+  const showLegacyAlert = legacyEmbeddedCount > 0;
+  const showNoOnlineAlert = Boolean(
+    overview &&
+      overview.enabled &&
+      overview.online_instances === 0 &&
+      (overview.delegation_domain !== '' || overview.total_instances > 0),
+  );
   const chartData = useMemo(() => {
     const series = overview?.series ?? [];
     const labels = series.map((pt) => formatDateTime(pt.timestamp));
@@ -117,6 +140,48 @@ export function SmartDNSOverviewTab({
         />
       ) : overview ? (
         <>
+          {showLegacyAlert && (
+            <Alert
+              className='border-dashed'
+              data-testid='smartdns-legacy-embedded-alert'
+            >
+              <AlertTriangle className='text-warning' />
+              <AlertTitle>{t('legacyEmbeddedTitle')}</AlertTitle>
+              <AlertDescription className='flex flex-col gap-2'>
+                <p>{t('legacyEmbeddedDesc', { count: legacyEmbeddedCount })}</p>
+                {!showNoOnlineAlert && (
+                  <Button
+                    variant='outline'
+                    size='xs'
+                    data-testid='smartdns-legacy-open-instances'
+                    onClick={onOpenInstances}
+                  >
+                    {t('openInstances')}
+                  </Button>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
+          {showNoOnlineAlert && (
+            <Alert
+              className='border-dashed'
+              data-testid='smartdns-no-online-alert'
+            >
+              <AlertTriangle className='text-warning' />
+              <AlertTitle>{t('noOnlineInstancesTitle')}</AlertTitle>
+              <AlertDescription className='flex flex-col gap-2'>
+                <p>{t('noOnlineInstancesDesc')}</p>
+                <Button
+                  variant='outline'
+                  size='xs'
+                  data-testid='smartdns-no-online-open-instances'
+                  onClick={onOpenInstances}
+                >
+                  {t('openInstances')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <dl className='grid grid-cols-2 gap-x-4 gap-y-5 rounded-lg border border-dashed p-4 xl:grid-cols-4'>
             {[
               {
@@ -173,15 +238,17 @@ export function SmartDNSOverviewTab({
               <p className='text-sm text-muted-foreground'>
                 {t('chartNoSeries')}
               </p>
-              {overview.total_instances === 0 && (
-                <Button
-                  variant='link'
-                  className='h-auto self-start p-0'
-                  onClick={onOpenInstances}
-                >
-                  {t('openInstances')}
-                </Button>
-              )}
+              {!showNoOnlineAlert &&
+                !showLegacyAlert &&
+                overview.total_instances === 0 && (
+                  <Button
+                    variant='link'
+                    className='h-auto self-start p-0'
+                    onClick={onOpenInstances}
+                  >
+                    {t('openInstances')}
+                  </Button>
+                )}
             </div>
           ) : (
             <div className='grid gap-4 lg:grid-cols-2'>

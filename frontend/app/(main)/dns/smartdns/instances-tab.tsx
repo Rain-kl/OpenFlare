@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Download,
   KeyRound,
   Pencil,
@@ -62,9 +63,11 @@ import {
 import { formatDateTime } from '@/lib/utils';
 import { getErrorMessage } from '../../websites/components/website-utils';
 import { SmartDNSDeploymentCommands } from './deployment-commands';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 
 export function SmartDNSInstancesTab() {
   const t = useTranslations('smartdns.instances');
+  const tRoot = useTranslations('smartdns');
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
 
@@ -94,6 +97,9 @@ export function SmartDNSInstancesTab() {
   };
 
   const instances = instancesQuery.data ?? [];
+  const legacyEmbeddedCount = instances.filter(
+    (instance) => instance.mode === 'embedded',
+  ).length;
   const eligible = instances.filter(canUpdateInstance);
   const selectedInstances = eligible.filter((instance) =>
     selected.includes(instance.id),
@@ -193,177 +199,209 @@ export function SmartDNSInstancesTab() {
               <p className='text-sm text-muted-foreground'>{t('empty')}</p>
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className='w-10'>
-                    <Checkbox
-                      aria-label={t('selectAll')}
-                      disabled={eligible.length === 0}
-                      checked={
-                        allSelected
-                          ? true
-                          : selectedInstances.length > 0
-                            ? 'indeterminate'
-                            : false
-                      }
-                      onCheckedChange={(checked) =>
-                        setSelected(
-                          checked === true
-                            ? eligible.map((instance) => instance.id)
-                            : [],
-                        )
-                      }
-                    />
-                  </TableHead>
-                  <TableHead>{t('colName')}</TableHead>
-                  <TableHead>{t('colMode')}</TableHead>
-                  <TableHead>{t('colStatus')}</TableHead>
-                  <TableHead>{t('colAddress')}</TableHead>
-                  <TableHead>{t('colSnapshot')}</TableHead>
-                  <TableHead>{t('colPerf')}</TableHead>
-                  <TableHead className='text-center'>
-                    {t('colActions')}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {instances.map((inst) => (
-                  <TableRow key={inst.id}>
-                    <TableCell>
+            <div className='flex flex-col gap-4'>
+              {legacyEmbeddedCount > 0 && (
+                <Alert
+                  className='border-dashed'
+                  data-testid='smartdns-instances-legacy-alert'
+                >
+                  <AlertTriangle className='text-warning' />
+                  <AlertTitle>{tRoot('legacyEmbeddedTitle')}</AlertTitle>
+                  <AlertDescription>
+                    <p>
+                      {tRoot('legacyEmbeddedDesc', {
+                        count: legacyEmbeddedCount,
+                      })}
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              )}
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className='w-10'>
                       <Checkbox
-                        aria-label={t('selectInstance', { name: inst.name })}
-                        disabled={!canUpdateInstance(inst)}
+                        aria-label={t('selectAll')}
+                        disabled={eligible.length === 0}
                         checked={
-                          canUpdateInstance(inst) && selected.includes(inst.id)
+                          allSelected
+                            ? true
+                            : selectedInstances.length > 0
+                              ? 'indeterminate'
+                              : false
                         }
                         onCheckedChange={(checked) =>
-                          setSelected((previous) =>
+                          setSelected(
                             checked === true
-                              ? [...previous, inst.id]
-                              : previous.filter((id) => id !== inst.id),
+                              ? eligible.map((instance) => instance.id)
+                              : [],
                           )
                         }
                       />
-                    </TableCell>
-                    <TableCell>
-                      <div className='font-medium'>{inst.name}</div>
-                      <div className='font-mono text-xs text-muted-foreground'>
-                        {inst.instance_id}
-                        {inst.geo_name ? ` · ${inst.geo_name}` : ''}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant='outline'>{inst.mode}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className='flex flex-wrap gap-1'>
-                        <Badge
-                          variant={
-                            inst.quarantined_at
-                              ? 'destructive'
-                              : inst.status === 'online'
-                                ? 'default'
-                                : 'secondary'
-                          }
-                        >
-                          {inst.quarantined_at
-                            ? t('statusQuarantined')
-                            : inst.status === 'online'
-                              ? t('statusOnline')
-                              : t('statusOffline')}
-                        </Badge>
-                        {inst.connected ? (
-                          <Badge variant='outline'>WS</Badge>
-                        ) : null}
-                      </div>
-                      {inst.last_seen_at ? (
-                        <div className='mt-0.5 text-xs text-muted-foreground'>
-                          {formatDateTime(inst.last_seen_at)}
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className='font-mono text-xs'>
-                      <div>
-                        <Sensitive className='tabular-nums' fallback='-'>
-                          {inst.public_addr}
-                        </Sensitive>
-                      </div>
-                      <div className='text-muted-foreground'>
-                        {inst.listen_addr}
-                      </div>
-                    </TableCell>
-                    <TableCell className='font-mono text-xs'>
-                      <div>v{inst.snapshot_version}</div>
-                      <div className='text-muted-foreground'>
-                        {inst.version || '-'}
-                      </div>
-                      {inst.update_status && (
-                        <div className='mt-1 font-sans text-muted-foreground'>
-                          {t(`updateStatus.${inst.update_status}`)}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className='text-xs tabular-nums'>
-                      <div>{inst.qps.toFixed(1)} QPS</div>
-                      <div className='text-muted-foreground'>
-                        P50 {inst.p50_ms.toFixed(1)} ms · Hit{' '}
-                        {(inst.cache_hit_ratio * 100).toFixed(0)}%
-                      </div>
-                    </TableCell>
-                    <TableCell className='text-center'>
-                      <ListActions>
-                        <ListActionButton
-                          icon={Pencil}
-                          label={t('edit')}
-                          onClick={() => setFormTarget(inst)}
-                        />
-                        {inst.mode === 'standalone' && (
-                          <ListActionButton
-                            icon={Download}
-                            label={t(
-                              inst.remote_update_supported
-                                ? 'remoteUpdate'
-                                : 'updateUnavailable',
-                            )}
-                            disabled={!canUpdateInstance(inst)}
-                            onClick={() => setUpdateTargets([inst])}
-                          />
-                        )}
-                        <ListActionButton
-                          icon={KeyRound}
-                          label={t('rotateToken')}
-                          onClick={() => setRotateTarget(inst)}
-                        />
-                        {inst.quarantined_at ? (
-                          <ListActionButton
-                            icon={ShieldCheck}
-                            label={t('unquarantine')}
-                            disabled={unquarantineMutation.isPending}
-                            onClick={() => unquarantineMutation.mutate(inst.id)}
-                          />
-                        ) : (
-                          <ListActionButton
-                            icon={ShieldAlert}
-                            label={t('quarantine')}
-                            onClick={() => {
-                              setQuarantineTarget(inst);
-                              setQuarantineReason('');
-                            }}
-                          />
-                        )}
-                        <ListActionButton
-                          icon={Trash2}
-                          label={t('delete')}
-                          tone='destructive'
-                          onClick={() => setDeleteTarget(inst)}
-                        />
-                      </ListActions>
-                    </TableCell>
+                    </TableHead>
+                    <TableHead>{t('colName')}</TableHead>
+                    <TableHead>{t('colMode')}</TableHead>
+                    <TableHead>{t('colStatus')}</TableHead>
+                    <TableHead>{t('colAddress')}</TableHead>
+                    <TableHead>{t('colSnapshot')}</TableHead>
+                    <TableHead>{t('colPerf')}</TableHead>
+                    <TableHead className='text-center'>
+                      {t('colActions')}
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {instances.map((inst) => (
+                    <TableRow key={inst.id}>
+                      <TableCell>
+                        <Checkbox
+                          aria-label={t('selectInstance', { name: inst.name })}
+                          disabled={!canUpdateInstance(inst)}
+                          checked={
+                            canUpdateInstance(inst) &&
+                            selected.includes(inst.id)
+                          }
+                          onCheckedChange={(checked) =>
+                            setSelected((previous) =>
+                              checked === true
+                                ? [...previous, inst.id]
+                                : previous.filter((id) => id !== inst.id),
+                            )
+                          }
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <div className='font-medium'>{inst.name}</div>
+                        <div className='font-mono text-xs text-muted-foreground'>
+                          {inst.instance_id}
+                          {inst.geo_name ? ` · ${inst.geo_name}` : ''}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {inst.mode === 'embedded' ? (
+                          <Badge
+                            variant='warning'
+                            data-testid='smartdns-instance-retired-badge'
+                          >
+                            {t('modeRetiredEmbedded')}
+                          </Badge>
+                        ) : (
+                          <Badge variant='outline'>{inst.mode}</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className='flex flex-wrap gap-1'>
+                          <Badge
+                            variant={
+                              inst.quarantined_at
+                                ? 'destructive'
+                                : inst.status === 'online'
+                                  ? 'default'
+                                  : 'secondary'
+                            }
+                          >
+                            {inst.quarantined_at
+                              ? t('statusQuarantined')
+                              : inst.status === 'online'
+                                ? t('statusOnline')
+                                : t('statusOffline')}
+                          </Badge>
+                          {inst.connected ? (
+                            <Badge variant='outline'>WS</Badge>
+                          ) : null}
+                        </div>
+                        {inst.last_seen_at ? (
+                          <div className='mt-0.5 text-xs text-muted-foreground'>
+                            {formatDateTime(inst.last_seen_at)}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className='font-mono text-xs'>
+                        <div>
+                          <Sensitive className='tabular-nums' fallback='-'>
+                            {inst.public_addr}
+                          </Sensitive>
+                        </div>
+                        <div className='text-muted-foreground'>
+                          {inst.listen_addr}
+                        </div>
+                      </TableCell>
+                      <TableCell className='font-mono text-xs'>
+                        <div>v{inst.snapshot_version}</div>
+                        <div className='text-muted-foreground'>
+                          {inst.version || '-'}
+                        </div>
+                        {inst.update_status && (
+                          <div className='mt-1 font-sans text-muted-foreground'>
+                            {t(`updateStatus.${inst.update_status}`)}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className='text-xs tabular-nums'>
+                        <div>{inst.qps.toFixed(1)} QPS</div>
+                        <div className='text-muted-foreground'>
+                          P50 {inst.p50_ms.toFixed(1)} ms · Hit{' '}
+                          {(inst.cache_hit_ratio * 100).toFixed(0)}%
+                        </div>
+                      </TableCell>
+                      <TableCell className='text-center'>
+                        <ListActions>
+                          <ListActionButton
+                            icon={Pencil}
+                            label={t('edit')}
+                            onClick={() => setFormTarget(inst)}
+                          />
+                          {inst.mode === 'standalone' && (
+                            <ListActionButton
+                              icon={Download}
+                              label={t(
+                                inst.remote_update_supported
+                                  ? 'remoteUpdate'
+                                  : 'updateUnavailable',
+                              )}
+                              disabled={!canUpdateInstance(inst)}
+                              onClick={() => setUpdateTargets([inst])}
+                            />
+                          )}
+                          {inst.mode === 'standalone' && (
+                            <ListActionButton
+                              icon={KeyRound}
+                              label={t('rotateToken')}
+                              onClick={() => setRotateTarget(inst)}
+                            />
+                          )}
+                          {inst.quarantined_at ? (
+                            <ListActionButton
+                              icon={ShieldCheck}
+                              label={t('unquarantine')}
+                              disabled={unquarantineMutation.isPending}
+                              onClick={() =>
+                                unquarantineMutation.mutate(inst.id)
+                              }
+                            />
+                          ) : (
+                            <ListActionButton
+                              icon={ShieldAlert}
+                              label={t('quarantine')}
+                              onClick={() => {
+                                setQuarantineTarget(inst);
+                                setQuarantineReason('');
+                              }}
+                            />
+                          )}
+                          <ListActionButton
+                            icon={Trash2}
+                            label={t('delete')}
+                            tone='destructive'
+                            onClick={() => setDeleteTarget(inst)}
+                          />
+                        </ListActions>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>

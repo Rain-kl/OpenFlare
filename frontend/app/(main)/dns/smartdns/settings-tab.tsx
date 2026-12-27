@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   ExternalLink,
@@ -59,7 +60,11 @@ function toDraft(settings: SmartDNSSettings) {
   };
 }
 
-export function SmartDNSSettingsTab() {
+export function SmartDNSSettingsTab({
+  onOpenInstances,
+}: {
+  onOpenInstances?: () => void;
+}) {
   const t = useTranslations('smartdns');
   const query = useQuery({
     queryKey: settingsKey,
@@ -79,13 +84,28 @@ export function SmartDNSSettingsTab() {
         onRetry={() => void query.refetch()}
       />
     );
-  return <SmartDNSSettingsForm settings={query.data} />;
+  return (
+    <SmartDNSSettingsForm
+      settings={query.data}
+      onOpenInstances={onOpenInstances}
+    />
+  );
 }
 
-function SmartDNSSettingsForm({ settings }: { settings: SmartDNSSettings }) {
+function SmartDNSSettingsForm({
+  settings,
+  onOpenInstances,
+}: {
+  settings: SmartDNSSettings;
+  onOpenInstances?: () => void;
+}) {
   const t = useTranslations('smartdns');
   const queryClient = useQueryClient();
   const common = useTranslations('common');
+  const overviewQuery = useQuery({
+    queryKey: [...smartdnsQueryKey, 'overview', '24h'],
+    queryFn: () => SmartDNSService.getOverview('24h'),
+  });
   const [applyOpen, setApplyOpen] = useState(false);
   const [changes, setChanges] = useState<Partial<ReturnType<typeof toDraft>>>(
     {},
@@ -167,6 +187,13 @@ function SmartDNSSettingsForm({ settings }: { settings: SmartDNSSettings }) {
     !!settings.delegation_domain &&
     !!settings.ns_hosts?.length;
   const verifyResult = verifyMutation.data;
+  const overview = overviewQuery.data;
+  const showNoOnlineAlert = Boolean(
+    overview &&
+      draft.enabled &&
+      overview.online_instances === 0 &&
+      (draft.delegation.trim() !== '' || overview.total_instances > 0),
+  );
   return (
     <Card>
       <CardHeader>
@@ -174,6 +201,29 @@ function SmartDNSSettingsForm({ settings }: { settings: SmartDNSSettings }) {
         <CardDescription>{t('settingsDesc')}</CardDescription>
       </CardHeader>
       <CardContent>
+        {showNoOnlineAlert && (
+          <Alert
+            className='mb-5 border-dashed'
+            data-testid='smartdns-settings-no-online-alert'
+          >
+            <AlertTriangle className='text-warning' />
+            <AlertTitle>{t('noOnlineInstancesTitle')}</AlertTitle>
+            <AlertDescription className='flex flex-col gap-2'>
+              <p>{t('noOnlineInstancesDesc')}</p>
+              {onOpenInstances && (
+                <Button
+                  variant='outline'
+                  size='xs'
+                  type='button'
+                  data-testid='smartdns-settings-open-instances'
+                  onClick={onOpenInstances}
+                >
+                  {t('openInstances')}
+                </Button>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
         <div className='mb-5 flex flex-col gap-3 rounded-lg border border-dashed p-4 sm:flex-row sm:items-center sm:justify-between'>
           <div className='flex items-start gap-3'>
             <BookOpen className='mt-0.5 size-4 shrink-0 text-primary' />

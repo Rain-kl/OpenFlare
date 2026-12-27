@@ -21,6 +21,8 @@ sidebar: false
 >[4.3.2] 生产环境禁止使用空值或默认占位符作为会话密钥，更换密钥前须先重加密库内凭证。详见 [v4.3.2](#v432---2026-12-05) 与[轮换 Session Secret](../guide/session-secret-rotation.md)。
 >
 >[4.4.0] 注册与心跳统一为 v3，旧版心跳会被拒绝；Compute 与 Tunnel 中继协议、节点间缓存协议同步更新，新旧组件无法互通，须同步升级主控与全部组件；`openflare-compute` 已移除公网直连参数，自动化契约由 242 个操作收敛为 94 个。详见 [v4.4.0](#v440---2026-12-14) 与[升级与维护](../deployment/upgrade.md#edge-上报协议-v3)。
+>
+>[Unreleased] 主控不再内嵌 SmartDNS（移除 Go DNS 引擎、托管子进程与 `smartdns.*` / `SMARTDNS_*` 启动配置）。使用 SmartDNS 须先部署独立 `openflare-dns` 实例，再将 `53` 端口切换至独立实例并删除控制台遗留的 `embedded` 记录。详见 [Unreleased](#unreleased)。
 
 ## [Unreleased]
 
@@ -34,6 +36,7 @@ sidebar: false
 - Edge 可分别上报 IPv4、IPv6 和本地监听情况，支持独立指定和恢复自动地址。节点编辑页统一显示「自动」或「手动」。Linux 和 Docker 一键部署命令默认跟随主控发布渠道。Linux 默认端口 80、443 和 Docker 容器端口 8080、8443 均自动尝试双栈，预检失败时保留 IPv4。NAT 节点可自动使用探测到的公网 IPv4，请确认出口与入站地址一致。升级主控和权威实例后，SmartDNS 模拟器可区分地址缺失、监听未就绪和探测过期。
 
 - 将 SmartDNS 权威解析与选点求值收敛为 Rust `openflare-dns` 单一实现：移除控制面内嵌 Go DNS 引擎、托管子进程启动逻辑及 `smartdns.*` 启动配置项，解除对存量 `embedded` 实例记录的删除锁定；决策模拟器改为经控制 WebSocket 委派给在线 `openflare-dns` 实例执行（无在线实例或超时返回 `503`），需同步升级主控与独立 `openflare-dns` 实例。
+- 补充内嵌 SmartDNS 退役后的迁移告警：主控启动时若启用 SmartDNS 且存在遗留 `embedded` 记录或已配置委派域名但未注册独立 `openflare-dns` 实例，会记录警告日志；控制台运行概览、委派设置与权威实例页会在无在线独立实例或存在遗留 `embedded` 记录时显示告警，并将遗留记录标注为已退役且隐藏令牌轮换操作。
 
 ### 🛠 修复
 

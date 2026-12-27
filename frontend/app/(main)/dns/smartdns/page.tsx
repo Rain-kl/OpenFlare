@@ -65,7 +65,9 @@ export default function SmartDNSPage() {
           />
         </TabsContent>
         <TabsContent value='delegation' className='pt-4'>
-          <SmartDNSSettingsTab />
+          <SmartDNSSettingsTab
+            onOpenInstances={() => setActiveTab('instances')}
+          />
         </TabsContent>
         <TabsContent value='instances' className='pt-4'>
           <SmartDNSInstancesTab />

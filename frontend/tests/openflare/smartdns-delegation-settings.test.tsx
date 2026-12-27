@@ -16,6 +16,7 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => {
     SmartDNSService: {
       ...actual.SmartDNSService,
       getSettings: vi.fn(),
+      getOverview: vi.fn(),
       applyDelegation: vi.fn(),
     },
   };
@@ -48,6 +49,23 @@ describe('SmartDNS delegation settings tab', () => {
       snapshot_interval_seconds: 10,
       update_repo: 'Rain-kl/OpenFlare',
       discovery_token: 'test-token',
+    });
+    vi.mocked(SmartDNSService.getOverview).mockResolvedValue({
+      enabled: true,
+      delegation_domain: 'sdns.example.com',
+      total_instances: 1,
+      online_instances: 1,
+      total_qps: 10,
+      avg_p50_ms: 1,
+      avg_p95_ms: 2,
+      avg_p99_ms: 3,
+      avg_cache_hit_ratio: 0.9,
+      active_policies: 1,
+      managed_domains: 1,
+      snapshot_version: 1,
+      snapshot_etag: 'etag-1',
+      window: '24h',
+      series: [],
     });
   });
 
