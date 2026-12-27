@@ -132,6 +132,7 @@ dig +trace www.edge.example.com A
 | 现象 | 排查方向 |
 | :--- | :--- |
 | 解析超时 / `SERVFAIL` | 确认 `openflare-dns` 进程在线且防火墙同时放行 `53/UDP` 与 `53/TCP` |
+| 实例在线，但无法模拟或启用 CNAME 策略 | 心跳和控制连接相互独立。若启动日志出现 `Could not automatically determine the process-level CryptoProvider`，请更新并重启受影响的权威实例，确认日志出现 `connected SmartDNS control WebSocket`，再运行决策模拟。 |
 | 返回 `NXDOMAIN` | 检查委派域名是否已启用，以及站点路由或全局记录是否已绑定到 SmartDNS |
 | 命中节点与预期不符 | 确认客户端公网 IP 具备 GeoIP/ASN 信息，并检查节点状态或策略过滤条件是否排除了目标节点 |
 | UDP 正常但 TCP 失败 | 确认云安全组与宿主机防火墙允许 `53/TCP`，供大响应包与 `+trace` 降级回退 |

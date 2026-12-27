@@ -21,6 +21,7 @@ SmartDNS 此前同时维护两套权威解析与选点实现：控制面 Go 侧�
    - Go 控制面仅保留策略 CRUD、可视化流程到 JDM JSON 的编译与结构校验（`jdm.go`、`jdm_condition.go` 词法器、`jdm_predicates.go`、`jdm_validate.go`）、快照发布与实例管理。
 
 2. **决策模拟器经现有控制 WebSocket 委派给在线 `openflare-dns` 实例**：
+   - `run_serve` 在创建主控客户端前为 Rustls 指定默认的 `ring`。HTTP 客户端与规则引擎的依赖同时启用了 `ring` 和 `aws-lc-rs`。依赖 Rustls 自动选择时，WSS 任务会在发送 ClientHello 前退出，HTTPS 心跳和快照轮询却仍可正常工作。用 `cargo test --locked --manifest-path components/dns/Cargo.toml --test control_wss` 在新进程中验证，避免其他测试预先设置默认后端掩盖故障。
    - 在 `internal/openflare/protocol/smartdns.go` 与 `components/dns/src/protocol.rs` 新增 `dns_simulate_request` / `dns_simulate_response` 帧及共享响应结构；`control.rs` 的 WS 循环拆分读写后调用 `engine::simulate_resolution`（与线上 DNS 共用 `evaluate_and_select_inner`，热路径 `collect_trace = false` 不分配 trace 数组；模拟路径开启 `zen_engine::EvaluationOptions { trace: true }` 采集 `matched_nodes` 与 `matched_conditions`）。
    - `internal/apps/openflare/websocket/dns_hub.go` 提供 `SimulateDNS`，选择在线连接并等待响应（5 秒超时、断连即时唤醒并清理 `pendingSims`）；无在线实例、断连或超时返回 HTTP `503`。
    - 当请求显式指定 `policy_id` 时，控制面携带 `cpdns.GetStoredSnapshotPolicy` 读取的策略载荷供 Rust 编译试算（支持尚未发布或已禁用的策略）。

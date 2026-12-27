@@ -20,6 +20,7 @@ hickory-server = "0.26.4"
 maxminddb = "0.27"
 moka = { version = "0.12", features = ["sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

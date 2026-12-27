@@ -624,6 +624,10 @@ fn bind_tcp_reuseaddr(addr: SocketAddr) -> Result<TcpListener> {
 }
 
 pub async fn run_serve(args: ServeArgs) -> Result<()> {
+    // Both ring and aws-lc-rs are linked. WSS needs an explicit default before
+    // connecting. A previously installed provider is already usable.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let listen_addr: SocketAddr = args
         .listen
         .parse()
