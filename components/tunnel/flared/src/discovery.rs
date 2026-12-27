@@ -48,6 +48,7 @@ pub async fn probe_candidates(
                         candidate.transport_port,
                         &candidate.noise_public_key,
                         proxy.as_deref(),
+                        candidate.probe_supported,
                         PROBE_TIMEOUT,
                     )
                     .await
@@ -450,6 +451,7 @@ mod tests {
                 gateway_tls: false,
                 health_path: "/_openflare/health".into(),
                 supported_transports: vec!["noise".into()],
+                probe_supported: true,
                 noise_public_key: "pub".into(),
                 geo_name: String::new(),
                 geo_latitude: None,

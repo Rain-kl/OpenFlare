@@ -61,7 +61,6 @@ openflare-security = { path = "../shared/security" }
 sysinfo = "0.37"
 zeroize = "1"
 openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
-openflare-rathole-client = { path = "../shared/rathole-client" }
 openflare-relay = { path = "../tunnel/relay" }
 openflare-tunnel-common = { path = "../tunnel/common" }
 

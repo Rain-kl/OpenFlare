@@ -1425,10 +1425,13 @@ name = "openflare-relay"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "openflare-compute-call",
  "openflare-tunnel-common",
  "rathole",
  "serde",
+ "snowstorm",
+ "tempfile",
  "tokio",
  "toml 0.8.23",
  "tracing",

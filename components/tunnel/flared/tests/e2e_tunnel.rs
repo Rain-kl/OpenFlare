@@ -191,6 +191,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             gateway_tls: false,
             health_path: "/_openflare/health".into(),
             supported_transports: vec!["noise".into()],
+            probe_supported: true,
             noise_public_key: TEST_NOISE_PUB.into(),
             geo_name: String::new(),
             geo_latitude: None,
@@ -246,6 +247,26 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     )
     .await;
     assert!(proxied[0].healthy);
+    // Legacy probe_supported=false fallback remains compatible during rolling upgrades.
+    let mut legacy_candidate = conn_cfg.candidate_relays[0].clone();
+    legacy_candidate.probe_supported = false;
+    let legacy = probe_candidates(&probe_client, &[legacy_candidate], "noise", &[], None).await;
+    assert!(legacy[0].healthy);
+    let metrics = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let metrics = listener.metrics();
+            if metrics.explicit_probes >= 2
+                && metrics.legacy_probes == 1
+                && metrics.handshake_failures == 1
+            {
+                break metrics;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("noise ingress counters did not reflect explicit, legacy, and failed probes");
+    assert_eq!(metrics.invalid_frames, 0);
     conn_cfg.client_proxy_url = proxy;
     ingress_state.update_config(&conn_cfg).await.unwrap();
     client_pool.reconcile(&conn_cfg).await.unwrap();
@@ -443,6 +464,7 @@ async fn end_to_end_three_edge_noise_single_port_n2_m1_l4_and_failover() {
             gateway_tls: false,
             health_path: "/_openflare/health".into(),
             supported_transports: vec!["noise".into()],
+            probe_supported: true,
             noise_public_key: TEST_NOISE_PUB.into(),
             geo_name: String::new(),
             geo_latitude: None,

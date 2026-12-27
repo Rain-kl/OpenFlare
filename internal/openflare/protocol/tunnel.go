@@ -46,9 +46,13 @@ const TunnelIngressCapability = "tunnel-ingress-v1"
 // EdgeAttachmentTargetBase keeps Edge and legacy Relay IDs distinct on the connector wire.
 const EdgeAttachmentTargetBase = 1 << 31
 
+// TunnelIngressProbeCapability advertises explicit probe frame support on the Edge Noise listener.
+const TunnelIngressProbeCapability = "tunnel-ingress-probe-v1"
+
 // TunnelIngressReport carries listener and lease proofs from an authenticated Edge.
 type TunnelIngressReport struct {
 	ComputeSupported    bool                      `json:"compute_supported,omitempty"`
+	ProbeSupported      bool                      `json:"probe_supported,omitempty"`
 	Port                uint16                    `json:"port"`
 	VerifiedAttachments []RelayVerifiedAttachment `json:"verified_attachments"`
 }
@@ -127,6 +131,7 @@ type TunnelRelayCandidate struct {
 	PublicAddr          string   `json:"public_addr"`
 	TransportPort       int      `json:"transport_port"`
 	SupportedTransports []string `json:"supported_transports"`
+	ProbeSupported      bool     `json:"probe_supported,omitempty"`
 	NoisePublicKey      string   `json:"noise_public_key"`
 	Weight              int      `json:"weight"`
 	Draining            bool     `json:"draining"`

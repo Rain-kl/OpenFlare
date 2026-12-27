@@ -160,7 +160,7 @@ func connectorEdgeCandidates(ctx context.Context, tun *cptunnel.Tunnel, now time
 		candidates = append(candidates, protocol.TunnelRelayCandidate{
 			ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
 			TransportPort: int(node.Port), SupportedTransports: []string{cptunnel.TunnelTransportNoise},
-			NoisePublicKey: node.NoisePublicKey, Weight: 100,
+			ProbeSupported: node.ProbeSupported, NoisePublicKey: node.NoisePublicKey, Weight: 100,
 		})
 	}
 	return candidates, nil

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use openflare_rathole_client::ProbeSchedule;
 use openflare_tunnel_common::hardening::http_to_ws_url;
 use openflare_tunnel_common::identity::ConnectorIdentity;
 use openflare_tunnel_common::node_ip::{NodeIpResolver, UNSPECIFIED_IP};
@@ -22,7 +23,26 @@ use crate::ingress::IngressState;
 use crate::rathole_pool::RatholeClientPool;
 
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
-const PROBE_AND_RENEW_INTERVAL: Duration = Duration::from_secs(25);
+
+type CandidateKey = Vec<(u64, String, u16, String, bool, bool)>;
+
+fn candidate_key(candidates: &[openflare_tunnel_common::protocol::TunnelRelayCandidate]) -> CandidateKey {
+    let mut key: CandidateKey = candidates
+        .iter()
+        .map(|c| {
+            (
+                c.id,
+                c.public_addr.clone(),
+                c.transport_port,
+                c.noise_public_key.clone(),
+                c.probe_supported,
+                c.draining,
+            )
+        })
+        .collect();
+    key.sort();
+    key
+}
 
 pub fn spawn_wake_client(
     identity: &ConnectorIdentity,
@@ -55,10 +75,12 @@ pub async fn run_control_loop(
     mut shutdown: broadcast::Receiver<bool>,
 ) -> Result<()> {
     let mut rebalance = RebalanceTracker::default();
+    let mut probe_schedule = ProbeSchedule::default();
+    let mut last_probe_key: Option<CandidateKey> = None;
     let mut last_cfg: Option<TunnelConnectorConfigResponse> = None;
     let mut applied_revision = 0i64;
     let mut lease_ttl_secs = 90i64;
-    let mut last_negotiate_at = Instant::now() - PROBE_AND_RENEW_INTERVAL;
+    let mut last_negotiate_at = Instant::now() - Duration::from_secs(90);
     let mut last_probe_rtts: HashMap<u64, i64> = HashMap::new();
     let mut last_committed_primary: Option<u64> = None;
     let mut last_error = String::new();
@@ -69,18 +91,22 @@ pub async fn run_control_loop(
         &ingress_state,
         &rathole_pool,
         &mut rebalance,
+        &mut probe_schedule,
+        &mut last_probe_key,
         &mut last_cfg,
         &mut applied_revision,
         &mut lease_ttl_secs,
         &mut last_probe_rtts,
         &mut last_negotiate_at,
         &mut last_committed_primary,
+        true,
     )
     .await
     {
         if is_terminal_error(&err) {
             return Err(err);
         }
+        probe_schedule.record(false, Instant::now());
         last_error = err.to_string();
         tracing::warn!(%err, "initial tunnel config sync deferred to retry loop");
     }
@@ -102,18 +128,22 @@ pub async fn run_control_loop(
                             &ingress_state,
                             &rathole_pool,
                             &mut rebalance,
+                            &mut probe_schedule,
+                            &mut last_probe_key,
                             &mut last_cfg,
                             &mut applied_revision,
                             &mut lease_ttl_secs,
                             &mut last_probe_rtts,
                             &mut last_negotiate_at,
                             &mut last_committed_primary,
+                            false,
                         ).await {
                             Ok(()) => last_error.clear(),
                             Err(err) => {
                                 if is_terminal_error(&err) {
                                     return Err(err);
                                 }
+                                probe_schedule.record(false, Instant::now());
                                 last_error = err.to_string();
                                 tracing::warn!(%err, "wake config sync failed");
                             }
@@ -172,11 +202,16 @@ pub async fn run_control_loop(
                         if hb.disabled {
                             rathole_pool.shutdown_all().await;
                         }
+                        let healthy_attached = last_cfg.as_ref().is_some_and(|cfg| {
+                            !active_edge_lost
+                                && cfg.attachments.iter().any(|att| att.state == "active")
+                        });
                         let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (lease_ttl_secs.max(20) as u64 / 2);
+                        let probe_due = probe_schedule.should_probe(false, false, healthy_attached, Instant::now());
                         let should_sync = hb.force_sync
                             || active_edge_lost
                             || applied_revision != hb.config_revision
-                            || last_negotiate_at.elapsed() >= PROBE_AND_RENEW_INTERVAL
+                            || probe_due
                             || lease_renew_due;
                         if should_sync {
                             match sync_and_reconcile(
@@ -185,18 +220,22 @@ pub async fn run_control_loop(
                                 &ingress_state,
                                 &rathole_pool,
                                 &mut rebalance,
+                                &mut probe_schedule,
+                                &mut last_probe_key,
                                 &mut last_cfg,
                                 &mut applied_revision,
                                 &mut lease_ttl_secs,
                                 &mut last_probe_rtts,
                                 &mut last_negotiate_at,
                                 &mut last_committed_primary,
+                                active_edge_lost,
                             ).await {
                                 Ok(()) => last_error.clear(),
                                 Err(err) => {
                                     if is_terminal_error(&err) {
                                         return Err(err);
                                     }
+                                    probe_schedule.record(false, Instant::now());
                                     last_error = err.to_string();
                                     tracing::warn!(%err, "periodic config reconcile failed");
                                 }
@@ -222,18 +261,23 @@ async fn sync_and_reconcile(
     ingress_state: &IngressState,
     rathole_pool: &RatholeClientPool,
     rebalance: &mut RebalanceTracker,
+    probe_schedule: &mut ProbeSchedule,
+    last_probe_key: &mut Option<CandidateKey>,
     last_cfg: &mut Option<TunnelConnectorConfigResponse>,
     applied_revision: &mut i64,
     lease_ttl_secs: &mut i64,
     last_probe_rtts: &mut HashMap<u64, i64>,
     last_negotiate_at: &mut Instant,
     last_committed_primary: &mut Option<u64>,
+    force_probe: bool,
 ) -> Result<()> {
     let mut cfg = fetch_connector_config(client, identity).await?;
     ingress_state.update_config(&cfg).await?;
 
     if !cfg.enabled {
         rathole_pool.shutdown_all().await;
+        *probe_schedule = ProbeSchedule::default();
+        *last_probe_key = None;
         *applied_revision = cfg.config_revision;
         *last_cfg = Some(cfg);
         return Ok(());
@@ -255,42 +299,71 @@ async fn sync_and_reconcile(
             .filter(|a| a.state != "stale" && (!cfg.edge_ingress || (a.relay_id >= EDGE_TARGET_BASE && a.state != "draining")))
             .map(|a| (a.relay_id, a.transport.clone()))
             .collect();
-        let edge_candidates;
-        let candidates = if cfg.edge_ingress {
-            edge_candidates = rebalance.edge_probe_batch(
-                &cfg.candidate_relays,
+        let healthy_attached = cfg.attachments.iter().any(|a| a.state == "active");
+        let missing_required = required_ids
+            .iter()
+            .any(|id| !current_attached.contains_key(id));
+        let key = candidate_key(&cfg.candidate_relays);
+        let changed = last_probe_key.as_ref() != Some(&key);
+        let should_probe = probe_schedule.should_probe(
+            changed,
+            force_probe || cfg.attachments.is_empty() || missing_required,
+            healthy_attached,
+            Instant::now(),
+        );
+        let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (*lease_ttl_secs as u64 / 2);
+
+        let mut final_desired = if should_probe {
+            let edge_candidates;
+            let candidates = if cfg.edge_ingress {
+                edge_candidates = rebalance.edge_probe_batch(
+                    &cfg.candidate_relays,
+                    &current_attached,
+                    target_k,
+                    &required_ids,
+                );
+                &edge_candidates
+            } else {
+                &cfg.candidate_relays
+            };
+            let probed = probe_candidates(
+                client,
+                candidates,
+                &cfg.preferred_transport,
+                &cfg.fallback_transports,
+                proxy_opt,
+            )
+            .await;
+            let now = Instant::now();
+            probe_schedule.record(probed.iter().any(|p| p.healthy), now);
+            *last_probe_key = Some(key);
+            for sample in &probed {
+                if let Some(rtt) = sample.rtt_ms {
+                    last_probe_rtts.insert(sample.relay.id, rtt);
+                }
+            }
+            let desired_selection = select_closest_k_with_required(&probed, target_k, &required_ids);
+            let mut desired = rebalance.decide_with_required(
+                &probed,
                 &current_attached,
+                &desired_selection,
                 target_k,
                 &required_ids,
             );
-            &edge_candidates
-        } else {
-            &cfg.candidate_relays
-        };
-        let probed = probe_candidates(
-            client,
-            candidates,
-            &cfg.preferred_transport,
-            &cfg.fallback_transports,
-            proxy_opt,
-        )
-        .await;
-        for sample in &probed {
-            if let Some(rtt) = sample.rtt_ms {
-                last_probe_rtts.insert(sample.relay.id, rtt);
+            if desired.len() > max_k {
+                desired.truncate(max_k);
             }
-        }
-        let desired_selection = select_closest_k_with_required(&probed, target_k, &required_ids);
-        let mut final_desired = rebalance.decide_with_required(
-            &probed,
-            &current_attached,
-            &desired_selection,
-            target_k,
-            &required_ids,
-        );
-        if final_desired.len() > max_k {
-            final_desired.truncate(max_k);
-        }
+            desired
+        } else {
+            current_attached
+                .iter()
+                .map(|(&relay_id, transport)| TunnelDesiredAttachment {
+                    relay_id,
+                    transport: transport.clone(),
+                    rtt_ms: last_probe_rtts.get(&relay_id).copied().unwrap_or(1),
+                })
+                .collect()
+        };
         let primary_changed = cfg.edge_ingress && rebalance.order_primary(
             &mut final_desired,
             |id| cfg.attachments.iter().any(|grant| grant.relay_id == id && grant.state == "active"),
@@ -299,7 +372,6 @@ async fn sync_and_reconcile(
         let desired_primary = final_desired.first().map(|item| item.relay_id);
         let primary_desynced = cfg.edge_ingress && desired_primary.is_some() && desired_primary != *last_committed_primary;
 
-        let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (*lease_ttl_secs as u64 / 2);
         let set_changed = !same_attachment_set(&current_attached, &final_desired);
 
         if !final_desired.is_empty()

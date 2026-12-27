@@ -1,5 +1,4 @@
 use anyhow::{ensure, Result};
-use openflare_rathole_client::probe_noise;
 use openflare_relay::{attachments::Attachments, prober, rathole_mgr::RatholeRelayManager};
 use openflare_tunnel_common::protocol::{RelayServiceSpec, RelayVerifiedAttachment};
 use serde::{Deserialize, Serialize};
@@ -9,7 +8,6 @@ use tokio::{sync::Mutex, time::Instant};
 pub(crate) const KEY: &str = "tunnel-ingress.v1";
 const CONFIG_LEASE: Duration = Duration::from_secs(120);
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
-const LISTEN_CHECK: Duration = Duration::from_millis(400);
 
 #[derive(Deserialize)]
 pub(crate) struct Config {
@@ -23,6 +21,7 @@ pub(crate) struct Config {
 #[derive(Default, Serialize)]
 pub(crate) struct Report {
     pub(crate) compute_supported: bool,
+    pub(crate) probe_supported: bool,
     pub(crate) port: u16,
     pub(crate) digest: String,
     pub(crate) verified_attachments: Vec<RelayVerifiedAttachment>,
@@ -30,7 +29,6 @@ pub(crate) struct Report {
 
 struct Applied {
     port: u16,
-    public_key: String,
     digest: String,
     renewed: Instant,
     listening: bool,
@@ -84,20 +82,10 @@ impl TunnelIngress {
                 return Err(error);
             }
         }
-        // Release the applied lock before probing so health checks/apply probes never stall readers.
-        let listening = probe_noise(
-            "127.0.0.1",
-            config.port,
-            &config.noise_public_key,
-            None,
-            LISTEN_CHECK,
-        )
-        .await
-        .is_some();
+        let listening = self.manager.is_listening(config.port).await;
         let mut applied = self.applied.lock().await;
         *applied = Some(Applied {
             port: config.port,
-            public_key: config.noise_public_key,
             digest: digest.into(),
             renewed: Instant::now(),
             listening,
@@ -120,6 +108,7 @@ impl TunnelIngress {
         else {
             return Report {
                 compute_supported: true,
+                probe_supported: true,
                 ..Report::default()
             };
         };
@@ -127,6 +116,7 @@ impl TunnelIngress {
         verified_attachments.sort_unstable_by(|a, b| a.service_name.cmp(&b.service_name));
         Report {
             compute_supported: true,
+            probe_supported: true,
             port: active.port,
             digest: active.digest.clone(),
             verified_attachments,
@@ -156,7 +146,7 @@ impl TunnelIngress {
     }
 
     async fn check_listener(&self) -> bool {
-        let (port, public_key) = {
+        let port = {
             let mut applied = self.applied.lock().await;
             let Some(active) = applied.as_ref() else {
                 return false;
@@ -166,16 +156,11 @@ impl TunnelIngress {
                 *applied = None;
                 return false;
             }
-            (active.port, active.public_key.clone())
+            active.port
         };
-        let listening = probe_noise("127.0.0.1", port, &public_key, None, LISTEN_CHECK)
-            .await
-            .is_some();
+        let listening = self.manager.is_listening(port).await && listener_port_bound(port);
         let mut applied = self.applied.lock().await;
-        if let Some(active) = applied
-            .as_mut()
-            .filter(|active| active.port == port && active.public_key == public_key)
-        {
+        if let Some(active) = applied.as_mut().filter(|active| active.port == port) {
             active.listening = listening;
         }
         listening
@@ -197,4 +182,13 @@ impl TunnelIngress {
             },
         );
     }
+}
+
+fn listener_port_bound(port: u16) -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    crate::telemetry::tcp_sockets()
+        .into_iter()
+        .any(|socket| socket.listening && socket.address.port() == port)
 }

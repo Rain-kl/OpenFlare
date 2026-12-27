@@ -10,7 +10,6 @@ on:
       - components/shared/ofc/**
       - components/shared/security/**
       - components/shared/compute-call/**
-      - components/shared/rathole-client/**
       - components/shared/edgeassets/**
       - components/tunnel/**
       - scripts/*-openflare-edge.sh
@@ -27,7 +26,6 @@ on:
       - components/shared/ofc/**
       - components/shared/security/**
       - components/shared/compute-call/**
-      - components/shared/rathole-client/**
       - components/shared/edgeassets/**
       - components/tunnel/**
       - scripts/*-openflare-edge.sh

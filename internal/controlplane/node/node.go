@@ -316,6 +316,7 @@ func ListComputeEdgeIngressCandidates(ctx context.Context, ownerID uint64, now t
 			PublicAddr:          row.IP,
 			TransportPort:       int(row.TunnelIngressPort),
 			SupportedTransports: []string{"noise"},
+			ProbeSupported:      HasCapability(row.CapabilitiesJSON, protocol.TunnelIngressProbeCapability),
 			NoisePublicKey:      pubKey,
 			Weight:              100,
 		})

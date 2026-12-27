@@ -385,6 +385,55 @@ func TestDescribeEdgeTunnelIngressIncludesComputeCallKey(t *testing.T) {
 	require.True(t, changed)
 }
 
+func TestEdgeCandidatesPropagateProbeCapability(t *testing.T) {
+	ctx, gdb := setupTunnelTestDB(t)
+	now := time.Now().UTC()
+	regionAll := uint(0)
+	tun := fixtures.Tunnel{
+		OwnerUserID: 42, RegionID: &regionAll, TunnelID: "probe-cap-tun", Name: "probe cap",
+		AccessToken: "probe-cap-secret", Enabled: true, HARelayCount: 1,
+	}
+	require.NoError(t, gdb.Create(&tun).Error)
+
+	newEdge := cpnode.OpenFlareNode{
+		NodeID: "edge-probe-v1", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
+		AccessToken: "edge-new-token", IP: "192.0.2.30", TunnelIngressPort: 19944, TunnelIngressLivePort: 19944,
+		LastSeenAt: &now,
+		CapabilitiesJSON: fmt.Sprintf("[%q,%q,%q]",
+			protocol.TunnelIngressCapability,
+			protocol.ComputeEdgeIngressCapability,
+			protocol.TunnelIngressProbeCapability),
+	}
+	oldEdge := cpnode.OpenFlareNode{
+		NodeID: "edge-legacy", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
+		AccessToken: "edge-old-token", IP: "192.0.2.31", TunnelIngressPort: 19944, TunnelIngressLivePort: 19944,
+		LastSeenAt: &now,
+		CapabilitiesJSON: fmt.Sprintf("[%q,%q]",
+			protocol.TunnelIngressCapability,
+			protocol.ComputeEdgeIngressCapability),
+	}
+	require.NoError(t, cpnode.CreateNode(ctx, &newEdge))
+	require.NoError(t, cpnode.CreateNode(ctx, &oldEdge))
+
+	tunnelCandidates, err := connectorEdgeCandidates(ctx, &cptunnel.Tunnel{
+		ID: tun.ID, OwnerUserID: tun.OwnerUserID, RegionID: tun.RegionID,
+	}, now)
+	require.NoError(t, err)
+	byID := map[string]bool{}
+	for _, c := range tunnelCandidates {
+		byID[c.RelayID] = c.ProbeSupported
+	}
+	require.Equal(t, map[string]bool{"edge-probe-v1": true, "edge-legacy": false}, byID)
+
+	computeCandidates, err := cpnode.ListComputeEdgeIngressCandidates(ctx, 42, now)
+	require.NoError(t, err)
+	computeByID := map[string]bool{}
+	for _, c := range computeCandidates {
+		computeByID[c.RelayID] = c.ProbeSupported
+	}
+	require.Equal(t, map[string]bool{"edge-probe-v1": true, "edge-legacy": false}, computeByID)
+}
+
 func TestVerifyEdgeTunnelReportNormalizesNonUTCTimestamp(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, gdb *gorm.DB) {
 		ctx := context.Background()

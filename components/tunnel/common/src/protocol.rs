@@ -180,6 +180,8 @@ pub struct TunnelRelayCandidate {
     #[serde(default)]
     pub supported_transports: Vec<String>,
     #[serde(default)]
+    pub probe_supported: bool,
+    #[serde(default)]
     pub noise_public_key: String,
     #[serde(default)]
     pub geo_name: String,

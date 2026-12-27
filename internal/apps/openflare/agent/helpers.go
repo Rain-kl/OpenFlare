@@ -137,6 +137,7 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	report := payload.TunnelIngress
 	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
+	updateNodeCapability(ctx, node, protocol.TunnelIngressProbeCapability, report != nil && report.ProbeSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, report != nil && report.ComputeSupported)
 	node.TunnelIngressLivePort = 0
 	if report != nil && report.Port == node.TunnelIngressPort {

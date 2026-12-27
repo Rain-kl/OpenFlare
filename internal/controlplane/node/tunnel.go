@@ -19,6 +19,7 @@ type TunnelIngressEdge struct {
 	Name           string
 	IP             string
 	Port           uint16
+	ProbeSupported bool
 	NoisePublicKey string
 	regions        []uint
 }
@@ -41,7 +42,14 @@ func ListTunnelIngressEdges(ctx context.Context, ownerID uint64, now time.Time, 
 		if !usableIngressAddress(row.ID, row.IP) || !HasCapability(row.CapabilitiesJSON, protocol.TunnelIngressCapability) {
 			continue
 		}
-		edge := TunnelIngressEdge{ID: row.ID, NodeID: row.NodeID, Name: row.Name, IP: row.IP, Port: row.TunnelIngressPort}
+		edge := TunnelIngressEdge{
+			ID:             row.ID,
+			NodeID:         row.NodeID,
+			Name:           row.Name,
+			IP:             row.IP,
+			Port:           row.TunnelIngressPort,
+			ProbeSupported: HasCapability(row.CapabilitiesJSON, protocol.TunnelIngressProbeCapability),
+		}
 		if includeNoiseKey {
 			_, key, err := protocol.DeriveEdgeTunnelNoiseKeypair(row.AccessToken)
 			if err != nil {

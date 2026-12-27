@@ -7,8 +7,60 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, Mutex};
+
+// Must stay aligned with `openflare_relay::rathole_mgr::NOISE_PROBE_{REQUEST,RESPONSE}`.
+pub const NOISE_PROBE_REQUEST: [u8; 4] = *b"OFPB";
+pub const NOISE_PROBE_RESPONSE: [u8; 4] = *b"OFOK";
+
+const STABLE_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+const PROBE_BACKOFF_MIN: Duration = Duration::from_secs(10);
+const PROBE_BACKOFF_MAX: Duration = Duration::from_secs(60);
+
+/// Decouples Noise probing from heartbeats: probes immediately on change or failure,
+/// uses exponential backoff when degraded, and settles to 60s when healthy and attached.
+#[derive(Debug, Default)]
+pub struct ProbeSchedule {
+    last_probe_at: Option<Instant>,
+    consecutive_failures: u32,
+}
+
+impl ProbeSchedule {
+    pub fn should_probe(
+        &self,
+        changed: bool,
+        force: bool,
+        healthy_attached: bool,
+        now: Instant,
+    ) -> bool {
+        if force || changed {
+            return true;
+        }
+        let Some(last) = self.last_probe_at else {
+            return true;
+        };
+        let interval = if healthy_attached {
+            STABLE_PROBE_INTERVAL
+        } else {
+            let shift = self.consecutive_failures.saturating_sub(1).min(3);
+            PROBE_BACKOFF_MIN
+                .saturating_mul(1u32 << shift)
+                .min(PROBE_BACKOFF_MAX)
+        };
+        now.duration_since(last) >= interval
+    }
+
+    pub fn record(&mut self, succeeded: bool, now: Instant) {
+        self.last_probe_at = Some(now);
+        self.consecutive_failures = if succeeded {
+            0
+        } else {
+            self.consecutive_failures.saturating_add(1)
+        };
+    }
+}
 
 /// Keeps the current primary through brief RTT changes and promotes a verified backup on failure.
 #[derive(Debug, Default)]
@@ -323,12 +375,14 @@ impl RatholeClientPool {
 }
 
 /// Measures a connection to the configured Noise responder on its ingress port.
-/// A completed handshake verifies the key. An attached service is verified separately.
+/// When `explicit_probe` is true, sends the first-class probe frame and expects its reply
+/// so the responder never logs an early EOF. Legacy mode stays handshake-only for older Edges.
 pub async fn probe_noise(
     host: &str,
     port: u16,
     public_key: &str,
     proxy: Option<&str>,
+    explicit_probe: bool,
     timeout: Duration,
 ) -> Option<i64> {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -342,7 +396,17 @@ pub async fn probe_noise(
         let initiator = Builder::new("Noise_NK_25519_ChaChaPoly_BLAKE2s".parse()?)
             .remote_public_key(&key)
             .build_initiator()?;
-        NoiseStream::handshake(stream, initiator).await?;
+        let mut noise = NoiseStream::handshake(stream, initiator).await?;
+        if explicit_probe {
+            noise.write_all(&NOISE_PROBE_REQUEST).await?;
+            noise.flush().await?;
+            let mut reply = [0u8; 4];
+            noise.read_exact(&mut reply).await?;
+            if reply != NOISE_PROBE_RESPONSE {
+                bail!("unexpected tunnel noise probe reply");
+            }
+            let _ = noise.shutdown().await;
+        }
         Ok::<_, anyhow::Error>(started.elapsed().as_millis().max(1) as i64)
     };
     tokio::time::timeout(timeout, handshake).await.ok()?.ok()
@@ -535,5 +599,32 @@ mod tests {
             format_host_port("[::1]", 7443).as_deref(),
             Some("[::1]:7443")
         );
+    }
+
+    #[test]
+    fn probe_schedule_settles_to_60s_when_healthy_and_backs_off_on_failure() {
+        let mut schedule = ProbeSchedule::default();
+        let t0 = Instant::now();
+        assert!(schedule.should_probe(false, false, true, t0));
+        schedule.record(true, t0);
+        assert!(!schedule.should_probe(false, false, true, t0 + Duration::from_secs(59)));
+        assert!(schedule.should_probe(false, false, true, t0 + Duration::from_secs(60)));
+        assert!(schedule.should_probe(true, false, true, t0 + Duration::from_secs(1)));
+        assert!(schedule.should_probe(false, true, true, t0 + Duration::from_secs(1)));
+
+        // Degraded failure backs off 10s -> 20s -> 40s -> 60s.
+        schedule.record(false, t0);
+        assert!(!schedule.should_probe(false, false, false, t0 + Duration::from_secs(9)));
+        assert!(schedule.should_probe(false, false, false, t0 + Duration::from_secs(10)));
+        schedule.record(false, t0 + Duration::from_secs(10));
+        assert!(!schedule.should_probe(false, false, false, t0 + Duration::from_secs(29)));
+        assert!(schedule.should_probe(false, false, false, t0 + Duration::from_secs(30)));
+        schedule.record(false, t0 + Duration::from_secs(30));
+        assert!(schedule.should_probe(false, false, false, t0 + Duration::from_secs(70)));
+        schedule.record(false, t0 + Duration::from_secs(70));
+        assert!(!schedule.should_probe(false, false, false, t0 + Duration::from_secs(129)));
+        assert!(schedule.should_probe(false, false, false, t0 + Duration::from_secs(130)));
+        schedule.record(true, t0 + Duration::from_secs(130));
+        assert!(schedule.should_probe(false, false, false, t0 + Duration::from_secs(140)));
     }
 }

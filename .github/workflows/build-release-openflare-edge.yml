@@ -51,7 +51,7 @@ jobs:
               components/edge/Cargo.toml components/edge/Cargo.lock components/edge/.cargo \
               components/shared/probe/Cargo.toml components/shared/mesh/Cargo.toml \
               components/shared/ofc/Cargo.toml components/shared/security/Cargo.toml \
-              components/shared/compute-call/Cargo.toml components/shared/rathole-client/Cargo.toml \
+              components/shared/compute-call/Cargo.toml \
               components/tunnel/Cargo.toml components/tunnel/common/Cargo.toml \
               components/tunnel/relay/Cargo.toml \
               .cargo rust-toolchain rust-toolchain.toml components/edge/rust-toolchain.toml \
@@ -89,7 +89,6 @@ jobs:
                 components/shared/ofc/ \
                 components/shared/security/ \
                 components/shared/compute-call/ \
-                components/shared/rathole-client/ \
                 components/shared/edgeassets/ \
                 components/tunnel/ \
                 docker/Dockerfile.edge \
