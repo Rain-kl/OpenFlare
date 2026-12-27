@@ -322,7 +322,6 @@ func buildNodeView(node *cpnode.OpenFlareNode) *View {
 		TunnelIngressPort:     node.TunnelIngressPort,
 		TunnelIngressLivePort: node.TunnelIngressLivePort,
 		IPManualOverride:      node.IPManualOverride,
-		IPv4Probed:            node.HasCapability(cpnode.IPv4Probed),
 		IPv4Override:          node.IPv4Override, IPv6Override: node.IPv6Override,
 		ASN:                   node.ASN,
 		ASNOrg:                strings.TrimSpace(node.ASNOrg),

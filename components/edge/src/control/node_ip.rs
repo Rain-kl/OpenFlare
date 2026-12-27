@@ -423,7 +423,7 @@ struct ResolvedIp {
 pub(super) struct AddressReport {
     pub addresses: [Option<IpAddr>; 2],
     pub listening: [bool; 2],
-    pub probe_status: Option<&'static str>,
+    pub probe_expired: bool,
 }
 
 pub(super) fn has_public_ipv6() -> bool {
@@ -437,7 +437,7 @@ fn address_report(
     v6_only: bool,
 ) -> AddressReport {
     let (mut v4, v6, _) = interface_addresses(addrs);
-    let mut probe_status = None;
+    let mut probe_expired = false;
     let mut listens_v4 = v4.is_some_and(|ip| listeners.covers(ip, v6_only));
     // A NAT gateway's external address is not bound locally. Both enabled
     // listeners must cover the same local IPv4 interface behind it.
@@ -448,11 +448,10 @@ fn address_report(
                 continue;
             }
             if at.elapsed() >= Duration::from_secs(300) {
-                probe_status = Some("expired");
+                probe_expired = true;
                 break;
             }
             v4 = Some(ip);
-            probe_status = Some("detected");
             if listeners.covers(addr.ip, v6_only) {
                 listens_v4 = true;
                 break;
@@ -465,7 +464,7 @@ fn address_report(
             listens_v4,
             v6.is_some_and(|ip| listeners.covers(ip, v6_only)),
         ],
-        probe_status,
+        probe_expired,
     }
 }
 
@@ -589,7 +588,7 @@ mod tests {
             false,
         );
         assert_eq!(expired.addresses, [None, Some(addrs[1].ip)]);
-        assert_eq!(expired.probe_status, Some("expired"));
+        assert!(expired.probe_expired);
     }
 
     #[test]

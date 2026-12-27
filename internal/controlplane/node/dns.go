@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	IPv4Probed     = "ipv4_probed"
 	IPv4Expired    = "ipv4_expired"
 	ListenerReport = "listener_families"
 	ListenerIPv4   = "listener_ipv4"

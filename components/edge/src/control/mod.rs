@@ -152,8 +152,8 @@ struct NodePayload<'a> {
     name: &'a str,
     ip: &'a str,
     listener_families: Option<[bool; 2]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ipv4_probe: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ipv4_probe_expired: bool,
     version: &'a str,
     current_version: &'a str,
     latest_config_version: &'a str,
@@ -956,7 +956,7 @@ impl Runtime {
             name: "openflare-edge",
             ip: &node_ip,
             listener_families: Some([false, false]),
-            ipv4_probe: None,
+            ipv4_probe_expired: false,
             version: EDGE_VERSION,
             current_version: self
                 .state
@@ -1055,7 +1055,7 @@ impl Runtime {
                 name: "openflare-edge",
                 ip: &node_ip,
                 listener_families: Some(report.listening.map(|listening| ready && listening)),
-                ipv4_probe: report.probe_status,
+                ipv4_probe_expired: report.probe_expired,
                 version: EDGE_VERSION,
                 current_version: current.map_or("", |config| config.version.as_str()),
                 latest_config_version: latest_version,

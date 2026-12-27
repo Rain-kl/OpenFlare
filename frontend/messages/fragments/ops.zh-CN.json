@@ -269,7 +269,6 @@
     "notApplied": "未应用",
     "enabled": "已启用",
     "manual": "手动",
-    "addressProbed": "自动 · 公网探测",
     "addressAuto": "自动",
     "restoreAuto": "恢复自动",
     "invalidAddress": "请输入符合当前 IP 版本的有效地址。",

@@ -95,7 +95,6 @@ type View struct {
 	TunnelIngressPort         uint16                    `json:"tunnel_ingress_port"`
 	TunnelIngressLivePort     uint16                    `json:"tunnel_ingress_live_port"`
 	IPManualOverride          bool                      `json:"ip_manual_override"`
-	IPv4Probed                bool                      `json:"ipv4_probed,omitempty"`
 	IPv4Override              string                    `json:"ipv4_override"`
 	IPv4                      string                    `json:"ipv4"`
 	IPv6Override              string                    `json:"ipv6_override"`

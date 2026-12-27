@@ -21,7 +21,6 @@ export interface NodeItem {
   ip_manual_override: boolean;
   ipv4?: string;
   ipv6?: string;
-  ipv4_probed?: boolean;
   ipv4_override?: string;
   ipv6_override?: string;
   asn?: number;

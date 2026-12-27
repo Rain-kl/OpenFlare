@@ -284,11 +284,7 @@ export function NodeEditorDialog({
                       <Label htmlFor={field}>
                         {family === 'ipv4' ? 'IPv4' : 'IPv6'}{' '}
                         <span className='text-xs font-normal text-muted-foreground'>
-                          {manual
-                            ? t('manual')
-                            : family === 'ipv4' && node?.ipv4_probed
-                              ? t('addressProbed')
-                              : t('addressAuto')}
+                          {manual ? t('manual') : t('addressAuto')}
                         </span>
                       </Label>
                       {manual && (
