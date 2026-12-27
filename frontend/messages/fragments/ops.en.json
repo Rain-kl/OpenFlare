@@ -425,7 +425,7 @@
       "computeScriptHint": "Run this command on the target host. A new installation uses the address and token above. An update installs the selected version and restarts the service with its existing configuration.",
       "canaryVersion": "Canary",
       "edgeTitle": "Edge node deploy",
-      "edgeDesc": "Use the Agent Token to join an edge node to the control plane.",
+      "edgeDesc": "The Linux installer and Docker image use the controller’s release channel by default. Select a different channel below if needed.",
       "edgeScriptLabel": "Local deployment (OpenFlare Edge / Linux)",
       "edgeScriptHint": "To migrate an existing edge node, publish an OpenFlare Edge configuration and stop the old service. The control plane switches the node engine when OpenFlare Edge registers with the existing Agent Token.",
       "edgeDockerHint": "To update, pull the latest image for the selected version, remove the existing container, and start it again. Reuse the volume to keep the node identity and synchronized configuration.",
@@ -448,7 +448,6 @@
       "serverUrlHint": "The script and container will use this address to reach the OpenFlare control plane.",
       "deploymentVersion": "Deployment version",
       "stableVersion": "Stable release",
-      "developmentVersion": "Development release",
       "noToken": "This node has no access token yet. Refresh later.",
       "needServerUrl": "Enter a valid Server URL to generate the deploy command."
     },

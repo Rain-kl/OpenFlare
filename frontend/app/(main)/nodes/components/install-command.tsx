@@ -1,11 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import { Sensitive } from '@/components/common';
+import { useOpenFlareStatus } from '@/hooks/use-openflare-status';
+import {
+  buildEdgeInstallCommand,
+  controllerChannel,
+  type InstallChannel,
+} from '@/lib/openflare/edge-install';
+import { Sensitive, LoadingState, ErrorInline } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -29,7 +35,7 @@ import type { NodeItem } from '@/lib/services/openflare';
 import {
   buildComputeInstallCommand,
   buildEdgeDockerInstallCommand,
-  buildEdgeInstallCommand,
+  defaultOFCPeerListenPort,
   getServerUrl,
 } from './node-utils';
 
@@ -37,10 +43,12 @@ export function InstallCommand({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes.install');
   const tn = useTranslations('nodes');
   const [serverUrl, setServerUrl] = useState('');
-  const [deploymentVersion, setDeploymentVersion] = useState<
-    'stable' | 'development'
-  >('stable');
+  const [selectedChannel, setSelectedChannel] = useState<InstallChannel>();
   const isCompute = node.node_type === 'compute_node';
+  const status = useOpenFlareStatus(!isCompute);
+  const channel =
+    selectedChannel ??
+    (isCompute ? 'stable' : controllerChannel(status.data?.version));
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !serverUrl) {
@@ -49,48 +57,35 @@ export function InstallCommand({ node }: { node: NodeItem }) {
   }, [serverUrl]);
 
   const normalizedServerUrl = getServerUrl(serverUrl);
-  const scriptCommand = useMemo(() => {
-    if (!normalizedServerUrl || !node.access_token) {
-      return '';
-    }
-    return isCompute
+  const waiting = !isCompute && !selectedChannel && !status.data;
+  const canDeploy = !waiting && normalizedServerUrl && node.access_token;
+  const scriptCommand = !canDeploy
+    ? ''
+    : isCompute
       ? buildComputeInstallCommand(
           normalizedServerUrl,
           node.access_token,
-          deploymentVersion === 'development',
+          channel === 'canary',
         )
       : buildEdgeInstallCommand(
           normalizedServerUrl,
           node.access_token,
-          node.ofc_peer_listen_port,
+          channel,
+          {
+            tokenType: 'node',
+            ofcPeerPort: node.ofc_peer_listen_port ?? defaultOFCPeerListenPort,
+          },
         );
-  }, [
-    isCompute,
-    normalizedServerUrl,
-    node.access_token,
-    node.ofc_peer_listen_port,
-    deploymentVersion,
-  ]);
-
-  const dockerCommand = useMemo(() => {
-    if (isCompute || !normalizedServerUrl || !node.access_token) {
-      return '';
-    }
-    return buildEdgeDockerInstallCommand(
-      normalizedServerUrl,
-      node.access_token,
-      deploymentVersion,
-      node.ofc_peer_listen_port,
-      node.tunnel_ingress_port,
-    );
-  }, [
-    isCompute,
-    normalizedServerUrl,
-    node.access_token,
-    node.ofc_peer_listen_port,
-    node.tunnel_ingress_port,
-    deploymentVersion,
-  ]);
+  const dockerCommand =
+    !canDeploy || isCompute
+      ? ''
+      : buildEdgeDockerInstallCommand(
+          normalizedServerUrl,
+          node.access_token,
+          channel,
+          node.ofc_peer_listen_port,
+          node.tunnel_ingress_port,
+        );
 
   const handleCopy = async (value: string, message: string) => {
     const ok = await copyTextToClipboard(value);
@@ -173,19 +168,24 @@ export function InstallCommand({ node }: { node: NodeItem }) {
               {t('deploymentVersion')}
             </Label>
             <Select
-              value={deploymentVersion}
+              value={waiting ? '' : channel}
+              disabled={status.isLoading && !isCompute}
               onValueChange={(value) =>
-                setDeploymentVersion(value as 'stable' | 'development')
+                setSelectedChannel(value as InstallChannel)
               }
             >
-              <SelectTrigger id='node-install-version' className='w-full'>
+              <SelectTrigger
+                id='node-install-version'
+                data-testid='node-install-version'
+                className='w-full'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value='stable'>{t('stableVersion')}</SelectItem>
-                <SelectItem value='development'>
-                  {t(isCompute ? 'canaryVersion' : 'developmentVersion')}
+                <SelectItem value='stable' data-testid='node-install-stable'>
+                  {t('stableVersion')}
                 </SelectItem>
+                <SelectItem value='canary'>{t('canaryVersion')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -195,6 +195,15 @@ export function InstallCommand({ node }: { node: NodeItem }) {
           <p className='text-sm text-muted-foreground'>{t('noToken')}</p>
         ) : !normalizedServerUrl ? (
           <p className='text-sm text-muted-foreground'>{t('needServerUrl')}</p>
+        ) : waiting ? (
+          status.isError ? (
+            <ErrorInline
+              message={status.error.message}
+              onRetry={() => void status.refetch()}
+            />
+          ) : (
+            <LoadingState iconSize='sm' />
+          )
         ) : (
           <>
             {scriptCommand ? (

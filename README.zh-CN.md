@@ -206,7 +206,7 @@ volumes:
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh | sudo bash -s -- --server-url 'https://openflare.example.com' --token-type discovery --token '<Discovery Token>'
 ```
 
-安装脚本会下载最新正式版 Edge 并启动 `openflare-edge` 服务。若要接管已有节点，请使用该节点的专属令牌，并将 `--token-type` 设为 `node`。
+控制台生成的 Linux 和 Docker 命令默认跟随主控发布渠道，并自动尝试双栈监听。上面的命令安装正式版。安装 Canary 时将 `sudo bash -s --` 改为 `sudo bash -s -- canary`。若要接管已有节点，请使用该节点的专属令牌，并将 `--token-type` 设为 `node`。
 
 更新节点：
 

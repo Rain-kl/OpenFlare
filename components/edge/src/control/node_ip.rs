@@ -426,10 +426,6 @@ pub(super) struct AddressReport {
     pub probe_expired: bool,
 }
 
-pub(super) fn has_public_ipv6() -> bool {
-    interface_addresses(&read_interface_addrs()).1.is_some()
-}
-
 fn address_report(
     addrs: &[InterfaceAddr],
     probe: Option<(IpAddr, Instant)>,

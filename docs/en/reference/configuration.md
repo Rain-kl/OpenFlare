@@ -309,8 +309,10 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `--token-type` | `OPENFLARE_EDGE_TOKEN_TYPE` | `discovery` (default) or `node` |
 | `--token-file` | `OPENFLARE_EDGE_TOKEN_FILE` | Path to auth token file (`OPENFLARE_EDGE_TOKEN` writes this file in Docker) |
 | `--state-dir` | `OPENFLARE_EDGE_STATE_DIR` | Persistent state dir (Docker default `/var/lib/openflare-edge`) |
-| `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP bind socket (`127.0.0.1:8080` CLI, `0.0.0.0:8080` Docker, `0.0.0.0:80` installer) |
-| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS bind socket (`0.0.0.0:8443` Docker, `0.0.0.0:443` installer) |
+| `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP listener. The CLI defaults to `127.0.0.1:8080`. Docker uses port 8080 and the Linux installer uses port 80. |
+| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS listener. Docker uses port 8443 and the Linux installer uses port 443. Set the Docker variable to `none` to disable HTTPS. |
+| `--auto-dual-stack` | - | The Docker entrypoint passes this flag by default to try dual-stack wildcard listeners on mapped ports. |
+| `--keep-ipv4-listeners` | - | Keep IPv4 wildcard listeners on ports 80 and 443. Mutually exclusive with `--auto-dual-stack`. |
 | `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | Optional HTTP/3 UDP listener (disabled by default); requires an HTTPS/TCP `--tls-listen` listener |
 | `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | Public UDP port announced in `Alt-Svc` when Docker/NAT maps the listener port; defaults to the H3 listener port and requires `--http3-listen` |
 | `--offline-tls-key-file` | `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE` | Standalone 32-byte key file enabling encrypted offline HTTPS cold start |
@@ -320,6 +322,8 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `--compute-invoke-socket` | - | Local executor invocation socket serving compute site traffic |
 | `--host-fingerprint` | - | Host fingerprint override matching a local Compute daemon |
 | `--upgrade` | - | Enforce active snapshot recovery during upgrades |
+
+The Linux installer and Docker entrypoint try IPv4 and IPv6 by default. If either TCP port fails the dual-stack check, both stay on IPv4. Explicit listener settings take precedence. See [Deploy OpenFlare Edge](../deployment/openflare-edge.md) for release channels and port mappings.
 
 ---
 

@@ -10,6 +10,17 @@ OpenFlare Edge (`openflare-edge`) is OpenFlare's edge proxy and security gateway
   - **Node token (`node`)**: Bound to a pre-created node in **Edge nodes** > **Node List** (recommended for production).
   - **Discovery token (`discovery`)**: Configured under **System Settings** > **OpenFlare** to auto-register new nodes on startup.
 
+## Select a release channel
+
+Copy the Linux or Docker command from **Edge nodes → Node details → Deployment and settings**. Both default to the controller channel. Changing the deployment version updates both commands. The discovery command under **System settings → OpenFlare** also follows the controller.
+
+| Controller | Linux installer | Docker tag |
+| --- | --- | --- |
+| Stable | Latest stable by default | `:latest` |
+| Canary, other prereleases or `dev` | `sudo bash install-openflare-edge.sh canary` followed by the install arguments | `:canary` |
+
+The examples below use stable releases. For a manual install, choose either `canary` or a pinned tag with `--version edge-vX.Y.Z`.
+
 ## Linux host installation
 
 ### Installer commands
@@ -21,9 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/inst
 sudo bash install-openflare-edge.sh \
   --server-url https://control.example.com \
   --token-type node \
-  --token '<NODE_TOKEN>' \
-  --http-listen 0.0.0.0:80 \
-  --tls-listen 0.0.0.0:443
+  --token '<NODE_TOKEN>'
 ```
 
 To auto-register with a global discovery token, pass `--token-type discovery`:
@@ -47,8 +56,8 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 | `--token-type TYPE` | Token type: `node` or `discovery` | `discovery` |
 | `--version TAG` | Specific `edge-v*` release tag (e.g. `edge-v0.1.6`) | Latest stable |
 | `--repo OWNER/NAME` | GitHub release repository | `Rain-kl/OpenFlare` |
-| `--http-listen ADDR` | HTTP listen address | `0.0.0.0:80` |
-| `--tls-listen ADDR` | HTTPS/TLS listen address (`none` disables TLS) | `0.0.0.0:443` |
+| `--http-listen ADDR` | HTTP listen address | `[::]:80` with IPv4 fallback |
+| `--tls-listen ADDR` | HTTPS/TLS listen address (`none` disables TLS) | `[::]:443` with IPv4 fallback |
 | `--http3-listen ADDR` | Optional experimental HTTP/3 UDP listener; requires HTTPS/TCP, may share its port number | Disabled |
 | `--http3-advertise-port PORT` | External UDP port announced in `Alt-Svc` when NAT maps the listener | UDP listener port |
 | `--install-dir DIR` | Binary installation directory | `/opt/openflare-edge` |
@@ -56,6 +65,10 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 | `--offline-tls-key-file PATH` | Opt in to sealed offline HTTPS using a separate 32-byte key file | Disabled |
 | `--offline-tls-lease-secs SEC` | Offline trust lease (1–604800 seconds), requires key file | `3600` |
 | `--no-service` | Install files without creating systemd units | `false` |
+
+### Automatic dual-stack listeners
+
+New Linux installations and upgrades using the legacy wildcard pair on TCP ports 80 and 443 try dual-stack sockets at startup. If either check fails, both listeners stay on IPv4. Review IPv6 firewall rules before upgrading. Legacy service arguments cannot distinguish the old defaults from explicitly configured identical addresses. To keep IPv4 only, pass `--http-listen 0.0.0.0:80 --tls-listen 0.0.0.0:443` to the new installer. Custom addresses, custom ports, disabled TLS and HTTP/3 settings are preserved.
 
 ## Experimental HTTP/3 ingress (QUIC)
 
@@ -89,6 +102,7 @@ Run the static container image `ghcr.io/rain-kl/openflare-edge` (`:latest` or `:
 ```bash
 docker run -d --pull always --name openflare-edge --restart unless-stopped \
   --cap-add=NET_RAW \
+  -p 19943:19943/udp -p 19944:19944/tcp \
   -p 80:8080 -p 443:8443 \
   -v openflare-edge-data:/var/lib/openflare-edge \
   -e OPENFLARE_EDGE_SERVER_URL=https://control.example.com \
@@ -97,12 +111,16 @@ docker run -d --pull always --name openflare-edge --restart unless-stopped \
   ghcr.io/rain-kl/openflare-edge:latest
 ```
 
+The default entrypoint tries dual-stack TCP sockets on ports 8080 and 8443 and keeps IPv4 on both if either check fails. Setting either listener explicitly disables automatic selection. Recreate existing containers with the updated image and keep the original volume. Adjust the mesh and tunnel ports to match the console command.
+
+IPv6 ingress depends on the host and Docker network. Edge sees the container’s interfaces. If the bridge has no public IPv6 address, SmartDNS cannot automatically publish the host’s IPv6 address. After verifying port forwarding, specify the public IPv6 address in the node editor if needed.
+
 Container options:
 
 - **Keep `--cap-add=NET_RAW`**: Required for the isolated probe worker to run native ICMP ping and traceroute checks.
 - **Mounted token file**: Set `OPENFLARE_EDGE_TOKEN_FILE` (default `/run/secrets/openflare-edge-token`, readable by UID `10001`) instead of `OPENFLARE_EDGE_TOKEN`. The two are mutually exclusive.
 - **Optional offline TLS**: Mount a separate read-only 32-byte file readable by container UID 10001, and set `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE=/run/secrets/openflare-edge-offline-tls` plus optional `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS=3600`. Both values are forwarded to Edge CLI. No additional credential is created by the entrypoint.
-- **Listeners and state path**: Override `OPENFLARE_EDGE_HTTP_LISTEN` (`0.0.0.0:8080`), `OPENFLARE_EDGE_TLS_LISTEN` (`0.0.0.0:8443`, or `none` to disable TLS), and `OPENFLARE_EDGE_STATE_DIR` (`/var/lib/openflare-edge`) as needed; mount a volume at `/var/lib/openflare-edge` to persist identity and snapshots.
+- **Listeners and state path**: Override `OPENFLARE_EDGE_HTTP_LISTEN`, `OPENFLARE_EDGE_TLS_LISTEN` (`none` disables TLS), and `OPENFLARE_EDGE_STATE_DIR` (`/var/lib/openflare-edge`) as needed; mount a volume at `/var/lib/openflare-edge` to persist identity and snapshots.
 
 ## Verification and uninstallation
 

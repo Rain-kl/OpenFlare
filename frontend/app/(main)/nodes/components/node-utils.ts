@@ -1,3 +1,7 @@
+import {
+  type InstallChannel,
+  quoteShellArgument,
+} from '@/lib/openflare/edge-install';
 import { getFormattingLocale } from '@/i18n/format';
 import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type {
@@ -118,46 +122,8 @@ export function getServerUrl(value: string) {
   return value.trim().replace(/\/+$/, '');
 }
 
-export function getImageTag(version?: string): string {
-  if (!version) {
-    return 'latest';
-  }
-  const v = version.toLowerCase();
-  if (
-    v === 'dev' ||
-    v.includes('alpha') ||
-    v.includes('beta') ||
-    v.includes('rc')
-  ) {
-    return 'beta';
-  }
-  if (v.startsWith('v')) {
-    return version;
-  }
-  return 'latest';
-}
-
-function quoteShellArgument(value: string) {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
 export const defaultOFCPeerListenPort = 19943;
 export const defaultTunnelIngressPort = 19944;
-
-export function buildEdgeInstallCommand(
-  serverUrl: string,
-  agentToken: string,
-  ofcPeerPort = defaultOFCPeerListenPort,
-) {
-  return [
-    'curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh -o install-openflare-edge.sh && \\',
-    'sudo bash install-openflare-edge.sh \\',
-    `  --server-url ${quoteShellArgument(serverUrl)} \\`,
-    `  --ofc-peer-port ${ofcPeerPort} \\`,
-    '  --token-type node \\',
-    `  --token ${quoteShellArgument(agentToken)}`,
-  ].join('\n');
-}
 
 export function buildComputeInstallCommand(
   serverUrl: string,
@@ -179,19 +145,15 @@ export function buildComputeInstallCommand(
 export function buildEdgeDockerInstallCommand(
   serverUrl: string,
   agentToken: string,
-  deploymentVersion?: string,
+  channel: InstallChannel = 'stable',
   ofcPeerPort = defaultOFCPeerListenPort,
   tunnelIngressPort = defaultTunnelIngressPort,
 ) {
-  const tag =
-    deploymentVersion?.trim().toLowerCase() === 'development' ||
-    deploymentVersion?.trim().toLowerCase() === 'canary'
-      ? 'canary'
-      : 'latest';
+  const tag = channel === 'canary' ? 'canary' : 'latest';
   const image = `ghcr.io/rain-kl/openflare-edge:${tag}`;
   return [
-    `docker pull ${image}`,
-    'docker rm -f openflare-edge 2>/dev/null || true',
+    `docker pull ${image} && \\`,
+    '(docker rm -f openflare-edge 2>/dev/null || true) && \\',
     'docker run -d --name openflare-edge --restart unless-stopped \\',
     '  --cap-add=NET_RAW \\',
     `  -p ${ofcPeerPort}:${ofcPeerPort}/udp \\`,

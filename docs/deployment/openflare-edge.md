@@ -12,6 +12,17 @@ OpenFlare Edge（`openflare-edge`）是 OpenFlare 的边缘代理与安全网关
 
 节点详情的 **概览** 展示主机资源与 Ping 探测记录。磁盘 IO 趋势按小时展示近 24 小时的读写速率，图表上方显示这段时间的平均速率。**代理** 展示配置同步、请求趋势、请求结构、代理流量与健康事件。代理流量按 HTTP 访问日志中的请求和响应字节数汇总。证书密钥下发审计和运行消息位于 **部署与设置**，该页底部的 **节点操作** 提供强制同步、紧急隔离和删除。编辑、更新和重启入口位于详情页顶部。
 
+## 选择安装渠道
+
+在 **边缘节点 → 节点详情 → 部署与设置** 复制 Linux 或 Docker 命令。两条命令默认跟随主控渠道，切换「部署版本」会同时更新两条命令。**系统设置 → OpenFlare** 里的发现令牌部署命令也跟随主控。
+
+| 主控版本 | Linux 安装脚本 | Docker 镜像 |
+| --- | --- | --- |
+| 正式版 | 默认安装最新正式版 | `:latest` |
+| Canary、其他预发布版或 `dev` | `sudo bash install-openflare-edge.sh canary` 后接安装参数 | `:canary` |
+
+下方示例使用正式版。独立执行脚本时，传入 `canary` 可安装预览版，传入 `--version edge-vX.Y.Z` 可指定标签，两者不能同时使用。已部署节点的更新方式见[升级与维护](./upgrade.md)。
+
 ## Linux 主机安装
 
 ### 一键安装
@@ -24,9 +35,7 @@ sudo bash install-openflare-edge.sh \
   --server-url https://control.example.com \
   --token-type node \
   --ofc-peer-port 19943 \
-  --token '<NODE_TOKEN>' \
-  --http-listen 0.0.0.0:80 \
-  --tls-listen 0.0.0.0:443
+  --token '<NODE_TOKEN>'
 ```
 
 使用全局发现令牌自动注册时，将 `--token-type` 设为 `discovery`：
@@ -62,7 +71,7 @@ sudo bash install-openflare-edge.sh \
 
 ### 自动双栈监听
 
-默认安装和旧节点常规升级均在 Edge 启动时判断。原参数为 `0.0.0.0:80` 和 `0.0.0.0:443`、网卡有公网 IPv6 且允许双栈时，Edge 尝试同时绑定 `[::]:80` 和 `[::]:443`。任一端口预检失败就保留原 IPv4 监听。指定具体 IP、自定义端口、禁用 TLS 或使用仅 IPv6 策略时保留原配置。HTTP/3 的 UDP 监听独立配置。
+默认安装和旧节点常规升级均在 Edge 启动时判断。原参数为 `0.0.0.0:80` 和 `0.0.0.0:443` 且系统允许双栈时，Edge 尝试同时绑定 `[::]:80` 和 `[::]:443`。任一端口预检失败就保留原 IPv4 监听。指定具体 IP、自定义端口、禁用 TLS 或使用仅 IPv6 策略时保留原配置。HTTP/3 的 UDP 监听独立配置。
 
 旧安装无法区分手动填写的同一组通配地址和默认值。升级可能让 IPv6 客户端直接访问这两个端口，请先检查 IPv6 防火墙。若需保持 IPv4 单栈，用新版安装器显式传入 `--http-listen 0.0.0.0:80 --tls-listen 0.0.0.0:443`。直接运行新版二进制时可在 `run` 后添加 `--keep-ipv4-listeners`。自更新不会改写 systemd 服务或防火墙。
 
@@ -108,6 +117,7 @@ sudo chmod 0400 /etc/openflare-edge/offline-tls.key
 ```bash
 docker run -d --pull always --name openflare-edge --restart unless-stopped \
   --cap-add=NET_RAW \
+  -p 19943:19943/udp -p 19944:19944/tcp \
   -p 80:8080 -p 443:8443 \
   -v openflare-edge-data:/var/lib/openflare-edge \
   -e OPENFLARE_EDGE_SERVER_URL=https://control.example.com \
@@ -116,12 +126,16 @@ docker run -d --pull always --name openflare-edge --restart unless-stopped \
   ghcr.io/rain-kl/openflare-edge:latest
 ```
 
+默认容器在 TCP 8080、8443 上尝试双栈，任一端口预检失败则两个端口都保留 IPv4。显式设置任一监听地址会关闭这次自动选择。已有容器需拉取新镜像并重建，保留原数据卷。示例使用默认互联和穿透端口，实际映射以控制台命令为准。
+
+**双栈监听与 AAAA 调度**：宿主机和 Docker 网络均需支持 IPv6 入站。Edge 只能读取容器内的网卡。若桥接网络没有分配公网 IPv6，即使宿主机可通过 IPv6 转发请求，SmartDNS 也不会自动发布宿主机的 IPv6。确认转发可用后，可在[编辑节点](../guide/smartdns.md#边缘节点双栈)中指定实际公网入口。
+
 容器关键选项：
 
 - **必须保留 `--cap-add=NET_RAW`**：用于隔离探测子进程执行原生 ICMP Ping 与路由追踪。
 - **令牌文件挂载**：可用 `OPENFLARE_EDGE_TOKEN_FILE`（默认 `/run/secrets/openflare-edge-token`，需对 UID `10001` 可读）替代明文 `OPENFLARE_EDGE_TOKEN`，两者互斥。
 - **可选离线 TLS**：只读挂载容器 UID 10001 可读取的独立 32 字节文件，并设置 `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE=/run/secrets/openflare-edge-offline-tls`；可选 `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS=3600`。入口脚本将变量传递给二进制，默认不自动生成凭证。
-- **监听与状态目录**：`OPENFLARE_EDGE_HTTP_LISTEN`（默认 `0.0.0.0:8080`）、`OPENFLARE_EDGE_TLS_LISTEN`（默认 `0.0.0.0:8443`，设为 `none` 禁用）与 `OPENFLARE_EDGE_STATE_DIR`（默认 `/var/lib/openflare-edge`）可按需覆盖；数据卷持久化节点身份与快照。
+- **监听与状态目录**：`OPENFLARE_EDGE_HTTP_LISTEN` 和 `OPENFLARE_EDGE_TLS_LISTEN` 可指定监听地址（TLS 设为 `none` 可禁用）。`OPENFLARE_EDGE_STATE_DIR` 默认为 `/var/lib/openflare-edge`，数据卷持久化节点身份与快照。
 
 ## 验证与卸载
 

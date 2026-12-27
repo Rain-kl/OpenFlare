@@ -24,6 +24,8 @@ docker compose up -d && docker compose logs -f openflare
 
 ## 3. 安装首个 Edge 节点
 
+控制台生成的 Linux 和 Docker 命令默认跟随主控发布渠道，并自动尝试双栈监听。下方为正式版示例，安装 Canary 时在 `sudo bash install-openflare-edge.sh` 后加 `canary`。
+
 在开放 `80/tcp` 与 `443/tcp` 的 Linux 主机执行安装脚本（Docker 用法与全部参数见 [部署 OpenFlare Edge](../deployment/openflare-edge.md)）：
 
 ```bash

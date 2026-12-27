@@ -202,7 +202,7 @@ Install OpenFlare Edge on a Linux `amd64` or `arm64` edge server with systemd. A
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh | sudo bash -s -- --server-url 'https://openflare.example.com' --token-type discovery --token '<DISCOVERY_TOKEN>'
 ```
 
-The installer downloads the latest stable Edge release and starts the `openflare-edge` service. To attach an existing node, use its node token and set `--token-type node`.
+Linux and Docker commands in the console follow the controller release channel and try dual-stack listeners by default. The example installs stable Edge. For Canary, replace `sudo bash -s --` with `sudo bash -s -- canary`. To attach an existing node, use its node token and set `--token-type node`.
 
 Update a node:
 

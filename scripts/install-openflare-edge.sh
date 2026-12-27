@@ -2,6 +2,7 @@
 set -euo pipefail
 
 VERSION=""
+CHANNEL=stable
 SERVER_URL=""
 TOKEN_TYPE="discovery"
 TOKEN=""
@@ -27,7 +28,7 @@ usage() {
 OpenFlare Edge Installer
 
 Usage:
-  install-openflare-edge.sh [OPTIONS]
+  install-openflare-edge.sh [canary] [OPTIONS]
 
 Required:
   --server-url URL               OpenFlare Server URL
@@ -36,7 +37,8 @@ Required:
 
 Options:
   --token-type TYPE              discovery or node (default: discovery)
-  --version TAG                  Install a release tag; default is latest
+  canary                         Install the latest published Edge Canary
+  --version TAG                  Install a specific release tag (default: latest stable)
   --repo OWNER/NAME              Release repository (default: Rain-kl/OpenFlare)
   --install-dir DIR              Default: /opt/openflare-edge
   --state-dir DIR                Default: /var/lib/openflare-edge
@@ -111,6 +113,7 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="$2"; shift 2 ;;
     --token-file) TOKEN_FILE="$2"; shift 2 ;;
     --token-type) TOKEN_TYPE="$2"; shift 2 ;;
+    canary|--canary) CHANNEL=canary; shift ;;
     --version) VERSION="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
@@ -128,6 +131,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$CHANNEL" != canary || -z "$VERSION" ]] || die "canary and --version are mutually exclusive"
 [[ "$OFC_PEER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$OFC_PEER_PORT >= 1 && 10#$OFC_PEER_PORT <= 65535 )) || die "invalid OFC UDP port"
 [[ -z "$HTTP3_LISTEN" || "$TLS_LISTEN" != none ]] || die "HTTP/3 requires HTTPS/TCP"
 [[ -z "$HTTP3_ADVERTISE_PORT" || -n "$HTTP3_LISTEN" ]] || die "--http3-advertise-port requires --http3-listen"
@@ -176,14 +180,16 @@ if [[ "$CREATE_SERVICE" == true && "$SYSTEMCTL_AVAILABLE" != true ]]; then
 fi
 
 if [[ -z "$VERSION" ]]; then
-  log "resolving latest stable Edge release from ${REPO}"
+  log "resolving latest ${CHANNEL} Edge release from ${REPO}"
+  tag_pattern='^edge-v[0-9]+(\.[0-9]+){2}$'
+  if [[ "$CHANNEL" == canary ]]; then tag_pattern='^edge-v[0-9]+(\.[0-9]+){2}-canary\.[0-9]+$'; fi
   for ((page = 1; ; page++)); do
     releases_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=100&page=${page}")"
     mapfile -t release_tags < <(printf '%s' "$releases_json" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
-    VERSION="$(printf '%s\n' "${release_tags[@]}" | grep -E '^edge-v[0-9]+(\.[0-9]+){2}$' | sort -Vr | sed -n '1p' || true)"
+    VERSION="$(printf '%s\n' "${release_tags[@]}" | grep -E "$tag_pattern" | sort -Vr | sed -n '1p' || true)"
     if [[ -n "$VERSION" || ${#release_tags[@]} -lt 100 ]]; then break; fi
   done
-  [[ -n "$VERSION" ]] || die "no stable Edge release found in ${REPO}"
+  [[ -n "$VERSION" ]] || die "no ${CHANNEL} Edge release found in ${REPO}"
 fi
 is_release_tag "$VERSION" || die "invalid Edge release version"
 RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/${VERSION}")"

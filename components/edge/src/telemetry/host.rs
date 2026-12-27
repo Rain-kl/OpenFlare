@@ -190,11 +190,19 @@ mod tests {
         use std::net::TcpListener;
         assert!(Listeners::new("0.0.0.0:80", Some("0.0.0.0:443"))
             .unwrap()
-            .standard_ipv4());
+            .auto_dual_stack(false));
         assert!(!Listeners::new("127.0.0.1:80", Some("0.0.0.0:443"))
             .unwrap()
-            .standard_ipv4());
-        assert!(!Listeners::new("0.0.0.0:80", None).unwrap().standard_ipv4());
+            .auto_dual_stack(false));
+        assert!(!Listeners::new("0.0.0.0:80", None)
+            .unwrap()
+            .auto_dual_stack(false));
+        let mapped = Listeners::new("0.0.0.0:8080", Some("0.0.0.0:8443")).unwrap();
+        assert!(!mapped.auto_dual_stack(false));
+        assert!(mapped.auto_dual_stack(true));
+        assert!(!Listeners::new("127.0.0.1:8080", Some("0.0.0.0:8443"))
+            .unwrap()
+            .auto_dual_stack(true));
         let Ok(occupied) = TcpListener::bind("[::]:0") else {
             return;
         };

@@ -407,7 +407,7 @@ impl Runtime {
     }
 
     pub fn startup_listeners(&mut self, auto: bool) -> &Listeners {
-        if auto && self.listeners.standard_ipv4() && !self.v6_only() && node_ip::has_public_ipv6() {
+        if auto && !self.v6_only() {
             if let Err(error) = self.listeners.try_dual_stack() {
                 tracing::warn!(%error, "dual-stack listeners unavailable, retaining IPv4");
             }

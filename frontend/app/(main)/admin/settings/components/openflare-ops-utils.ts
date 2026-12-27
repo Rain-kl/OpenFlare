@@ -46,9 +46,6 @@ export const defaultOpenFlareOpsFields: OpenFlareOpsFields = {
   pages_max_history_count: '20',
 };
 
-export const INSTALLER_SCRIPT_URL =
-  'https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh';
-
 export function optionsToMap(options: OptionItem[]) {
   return options.reduce<Record<string, string>>((accumulator, option) => {
     accumulator[option.key] = option.value;
@@ -116,17 +113,6 @@ export function normalizeServerUrl(value: string) {
 export function getBrowserOrigin() {
   if (typeof window === 'undefined') return '';
   return normalizeServerUrl(window.location.origin);
-}
-
-export function buildDiscoveryCommand(
-  serverUrl: string,
-  discoveryToken: string,
-) {
-  return [
-    `curl -fsSL ${INSTALLER_SCRIPT_URL} | sudo bash -s -- \\`,
-    `  --server-url ${normalizeServerUrl(serverUrl)} \\`,
-    `  --token-type discovery --token ${discoveryToken}`,
-  ].join('\n');
 }
 
 export function validateAgentFields(fields: OpenFlareOpsFields, t: OpsMessage) {

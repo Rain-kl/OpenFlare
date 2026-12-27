@@ -59,6 +59,8 @@ Open `http://localhost:3000` and sign in with `admin` / `12345678`.
 
 ## 3. Install your first Edge node
 
+Console commands for Linux and Docker follow the controller channel and try dual-stack listeners by default. The example uses stable releases. For Canary, add `canary` after `sudo bash install-openflare-edge.sh`.
+
 On a Linux host with ports `80/tcp` and `443/tcp` open, run the installer (for Docker and all flags, see [Deploy OpenFlare Edge](../deployment/openflare-edge.md)):
 
 ```bash

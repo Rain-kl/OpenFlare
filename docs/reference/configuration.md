@@ -316,8 +316,10 @@ ClickHouse 的日志与指标原始表按每日清理任务和对应的保留期
 | `--token-type` | `OPENFLARE_EDGE_TOKEN_TYPE` | 令牌类型：`discovery`（默认）或 `node` |
 | `--token-file` | `OPENFLARE_EDGE_TOKEN_FILE` | 令牌文件路径（容器中可通过 `OPENFLARE_EDGE_TOKEN` 自动落盘写入） |
 | `--state-dir` | `OPENFLARE_EDGE_STATE_DIR` | 状态目录（容器默认 `/var/lib/openflare-edge`） |
-| `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP 监听地址（二进制默认 `127.0.0.1:8080`，容器 `0.0.0.0:8080`，安装脚本 `0.0.0.0:80`） |
-| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS 监听地址（容器默认 `0.0.0.0:8443`，安装脚本 `0.0.0.0:443`；容器入口设为 `none` 时关闭 HTTPS） |
+| `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP 监听地址。直接运行二进制默认使用 `127.0.0.1:8080`。容器默认监听端口 8080，Linux 安装脚本使用 80。 |
+| `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS 监听地址。容器默认监听端口 8443，Linux 安装脚本使用 443。容器环境变量设为 `none` 可关闭 HTTPS。 |
+| `--auto-dual-stack` | - | Docker 入口默认传入，允许映射端口使用双栈通配监听。 |
+| `--keep-ipv4-listeners` | - | 保留 80 和 443 的 IPv4 通配监听。不能与 `--auto-dual-stack` 同时使用。 |
 | `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | 可选 HTTP/3 UDP 监听地址，需同时启用 HTTPS；默认不启用 |
 | `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | 经 NAT 映射时 `Alt-Svc` 通告的外部 UDP 端口 |
 | `--offline-tls-key-file` | `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE` | 独立 32 字节密钥文件，启用加密的离线 HTTPS 冷启动 |
@@ -328,7 +330,9 @@ ClickHouse 的日志与指标原始表按每日清理任务和对应的保留期
 | `--host-fingerprint` | - | 与本机 Compute 守护进程匹配的主机指纹覆盖 |
 | `--upgrade` | - | 存在本地有效快照时强制以平滑升级方式恢复配置 |
 
-HTTP/3、离线 TLS 与执行器接入的操作步骤、端口映射和验证方式见 [部署 OpenFlare Edge](../deployment/openflare-edge.md)。
+Linux 和 Docker 一键部署默认尝试同时监听 IPv4 和 IPv6。任一 TCP 端口无法使用双栈时，两个端口都保留 IPv4 监听。指定监听地址后，安装脚本和容器入口会保留指定配置。
+
+安装渠道、端口映射、HTTP/3、离线 TLS 与执行器接入见 [部署 OpenFlare Edge](../deployment/openflare-edge.md)。
 
 ---
 

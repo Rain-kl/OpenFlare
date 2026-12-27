@@ -28,6 +28,12 @@ fi
 set -- run --server-url "$OPENFLARE_EDGE_SERVER_URL" \
   --state-dir "$state_dir" --token-type "${OPENFLARE_EDGE_TOKEN_TYPE:-discovery}" \
   --token-file "$token_file" --http-listen "${OPENFLARE_EDGE_HTTP_LISTEN:-0.0.0.0:8080}"
+# Only upgrade the image defaults. Explicit binds keep their original scope.
+if [ -z "${OPENFLARE_EDGE_HTTP_LISTEN:-}" ] && [ -z "${OPENFLARE_EDGE_TLS_LISTEN:-}" ]; then
+  set -- "$@" --auto-dual-stack
+elif [ "${OPENFLARE_EDGE_HTTP_LISTEN:-}" = 0.0.0.0:80 ] && [ "$tls_listen" = 0.0.0.0:443 ]; then
+  set -- "$@" --keep-ipv4-listeners
+fi
 if [ "$tls_listen" != none ]; then
   set -- "$@" --tls-listen "$tls_listen"
 fi

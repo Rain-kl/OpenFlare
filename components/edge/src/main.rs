@@ -51,6 +51,9 @@ enum Command {
         /// Keep legacy wildcard HTTP and HTTPS listeners on IPv4.
         #[arg(long)]
         keep_ipv4_listeners: bool,
+        /// Try dual-stack sockets for wildcard ports behind a port mapping.
+        #[arg(long, conflicts_with = "keep_ipv4_listeners")]
+        auto_dual_stack: bool,
 
         #[arg(long)]
         server_url: String,
@@ -149,6 +152,7 @@ fn main() -> Result<()> {
         Command::Run {
             upgrade,
             keep_ipv4_listeners,
+            auto_dual_stack,
             server_url,
             token_type,
             token_file,
@@ -200,6 +204,8 @@ fn main() -> Result<()> {
                     "HTTP/3 advertise port requires --http3-listen"
                 );
             }
+            let try_dual_stack =
+                !upgrade && !keep_ipv4_listeners && listeners.auto_dual_stack(auto_dual_stack);
             let spool = telemetry::AccessLogSpool::persistent(&state_dir);
             let mut control = control::Runtime::new(
                 server_url,
@@ -215,9 +221,7 @@ fn main() -> Result<()> {
             .with_initial_ofc_port(ofc_peer_port)
             .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
-            let listeners = control
-                .startup_listeners(!upgrade && !keep_ipv4_listeners)
-                .clone();
+            let listeners = control.startup_listeners(try_dual_stack).clone();
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(
                 proxy::DataPlaneState {

@@ -53,8 +53,12 @@ impl Listeners {
         })
     }
 
-    pub(crate) fn standard_ipv4(&self) -> bool {
-        self.http == ([0, 0, 0, 0], 80).into() && self.tls == Some(([0, 0, 0, 0], 443).into())
+    pub(crate) fn auto_dual_stack(&self, mapped: bool) -> bool {
+        let Some(tls) = self.tls else { return false };
+        let wildcard = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+        self.http.ip() == wildcard
+            && tls.ip() == wildcard
+            && (mapped || (self.http.port() == 80 && tls.port() == 443))
     }
 
     pub(crate) fn try_dual_stack(&mut self) -> std::io::Result<()> {

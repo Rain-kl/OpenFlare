@@ -14,6 +14,12 @@ import {
   Server,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useOpenFlareStatus } from '@/hooks/use-openflare-status';
+import {
+  buildEdgeInstallCommand,
+  controllerChannel,
+} from '@/lib/openflare/edge-install';
+
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -41,13 +47,12 @@ import {
 import {
   NodeService,
   OptionService,
-  StatusService,
   UptimeKumaService,
 } from '@/lib/services/openflare';
 
 import {
   agentOptionEntries,
-  buildDiscoveryCommand,
+  normalizeServerUrl,
   defaultOpenFlareOpsFields,
   formatDurationLabel,
   getBrowserOrigin,
@@ -61,7 +66,6 @@ import {
 import { UptimeKumaSiteSelectModal } from './uptimekuma-site-modal';
 
 const optionsQueryKey = ['openflare', 'options'] as const;
-const openflarePublicStatusQueryKey = ['openflare', 'public-status'] as const;
 
 async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
@@ -84,10 +88,7 @@ export function OpenFlareOpsSettings() {
     queryFn: () => OptionService.list(),
   });
 
-  const statusQuery = useQuery({
-    queryKey: openflarePublicStatusQueryKey,
-    queryFn: () => StatusService.getPublicStatus(),
-  });
+  const statusQuery = useOpenFlareStatus();
 
   const bootstrapQuery = useQuery({
     queryKey: ['openflare', 'bootstrap-token'],
@@ -168,9 +169,15 @@ export function OpenFlareOpsSettings() {
 
   const discoveryToken = bootstrapQuery.data?.discovery_token ?? '';
   const discoveryCommand = useMemo(() => {
-    if (!fields.server_address || !discoveryToken) return '';
-    return buildDiscoveryCommand(fields.server_address, discoveryToken);
-  }, [discoveryToken, fields.server_address]);
+    const server = normalizeServerUrl(fields.server_address);
+    if (!server || !discoveryToken || !statusQuery.data) return '';
+    return buildEdgeInstallCommand(
+      server,
+      discoveryToken,
+      controllerChannel(statusQuery.data.version),
+      { tokenType: 'discovery' },
+    );
+  }, [discoveryToken, fields.server_address, statusQuery.data]);
 
   const updateField = <K extends keyof OpenFlareOpsFields>(
     key: K,
@@ -517,7 +524,13 @@ export function OpenFlareOpsSettings() {
                 <Textarea
                   id='discovery-command'
                   readOnly
-                  value={t('discovery.commandHint')}
+                  value={
+                    statusQuery.isLoading
+                      ? t('loading')
+                      : statusQuery.isError
+                        ? t('loadFailed')
+                        : t('discovery.commandHint')
+                  }
                   className='min-h-24 border-0 bg-transparent font-mono text-xs shadow-none focus-visible:ring-0 dark:bg-transparent'
                 />
               )}
