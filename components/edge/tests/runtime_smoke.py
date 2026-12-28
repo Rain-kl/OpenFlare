@@ -693,6 +693,10 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         staged = path / "edge-update-next"
         active = path / "edge-update-active"
         trial = path / "edge-update-trial"
+        record = path / "edge-update.json"
+
+        def update_record():
+            return json.loads(record.read_text())
 
         smoke.edge.kill()
         smoke.edge.wait(timeout=5)
@@ -706,7 +710,10 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         assert smoke.notify.recv(4096).startswith(b"READY=1\n")
         assert os.path.abspath(running_argv0(smoke.edge.pid)) == os.path.abspath(trial)
         assert not trial.exists() and not staged.exists()
-        wait_for(lambda: any(h["edge_update_ready"] for h in server.heartbeats[before_trial:]))
+        wait_for(lambda: sum(h["edge_update_ready"] for h in server.heartbeats[before_trial:]) >= 3)
+        confirmed = update_record()
+        assert confirmed["phase"] == "confirmed" and confirmed["target_version"] == smoke.version
+        assert all(not h.get("last_error") and not h["health_events"] for h in server.heartbeats[before_trial:])
         assert server.heartbeats[before_trial]["edge_update_supported"]
         assert not server.heartbeats[before_trial]["edge_update_ready"]
         smoke.send_ws_event({
@@ -733,16 +740,65 @@ def _verify_lifecycle_upgrade_and_quarantine(smoke: SmokeEdge, segment: Path):
         smoke.edge = smoke.launch("--token-type", "node", env=systemd)
         assert smoke.edge.wait(timeout=5) != 0
         assert trial.exists() and not staged.exists()
+        failed_id = update_record()["id"]
+        assert failed_id != confirmed["id"] and update_record()["phase"] == "trial"
         before_rollback = len(server.heartbeats)
+        server.compute_routes = {"retry_health_events": True}
         smoke.edge = smoke.launch("--token-type", "node", env=systemd)
         wait_for(lambda: json.loads(smoke.ready.read_text())["pid"] == smoke.edge.pid)
         assert smoke.notify.recv(4096).startswith(b"READY=1\n")
         assert os.path.samefile(running_argv0(smoke.edge.pid), active)
-        wait_for(
-            lambda: any(
-                "previous version was restored" in h.get("last_error", "") for h in server.heartbeats[before_rollback:]
-            )
+        wait_for(lambda: sum(bool(h["health_events"]) for h in server.heartbeats[before_rollback:]) >= 2)
+        assert not update_record()["reported"]
+        server.compute_routes = {}
+        wait_for(lambda: update_record()["reported"])
+        after_ack = len(server.heartbeats)
+        wait_for(lambda: len(server.heartbeats) > after_ack)
+        assert not server.heartbeats[after_ack]["health_events"]
+        rollback = update_record()
+        assert rollback["phase"] == "rolled_back" and rollback["id"] == failed_id
+        assert not trial.exists() and rollback["finished_at"] >= rollback["started_at"]
+        reports = server.heartbeats[before_rollback:]
+        events = [(h, ev) for h in reports for ev in h["health_events"]]
+        assert events and all(
+            h["edge_update_ready"] and not h.get("last_error")
+            and ev["event_type"] == "update_rolled_back"
+            and ev["metadata"]["attempt_id"] == failed_id for h, ev in events
         )
+        # A normal restart must not create another incident for an acknowledged attempt.
+        smoke.edge.kill()
+        smoke.edge.wait(timeout=5)
+        before_restart = len(server.heartbeats)
+        smoke.edge = smoke.launch("--token-type", "node", env=systemd)
+        assert smoke.notify.recv(4096).startswith(b"READY=1\n")
+        wait_for(lambda: len(server.heartbeats) >= before_restart + 3)
+        assert update_record() == rollback
+        assert all(not h["health_events"] for h in server.heartbeats[before_restart:])
+
+        # Neither executable reaches main. The entry point must retain the same
+        # attempt through recovery and send the critical result once service resumes.
+        smoke.edge.kill()
+        smoke.edge.wait(timeout=5)
+        shutil.copy2("/bin/false", staged)
+        shutil.copy2("/bin/false", active)
+        for phase in ("trial", "recovering", "recovery_failed"):
+            smoke.edge = smoke.launch("--token-type", "node", env=systemd)
+            assert smoke.edge.wait(timeout=5) != 0
+            update = update_record()
+            assert update["phase"] == phase and not update["reported"]
+            if phase == "trial":
+                recovery_id = update["id"]
+                assert recovery_id != failed_id
+            assert update["id"] == recovery_id
+        shutil.copy2(smoke.binary, active)
+        before_recovery = len(server.heartbeats)
+        smoke.edge = smoke.launch("--token-type", "node", env=systemd)
+        assert smoke.notify.recv(4096).startswith(b"READY=1\n")
+        wait_for(lambda: update_record()["reported"])
+        events = [ev for h in server.heartbeats[before_recovery:] for ev in h["health_events"]]
+        assert len(events) == 1 and events[0]["event_type"] == "update_recovery_failed"
+        assert events[0]["severity"] == "critical" and events[0]["metadata"]["attempt_id"] == recovery_id
+        assert not trial.exists()
         wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
 
     for snap_name in ("snapshot.json", "snapshot.previous.json"):

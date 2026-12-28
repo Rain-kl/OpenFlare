@@ -122,6 +122,7 @@ func RegisterHandler(c *gin.Context) {
 // @Summary Agent 心跳上报
 // @Description 上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。
 // @Description schema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。
+// @Description retry_health_events 为 true 时，健康事件写入失败，下一次心跳需重报未确认的升级结果。
 // @Tags openflare-agent
 // @Accept json
 // @Produce json

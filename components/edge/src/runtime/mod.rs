@@ -209,9 +209,9 @@ pub async fn announce_ready(
             Err(error) => return Err(error),
         }
     }
-    crate::control::update::confirm(state_dir)?;
+    // Keep the last working executable until the notify socket accepts readiness.
     notify_systemd()?;
-    Ok(())
+    crate::control::update::confirm(state_dir)
 }
 
 #[cfg(target_os = "linux")]

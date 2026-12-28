@@ -103,7 +103,13 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 ### 5.4 公网 IP 探测与自更新通道
 
 * **公网 IP 识别（`components/edge/src/control/node_ip.rs`）**：启动时及每 60 秒优先扫描本地网卡地址，过滤全部内网及保留 CIDR（`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.88.99.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4` 及对应 IPv6 保留前缀）；网卡无公网地址时依次向 `https://api.ip.sb/ip`、`https://ip.me`、`https://api.ip2location.io/` 与控制端 `GET /api/geoip` 探测并校验公网可达性，全部不可达时回退上报 `0.0.0.0`。
-* **三槽位安全自更新（`components/edge/src/control/update/mod.rs`）**：在受 systemd 托管（存在 `NOTIFY_SOCKET` 与 `INVOCATION_ID`）的非 root Linux（`x86_64` / `aarch64`）环境上，支持以 6 小时间隔检查 GitHub `edge-v*` 发行版或响应控制台手动下发的更新指令。下载包须通过 HTTPS 白名单重定向、大小限制（压缩包 128 MiB / 解压 256 MiB）、SHA-256 摘要校验与协议版本探测（`config-sync-version` / `self-update-version`），随后沿 `edge-update-next → edge-update-trial → edge-update-active` 完成试运行与提交；试运行超时（15 分钟）自动回滚至稳定版本。Linux 上的探测子进程通过 `/proc/self/exe` 启动，试运行文件提交后仍可执行定时延迟检测和主动网络探测。
+* **三槽位安全自更新（`components/edge/src/control/update/`）**。受 systemd 托管（存在 `NOTIFY_SOCKET` 与 `INVOCATION_ID`）的非 root Linux 节点（`x86_64` / `aarch64`）可每 6 小时检查 GitHub `edge-v*` 发行版，也可按控制台指定的标签更新。下载包须通过 HTTPS 重定向白名单、大小限制（压缩包 128 MiB / 解压 256 MiB）、SHA-256 摘要校验、版本与协议探测（`config-sync-version` / `self-update-version`）。Linux 上的探测子进程通过 `/proc/self/exe` 启动，试运行文件提交后仍可执行定时延迟检测和主动网络探测。
+
+状态目录中的 `edge-update.json` 原子记录最近一次升级的 ID、原版本、目标版本、阶段、起止时间、结果说明和上报状态。文件槽位只负责切换程序。
+
+1. 下载、校验后将候选程序暂存到 `edge-update-next`。入口将它改名为 `edge-update-trial`，仅试运行一次。旧入口尚未写入升级记录时，候选进程从原 `ready.json` 补录来源版本。
+2. 候选进程收到兼容的主控心跳、监听与配置就绪、写入 `ready.json` 并成功发送 systemd 就绪通知后，原子替换 `edge-update-active`。随后记录 `confirmed`，心跳才会报告 `edge_update_ready=true`。
+3. 候选程序启动失败或超时后，入口改用上次活动程序，首次更新时使用安装入口本身。只有原版本重新就绪才记录 `rolled_back`。恢复再次中断或实际版本不符时记录 `recovery_failed`。启动期限由 systemd 单元控制，安装模板默认 90 秒。15 分钟是回滚或恢复失败后的重试冷却期。
 
 ---
 

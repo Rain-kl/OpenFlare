@@ -58,6 +58,7 @@ import {
   getEdgeStatusTone,
   getErrorMessage,
   getHealthEventLabel,
+  getHealthEventMessage,
   getHealthEventTone,
   getNodeStatusLabel,
   getNodeStatusTone,
@@ -142,7 +143,7 @@ function HealthEventTimeline({
               >
                 <div className='flex flex-wrap items-center gap-2'>
                   <NodeStatusBadge
-                    label={getHealthEventLabel(event)}
+                    label={getHealthEventLabel(event, t)}
                     tone={getHealthEventTone(event)}
                   />
                   <NodeStatusBadge
@@ -154,8 +155,8 @@ function HealthEventTimeline({
                     tone={event.status === 'active' ? 'warning' : 'success'}
                   />
                 </div>
-                <p className='mt-2 text-sm text-muted-foreground'>
-                  {event.message || t('obs.noMessage')}
+                <p className='mt-2 text-sm wrap-anywhere text-muted-foreground'>
+                  {getHealthEventMessage(event, t)}
                 </p>
                 <div className='mt-2 grid gap-1 text-xs text-muted-foreground md:grid-cols-3'>
                   <p>
@@ -294,7 +295,7 @@ function EdgeProxyObservability({ nodeId }: { nodeId: number }) {
           }
           hint={
             latestHealthEvent
-              ? getHealthEventLabel(latestHealthEvent)
+              ? getHealthEventLabel(latestHealthEvent, t)
               : t('obs.noActiveEvents')
           }
         />

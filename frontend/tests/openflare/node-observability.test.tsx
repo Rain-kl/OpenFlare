@@ -224,10 +224,14 @@ const sampleNodeDetail: NodeObservability = {
   metric_snapshots: [],
   health_events: [
     {
-      event_type: 'memory_high',
-      severity: 'critical',
+      event_type: 'update_rolled_back',
+      severity: 'warning',
       status: 'active',
-      message: 'memory pressure',
+      message: 'trial failed',
+      metadata_json: JSON.stringify({
+        target_version: '1.3.3-canary.473',
+        running_version: '1.3.3-canary.469',
+      }),
       first_triggered_at: '2026-12-22T00:00:00Z',
       last_triggered_at: '2026-12-22T00:20:00Z',
       reported_at: '2026-12-22T00:20:00Z',
@@ -391,7 +395,9 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     expect(sheet.textContent).toContain(
       zhCN.nodeObservability.sheet.alertsTitle.replace('{count}', '1'),
     );
-    expect(sheet.textContent).toContain('memory_high');
+    expect(sheet.textContent).toContain(zhCN.nodes.obs.updateRolledBack);
+    expect(sheet.textContent).toContain('1.3.3-canary.473');
+    expect(sheet.textContent).toContain('1.3.3-canary.469');
     expect(sheet.textContent).not.toContain('cpu_spike');
     const manageEventsLink = within(sheet).getByTestId(
       'node-observe-manage-events-link',

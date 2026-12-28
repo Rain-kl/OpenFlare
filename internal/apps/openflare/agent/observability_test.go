@@ -139,6 +139,41 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		events, err := observability.ListActiveHealthEvents(ctx)
 		require.NoError(t, err)
 		require.Len(t, events, 1)
+		// Retransmissions preserve an attempt, a new attempt closes its predecessor.
+		rollback := protocol.NodeHealthEvent{
+			EventType: "update_rolled_back", Severity: "warning", TriggeredAtUnix: now.Unix(),
+			Metadata: map[string]string{"attempt_id": "first"},
+		}
+		payload.HealthEvents = append(payload.HealthEvents, rollback)
+		const blockEvent = "test:reject_health_event"
+		writes := conn.Callback().Create()
+		require.NoError(t, writes.Before("gorm:create").Register(blockEvent, func(tx *gorm.DB) {
+			if tx.Statement.Table == "of_node_health_events" {
+				tx.AddError(context.DeadlineExceeded)
+			}
+		}))
+		reply, err := HeartbeatNode(ctx, node, payload)
+		require.NoError(t, writes.Remove(blockEvent))
+		require.NoError(t, err)
+		require.True(t, reply.RetryHealthEvents)
+		for _, attempt := range []string{"first", "first", "second"} {
+			rollback.Metadata["attempt_id"] = attempt
+			reply, err = HeartbeatNode(ctx, node, payload)
+			require.NoError(t, err)
+			require.False(t, reply.RetryHealthEvents)
+		}
+		history, err := observability.ListHealthEvents(ctx, node.NodeID, false, 10)
+		require.NoError(t, err)
+		require.Len(t, history, 3)
+		for _, event := range history {
+			if event.EventType == "sync_error" {
+				require.Equal(t, "active", event.Status)
+			} else if event.Status == "resolved" {
+				require.JSONEq(t, `{"attempt_id":"first"}`, event.MetadataJSON)
+			} else {
+				require.JSONEq(t, `{"attempt_id":"second"}`, event.MetadataJSON)
+			}
+		}
 		// An early wake can resolve an alert without another host sample.
 		payload.HealthEvents = []protocol.NodeHealthEvent{}
 		_, err = HeartbeatNode(ctx, node, payload)
@@ -146,6 +181,17 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		events, err = observability.ListActiveHealthEvents(ctx)
 		require.NoError(t, err)
 		require.Empty(t, events)
+		// A lost response and restart must not reopen an already resolved event.
+		payload.HealthEvents = []protocol.NodeHealthEvent{rollback}
+		_, err = HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		history, err = observability.ListHealthEvents(ctx, node.NodeID, false, 10)
+		require.NoError(t, err)
+		require.Len(t, history, 3)
+		for _, event := range history {
+			require.Equal(t, "resolved", event.Status)
+		}
+		payload.HealthEvents = []protocol.NodeHealthEvent{}
 		payload.AccessLogBatches = nil
 		_, err = HeartbeatNode(ctx, node, payload)
 		require.ErrorContains(t, err, errAccessBatchInvalid)

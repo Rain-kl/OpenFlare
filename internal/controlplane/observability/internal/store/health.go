@@ -5,6 +5,8 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -19,10 +21,21 @@ const (
 
 // ReportedHealthEvent is the normalized state of one event reported by a node.
 type ReportedHealthEvent struct {
+	AttemptID    string
 	Severity     string
 	Message      string
 	TriggeredAt  time.Time
 	MetadataJSON string
+}
+
+func (event ReportedHealthEvent) matches(metadata string) bool {
+	if event.AttemptID == "" || event.MetadataJSON == metadata {
+		return true
+	}
+	var previous struct {
+		AttemptID string `json:"attempt_id"`
+	}
+	return json.Unmarshal([]byte(metadata), &previous) == nil && previous.AttemptID == event.AttemptID
 }
 
 // ReconcileHealthEvents updates active events and resolves events absent from the report.
@@ -37,23 +50,37 @@ func ReconcileHealthEvents(ctx context.Context, nodeID string, reported map[stri
 		return err
 	}
 
-	activeByType := make(map[string]*model.OpenFlareHealthEvent, len(activeEvents))
-	for _, event := range activeEvents {
-		activeByType[event.EventType] = event
-	}
-
-	for eventType, event := range reported {
-		if existing, ok := activeByType[eventType]; ok {
+	for _, existing := range activeEvents {
+		event, present := reported[existing.EventType]
+		if present && event.matches(existing.MetadataJSON) {
 			existing.Severity = event.Severity
 			existing.Message = event.Message
 			existing.LastTriggeredAt = event.TriggeredAt
-			existing.ReportedAt = reportedAt
 			existing.MetadataJSON = event.MetadataJSON
-			existing.ResolvedAt = nil
-			if err := tx.Session(&gorm.Session{}).Save(existing).Error; err != nil {
+			delete(reported, existing.EventType)
+		} else {
+			existing.Status = healthResolved
+			existing.ResolvedAt = &reportedAt
+		}
+		existing.ReportedAt = reportedAt
+		if err := tx.Session(&gorm.Session{}).Save(existing).Error; err != nil {
+			return err
+		}
+	}
+
+	for eventType, event := range reported {
+		// A restart between commit and acknowledgement may send an empty
+		// heartbeat before replaying the same terminal outcome.
+		if event.AttemptID != "" {
+			var prior []string
+			if err := tx.Session(&gorm.Session{}).Model(&model.OpenFlareHealthEvent{}).
+				Where("node_id = ? AND event_type = ? AND first_triggered_at = ?", nodeID, eventType, event.TriggeredAt).
+				Pluck("metadata_json", &prior).Error; err != nil {
 				return err
 			}
-			continue
+			if slices.ContainsFunc(prior, event.matches) {
+				continue
+			}
 		}
 		record := &model.OpenFlareHealthEvent{
 			NodeID:           nodeID,
@@ -67,19 +94,6 @@ func ReconcileHealthEvents(ctx context.Context, nodeID string, reported map[stri
 			MetadataJSON:     event.MetadataJSON,
 		}
 		if err := tx.Session(&gorm.Session{}).Create(record).Error; err != nil {
-			return err
-		}
-	}
-
-	for _, existing := range activeEvents {
-		if _, ok := reported[existing.EventType]; ok {
-			continue
-		}
-		resolvedAt := reportedAt
-		existing.Status = healthResolved
-		existing.ReportedAt = reportedAt
-		existing.ResolvedAt = &resolvedAt
-		if err := tx.Session(&gorm.Session{}).Save(existing).Error; err != nil {
 			return err
 		}
 	}

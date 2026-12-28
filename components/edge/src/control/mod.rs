@@ -39,10 +39,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, OnceLock,
-};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
 
@@ -70,7 +67,7 @@ pub struct Runtime {
     tunnel_routing: LiveTunnelRouting,
     tunnel_ingress: Arc<TunnelIngress>,
     node_ip: node_ip::NodeIpResolver,
-    ready: Arc<AtomicBool>,
+    ready: watch::Sender<bool>,
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
     compute_invoke_socket: Option<String>,
@@ -214,6 +211,8 @@ struct Heartbeat {
     schema_version: u8,
     config: Manifest,
     access_log_receipts: Option<Vec<String>>,
+    #[serde(default)]
+    retry_health_events: bool,
     access_detail_scope: Option<serde_json::Value>,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
@@ -324,7 +323,7 @@ impl Runtime {
             initial_ofc_port: 0,
             tunnel_routing,
             node_ip,
-            ready: Arc::default(),
+            ready: watch::Sender::new(false),
             heartbeat_received: Arc::default(),
             compute_executor: None,
             compute_invoke_socket: None,
@@ -574,9 +573,9 @@ impl Runtime {
             let wake = websocket::Wake::default();
             let (pages_updates, pages_manifest) = watch::channel(pages_sync::Update::Unavailable);
             let (plans, updates) = watch::channel(None);
-            let (update_errors, errors) = watch::channel(None);
+            let update_errors = watch::Sender::new(None);
             tokio::join!(
-                authenticated.run_heartbeats(&identity.node_id, &wake, pages_updates, plans, errors),
+                authenticated.run_heartbeats(&identity.node_id, &wake, pages_updates, plans, &update_errors),
                 authenticated.sync_pages(pages_manifest),
                 authenticated.tunnel_ingress.run(),
                 websocket::run(
@@ -609,7 +608,12 @@ impl Runtime {
                             .await;
                     }
                 },
-                update::run(&self.state_dir, updates, update_errors),
+                update::run(
+                    &self.state_dir,
+                    updates,
+                    &update_errors,
+                    self.ready.subscribe()
+                ),
             );
         };
         tokio::join!(control_loop, node_ip_refresher.refresh_loop());
@@ -621,7 +625,7 @@ impl Runtime {
         wake: &websocket::Wake,
         pages_updates: watch::Sender<pages_sync::Update>,
         updates: watch::Sender<Option<update::UpdatePlan>>,
-        errors: watch::Receiver<Option<String>>,
+        errors: &watch::Sender<Option<update::Attempt>>,
     ) {
         let mut interval = Duration::from_secs(3);
         let mut retry = RetryDelay::default();
@@ -630,19 +634,13 @@ impl Runtime {
         loop {
             let current = self.state.current();
             let update_error = errors.borrow().clone();
-            let last_error = match (site.last_error(), update_error) {
-                (config_error, Some(update_error)) if !config_error.is_empty() => {
-                    format!("{config_error}\n{update_error}")
-                }
-                ("", Some(update_error)) => update_error,
-                (config_error, _) => config_error.to_owned(),
-            };
             let mesh_active = self.mesh.get().is_some();
             let response = self
                 .heartbeat(
                     current.as_deref(),
                     site.latest_version(),
-                    &last_error,
+                    site.last_error(),
+                    update_error.as_ref().and_then(update::Attempt::event),
                     &mut collector,
                     interval,
                 )
@@ -655,6 +653,14 @@ impl Runtime {
                     continue;
                 }
             };
+            if let Some(attempt) = update_error.filter(|_| !response.retry_health_events) {
+                match attempt.acknowledge(&self.state_dir) {
+                    Ok(()) => {
+                        errors.send_replace(None);
+                    }
+                    Err(error) => tracing::warn!(%error, "cannot acknowledge Edge update result"),
+                }
+            }
             retry = RetryDelay::default();
             if response.config.version == config_sync::VERSION {
                 self.heartbeat_received.notify_one();
@@ -672,7 +678,7 @@ impl Runtime {
             } else {
                 None
             };
-            let plan = plan.filter(|_| self.ready.load(Ordering::Acquire));
+            let plan = plan.filter(|_| *self.ready.borrow());
             updates.send_if_modified(|previous| {
                 if *previous == plan {
                     return false;
@@ -1009,6 +1015,7 @@ impl Runtime {
         current: Option<&AppliedConfig>,
         latest_version: &str,
         last_error: &str,
+        update: Option<crate::telemetry::HealthEvent>,
         collector: &mut HostCollector,
         interval: Duration,
     ) -> Result<Heartbeat> {
@@ -1049,6 +1056,7 @@ impl Runtime {
             Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
             None => (None, Vec::new()),
         };
+        let update_ready = *self.ready.borrow();
         let payload =
             NodePayload {
                 schema_version: EDGE_SCHEMA_VERSION,
@@ -1065,7 +1073,7 @@ impl Runtime {
                 contract_version: config::CONTRACT_VERSION as u8,
                 config_sync_version: config_sync::VERSION,
                 edge_update_supported: update::supported(),
-                edge_update_ready: self.ready.load(Ordering::Acquire),
+                edge_update_ready: update_ready,
                 host_fingerprint: &self.host_fingerprint,
                 compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
                 compute_executor_supported: self.compute_executor.is_some(),
@@ -1083,7 +1091,7 @@ impl Runtime {
                 access_log_batches,
                 access_log_details,
                 last_error,
-                telemetry: Some(collector.sample(last_error, report.addresses, interval)),
+                telemetry: Some(collector.sample(last_error, update, report.addresses, interval)),
             };
         let response = match self
             .client
@@ -1349,7 +1357,7 @@ impl BackgroundService for Runtime {
                         tracing::error!(%error, "Edge data plane failed to become ready");
                         std::process::exit(1);
                     }
-                    self.ready.store(true, Ordering::Release);
+                    self.ready.send_replace(true);
                 };
                 tokio::join!(self.run(), self.geo_ip.refresh_periodically(), readiness);
             } => {}

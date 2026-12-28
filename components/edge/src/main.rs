@@ -171,7 +171,7 @@ fn main() -> Result<()> {
             #[cfg(target_os = "linux")]
             harden_process();
             std::fs::create_dir_all(&state_dir)?;
-            control::update::launch(&state_dir);
+            control::update::launch(&state_dir)?;
             let shared = config::SnapshotStore::open(&state_dir);
             if upgrade && state_dir.join("snapshot.json").exists() && shared.current().is_none() {
                 anyhow::bail!("cannot upgrade without restoring an active configuration");

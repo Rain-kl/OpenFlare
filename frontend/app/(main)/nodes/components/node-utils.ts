@@ -7,6 +7,7 @@ import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type {
   ApplyResult,
   EdgeStatus,
+  NodeHealthEvent,
   NodeItem,
   NodeStatus,
 } from '@/lib/services/openflare';
@@ -254,6 +255,43 @@ export function getHealthEventTone(event: {
   return 'info';
 }
 
-export function getHealthEventLabel(event: { event_type: string }) {
-  return event.event_type.replaceAll('_', ' ');
+export function getHealthEventLabel(event: NodeHealthEvent, t: NodeMessageT) {
+  switch (event.event_type) {
+    case 'update_failed':
+      return t('obs.updateFailed');
+    case 'update_rolled_back':
+      return t('obs.updateRolledBack');
+    case 'update_recovery_failed':
+      return t('obs.updateRecoveryFailed');
+    case 'sync_error':
+      return t('obs.syncError');
+    default:
+      return event.event_type;
+  }
+}
+
+export function getHealthEventMessage(event: NodeHealthEvent, t: NodeMessageT) {
+  const message = event.message || t('obs.noMessage');
+  if (!event.event_type.startsWith('update_') || !event.metadata_json) {
+    return message;
+  }
+  try {
+    const meta = JSON.parse(event.metadata_json);
+    const target = meta?.target_version;
+    const running = meta?.running_version;
+    if (
+      typeof running === 'string' &&
+      running &&
+      typeof target === 'string' &&
+      target
+    ) {
+      if (event.event_type === 'update_rolled_back') {
+        return t('obs.rollbackVersions', { target, running });
+      }
+      return t('obs.updateVersions', { target, running, message });
+    }
+  } catch {
+    // Legacy or malformed metadata must not hide the original event.
+  }
+  return message;
 }

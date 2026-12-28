@@ -63,6 +63,7 @@ pub(super) async fn download(
     client: &Client,
     state_dir: &Path,
     plan: &UpdatePlan,
+    attempt: &mut super::Attempt,
 ) -> Result<Option<NamedTempFile>> {
     let repo = validate_repo(&plan.repo)?;
     let mut url = Url::parse(&format!("https://api.github.com/repos/{repo}/releases"))?;
@@ -93,6 +94,7 @@ pub(super) async fn download(
     else {
         return Ok(None);
     };
+    attempt.download(state_dir, version.to_string())?;
     let tag = format!("edge-v{version}");
     let digest = digest
         .as_deref()
@@ -123,6 +125,7 @@ pub(super) async fn download(
         hasher.update(&chunk);
         package.write_all(&chunk)?;
     }
+    attempt.advance(state_dir, super::Phase::Verifying)?;
     ensure!(
         digest.eq_ignore_ascii_case(&format!("{:x}", hasher.finalize())),
         "Edge release package checksum mismatch"

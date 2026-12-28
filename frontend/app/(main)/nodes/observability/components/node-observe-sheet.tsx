@@ -39,6 +39,8 @@ import {
   formatBytes,
   formatBytesPerSecond,
   formatRelativeTime,
+  getHealthEventLabel,
+  getHealthEventMessage,
   isWSConnectedLastSeen,
 } from '../../components/node-utils';
 import {
@@ -597,14 +599,14 @@ export function NodeObserveSheet({
                             >
                               <div className='flex flex-wrap items-center justify-between gap-2'>
                                 <span className='font-medium text-foreground'>
-                                  {ev.event_type}
+                                  {getHealthEventLabel(ev, tn)}
                                 </span>
                                 <StatusBadge tone={tone}>
                                   {t('statusActive')}
                                 </StatusBadge>
                               </div>
-                              <p className='text-muted-foreground'>
-                                {ev.message}
+                              <p className='wrap-anywhere text-muted-foreground'>
+                                {getHealthEventMessage(ev, tn)}
                               </p>
                             </div>
                           );

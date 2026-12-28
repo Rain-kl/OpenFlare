@@ -37,7 +37,7 @@ NodePayload (schema_version=3, engine="pingora")
 | `current_version` / `latest_config_version` | `string` | 当前正在服务的健康配置修订与最新观测修订 |
 | `engine` / `contract_version` / `config_sync_version` | `string` / `int` | 运行引擎（`pingora`）、配置契约版本（`4`）与同步版本（`1`） |
 | `edge_update_supported` / `edge_update_ready` | `bool` | 是否具备自更新条件及新版本就绪确认 |
-| `last_error` | `string` | 最近配置应用或运行错误信息 |
+| `last_error` | `string` | 最近一次站点配置同步错误，不混入程序升级结果 |
 | `edge_status` / `edge_message` | `string` | 保存边缘网关最新健康态（`healthy` / `unhealthy` / `unknown`）及说明，仅写主库 `of_nodes` |
 | `profile` | `*NodeSystemProfile` | Komari 对齐主机静态/硬件画像（`of_node_system_profiles`） |
 | `host_metrics` | `*NodeMetricSnapshot` | L3 Komari 对齐主机实时读数与累计计数器 |
@@ -45,6 +45,18 @@ NodePayload (schema_version=3, engine="pingora")
 | `access_log_batches` | `[]AccessLogBatch` | 必填。注册与空闲心跳传 `[]`，其余按批次传递固定的 `batch_id`、`issued_at` 和 `logs` |
 | `access_log_details` | 可选数组 | 短期授权的独立附件，不进入冻结批次，注册时不发送 |
 | `health_events` | `[]NodeHealthEvent` | 边缘健康状态变更事件 |
+
+配置同步出错时上报 `sync_error`。升级结果独立上报，可与配置错误同时出现。
+
+| 事件类型 | 级别 | 触发条件 |
+| :--- | :--- | :--- |
+| `update_failed` | warning | 检查、下载、校验或暂存失败，或试运行前中断 |
+| `update_rolled_back` | warning | 试运行失败，原版本已重新就绪 |
+| `update_recovery_failed` | critical | 恢复中断或未能恢复原版本，待进程可上报后发送 |
+
+这些事件的 `triggered_at_unix` 固定为本次升级的结束时间。`metadata` 包含字符串 `attempt_id`、`from_version`、`target_version` 和 `running_version`，无法确定的版本留空。成功升级和计划取消不产生告警。
+
+主控无法保存健康事件时，在心跳响应中返回 `retry_health_events=true`。节点保留未确认的升级结果，下次心跳使用相同 ID 和时间重报。心跳成功且未要求重报后，节点将确认状态写入本地，下一次正常心跳不再携带该结果。主控按节点、事件类型和升级 ID 合并重复报告，新的升级尝试单独留痕。心跳省略 `health_events` 时保持原状态，空数组表示所有活跃事件均已恢复。节点观察仅统计活跃事件，节点详情保留历史记录。
 
 ### 2.2 `profile`（Komari 对齐硬件画像）
 

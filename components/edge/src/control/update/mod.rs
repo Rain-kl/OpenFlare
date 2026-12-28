@@ -1,10 +1,13 @@
+mod lifecycle;
 mod release;
 
-use anyhow::{Context, Result};
+pub(crate) use lifecycle::Attempt;
+use lifecycle::Phase;
+pub use lifecycle::{confirm, launch};
+
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -101,37 +104,6 @@ fn running(path: &Path) -> bool {
         .is_ok_and(|current| same_file::is_same_file(current, path).unwrap_or(false))
 }
 
-// The root-owned binary remains systemd's entry point. It only executes a
-// replacement as the unprivileged service account and tries a candidate once.
-pub fn launch(state_dir: &Path) {
-    if !supported() {
-        return;
-    }
-    let trial = state_dir.join(TRIAL);
-    let active = state_dir.join(ACTIVE);
-    if running(&trial) || running(&active) {
-        return;
-    }
-    match fs::rename(state_dir.join(NEXT), &trial) {
-        Ok(()) => {
-            tracing::info!("starting staged Edge update");
-            exec(&trial);
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => tracing::error!(%error, "could not start trial of staged Edge update"),
-    }
-    if active.is_file() {
-        exec(&active);
-    }
-}
-
-fn exec(path: &Path) {
-    let error = std::process::Command::new(path)
-        .args(std::env::args_os().skip(1))
-        .exec();
-    tracing::error!(%error, path = %path.display(), "could not start updated Edge binary");
-}
-
 pub fn trial_running(state_dir: &Path) -> bool {
     supported() && running(&state_dir.join(TRIAL))
 }
@@ -140,45 +112,33 @@ pub fn restart_pending(state_dir: &Path) -> bool {
     supported() && state_dir.join(NEXT).exists()
 }
 
-pub fn confirm(state_dir: &Path) -> Result<()> {
-    if trial_running(state_dir) {
-        fs::rename(state_dir.join(TRIAL), state_dir.join(ACTIVE))
-            .context("commit ready Edge update")?;
-        tracing::info!(version = crate::EDGE_VERSION, "Edge update is ready");
-    }
-    Ok(())
-}
-
-fn rollback_delay(state_dir: &Path) -> Option<Duration> {
-    let trial = state_dir.join(TRIAL);
-    let modified = fs::metadata(trial).ok()?.modified().ok()?;
-    Some(ROLLBACK_DELAY.saturating_sub(modified.elapsed().unwrap_or_default()))
-}
-
 pub(super) async fn run(
     state_dir: &Path,
     mut plans: watch::Receiver<Option<UpdatePlan>>,
-    errors: watch::Sender<Option<String>>,
+    errors: &watch::Sender<Option<Attempt>>,
+    mut ready: watch::Receiver<bool>,
 ) {
-    if !supported() {
+    if !supported() || ready.wait_for(|ready| *ready).await.is_err() {
         return;
     }
     let mut plan = None;
     let mut next_check = Instant::now();
     let mut retry = MIN_RETRY;
-    let mut rollback = rollback_delay(state_dir).map(|delay| Instant::now() + delay);
-    if rollback.is_some() {
-        errors.send_replace(Some(
-            "Edge update did not become ready. The previous version was restored.".into(),
-        ));
-    }
+    let result = Attempt::load(state_dir);
+    let mut rollback = result
+        .as_ref()
+        .and_then(Attempt::cooldown)
+        .map(|delay| Instant::now() + delay);
+    errors.send_replace(result.filter(Attempt::pending));
+    let mut pending = errors.subscribe();
     loop {
+        // Do not overwrite an unacknowledged outcome with a new attempt.
+        if pending.wait_for(Option::is_none).await.is_err() {
+            return;
+        }
         let incoming = plans.borrow_and_update().clone();
         if plan != incoming {
             retry = MIN_RETRY;
-            if plan.is_some() {
-                errors.send_replace(None);
-            }
             if let Some(current) = &incoming {
                 next_check = rollback.take().unwrap_or_else(|| {
                     Instant::now() + current.remaining_interval(state_dir).unwrap_or_default()
@@ -192,14 +152,31 @@ pub(super) async fn run(
             }
             continue;
         };
+        tokio::select! {
+            biased;
+            changed = plans.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                continue;
+            }
+            _ = tokio::time::sleep_until(next_check) => {}
+        }
+        let mut attempt = Attempt::new(
+            current
+                .tag
+                .as_deref()
+                .and_then(|tag| tag.strip_prefix("edge-v"))
+                .map(str::to_owned),
+        );
         let check = async {
-            tokio::time::sleep_until(next_check).await;
             let client = release::client()?;
-            release::download(&client, state_dir, current).await
+            release::download(&client, state_dir, current, &mut attempt).await
         };
         let result = tokio::select! {
             biased;
             changed = plans.changed() => {
+                attempt.cancel(state_dir);
                 if changed.is_err() {
                     return;
                 }
@@ -209,6 +186,7 @@ pub(super) async fn run(
         };
         let result = result.and_then(|candidate| {
             if let Some(candidate) = candidate {
+                attempt.advance(state_dir, Phase::Staged)?;
                 candidate
                     .persist(state_dir.join(NEXT))
                     .context("stage verified Edge update")?;
@@ -226,13 +204,17 @@ pub(super) async fn run(
                 return;
             }
             Ok(false) => {
-                errors.send_replace(None);
                 next_check = Instant::now() + CHECK_INTERVAL;
                 retry = MIN_RETRY;
             }
             Err(error) => {
                 tracing::warn!(%error, retry_seconds = retry.as_secs(), "Edge update failed");
-                errors.send_replace(Some(format!("Edge update failed: {error}")));
+                attempt.finish(
+                    state_dir,
+                    Phase::Failed,
+                    &format!("Edge update failed: {error}"),
+                );
+                errors.send_replace(Some(attempt));
                 next_check = Instant::now() + retry;
                 retry = (retry * 2).min(MAX_RETRY);
             }

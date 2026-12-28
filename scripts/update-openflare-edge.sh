@@ -222,7 +222,7 @@ fi
 
 log "replacing ${BIN} with ${VERSION}"
 mv -Tf -- "$STAGED_BIN" "$BIN"
-rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active"
+rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active" "$STATE_DIR/edge-update.json"
 
 # Migrate installations that stored each release in its own directory.
 if [[ -d "$INSTALL_DIR/releases" && ! -L "$INSTALL_DIR/releases" ]]; then

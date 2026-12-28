@@ -42,8 +42,14 @@ func ReconcileHealthEvents(ctx context.Context, nodeID string, events []protocol
 			// The protocol only permits string values in event metadata.
 			metadata, _ = json.Marshal(event.Metadata)
 		}
+		var attemptID string
+		switch kind {
+		case "update_failed", "update_rolled_back", "update_recovery_failed":
+			attemptID = event.Metadata["attempt_id"]
+		}
 		reported[kind] = store.ReportedHealthEvent{
-			Severity: normalizeHealthSeverity(event.Severity), Message: string(message),
+			AttemptID: attemptID,
+			Severity:  normalizeHealthSeverity(event.Severity), Message: string(message),
 			TriggeredAt: triggeredAt, MetadataJSON: string(metadata),
 		}
 	}

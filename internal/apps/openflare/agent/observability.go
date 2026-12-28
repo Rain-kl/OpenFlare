@@ -98,22 +98,23 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payloa
 }
 
 // Access logs have their own receipt path; host metrics never wait for it.
-func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) {
+func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) (factsStored bool) {
 	if node == nil || strings.TrimSpace(node.NodeID) == "" {
-		return
+		return false
 	}
 	nodeID := node.NodeID
 	if payload.Profile == nil && payload.HostMetrics == nil && payload.HealthEvents == nil {
-		return
+		return true
 	}
 	if err := orchestrator.PersistHeartbeatFacts(ctx, nodeID, payload.Profile, payload.HealthEvents, reportedAt); err != nil {
 		zap.L().Error("persist heartbeat observability failed", zap.String("node_id", nodeID), zap.Error(err))
-		return
+		return false
 	}
 
 	if err := observability.RecordHostMetrics(ctx, nodeID, payload.HostMetrics, reportedAt); err != nil {
 		zap.L().Error("persist metric snapshot failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
+	return true
 }
 
 // All batches on this heartbeat share one lazy publication lookup.

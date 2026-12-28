@@ -256,7 +256,7 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 	if authNode.LastSeenAt != nil {
 		reportedAt = authNode.LastSeenAt.UTC()
 	}
-	persistHeartbeatObservability(ctx, authNode, payload, reportedAt)
+	factsStored := persistHeartbeatObservability(ctx, authNode, payload, reportedAt)
 	if changed, proofErr := tunnel.VerifyEdgeTunnelReport(ctx, authNode, payload.TunnelIngress, reportedAt); proofErr != nil {
 		logger.ErrorF(ctx, "verify Tunnel ingress attachments for edge %s: %v", authNode.NodeID, proofErr)
 	} else if changed {
@@ -284,6 +284,7 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 		ServerVersion:     buildinfo.Version,
 		AccessDetailScope: detailScope,
 		AccessLogReceipts: receipts,
+		RetryHealthEvents: !factsStored && len(payload.HealthEvents) > 0,
 		Config:            configManifest(ctx, authNode, payload.LatestConfigVersion),
 		SchemaVersion:     protocol.EdgeSchemaVersion,
 		AgentSettings:     settings,

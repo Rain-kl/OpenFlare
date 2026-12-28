@@ -41,6 +41,7 @@ impl HostCollector {
     pub fn sample(
         &mut self,
         last_error: &str,
+        update: Option<HealthEvent>,
         addresses: [Option<std::net::IpAddr>; 2],
         interval: Duration,
     ) -> HostTelemetry {
@@ -58,16 +59,17 @@ impl HostCollector {
             .filter(|socket| socket.connected)
             .count();
 
-        let health_events = if last_error.is_empty() {
-            vec![]
-        } else {
-            vec![HealthEvent {
+        let mut health_events = Vec::new();
+        if !last_error.is_empty() {
+            health_events.push(HealthEvent {
                 event_type: "sync_error",
                 severity: "warning",
                 message: last_error.into(),
                 triggered_at_unix: crate::policy::unix_now(),
-            }]
-        };
+                metadata: None,
+            });
+        }
+        health_events.extend(update);
 
         HostTelemetry {
             host,
@@ -86,11 +88,13 @@ pub(crate) struct HostTelemetry {
 }
 
 #[derive(Serialize)]
-struct HealthEvent {
-    event_type: &'static str,
-    severity: &'static str,
-    message: String,
-    triggered_at_unix: u64,
+pub(crate) struct HealthEvent {
+    pub event_type: &'static str,
+    pub severity: &'static str,
+    pub message: String,
+    pub triggered_at_unix: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Value>,
 }
 
 pub(crate) struct TcpSocket {
@@ -228,7 +232,7 @@ mod tests {
         let mut collector = HostCollector::new(std::env::temp_dir());
         let interval = Duration::from_secs(60);
         let mut report = |error: &str, interval| {
-            serde_json::to_value(collector.sample(error, [None, None], interval)).unwrap()
+            serde_json::to_value(collector.sample(error, None, [None, None], interval)).unwrap()
         };
         assert!(report("", interval)["host_metrics"].is_object());
         let wake = report("sync failed", interval);

@@ -22,6 +22,7 @@ type HeartbeatResponse struct {
 	SchemaVersion     int                                  `json:"schema_version"`
 	AccessDetailScope string                               `json:"access_detail_scope,omitempty"` // security_v1 permits filtered security attachments for at most 30 seconds; absent revokes.
 	AccessLogReceipts []string                             `json:"access_log_receipts,omitempty"`
+	RetryHealthEvents bool                                 `json:"retry_health_events,omitempty"`
 	Config            *protocol.ConfigManifest             `json:"config"`
 	AgentSettings     *protocol.AgentSettings              `json:"agent_settings"`
 	ComputeReleases   *[]cpcompute.Release                 `json:"compute_releases,omitempty"`

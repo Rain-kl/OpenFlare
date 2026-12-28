@@ -5830,7 +5830,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\nschema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\nschema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。\nretry_health_events 为 true 时，健康事件写入失败，下一次心跳需重报未确认的升级结果。",
                 "consumes": [
                     "application/json"
                 ],
@@ -38196,6 +38196,9 @@ const docTemplate = `{
                 },
                 "config": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest"
+                },
+                "retry_health_events": {
+                    "type": "boolean"
                 },
                 "schema_version": {
                     "type": "integer"
