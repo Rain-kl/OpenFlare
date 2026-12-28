@@ -359,7 +359,7 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     );
     expect(table5xxUrl.pathname).toBe('/access-logs');
     expect(table5xxUrl.searchParams.get('node_id')).toBe('edge-hkg-02');
-    expect(table5xxUrl.searchParams.get('status_code')).toBe('5xx');
+    expect(table5xxUrl.searchParams.get('status_class')).toBe('5xx');
     expect(table5xxUrl.searchParams.get('since')).toBe(
       '2026-12-21T00:30:00.000Z',
     );
@@ -385,7 +385,7 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     );
     expect(sheet5xxUrl.pathname).toBe('/access-logs');
     expect(sheet5xxUrl.searchParams.get('node_id')).toBe('edge-hkg-02');
-    expect(sheet5xxUrl.searchParams.get('status_code')).toBe('5xx');
+    expect(sheet5xxUrl.searchParams.get('status_class')).toBe('5xx');
     expect(sheet5xxUrl.searchParams.get('since')).toBe(
       '2026-12-21T00:30:00.000Z',
     );

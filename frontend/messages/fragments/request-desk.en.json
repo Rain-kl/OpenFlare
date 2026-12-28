@@ -18,6 +18,7 @@
     "path": "Path prefix",
     "remote_addr": "Source IP",
     "status_code": "Status",
+    "status_class": "Status class",
     "waf_action": "Action",
     "rule_id": "Rule ID",
     "node_id": "Edge node",

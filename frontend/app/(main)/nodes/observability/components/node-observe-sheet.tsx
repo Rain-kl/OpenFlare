@@ -320,7 +320,7 @@ export function NodeObserveSheet({
   const logsHref = node
     ? buildNodeAccessLogsHref(node.node_id, range, {
         generatedAt,
-        statusCode: has5xxErrors ? '5xx' : undefined,
+        statusClass: has5xxErrors ? '5xx' : undefined,
       })
     : '/access-logs';
 

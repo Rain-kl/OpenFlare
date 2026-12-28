@@ -137,7 +137,7 @@ it('round-trips literal field values, rejects ambiguous input, and honors a fixe
   expect(initialRequestSearch('since=2026-12-10T15:00:00Z').valid).toBe(false);
 
   const serverErrors = initialRequestSearch(
-    'node_id=n1&status_code=5xx&since=2026-12-10T15:00:00Z&until=2026-12-11T15:00:00Z',
+    'node_id=n1&status_class=5xx&since=2026-12-10T15:00:00Z&until=2026-12-11T15:00:00Z',
   );
   expect(serverErrors.valid).toBe(true);
   const serverErrorQuery = requestQuery(
@@ -152,8 +152,13 @@ it('round-trips literal field values, rejects ambiguous input, and honors a fixe
     until: '2026-12-11T15:00:00Z',
   });
   expect(serverErrorQuery).not.toHaveProperty('status_code');
-  expect(parseSearch('status_code:5xx')).toEqual({ status_code: '5xx' });
-  expect(parseSearch('status_code:9xx')).toBeNull();
+  expect(parseSearch('status_class:5xx')).toEqual({ status_class: '5xx' });
+  expect(parseSearch('status_class:9xx')).toBeNull();
+  expect(parseSearch('status_code:5xx')).toBeNull();
+  expect(parseSearch('status_code:502 AND status_class:5xx')).toBeNull();
+  expect(initialRequestSearch('status_code=502&status_class=5xx').valid).toBe(
+    false,
+  );
 });
 
 it('keeps rows collapsed until selected and loads protected details only on demand', async () => {
@@ -565,4 +570,25 @@ it('displays resolved WAF flow, node and attack group names alongside raw identi
   );
   expect(within(typedItem).getByText('严格模式')).toBeVisible();
   expect(within(typedItem).getByText('(12)')).toBeVisible();
+});
+
+it('selects status_class from the sidebar facet and clears exact status_code', async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockResolvedValue(page);
+  mount('status_code=502');
+  await screen.findByTestId(`request-row-toggle-${id}`);
+  expect(search).toHaveBeenLastCalledWith(
+    expect.objectContaining({ status_code: 502 }),
+  );
+
+  await user.click(screen.getByTestId('request-facet-status_class'));
+  await user.click(screen.getByTestId('request-facet-choice-status_class-5xx'));
+  await waitFor(() => {
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status_class: '5xx' }),
+    );
+  });
+  expect(search.mock.lastCall?.[0]).not.toHaveProperty('status_code');
 });

@@ -7,6 +7,7 @@ export const fields = [
   'path',
   'remote_addr',
   'status_code',
+  'status_class',
   'waf_action',
   'rule_id',
   'node_id',
@@ -31,6 +32,7 @@ export const options: Partial<Record<Field, readonly string[]>> = {
     'TRACE',
     'OTHER',
   ],
+  status_class: ['1xx', '2xx', '3xx', '4xx', '5xx'],
   waf_action: ['all', 'none', 'observed', 'blocked'],
   detail_state: [
     'available',
@@ -66,7 +68,9 @@ export function parseSearch(text: string): Clauses | null {
       rest = rest.slice(sep[0].length);
     }
   }
-  return out.host && out.exact_host ? null : out;
+  return (out.host && out.exact_host) || (out.status_code && out.status_class)
+    ? null
+    : out;
 }
 
 export function validField(key: Field, value: string) {
@@ -85,7 +89,7 @@ export function validField(key: Field, value: string) {
   if (options[key]) return options[key]?.includes(value);
   if (key === 'request_id' || key === 'event_id')
     return /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value);
-  if (key === 'status_code') return /^[1-5](?:\d\d|xx)$/.test(value);
+  if (key === 'status_code') return /^[1-5]\d\d$/.test(value);
   if (key === 'rule_id')
     return /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 4294967295;
   if (key === 'path') return !/[?#]/.test(value);
@@ -107,6 +111,8 @@ export function assignClause(clauses: Clauses, key: Field, value: string) {
   const out = { ...clauses };
   if (value && key === 'host') delete out.exact_host;
   if (value && key === 'exact_host') delete out.host;
+  if (value && key === 'status_code') delete out.status_class;
+  if (value && key === 'status_class') delete out.status_code;
   if (value) out[key] = value;
   else delete out[key];
   return out;
@@ -131,6 +137,7 @@ export function initialRequestSearch(input: string) {
     since || until ? { since, until, hours: 0 } : openRequestWindow(1);
   const valid =
     !(clauses.host && clauses.exact_host) &&
+    !(clauses.status_code && clauses.status_class) &&
     !fields.some(
       (key) => key in clauses && !validField(key, clauses[key] ?? ''),
     ) &&
@@ -144,7 +151,14 @@ export function requestQuery(
   window: ReturnType<typeof openRequestWindow>,
   page: number,
 ): RequestFilters {
-  const { status_code, rule_id, waf_action, detail_state, ...other } = clauses;
+  const {
+    status_code,
+    status_class,
+    rule_id,
+    waf_action,
+    detail_state,
+    ...other
+  } = clauses;
   const exact = Boolean(
     (clauses.request_id || clauses.event_id) &&
       !rule_id &&
@@ -154,10 +168,9 @@ export function requestQuery(
   return {
     ...other,
     ...(exact ? {} : { since: window.since, until: window.until }),
-    ...(status_code
-      ? /^[1-5]xx$/.test(status_code)
-        ? { status_class: status_code as RequestFilters['status_class'] }
-        : { status_code: Number(status_code) }
+    ...(status_code ? { status_code: Number(status_code) } : {}),
+    ...(status_class
+      ? { status_class: status_class as RequestFilters['status_class'] }
       : {}),
     ...(rule_id ? { rule_id: Number(rule_id) } : {}),
     ...(waf_action

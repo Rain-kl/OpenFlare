@@ -18,6 +18,7 @@
     "path": "Префикс пути",
     "remote_addr": "IP источника",
     "status_code": "Статус",
+    "status_class": "Класс статуса",
     "waf_action": "Действие",
     "rule_id": "ID правила",
     "node_id": "Узел",

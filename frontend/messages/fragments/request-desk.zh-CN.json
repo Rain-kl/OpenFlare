@@ -18,6 +18,7 @@
     "path": "请求路径前缀",
     "remote_addr": "来源 IP",
     "status_code": "响应状态",
+    "status_class": "状态码段",
     "waf_action": "防护动作",
     "rule_id": "规则 ID",
     "node_id": "边缘节点",
@@ -56,7 +57,7 @@
       "pages_unavailable": "Pages 站点内容不可用",
       "edge_response": "边缘节点直接返回了此错误状态码",
       "edge_internal": "边缘节点处理请求时发生内部错误",
-      "unknown": "节点未提供具体原因",
+      "unknown": "未知原因",
       "reason": "错误原因",
       "origin": "回源目标",
       "attempts": "尝试次数"

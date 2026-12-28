@@ -273,11 +273,15 @@ function Facet({
               <Button
                 key={v}
                 size='sm'
+                data-testid={`request-facet-choice-${field}-${v}`}
                 variant={clauses[field] === v ? 'secondary' : 'ghost'}
-                className='whitespace-normal h-auto min-h-9'
+                className={cn(
+                  'whitespace-normal h-auto min-h-9',
+                  field === 'status_class' && 'font-mono',
+                )}
                 onClick={() => choose(v)}
               >
-                {field === 'http_method' ? v : t(v)}
+                {field === 'http_method' || field === 'status_class' ? v : t(v)}
               </Button>
             ))}
           </div>

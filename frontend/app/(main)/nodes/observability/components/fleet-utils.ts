@@ -41,11 +41,14 @@ export function fleetRangeToHours(range: NodeFleetRange): number {
 export function buildNodeAccessLogsHref(
   nodeId: string,
   range: NodeFleetRange,
-  options?: { generatedAt?: string; statusCode?: string },
+  options?: {
+    generatedAt?: string;
+    statusClass?: '1xx' | '2xx' | '3xx' | '4xx' | '5xx';
+  },
 ): string {
   const params = new URLSearchParams({ node_id: nodeId });
-  if (options?.statusCode) {
-    params.set('status_code', options.statusCode);
+  if (options?.statusClass) {
+    params.set('status_class', options.statusClass);
   }
   const parsed = options?.generatedAt
     ? Date.parse(options.generatedAt)

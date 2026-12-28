@@ -488,7 +488,7 @@ export function FleetNodesTable({
                                   range,
                                   {
                                     generatedAt,
-                                    statusCode: '5xx',
+                                    statusClass: '5xx',
                                   },
                                 )}
                                 onClick={(e) => e.stopPropagation()}
