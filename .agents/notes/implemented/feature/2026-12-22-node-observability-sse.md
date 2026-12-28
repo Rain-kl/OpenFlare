@@ -26,6 +26,7 @@ Status: implemented
 - `ObservabilityStore.NodeMetricBuckets` 返回分节点分桶采样存在性与 CPU/内存/磁盘比率累计（仅统计 `ram_total > 0` / `disk_total > 0` 行），同时驱动集群平均水位曲线与单节点 24–30 段在线率条。`untracked`（节点创建前）与 `quarantined`（隔离维护时段）不计入离线率。
 - `uptime_traffic` 与 `uptime_segments`、`trends` 按下标对齐。每个节点复用请求聚合结果填入每段的请求数和 5xx 数，空档补零，RPS 迷你图也读取同一序列。在线率仍只看心跳，避免回源失败拉低在线率。在线时按该段的请求成功率阈值着色，悬停显示样本数，低流量也能定位短时故障。整行健康分级保留原有的最小请求量限制。
 - 「当前 RPS」独立取近 5 分钟窗口请求量计算，避免在 `24h/7d/30d` 视图下被长周期平均摊平。
+- 节点健康状态（`health_state` / `issue_tags` / 顶部异常横幅）中的错误率与网络 RTT 判定独立取最近 1 小时滚动窗口（`fleetHealthLookback = time.Hour`），不跟随展示范围拉长，避免故障修复后在 `24h`/`7d`/`30d` 视图下持续显示严重或警告；在线率时间条、KPI 与表格中的成功率、5xx 计数和 RTT 仍反映所选 `range`。
 
 ### 控制台独占边界
 

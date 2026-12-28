@@ -1113,7 +1113,7 @@
     },
     "table": {
       "title": "节点健康观察列表",
-      "description": "5xx 占比越高，时间格由绿转橙、再转红。灰色表示离线。悬停查看时段数据，点击行查看节点详情。",
+      "description": "5xx 占比越高，时间格由绿转橙、再转红。灰色表示离线。健康状态中的错误率与延迟仅按近 1 小时判定。悬停查看时段数据，点击行查看节点详情。",
       "searchPlaceholder": "搜索节点名、ID、IP 或区域…",
       "filters": {
         "all": "全部",
@@ -1187,9 +1187,9 @@
       "memory_warning": "内存 ≥75%",
       "storage_critical": "磁盘 ≥90%",
       "storage_warning": "磁盘 ≥75%",
-      "error_rate_critical": "5xx ≥1%",
-      "error_rate_warning": "成功率低于 SLO",
-      "latency_high": "网络延迟偏高"
+      "error_rate_critical": "近 1 小时 5xx ≥1%",
+      "error_rate_warning": "近 1 小时成功率低于 SLO",
+      "latency_high": "近 1 小时网络延迟偏高"
     },
     "states": {
       "loadingTitle": "正在订阅节点实时观测流…",

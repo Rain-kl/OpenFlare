@@ -32,6 +32,7 @@ const (
 	fleetLatencyWarnMs        = 250.0
 	fleetMinRequestsForRate   = 20
 	fleetLiveRPSWindow        = 5 * time.Minute
+	fleetHealthLookback       = time.Hour
 	fleetLatestMetricLookback = 10 * time.Minute
 	fleetRPSSparklinePoints   = 12
 	fleetCacheTTL             = 5 * time.Second
@@ -346,20 +347,21 @@ type fleetAccessAcc struct {
 }
 
 type fleetInputs struct {
-	spec             fleetRangeSpec
-	now              time.Time
-	startBucketEpoch int64
-	geoFilter        string
-	latestSnapshots  map[string]*model.OpenFlareMetricSnapshot
-	eventsByNode     map[string][]*model.OpenFlareHealthEvent
-	tagsByNode       map[string][]cpnode.TagSummary
-	liveReqByNode    map[string]int64
-	metricByNode     map[string]map[int64]analyticsmodel.NodeMetricPerformanceBucket
-	resByBucket      map[int64]*fleetResourceAcc
-	accessByBucket   map[int64]*fleetAccessAcc
-	accessByNode     map[string]*fleetAccessAcc
-	trafficByNode    map[string][]FleetNodeTraffic
-	quantiles        analyticsmodel.NodeAccessLogLatencyQuantiles
+	spec               fleetRangeSpec
+	now                time.Time
+	startBucketEpoch   int64
+	geoFilter          string
+	latestSnapshots    map[string]*model.OpenFlareMetricSnapshot
+	eventsByNode       map[string][]*model.OpenFlareHealthEvent
+	tagsByNode         map[string][]cpnode.TagSummary
+	liveReqByNode      map[string]int64
+	metricByNode       map[string]map[int64]analyticsmodel.NodeMetricPerformanceBucket
+	resByBucket        map[int64]*fleetResourceAcc
+	accessByBucket     map[int64]*fleetAccessAcc
+	accessByNode       map[string]*fleetAccessAcc
+	recentHealthByNode map[string]*fleetAccessAcc
+	trafficByNode      map[string][]FleetNodeTraffic
+	quantiles          analyticsmodel.NodeAccessLogLatencyQuantiles
 }
 
 type fleetOnlineAccum struct {
@@ -492,6 +494,13 @@ func loadFleetInputs(
 	if err != nil && ctx.Err() == nil {
 		logger.ErrorF(ctx, "[NodeObservability] load live RPS aggregates failed: %v", err)
 	}
+	healthBuckets, err := cpobs.NodePerformanceBuckets(ctx, model.OpenFlareAccessLogQuery{
+		Since: now.Add(-fleetHealthLookback),
+		Until: now,
+	}, int64(fleetHealthLookback.Seconds()))
+	if err != nil {
+		return nil, err
+	}
 
 	liveReqByNode := make(map[string]int64, len(liveAggs))
 	for _, agg := range liveAggs {
@@ -499,22 +508,24 @@ func loadFleetInputs(
 	}
 	metricByNode, resByBucket := indexFleetMetricBuckets(metricBuckets, nodeIDSet, spec.bucketCount)
 	accessByBucket, accessByNode, trafficByNode := indexFleetAccessBuckets(accessBuckets, nodeIDSet, startBucketEpoch, spec)
+	recentHealthByNode := indexRecentHealthByNode(healthBuckets, nodeIDSet)
 
 	return &fleetInputs{
-		spec:             spec,
-		now:              now,
-		startBucketEpoch: startBucketEpoch,
-		geoFilter:        geoFilter,
-		latestSnapshots:  observability.LatestMetricSnapshotsByNode(latestSnapshotRows),
-		eventsByNode:     observability.ActiveHealthEventsByNode(activeEvents),
-		tagsByNode:       tagsByNode,
-		liveReqByNode:    liveReqByNode,
-		metricByNode:     metricByNode,
-		resByBucket:      resByBucket,
-		accessByBucket:   accessByBucket,
-		accessByNode:     accessByNode,
-		trafficByNode:    trafficByNode,
-		quantiles:        quantiles,
+		spec:               spec,
+		now:                now,
+		startBucketEpoch:   startBucketEpoch,
+		geoFilter:          geoFilter,
+		latestSnapshots:    observability.LatestMetricSnapshotsByNode(latestSnapshotRows),
+		eventsByNode:       observability.ActiveHealthEventsByNode(activeEvents),
+		tagsByNode:         tagsByNode,
+		liveReqByNode:      liveReqByNode,
+		metricByNode:       metricByNode,
+		resByBucket:        resByBucket,
+		accessByBucket:     accessByBucket,
+		accessByNode:       accessByNode,
+		recentHealthByNode: recentHealthByNode,
+		trafficByNode:      trafficByNode,
+		quantiles:          quantiles,
 	}, nil
 }
 
@@ -575,6 +586,17 @@ func indexFleetAccessBuckets(
 	return byBucket, byNode, trafficByNode
 }
 
+func indexRecentHealthByNode(rows []analyticsmodel.NodeAccessLogPerformanceBucket, nodeIDSet map[string]struct{}) map[string]*fleetAccessAcc {
+	byNode := make(map[string]*fleetAccessAcc, len(nodeIDSet))
+	for _, row := range rows {
+		if _, ok := nodeIDSet[row.NodeID]; !ok {
+			continue
+		}
+		addAccessRow(&byNode, row.NodeID, row)
+	}
+	return byNode
+}
+
 func addAccessRow[K comparable](dst *map[K]*fleetAccessAcc, key K, row analyticsmodel.NodeAccessLogPerformanceBucket) {
 	acc := (*dst)[key]
 	if acc == nil {
@@ -632,10 +654,18 @@ func buildFleetNodeRow(
 	currentRPS := float64(in.liveReqByNode[n.NodeID]) / fleetLiveRPSWindow.Seconds()
 	summary.CurrentRPS += currentRPS
 
+	healthAcc := in.recentHealthByNode[n.NodeID]
+	var healthReq, healthRTTCount, healthOriginRTTCount int64
+	if healthAcc != nil {
+		healthReq = healthAcc.req
+		healthRTTCount = healthAcc.rttCount
+		healthOriginRTTCount = healthAcc.originRTTCount
+	}
+	healthSuccess, healthRTT, healthOriginRTT := computeAccessAverages(healthAcc)
 	healthState, issueTags := classifyFleetNodeHealth(
 		status, edgeStatus, critAlerts, warnAlerts,
-		res.cpu, res.mem, res.disk, reqStats.reqCount, reqStats.successRate,
-		reqStats.avgRTT, reqStats.rttCount, reqStats.avgOriginRTT, reqStats.originRTTCount,
+		res.cpu, res.mem, res.disk, healthReq, healthSuccess,
+		healthRTT, healthRTTCount, healthOriginRTT, healthOriginRTTCount,
 	)
 	recordHealthStateCount(summary, healthState)
 
@@ -896,19 +926,27 @@ func extractNodeAccessStats(
 	acc.rttCount += nAcc.rttCount
 	acc.originRTTSum += nAcc.originRTTSum
 	acc.originRTTCount += nAcc.originRTTCount
-	if nAcc.req > 0 {
-		out.successRate = fleetFloatPtr((float64(nAcc.req-nAcc.s5xx) / float64(nAcc.req)) * percentFactor)
-	}
+	out.successRate, out.avgRTT, out.avgOriginRTT = computeAccessAverages(nAcc)
 	if nAcc.latCount > 0 {
 		out.avgLat = fleetFloatPtr(nAcc.latSum / float64(nAcc.latCount))
 	}
+	return out
+}
+
+func computeAccessAverages(nAcc *fleetAccessAcc) (successRate, avgRTT, avgOriginRTT *float64) {
+	if nAcc == nil {
+		return nil, nil, nil
+	}
+	if nAcc.req > 0 {
+		successRate = fleetFloatPtr((float64(nAcc.req-nAcc.s5xx) / float64(nAcc.req)) * percentFactor)
+	}
 	if nAcc.rttCount > 0 {
-		out.avgRTT = fleetFloatPtr((nAcc.rttSum / float64(nAcc.rttCount)) / usPerMs)
+		avgRTT = fleetFloatPtr((nAcc.rttSum / float64(nAcc.rttCount)) / usPerMs)
 	}
 	if nAcc.originRTTCount > 0 {
-		out.avgOriginRTT = fleetFloatPtr((nAcc.originRTTSum / float64(nAcc.originRTTCount)) / usPerMs)
+		avgOriginRTT = fleetFloatPtr((nAcc.originRTTSum / float64(nAcc.originRTTCount)) / usPerMs)
 	}
-	return out
+	return successRate, avgRTT, avgOriginRTT
 }
 
 func populateFleetTrends(view *FleetObservabilityView, in *fleetInputs) {

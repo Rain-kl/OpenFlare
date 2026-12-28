@@ -1113,7 +1113,7 @@
     },
     "table": {
       "title": "Node Health Matrix",
-      "description": "Time slots turn from green to orange to red as the 5xx rate rises. Gray indicates downtime. Hover for a breakdown or select a row for node details.",
+      "description": "Time slots turn from green to orange to red as the 5xx rate rises. Gray indicates downtime. Health checks for error rate and RTT cover only the last 1 hour. Hover for a breakdown or select a row for node details.",
       "searchPlaceholder": "Search node name, ID, IP, or region…",
       "filters": {
         "all": "All",
@@ -1187,9 +1187,9 @@
       "memory_warning": "Memory ≥75%",
       "storage_critical": "Disk ≥90%",
       "storage_warning": "Disk ≥75%",
-      "error_rate_critical": "5xx ≥1%",
-      "error_rate_warning": "Below SLO",
-      "latency_high": "High network RTT"
+      "error_rate_critical": "5xx ≥1% (1h)",
+      "error_rate_warning": "Below SLO (1h)",
+      "latency_high": "High network RTT (1h)"
     },
     "states": {
       "loadingTitle": "Connecting to node observability stream…",
