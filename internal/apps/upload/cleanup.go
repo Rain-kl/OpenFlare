@@ -14,6 +14,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 
 	"gorm.io/gorm"
 
@@ -32,6 +33,7 @@ const (
 
 	pendingUploadRetentionAge      = time.Hour
 	notificationHistoryRetainDays  = -7
+	healthEventRetainDays          = -7
 	pendingUploadCleanupBatchLimit = 100
 )
 
@@ -74,7 +76,7 @@ var SystemCleanupMeta = task.TaskMeta{
 	Type:         TaskTypeSystemCleanup,
 	AsynqTask:    SystemCleanupTask,
 	Name:         "System cleanup",
-	Description:  "Periodically remove unused uploads, historical notifications and expired task execution logs",
+	Description:  "Periodically remove unused uploads, historical notifications, resolved health events older than 7 days and expired task execution logs",
 	SupportsTime: false,
 	MaxRetry:     task.DefaultMaxRetry,
 	Queue:        task.QueueDefault,
@@ -97,12 +99,14 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 		return nil, err
 	}
 	pushHistoryCount := cleanupNotificationHistory(ctx)
+	healthEventCount := cleanupHealthEvents(ctx)
 	taskLogStats := cleanupLogs(ctx)
 
-	msg := fmt.Sprintf("System cleanup completed. Removed %d/%d unused uploads, %d notification audit records and %d task execution logs.",
+	msg := fmt.Sprintf("System cleanup completed. Removed %d/%d unused uploads, %d notification audit records, %d resolved health events and %d task execution logs.",
 		totalDeleted,
 		totalProcessed,
 		pushHistoryCount,
+		healthEventCount,
 		taskLogStats.HighFrequencyDeleted+taskLogStats.LowFrequencyDeleted,
 	)
 	task.AppendLog(ctx, "%s", msg)
@@ -202,6 +206,22 @@ func cleanupNotificationHistory(ctx context.Context) int64 {
 		}
 	}
 	return pushHistoryCount
+}
+
+func cleanupHealthEvents(ctx context.Context) int64 {
+	task.AppendLog(ctx, "Cleaning up resolved health events; retaining the last 7 days...")
+	cutoff := time.Now().UTC().AddDate(0, 0, healthEventRetainDays)
+	deleted, err := cpobs.DeleteResolvedHealthEventsBefore(ctx, cutoff)
+	switch {
+	case err != nil:
+		logger.ErrorF(ctx, "Failed to clean up health events: %v", err)
+		task.AppendLog(ctx, "Failed to clean up health events: %v", err)
+	case deleted == 0:
+		task.AppendLog(ctx, "No expired health events require cleanup (cutoff: %s)", cutoff.Format("2006-01-02 15:04:05"))
+	default:
+		task.AppendLog(ctx, "Deleted %d resolved health events (cutoff: %s)", deleted, cutoff.Format("2006-01-02 15:04:05"))
+	}
+	return deleted
 }
 
 func cleanupLogs(ctx context.Context) model.TaskExecutionCleanupStats {

@@ -990,5 +990,11 @@
   "public_error_452209a49676": "Учётные данные регистрации изменены; используйте назначенный токен агента",
   "public_error_da739b170c48": "Недопустимые параметры списка узлов",
   "public_error_79e7e0ad56c0": "Не удалось загрузить узлы",
-  "public_error_demo_mode_readonly": "В демонстрационном режиме только для чтения это действие отключено"
+  "public_error_demo_mode_readonly": "В демонстрационном режиме только для чтения это действие отключено",
+  "cleaning_up_resolved_health_events_retaining_the_last_7_days": "Очистка устранённых событий состояния; сохраняются последние 7 дней...",
+  "deleted_d_resolved_health_events_cutoff_s": "Удалено устранённых событий состояния: %d (граница: %s)",
+  "failed_to_clean_up_health_events_v": "Не удалось очистить события состояния: %v",
+  "no_expired_health_events_require_cleanup_cutoff_s": "Нет устаревших событий состояния для очистки (граница: %s)",
+  "periodically_remove_unused_uploads_historical_notifications_health_events_logs": "Периодическое удаление неиспользуемых загрузок, старых уведомлений, устранённых событий состояния старше 7 дней и устаревших записей выполнения задач.",
+  "system_cleanup_completed_removed_uploads_notifications_health_events_logs": "Очистка системы завершена. Удалены неиспользуемые загрузки %d/%d, записи аудита уведомлений %d, устранённые события состояния %d и журналы выполнения задач %d."
 }

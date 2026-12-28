@@ -145,3 +145,22 @@ func DeleteHealthEventsByNodeID(ctx context.Context, nodeID string) (int64, erro
 	}
 	return result.RowsAffected, nil
 }
+
+// DeleteResolvedHealthEventsBefore removes resolved health events settled before cutoff.
+func DeleteResolvedHealthEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	result := conn.Where(
+		"status = ? AND ((resolved_at IS NOT NULL AND resolved_at < ?) OR (resolved_at IS NULL AND reported_at < ?))",
+		healthResolved, cutoff, cutoff,
+	).Delete(&model.OpenFlareHealthEvent{})
+	if result.Error != nil {
+		if db.IsMissingTableError(result.Error) {
+			return 0, nil
+		}
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
+}

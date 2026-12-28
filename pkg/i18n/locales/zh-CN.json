@@ -990,5 +990,11 @@
   "public_error_452209a49676": "自动注册凭证已更换，请使用分配的 Agent Token",
   "public_error_da739b170c48": "节点列表查询参数无效",
   "public_error_79e7e0ad56c0": "无法加载节点",
-  "public_error_demo_mode_readonly": "当前为只读演示模式，该操作已禁用"
+  "public_error_demo_mode_readonly": "当前为只读演示模式，该操作已禁用",
+  "cleaning_up_resolved_health_events_retaining_the_last_7_days": "正在清理已恢复的健康事件，仅保留最近 7 天...",
+  "deleted_d_resolved_health_events_cutoff_s": "已删除 %d 条已恢复的健康事件 (截止时间: %s)",
+  "failed_to_clean_up_health_events_v": "清理健康事件失败: %v",
+  "no_expired_health_events_require_cleanup_cutoff_s": "没有需要清理的过期健康事件 (截止时间: %s)",
+  "periodically_remove_unused_uploads_historical_notifications_health_events_logs": "定期清理未使用上传文件、历史推送记录、7 天前已恢复的健康事件和过期任务执行日志",
+  "system_cleanup_completed_removed_uploads_notifications_health_events_logs": "系统清理完成。成功清理未使用的上传文件 %d/%d 个；清理历史推送审计日志 %d 条；清理已恢复的健康事件 %d 条；清理任务执行日志 %d 条。"
 }

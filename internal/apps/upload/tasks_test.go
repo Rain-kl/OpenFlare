@@ -50,7 +50,7 @@ func TestSystemCleanupHandler_Execute(t *testing.T) {
 	objectstore.ResetCache()
 
 	ctx := context.Background()
-	err := db.DB(ctx).AutoMigrate(&model.PushHistory{})
+	err := db.DB(ctx).AutoMigrate(&model.PushHistory{}, &model.OpenFlareHealthEvent{})
 	require.NoError(t, err)
 
 	now := time.Now()
@@ -107,6 +107,26 @@ func TestSystemCleanupHandler_Execute(t *testing.T) {
 	}
 	require.NoError(t, task.CreateTaskExecution(ctx, oldTaskLog))
 
+	oldResolvedAt := now.UTC().AddDate(0, 0, -8)
+	recentResolvedAt := now.UTC().AddDate(0, 0, -2)
+	healthEvents := []*model.OpenFlareHealthEvent{
+		{
+			NodeID: "n1", EventType: "expired_resolved", Severity: "warning", Status: "resolved",
+			FirstTriggeredAt: oldResolvedAt, LastTriggeredAt: oldResolvedAt, ReportedAt: oldResolvedAt, ResolvedAt: &oldResolvedAt,
+		},
+		{
+			NodeID: "n1", EventType: "recent_resolved", Severity: "warning", Status: "resolved",
+			FirstTriggeredAt: recentResolvedAt, LastTriggeredAt: recentResolvedAt, ReportedAt: recentResolvedAt, ResolvedAt: &recentResolvedAt,
+		},
+		{
+			NodeID: "n1", EventType: "old_active", Severity: "critical", Status: "active",
+			FirstTriggeredAt: oldResolvedAt, LastTriggeredAt: oldResolvedAt, ReportedAt: oldResolvedAt,
+		},
+	}
+	for _, ev := range healthEvents {
+		require.NoError(t, db.DB(ctx).Create(ev).Error)
+	}
+
 	handler := &SystemCleanupHandler{}
 	result, err := handler.Execute(ctx, nil)
 	require.NoError(t, err)
@@ -150,6 +170,10 @@ func TestSystemCleanupHandler_Execute(t *testing.T) {
 	var taskLogCount int64
 	require.NoError(t, db.DB(ctx).Model(&model.TaskExecution{}).Where("task_id = ?", "old_low_frequency_task_log").Count(&taskLogCount).Error)
 	assert.Equal(t, int64(0), taskLogCount)
+
+	var remainingHealthEvents []string
+	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareHealthEvent{}).Order("event_type asc").Pluck("event_type", &remainingHealthEvents).Error)
+	assert.Equal(t, []string{"old_active", "recent_resolved"}, remainingHealthEvents)
 }
 
 func TestSystemCleanupRunsRetiredPackageCleanersBeforeObjectSweep(t *testing.T) {

@@ -92,3 +92,8 @@ func ListHealthEvents(ctx context.Context, nodeID string, activeOnly bool, limit
 func DeleteHealthEventsByNodeID(ctx context.Context, nodeID string) (int64, error) {
 	return store.DeleteHealthEventsByNodeID(ctx, nodeID)
 }
+
+// DeleteResolvedHealthEventsBefore removes resolved health events settled before cutoff.
+func DeleteResolvedHealthEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return store.DeleteResolvedHealthEventsBefore(ctx, cutoff)
+}
