@@ -122,10 +122,11 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Verify HTTP/2 stream flow-control isolation (amd64)
+      - name: Verify HTTP/2 stream isolation and read deadlines (amd64)
         if: matrix.arch == 'amd64'
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          python3 components/edge/tests/http2_write_timeout.py \
-            "components/edge/target/${TARGET}/debug/openflare-edge"
+          binary="components/edge/target/${TARGET}/debug/openflare-edge"
+          python3 components/edge/tests/http2_write_timeout.py "$binary"
+          OPENFLARE_H2_READ_DEADLINES=1 python3 components/edge/tests/http2_write_timeout.py "$binary"

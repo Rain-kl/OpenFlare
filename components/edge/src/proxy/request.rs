@@ -174,6 +174,16 @@ impl ProxyService {
                 ctx.request_policy = Some(Box::new(site.request_settings(session.req_header())));
             }
         }
+        if session.as_downstream().is_http2() && !session.as_downstream_mut().is_body_done() {
+            let node = ctx
+                .node_policy
+                .get_or_insert_with(|| self.performance.current());
+            let site = ctx
+                .request_policy
+                .as_deref()
+                .or(route.performance.as_deref());
+            ctx.h2_upload_timeout = Some(node.h2_upload_timeout(site));
+        }
         if route.is_compute() {
             ctx.compute_release = route.compute_project_id.and_then(|project| {
                 self.compute_routes
@@ -296,6 +306,7 @@ impl ProxyService {
                 ctx.request_limit,
                 pages_local,
                 &matched.waf_route().site_name,
+                ctx.h2_upload_timeout,
             )
             .await?
             {
@@ -441,7 +452,8 @@ impl ProxyService {
                     session.respond_error(413).await?;
                     return Ok(true);
                 }
-                while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+                let mut upload = prebuffer::Upload::new(ctx.h2_upload_timeout);
+                while let Some(chunk) = upload.read(session.as_downstream_mut()).await? {
                     if context.body.len().saturating_add(chunk.len()) > MAX_LOGIN_BODY_BYTES {
                         session.respond_error(413).await?;
                         return Ok(true);
@@ -645,6 +657,7 @@ async fn read_preupstream_waf_body(
     request_limit: u64,
     pages_local: bool,
     tenant: &str,
+    upload_timeout: Option<Duration>,
 ) -> Result<PrebufferReadOutcome> {
     let mut reservation = if pages_local {
         None
@@ -667,7 +680,8 @@ async fn read_preupstream_waf_body(
     let mut chunks = VecDeque::new();
     let mut total_read = 0_usize;
     let mut truncated = false;
-    while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+    let mut upload = prebuffer::Upload::new(upload_timeout);
+    while let Some(chunk) = upload.read(session.as_downstream_mut()).await? {
         total_read = total_read.saturating_add(chunk.len());
         if request_limit != 0 && (total_read as u64) > request_limit {
             session.respond_error(413).await?;
@@ -1175,6 +1189,7 @@ mod tests {
             128 * 1024,
             false,
             "ai.example.test",
+            None,
         )
         .await
         .unwrap();

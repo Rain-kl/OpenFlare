@@ -228,6 +228,44 @@ impl Transfer {
     }
 }
 
+/// Pingora can cancel a pending read whenever an upstream event wins
+/// the duplex select. Only actual request data starts a fresh idle budget.
+pub(super) struct Upload {
+    timeout: Option<Duration>,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl Upload {
+    pub(super) fn new(timeout: Option<Duration>) -> Self {
+        Self {
+            timeout,
+            deadline: None,
+        }
+    }
+
+    pub(super) async fn read(&mut self, inner: &mut ServerSession) -> Result<Option<Bytes>> {
+        let Some(timeout) = self.timeout else {
+            return inner.read_request_body().await;
+        };
+        let deadline = *self
+            .deadline
+            .get_or_insert_with(|| tokio::time::Instant::now() + timeout);
+        // A ready empty DATA frame must not win repeatedly after expiry.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(pingora::Error::new_down(
+                pingora_error::ErrorType::ReadTimedout,
+            ));
+        }
+        let chunk = tokio::time::timeout_at(deadline, inner.read_request_body())
+            .await
+            .map_err(|_| pingora::Error::new_down(pingora_error::ErrorType::ReadTimedout))??;
+        if chunk.as_ref().is_none_or(|bytes| !bytes.is_empty()) {
+            self.deadline = None;
+        }
+        Ok(chunk)
+    }
+}
+
 /// Custom server session adapter holding prebuffered body chunks (>64 KiB) read in `request_filter`
 /// BEFORE upstream peer selection, replaying them verbatim and then streaming any unread tail (§10.3).
 pub(super) struct PrebufferedCustomSession {
@@ -237,6 +275,7 @@ pub(super) struct PrebufferedCustomSession {
     buffered_bytes: usize,
     reservation: Option<BufferReservation>,
     finished_cleanly: bool,
+    upload: Upload,
     transfer: Option<Arc<Transfer>>,
     deadline: Option<tokio::time::Instant>,
 }
@@ -249,11 +288,15 @@ impl PrebufferedCustomSession {
         buffered_chunks: VecDeque<Bytes>,
         reservation: Option<BufferReservation>,
     ) {
-        Self::wrap(session, buffered_chunks, reservation, None);
+        Self::wrap(session, buffered_chunks, reservation, None, None);
     }
 
-    pub(super) fn with_transfer(session: &mut Session, transfer: Arc<Transfer>) {
-        Self::wrap(session, VecDeque::new(), None, Some(transfer));
+    pub(super) fn with_transfer(
+        session: &mut Session,
+        transfer: Option<Arc<Transfer>>,
+        upload: Option<Duration>,
+    ) {
+        Self::wrap(session, VecDeque::new(), None, transfer, upload);
     }
 
     fn wrap(
@@ -261,6 +304,7 @@ impl PrebufferedCustomSession {
         buffered_chunks: VecDeque<Bytes>,
         reservation: Option<BufferReservation>,
         transfer: Option<Arc<Transfer>>,
+        upload: Option<Duration>,
     ) {
         let placeholder = Box::new(ServerSession::new_custom(Box::new(())));
         let inner = std::mem::replace(&mut session.downstream_session, placeholder);
@@ -272,10 +316,17 @@ impl PrebufferedCustomSession {
             buffered_bytes,
             reservation,
             finished_cleanly: false,
+            upload: Upload::new(upload),
             transfer,
             deadline: None,
         };
         *session.downstream_session = ServerSession::new_custom(Box::new(wrapper));
+    }
+
+    // Only the replay adapter owns buffered request data. The timeout
+    // adapter must preserve the inner session's retry buffer on retries.
+    fn forwards_retry_buffer(&self) -> bool {
+        self.transfer.is_some() || self.upload.timeout.is_some()
     }
 
     fn finished(&self) -> &FinishedSessionSnapshot {
@@ -318,7 +369,7 @@ impl CustomServerSession for PrebufferedCustomSession {
         let Some(inner) = self.inner.as_deref_mut() else {
             return Ok(None);
         };
-        inner.read_request_body().await
+        self.upload.read(inner).await
     }
 
     async fn drain_request_body(&mut self) -> Result<()> {
@@ -564,6 +615,9 @@ impl CustomServerSession for PrebufferedCustomSession {
                     })?;
             }
         }
+        if self.upload.timeout.is_some() && !no_body_expected && !inner.is_body_done() {
+            return self.upload.read(inner).await;
+        }
         inner.read_body_or_idle(no_body_expected).await
     }
 
@@ -630,7 +684,7 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn enable_retry_buffering(&mut self) {
-        if self.transfer.is_some() {
+        if self.forwards_retry_buffer() {
             if let Some(inner) = self.inner.as_mut() {
                 inner.enable_retry_buffering();
             }
@@ -638,7 +692,7 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn retry_buffer_truncated(&self) -> bool {
-        self.transfer.is_none()
+        !self.forwards_retry_buffer()
             || self
                 .inner
                 .as_ref()
@@ -646,7 +700,9 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn get_retry_buffer(&self) -> Option<Bytes> {
-        self.transfer.as_ref()?;
+        if !self.forwards_retry_buffer() {
+            return None;
+        }
         self.inner.as_ref()?.get_retry_buffer()
     }
 

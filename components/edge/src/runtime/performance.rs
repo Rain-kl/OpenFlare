@@ -577,6 +577,25 @@ pub(crate) struct AppliedPolicy {
     pub upstream_generation: u64,
 }
 
+impl AppliedPolicy {
+    /// Stop waiting for the client before the origin read would expire.
+    pub(crate) fn h2_upload_timeout(&self, site: Option<&SitePerformance>) -> Duration {
+        let read = site
+            .and_then(|s| s.read_timeout)
+            .or_else(|| {
+                self.policy
+                    .settings
+                    .as_ref()
+                    .map(|s| s.upstream.read_timeout)
+            })
+            .unwrap_or(30);
+        match read {
+            0 => Duration::from_secs(60),
+            secs => Duration::from_millis(secs.saturating_mul(800).min(60_000)),
+        }
+    }
+}
+
 impl LivePolicy {
     pub fn new(policy: NodePolicy) -> Self {
         Self {

@@ -233,9 +233,8 @@ func run(client *http.Client, host string, wait time.Duration, resets <-chan tim
 	return nil
 }
 
-// Run these #87 acceptance checks separately when evaluating a new Pingora
-// release. A timeout in the probe is a failure, never a server reset.
-func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
+// A timeout in the probe is a failure, never a server reset.
+func checkPreface(addr string, cfg *tls.Config, wait time.Duration, partial bool) error {
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, cfg)
 	if err != nil {
 		return err
@@ -248,7 +247,13 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 	if err := conn.SetReadDeadline(started.Add(wait)); err != nil {
 		return err
 	}
-	// Consume server SETTINGS without sending the client connection preface.
+	if partial {
+		// Complete the magic string, then stop partway through the first SETTINGS.
+		if _, err := conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00")); err != nil {
+			return err
+		}
+	}
+	// Consume server SETTINGS while waiting for Edge to close.
 	_, err = io.Copy(io.Discard, conn)
 	if err != nil || time.Since(started) < 50*time.Second {
 		return fmt.Errorf("expected server to close before %s, elapsed %s, error %v", wait, time.Since(started), err)
@@ -256,8 +261,8 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 	return nil
 }
 
-func checkIdleUpload(client *http.Client, host string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func checkIdleUpload(client *http.Client, host, prefix string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer writer.Close()
@@ -266,21 +271,44 @@ func checkIdleUpload(client *http.Client, host string) error {
 		return err
 	}
 	req.ContentLength = 100
+	var uploadConn net.Conn
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { uploadConn = info.Conn },
+	}))
 	started := time.Now()
 	done := make(chan error, 1)
 	go func() {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || time.Since(started) < 20*time.Second {
+			elapsed := time.Since(started)
+			// A five-second site read timeout should leave four seconds to receive upload data.
+			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || elapsed < 3*time.Second {
 				err = fmt.Errorf("unexpected response %s after %s", resp.Status, time.Since(started))
 			}
 		}
 		done <- err
 	}()
+	if prefix != "" {
+		// Keep the pipe reader directly closable by net/http on an early 408.
+		if _, err := io.WriteString(writer, prefix); err != nil {
+			return err
+		}
+	}
 	select {
 	case err := <-done:
-		return err
+		if err != nil {
+			return err
+		}
+		after, err := get(client, host, "/test")
+		if err != nil {
+			return err
+		}
+		if after.conn != uploadConn || !after.reused {
+			return fmt.Errorf("HTTP/2 connection was lost after the 408")
+		}
+		fmt.Printf("PASS HTTP/2 408 and connection reuse after %s (%d upload bytes)\n", time.Since(started), len(prefix))
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -329,13 +357,17 @@ func main() {
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr}
 	if os.Getenv("OPENFLARE_H2_READ_DEADLINES") == "1" {
-		preface := make(chan error, 1)
+		preface, settings := make(chan error, 1), make(chan error, 1)
 		cfg := tr.TLSClientConfig.Clone()
-		go func() { preface <- checkPreface(*addr, cfg, *wait) }()
-		uploadErr := checkIdleUpload(client, *host)
-		prefaceErr := <-preface
-		if uploadErr != nil || prefaceErr != nil {
-			fmt.Fprintf(os.Stderr, "H2 preface: %v, request-body deadline: %v\n", prefaceErr, uploadErr)
+		go func() { preface <- checkPreface(*addr, cfg, *wait, false) }()
+		go func() { settings <- checkPreface(*addr, cfg, *wait, true) }()
+		uploadErr := checkIdleUpload(client, *host, "")
+		if uploadErr == nil {
+			uploadErr = checkIdleUpload(client, *host, "x")
+		}
+		prefaceErr, settingsErr := <-preface, <-settings
+		if uploadErr != nil || prefaceErr != nil || settingsErr != nil {
+			fmt.Fprintf(os.Stderr, "H2 preface: %v, SETTINGS: %v, request-body deadline: %v\n", prefaceErr, settingsErr, uploadErr)
 			os.Exit(1)
 		}
 		fmt.Println("PASS HTTP/2 preface and request-body deadlines")

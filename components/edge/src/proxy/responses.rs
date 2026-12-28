@@ -2,7 +2,7 @@ use super::{ProxyService, RequestLogContext};
 use crate::policy::{self, PolicyDecision, RequestContext};
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{
-    ConnectionClosed, HTTPStatus, InternalError, ReadError, WriteError, WriteTimedout,
+    ConnectionClosed, HTTPStatus, InternalError, ReadError, ReadTimedout, WriteError, WriteTimedout,
 };
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
@@ -147,6 +147,7 @@ impl ProxyService {
             _ => match error.esource() {
                 pingora::ErrorSource::Upstream => 502,
                 pingora::ErrorSource::Downstream => match error.etype() {
+                    ReadTimedout if session.req_header().version == http::Version::HTTP_2 => 408,
                     WriteTimedout if session.req_header().version == http::Version::HTTP_2 => 0,
                     WriteError | ReadError | ConnectionClosed => 0,
                     _ => 400,

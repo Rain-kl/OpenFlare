@@ -4,7 +4,7 @@
 No deployed services or production credentials are accessed. The Go client
 trusts only the test's ephemeral SAN certificate and verifies its hostname.
 Set OPENFLARE_H2_READ_DEADLINES=1 to run the separate preface and upload
-acceptance checks, currently blocked on Pingora 0.9.1.
+checks against the same standard Edge binary.
 """
 from __future__ import annotations
 
@@ -104,9 +104,12 @@ def main(binary: Path) -> None:
                 },
             },
         }
+        options = {}
+        if os.environ.get("OPENFLARE_H2_READ_DEADLINES") == "1":
+            options["performance"] = {"read_timeout": 5}
         edge.server.active = release(
             2, edge.origin, edge.tls_origin, cert, key,
-            extra_routes=(route(edge.origin, 90, HOST),),
+            extra_routes=(route(edge.origin, 90, HOST, **options),),
             extra_groups=(local_stall_group,),
             extra_bindings=({"route_id": 90, "rule_group_ids": [90]},),
         )

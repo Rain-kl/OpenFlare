@@ -1,5 +1,6 @@
 pub(crate) mod cache;
 pub(crate) mod compute_paths;
+mod h2_preface;
 mod http3;
 mod listener;
 mod prebuffer;
@@ -53,6 +54,7 @@ pub struct RequestLogContext {
     // Pin one policy across cache admission, origin retries and response compression.
     node_policy: Option<Arc<AppliedPolicy>>,
     request_policy: Option<Box<SitePerformance>>,
+    h2_upload_timeout: Option<Duration>,
     transfer_installed: bool,
     transfer: Option<Arc<prebuffer::Transfer>>,
     upstream_index: usize,
@@ -102,6 +104,7 @@ impl Default for RequestLogContext {
             matched: None,
             node_policy: None,
             request_policy: None,
+            h2_upload_timeout: None,
             transfer_installed: false,
             transfer: None,
             upstream_index: 0,
@@ -647,8 +650,15 @@ impl ProxyHttp for ProxyService {
         // Preserve Pingora's standard authority validation and protocol
         // selection until the request is prepared. Reuse the adapter on retry.
         if !ctx.transfer_installed {
-            if let Some(transfer) = &ctx.transfer {
-                prebuffer::PrebufferedCustomSession::with_transfer(session, transfer.clone());
+            let upload = ctx
+                .h2_upload_timeout
+                .filter(|_| !session.as_downstream_mut().is_body_done());
+            if ctx.transfer.is_some() || upload.is_some() {
+                prebuffer::PrebufferedCustomSession::with_transfer(
+                    session,
+                    ctx.transfer.clone(),
+                    upload,
+                );
                 ctx.transfer_installed = true;
             }
         }

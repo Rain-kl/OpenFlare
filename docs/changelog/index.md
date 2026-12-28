@@ -24,6 +24,12 @@ sidebar: false
 >
 >[4.4.3] 主控不再内嵌 SmartDNS（移除 Go DNS 引擎、托管子进程与 `smartdns.*` / `SMARTDNS_*` 启动配置）。使用 SmartDNS 须先部署独立 `openflare-dns` 实例，再将 `53` 端口切换至独立实例并删除控制台遗留的 `embedded` 记录。详见 [v4.4.3 升级说明](./upgrade/v4.4.3.md)。
 
+## [Unreleased]
+
+### 🛠 修复
+
+- Edge 默认构建会关闭 60 秒内未完成 HTTP/2 连接前言的连接。请求正文停滞时，Edge 在上游读取超时前对该流返回 408，其他流可继续使用原连接。
+
 ## [v4.4.3] - 2026-12-28
 
 ### ✨ 新功能
