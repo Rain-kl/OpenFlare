@@ -1203,8 +1203,10 @@
       "resourceTitle": "Live Resource Utilization (CPU / Memory)",
       "snapshotTitle": "Live Performance Snapshot",
       "alertsTitle": "Active Health Events ({count})",
+      "manageEvents": "Manage all ({count})",
+      "view5xxLogs": "View 5xx logs ({count})",
+      "viewRequestLogs": "View request logs",
       "noAlerts": "No active health events.",
-      "openPing": "Latency Monitoring",
       "openDetail": "Open Node Details",
       "hint": "Live SSE stream · Press Esc to close",
       "hintPaused": "Stream paused · Press Esc to close",
@@ -1230,8 +1232,7 @@
       "severityCritical": "Critical",
       "severityWarning": "Warning",
       "severityInfo": "Info",
-      "statusActive": "Active",
-      "statusResolved": "Resolved"
+      "statusActive": "Active"
     }
   }
 }

@@ -28,6 +28,10 @@ func TestCHBuildNodeAccessLogFilterClause_StatusCode(t *testing.T) {
 	assert.Equal(t, "status_code = ?", clause)
 	assert.Equal(t, []any{404}, args)
 
+	clause, args = buildCHNodeAccessLogFilterClause(analyticsmodel.NodeAccessLogFilter{StatusClass: 5})
+	assert.Equal(t, "status_code >= ? AND status_code < ?", clause)
+	assert.Equal(t, []any{500, 600}, args)
+
 	clause, args = buildCHNodeAccessLogFilterClause(analyticsmodel.NodeAccessLogFilter{})
 	assert.Equal(t, "1", clause)
 	assert.Nil(t, args)

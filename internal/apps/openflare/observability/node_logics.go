@@ -176,6 +176,12 @@ func setCachedNodeObservability(nodeID string, view *NodeView) {
 	}
 }
 
+func deleteCachedNodeObservability(nodeID string) {
+	nodeObservabilityCache.mu.Lock()
+	defer nodeObservabilityCache.mu.Unlock()
+	delete(nodeObservabilityCache.views, nodeID)
+}
+
 // CleanupHealthEvents removes all health events for a node.
 func CleanupHealthEvents(ctx context.Context, id uint) (*HealthEventCleanupResult, error) {
 	node, err := cpnode.GetNodeByID(ctx, id)
@@ -186,6 +192,7 @@ func CleanupHealthEvents(ctx context.Context, id uint) (*HealthEventCleanupResul
 	if err != nil {
 		return nil, err
 	}
+	deleteCachedNodeObservability(node.NodeID)
 	return &HealthEventCleanupResult{
 		NodeID:       node.NodeID,
 		DeletedCount: deletedCount,

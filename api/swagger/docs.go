@@ -17573,6 +17573,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "HTTP 状态码段（1xx-5xx），不与 status_code 同时使用",
+                        "name": "status_class",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "起始时间 RFC3339（包含）",
                         "name": "since",
                         "in": "query"
@@ -55186,7 +55192,13 @@ const docTemplate = `{
                 "ipv4": {
                     "type": "string"
                 },
+                "ipv4_issue": {
+                    "type": "string"
+                },
                 "ipv6": {
+                    "type": "string"
+                },
+                "ipv6_issue": {
                     "type": "string"
                 },
                 "memory_usage_percent": {
@@ -55704,6 +55716,9 @@ const docTemplate = `{
                 "ip": {
                     "type": "string"
                 },
+                "ipv4_probe_expired": {
+                    "type": "boolean"
+                },
                 "last_error": {
                     "type": "string"
                 },
@@ -56102,6 +56117,9 @@ const docTemplate = `{
                 },
                 "ip": {
                     "type": "string"
+                },
+                "ipv4_probe_expired": {
+                    "type": "boolean"
                 },
                 "last_error": {
                     "type": "string"
@@ -56588,6 +56606,9 @@ const docTemplate = `{
                 "port": {
                     "type": "integer"
                 },
+                "probe_supported": {
+                    "type": "boolean"
+                },
                 "verified_attachments": {
                     "type": "array",
                     "items": {
@@ -56694,6 +56715,9 @@ const docTemplate = `{
                 },
                 "noise_public_key": {
                     "type": "string"
+                },
+                "probe_supported": {
+                    "type": "boolean"
                 },
                 "public_addr": {
                     "type": "string"

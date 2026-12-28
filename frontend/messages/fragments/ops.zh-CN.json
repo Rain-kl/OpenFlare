@@ -1203,8 +1203,10 @@
       "resourceTitle": "实时资源曲线（CPU / 内存）",
       "snapshotTitle": "实时性能与连接快照",
       "alertsTitle": "活跃健康事件 ({count})",
+      "manageEvents": "管理全部 ({count})",
+      "view5xxLogs": "查看 5xx 日志 ({count})",
+      "viewRequestLogs": "查看请求日志",
       "noAlerts": "当前无活跃健康告警事件。",
-      "openPing": "延迟检测",
       "openDetail": "打开节点详情",
       "hint": "SSE 实时推送中 · 按 Esc 关闭",
       "hintPaused": "推送已暂停 · 按 Esc 关闭",
@@ -1230,8 +1232,7 @@
       "severityCritical": "严重",
       "severityWarning": "警告",
       "severityInfo": "信息",
-      "statusActive": "活跃",
-      "statusResolved": "已恢复"
+      "statusActive": "活跃"
     }
   }
 }

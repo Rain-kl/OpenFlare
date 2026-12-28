@@ -135,6 +135,25 @@ it('round-trips literal field values, rejects ambiguous input, and honors a fixe
   });
   expect(initialRequestSearch('request_id=a').valid).toBe(false);
   expect(initialRequestSearch('since=2026-12-10T15:00:00Z').valid).toBe(false);
+
+  const serverErrors = initialRequestSearch(
+    'node_id=n1&status_code=5xx&since=2026-12-10T15:00:00Z&until=2026-12-11T15:00:00Z',
+  );
+  expect(serverErrors.valid).toBe(true);
+  const serverErrorQuery = requestQuery(
+    serverErrors.clauses,
+    serverErrors.window,
+    0,
+  );
+  expect(serverErrorQuery).toMatchObject({
+    node_id: 'n1',
+    status_class: '5xx',
+    since: '2026-12-10T15:00:00Z',
+    until: '2026-12-11T15:00:00Z',
+  });
+  expect(serverErrorQuery).not.toHaveProperty('status_code');
+  expect(parseSearch('status_code:5xx')).toEqual({ status_code: '5xx' });
+  expect(parseSearch('status_code:9xx')).toBeNull();
 });
 
 it('keeps rows collapsed until selected and loads protected details only on demand', async () => {

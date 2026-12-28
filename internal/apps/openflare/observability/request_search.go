@@ -203,6 +203,15 @@ func readRequestFilters(c *gin.Context, q *model.OpenFlareAccessLogQuery) error 
 		}
 		q.MatchedRuleID = uint32(id)
 	}
+	if raw := c.Query("status_class"); raw != "" {
+		if q.StatusCode != 0 {
+			return newValidationError("status_code and status_class cannot be used together")
+		}
+		if len(raw) != 3 || raw[0] < '1' || raw[0] > '5' || raw[1:] != "xx" {
+			return newValidationError("invalid status_class")
+		}
+		q.StatusClass = int(raw[0] - '0')
+	}
 	switch state := protocol.DetailCapture(c.Query("detail_state")); state {
 	case "":
 	case "available":
@@ -316,6 +325,7 @@ func requestTrend(q model.OpenFlareAccessLogQuery, page cpobs.RequestPage) []req
 // @Param host query string false "主机前缀"
 // @Param path query string false "路径前缀"
 // @Param status_code query int false "HTTP 状态码"
+// @Param status_class query string false "HTTP 状态码段（1xx-5xx），不与 status_code 同时使用"
 // @Param since query string false "起始时间 RFC3339（包含）"
 // @Param until query string false "结束时间 RFC3339（不含）"
 // @Param p query int false "从 0 开始，最多 10000"

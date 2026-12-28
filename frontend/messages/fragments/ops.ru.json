@@ -1203,8 +1203,10 @@
       "resourceTitle": "Кривые ресурсов (CPU / ОЗУ)",
       "snapshotTitle": "Текущий снимок производительности",
       "alertsTitle": "Активные события ({count})",
+      "manageEvents": "Управлять ({count})",
+      "view5xxLogs": "Журнал 5xx ({count})",
+      "viewRequestLogs": "Журнал запросов",
       "noAlerts": "Активные события отсутствуют.",
-      "openPing": "Мониторинг задержки",
       "openDetail": "Открыть сведения об узле",
       "hint": "Поток SSE активен · Esc для закрытия",
       "hintPaused": "Поток приостановлен · Esc для закрытия",
@@ -1230,8 +1232,7 @@
       "severityCritical": "Критическое",
       "severityWarning": "Предупреждение",
       "severityInfo": "Инфо",
-      "statusActive": "Активно",
-      "statusResolved": "Решено"
+      "statusActive": "Активно"
     }
   }
 }

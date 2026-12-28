@@ -85,7 +85,7 @@ export function validField(key: Field, value: string) {
   if (options[key]) return options[key]?.includes(value);
   if (key === 'request_id' || key === 'event_id')
     return /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value);
-  if (key === 'status_code') return /^[1-5]\d\d$/.test(value);
+  if (key === 'status_code') return /^[1-5](?:\d\d|xx)$/.test(value);
   if (key === 'rule_id')
     return /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 4294967295;
   if (key === 'path') return !/[?#]/.test(value);
@@ -154,7 +154,11 @@ export function requestQuery(
   return {
     ...other,
     ...(exact ? {} : { since: window.since, until: window.until }),
-    ...(status_code ? { status_code: Number(status_code) } : {}),
+    ...(status_code
+      ? /^[1-5]xx$/.test(status_code)
+        ? { status_class: status_code as RequestFilters['status_class'] }
+        : { status_code: Number(status_code) }
+      : {}),
     ...(rule_id ? { rule_id: Number(rule_id) } : {}),
     ...(waf_action
       ? { waf_action: waf_action as RequestFilters['waf_action'] }

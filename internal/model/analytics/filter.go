@@ -45,12 +45,14 @@ type NodeAccessLogFilter struct {
 	Path  string
 	// StatusCode filters by exact HTTP status code when > 0.
 	StatusCode int
-	Since      time.Time
-	Until      time.Time
-	Page       int
-	PageSize   int
-	SortBy     string
-	SortOrder  string
+	// StatusClass filters by HTTP status class 1..5 (e.g. 5 matches 500..599) when in [1, 5].
+	StatusClass int
+	Since       time.Time
+	Until       time.Time
+	Page        int
+	PageSize    int
+	SortBy      string
+	SortOrder   string
 }
 
 // NodeObservabilityFilter scopes ClickHouse node observability queries.

@@ -23,6 +23,44 @@ export const FLEET_RANGES: readonly NodeFleetRange[] = [
   '30d',
 ];
 
+export function fleetRangeToHours(range: NodeFleetRange): number {
+  switch (range) {
+    case '1h':
+      return 1;
+    case '6h':
+      return 6;
+    case '7d':
+      return 168;
+    case '30d':
+      return 720;
+    default:
+      return 24;
+  }
+}
+
+export function buildNodeAccessLogsHref(
+  nodeId: string,
+  range: NodeFleetRange,
+  options?: { generatedAt?: string; statusCode?: string },
+): string {
+  const params = new URLSearchParams({ node_id: nodeId });
+  if (options?.statusCode) {
+    params.set('status_code', options.statusCode);
+  }
+  const parsed = options?.generatedAt
+    ? Date.parse(options.generatedAt)
+    : Number.NaN;
+  if (Number.isFinite(parsed)) {
+    const until = new Date(parsed);
+    const since = new Date(
+      until.getTime() - fleetRangeToHours(range) * 3_600_000,
+    );
+    params.set('since', since.toISOString());
+    params.set('until', until.toISOString());
+  }
+  return `/access-logs?${params.toString()}`;
+}
+
 export function formatNumber(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
   return Math.round(value).toLocaleString();

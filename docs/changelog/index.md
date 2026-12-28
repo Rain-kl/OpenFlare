@@ -29,6 +29,8 @@ sidebar: false
 ### ⚡️ 优化与改进
 
 - 「节点观察」的在线率时间条按各时段的 5xx 占比显示绿色、橙色或红色。灰色表示离线，悬停可查看时段、请求总数和 5xx 数量。
+- 「节点观察」抽屉与观察列表支持直接按节点和时间窗跳转至请求日志排查 5xx 错误（请求日志接口新增 `status_class` 状态码段筛选，表达式支持 `status_code:5xx`）；移除观察抽屉右下角的「延迟检测」按钮。
+- 修复「节点观察」抽屉将已恢复健康事件计入「活跃健康事件」数量的问题，并在事件区提供跳转至节点详情健康事件时间线的管理入口；清理节点健康事件后会立即失效对应的节点观测缓存。
 - 请求日志现在会显示 5xx 的具体原因，区分回源 DNS 解析失败、连接被拒绝、超时和源站返回错误等情况。展开请求可查看最后一次回源的目标及尝试次数，无需开启请求详情采集。升级主控和边缘节点后，新请求生效。
 
 - MCP 与 `openflare` CLI 新增自定义 SmartDNS 策略控制能力：新增 `openflare_smartdns_policy_save`（`smartdns policy-save`，支持预设策略、`config.graph` 自定义决策流、原始 `jdm_json` 以及 `dry_run` 预校验）与 `openflare_smartdns_policy_delete`（`smartdns policy-delete`，阻止删除默认策略或被 Cloudflare 分组引用的策略）；`openflare_smartdns_policy_list`（`smartdns policies`）汇总返回 `cname_targets`，传入 `policy_id` 时在 `detail` 返回完整 `config`（含决策流图与排除项）便于无损回写（契约操作总数由 94 增至 96）。

@@ -1012,6 +1012,7 @@ export interface AccessLogList {
 
 export interface RequestFilters
   extends Omit<AccessLogFilters, 'sort_by' | 'sort_order'> {
+  status_class?: '1xx' | '2xx' | '3xx' | '4xx' | '5xx';
   request_id?: string;
   event_id?: string;
   site_route_id?: string;

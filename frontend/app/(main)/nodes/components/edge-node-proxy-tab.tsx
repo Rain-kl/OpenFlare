@@ -84,7 +84,7 @@ function HealthEventTimeline({
 }) {
   const t = useTranslations('nodes');
   return (
-    <Card className='border-dashed shadow-none'>
+    <Card id='health-events' className='scroll-mt-4 border-dashed shadow-none'>
       <CardHeader className='flex-row items-center justify-between space-y-0'>
         <div>
           <CardTitle className='text-base font-semibold'>

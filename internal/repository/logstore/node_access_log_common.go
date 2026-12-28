@@ -83,6 +83,7 @@ func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.N
 		Hosts:           query.Hosts,
 		Path:            query.Path,
 		StatusCode:      query.StatusCode,
+		StatusClass:     query.StatusClass,
 		Since:           query.Since,
 		Until:           query.Until,
 		Page:            query.Page,
@@ -225,6 +226,10 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 	if f.StatusCode > 0 {
 		parts = append(parts, "status_code = ?")
 		args = append(args, f.StatusCode)
+	}
+	if f.StatusClass >= 1 && f.StatusClass <= 5 {
+		parts = append(parts, "status_code >= ? AND status_code < ?")
+		args = append(args, f.StatusClass*100, (f.StatusClass+1)*100)
 	}
 	parts, args = appendAccessWindow(parts, args, f, d)
 	if len(parts) == 0 {

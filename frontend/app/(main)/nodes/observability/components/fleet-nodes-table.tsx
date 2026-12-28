@@ -43,6 +43,7 @@ import {
 } from '../../components/node-utils';
 import { FleetUptimeStrip } from './fleet-uptime-strip';
 import {
+  buildNodeAccessLogsHref,
   buildSparklinePolyline,
   type FleetFilterKey,
   type FleetSortKey,
@@ -144,6 +145,7 @@ export function FleetNodesTable({
   rows,
   thresholds,
   range,
+  generatedAt,
   filter,
   search,
   sortKey,
@@ -160,6 +162,7 @@ export function FleetNodesTable({
   rows: NodeFleetRow[];
   thresholds: NodeFleetThresholds;
   range: NodeFleetRange;
+  generatedAt?: string;
   filter: FleetFilterKey;
   search: string;
   sortKey: FleetSortKey;
@@ -477,8 +480,26 @@ export function FleetNodesTable({
                             {formatPercentValue(node.success_rate_percent)}
                           </span>
                           <span className='font-mono text-xs text-muted-foreground tabular-nums'>
-                            5xx: {formatNumber(node.status_5xx_count)} · 4xx:{' '}
-                            {formatCompact(node.status_4xx_count)}
+                            {node.status_5xx_count > 0 ? (
+                              <Link
+                                data-testid={`fleet-node-5xx-link-${node.id}`}
+                                href={buildNodeAccessLogsHref(
+                                  node.node_id,
+                                  range,
+                                  {
+                                    generatedAt,
+                                    statusCode: '5xx',
+                                  },
+                                )}
+                                onClick={(e) => e.stopPropagation()}
+                                className='text-destructive underline-offset-2 hover:underline'
+                              >
+                                5xx: {formatNumber(node.status_5xx_count)}
+                              </Link>
+                            ) : (
+                              <>5xx: {formatNumber(node.status_5xx_count)}</>
+                            )}{' '}
+                            · 4xx: {formatCompact(node.status_4xx_count)}
                           </span>
                         </div>
                       )}

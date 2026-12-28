@@ -445,6 +445,7 @@ export function NodeObservabilityPageClient() {
               rows={filteredRows}
               thresholds={thresholds}
               range={range}
+              generatedAt={data.generated_at}
               filter={filter}
               search={search}
               sortKey={sortKey}
@@ -467,6 +468,7 @@ export function NodeObservabilityPageClient() {
       <NodeObserveSheet
         node={selectedNode}
         range={range}
+        generatedAt={data?.generated_at}
         live={live}
         onClose={() => setSelectedNodeId(null)}
       />

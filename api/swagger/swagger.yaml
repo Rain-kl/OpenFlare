@@ -12316,7 +12316,11 @@ definitions:
         type: number
       ipv4:
         type: string
+      ipv4_issue:
+        type: string
       ipv6:
+        type: string
+      ipv6_issue:
         type: string
       memory_usage_percent:
         type: number
@@ -12663,6 +12667,8 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeMetricSnapshot'
       ip:
         type: string
+      ipv4_probe_expired:
+        type: boolean
       last_error:
         type: string
       latest_config_version:
@@ -12927,6 +12933,8 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeMetricSnapshot'
       ip:
         type: string
+      ipv4_probe_expired:
+        type: boolean
       last_error:
         type: string
       latest_config_version:
@@ -13245,6 +13253,8 @@ definitions:
         type: boolean
       port:
         type: integer
+      probe_supported:
+        type: boolean
       verified_attachments:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment'
@@ -13315,6 +13325,8 @@ definitions:
         type: string
       noise_public_key:
         type: string
+      probe_supported:
+        type: boolean
       public_addr:
         type: string
       relay_id:
@@ -25508,6 +25520,10 @@ paths:
         in: query
         name: status_code
         type: integer
+      - description: HTTP 状态码段（1xx-5xx），不与 status_code 同时使用
+        in: query
+        name: status_class
+        type: string
       - description: 起始时间 RFC3339（包含）
         in: query
         name: since
