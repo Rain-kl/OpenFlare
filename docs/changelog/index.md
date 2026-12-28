@@ -20,9 +20,9 @@ sidebar: false
 >
 >[4.3.2] 生产环境禁止使用空值或默认占位符作为会话密钥，更换密钥前须先重加密库内凭证。详见 [v4.3.2](#v432---2026-12-05) 与[轮换 Session Secret](../guide/session-secret-rotation.md)。
 >
->[4.4.0] 注册与心跳统一为 v3，旧版心跳会被拒绝；Compute 与 Tunnel 中继协议、节点间缓存协议同步更新，新旧组件无法互通，须同步升级主控与全部组件；`openflare-compute` 已移除公网直连参数，自动化契约由 242 个操作收敛为 94 个。详见 [v4.4.0](#v440---2026-12-14) 与[升级与维护](../deployment/upgrade.md#edge-上报协议-v3)。
+>[4.4.0] 注册与心跳统一为 v3，旧版心跳会被拒绝；Compute 与 Tunnel 中继协议、节点间缓存协议同步更新，新旧组件无法互通，须同步升级主控与全部组件；`openflare-compute` 已移除公网直连参数，自动化契约由 242 个操作收敛为 94 个。详见 [v4.4.0](#v440---2026-12-14) 与[升级与维护](./upgrade/v4.4.0.md#edge-上报协议-v3)。
 >
->[Unreleased] 主控不再内嵌 SmartDNS（移除 Go DNS 引擎、托管子进程与 `smartdns.*` / `SMARTDNS_*` 启动配置）。使用 SmartDNS 须先部署独立 `openflare-dns` 实例，再将 `53` 端口切换至独立实例并删除控制台遗留的 `embedded` 记录。详见 [Unreleased](#unreleased)。
+>[Unreleased] 主控不再内嵌 SmartDNS（移除 Go DNS 引擎、托管子进程与 `smartdns.*` / `SMARTDNS_*` 启动配置）。使用 SmartDNS 须先部署独立 `openflare-dns` 实例，再将 `53` 端口切换至独立实例并删除控制台遗留的 `embedded` 记录。详见 [未发版升级说明](./upgrade/unrelease.md)。
 
 ## [Unreleased]
 
@@ -143,7 +143,7 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
-- **组件协议升级，需同步升级主控与全部组件**：注册与心跳统一为 v3，旧版心跳会被拒绝；Compute 与 Tunnel 跨节点建流改为直接传送已签名原文，新旧中继协议无法互通；节点间缓存协议同步更新。升级前请先备好各组件安装包，详见[升级与维护](../deployment/upgrade.md#edge-上报协议-v3)。
+- **组件协议升级，需同步升级主控与全部组件**：注册与心跳统一为 v3，旧版心跳会被拒绝；Compute 与 Tunnel 跨节点建流改为直接传送已签名原文，新旧中继协议无法互通；节点间缓存协议同步更新。升级前请先备好各组件安装包，详见[升级与维护](./upgrade/v4.4.0.md#edge-上报协议-v3)。
 - 精简自动化契约与命令行体系：将原有 242 个操作合并收敛为 94 个强类型操作，并同步开放给命令行与 MCP，返回一次性安装命令或密钥的接口保留在 Web 控制台；使用原有自动化脚本的用户需按新契约调整。
 - 彻底移除残留的 OpenResty 兼容层：节点状态、健康消息、连接数与重启标记相关字段统一更名为 `edge_status`、`edge_message`、`edge_connections` 与 `restart_edge_requested`，旧引擎迁移路径、旧版 Agent 更新分支与历史配置别名一并退役。
 - 移除 `openflare-compute` 已退役的公网直连参数；升级后若旧 systemd unit 或启动命令仍携带这些参数会启动失败，须先移除。

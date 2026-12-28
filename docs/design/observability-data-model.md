@@ -27,7 +27,7 @@ NodePayload (schema_version=3, engine="pingora")
 
 ### 2.1 顶层 `NodePayload`
 
-注册与 HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）双向使用 v3。注册返回 `node_id`、`agent_token` 和 `name`，心跳不再回传整条节点记录。旧版和混合格式会被拒绝，升级前请[统一准备各组件](../deployment/upgrade.md#edge-上报协议-v3)。
+注册与 HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）双向使用 v3。注册返回 `node_id`、`agent_token` 和 `name`，心跳不再回传整条节点记录。旧版和混合格式会被拒绝，升级前请[统一准备各组件](../changelog/upgrade/v4.4.0.md#edge-上报协议-v3)。
 
 | 字段 | 类型 | 语义 |
 | :--- | :--- | :--- |

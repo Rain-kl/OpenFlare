@@ -27,7 +27,7 @@ Control-plane listeners also ingest active latency probes and SmartDNS metrics t
 
 ### 2.1 Top-Level `NodePayload`
 
-Registration and HTTP heartbeat (`POST /api/v1/agent/nodes/heartbeat`) use schema v3 in both directions. Registration returns `node_id`, `agent_token` and `name`; heartbeats do not mirror the node record. Older reports and mixed log formats are rejected. [Upgrade all roles together](../deployment/upgrade.md#edge-report-schema-v3).
+Registration and HTTP heartbeat (`POST /api/v1/agent/nodes/heartbeat`) use schema v3 in both directions. Registration returns `node_id`, `agent_token` and `name`; heartbeats do not mirror the node record. Older reports and mixed log formats are rejected. [Upgrade all roles together](../changelog/upgrade/v4.4.0.md#edge-report-schema-v3).
 
 | Field | Type | Semantics |
 | :--- | :--- | :--- |

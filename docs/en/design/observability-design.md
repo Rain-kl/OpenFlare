@@ -59,7 +59,7 @@ flowchart TB
 | **Connection count (L2)** | Counts `connected` sockets in `/proc/self/fd` | Stored directly as latest state on `of_nodes`; the legacy `of_node_edge_health` time-series table has been removed |
 | **Host metrics (L3)** | Collected by `openflare_probe::ProbeCollector` on each report tick (Komari schema) | `net_total_up`, `net_total_down`, `disk_read_bytes`, and `disk_write_bytes` report raw cumulative OS counters; negative deltas across reboots treat that segment as `0` |
 | **Offline replay** | Reopen frozen batches from `access-logs.inflight.json` after reconnect or restart | Keep the same IDs and bytes until matching receipts arrive. There is no historical host/connection replay. |
-| **Heartbeat & offline** | Default heartbeat `3000 ms` (`agent_heartbeat_interval`); marked offline after `60000 ms` (`node_offline_threshold`) | Reports use HTTP. WebSocket notifications can wake the control loop. [Upgrade all roles together](../deployment/upgrade.md#edge-report-schema-v3). |
+| **Heartbeat & offline** | Default heartbeat `3000 ms` (`agent_heartbeat_interval`); marked offline after `60000 ms` (`node_offline_threshold`) | Reports use HTTP. WebSocket notifications can wake the control loop. [Upgrade all roles together](../changelog/upgrade/v4.4.0.md#edge-report-schema-v3). |
 
 ### 2.2 On-Demand Runtime Log Streaming
 

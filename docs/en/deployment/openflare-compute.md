@@ -80,7 +80,7 @@ On the application's **Runtime logs** page, click **Start streaming** and then r
 
 When a replaced package is no longer referenced by any region or draining instance, the control plane reclaims the package file during system cleanup while keeping deployment history and digests. Upload the package again to deploy a reclaimed version.
 
-The control plane sends routes for the primary region (`region_id = 0`) and subregions in [v3 heartbeats](./upgrade.md#edge-report-schema-v3). Disabling the primary site binding leaves the other bound regions active. During a rolling update, each instance serves its current version until the new package is ready. Upgrade all components together. Keep existing Compute connection settings.
+The control plane sends routes for the primary region (`region_id = 0`) and subregions in [v3 heartbeats](../changelog/upgrade/v4.4.0.md#edge-report-schema-v3). Disabling the primary site binding leaves the other bound regions active. During a rolling update, each instance serves its current version until the new package is ready. Upgrade all components together. Keep existing Compute connection settings.
 
 ## Release process
 

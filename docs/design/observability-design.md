@@ -264,7 +264,7 @@ Edge 在外部请求入口记录原始方法，不使用回源重写后的值。
 
 #### 同步升级
 
-主控与 Edge 在注册及心跳中双向校验 `schema_version=3`。注册和空闲心跳都发送 `access_log_batches: []`。主控拒绝旧版、漏传数组及夹带 `access_logs` 或 `buffered` 的请求。Edge 在处理回执和更新任务前核对响应版本，旧协议无法用于远程自升级。请按[升级与维护](../deployment/upgrade.md#edge-上报协议-v3)准备全部节点、排空无回执旧队列，保留原节点身份和未确认的固定批次。
+主控与 Edge 在注册及心跳中双向校验 `schema_version=3`。注册和空闲心跳都发送 `access_log_batches: []`。主控拒绝旧版、漏传数组及夹带 `access_logs` 或 `buffered` 的请求。Edge 在处理回执和更新任务前核对响应版本，旧协议无法用于远程自升级。请按[升级与维护](../changelog/upgrade/v4.4.0.md#edge-上报协议-v3)准备全部节点、排空无回执旧队列，保留原节点身份和未确认的固定批次。
 
 #### 主控数据库回执
 

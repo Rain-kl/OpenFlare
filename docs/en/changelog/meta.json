@@ -1,5 +1,5 @@
 {
   "title": "Changelog",
   "root": true,
-  "pages": ["index"]
+  "pages": ["index", "upgrade"]
 }

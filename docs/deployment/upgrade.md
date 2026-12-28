@@ -1,29 +1,6 @@
 # 升级与维护
 
-升级前先备份主关系数据库，并确认在线边缘节点已同步当前站点配置。
-
-## Edge 上报协议 v3
-
-**先给所有组件备好同一发布批次的安装包，再统一切换。** 新主控拒绝旧版 Edge 注册和心跳（HTTP 400），旧客户端日志可能只显示状态码。新版 Edge 拒绝使用旧主控返回的回执和更新指令。心跳失败后，不能指望控制台远程更新旧节点。
-
-1. 盘点所有角色，包括离线节点。提前在各主机或独立部署通道准备好新包和回滚包，防止旧镜像自动重连。仅有 `access-log-receipts-v1` 标记无法确认节点已升级到 v3。
-2. 在维护窗口摘流。旧组件仍运行时，排空没有逐批回执的旧日志队列，核对数据库中结果待确认的写入。旧队列无法核实时暂缓切换。停写并暂停清理，备份主库、日志库和 Edge 私有状态目录，包括已有的 `identity.json`、`access-logs.jsonl` 和 `access-logs.inflight.json`。保留原节点身份、文件权限和冻结批次原文。
-3. 停妥旧进程后，先启动一个新主控完成迁移，检查日志写入器。再启动同一发布批次的其余角色和全部 Edge。逐个核对注册、心跳、配置同步，并用测试请求确认数据库回执能释放对应批次，再恢复流量。HTTP 200 本身不确认日志入库，七天接收窗口及本地缓冲上限仍然有效。
-4. 若切换失败，保持摘流，停止新版本写入并保全现场。核对新增写入和回执后，主控、全部 Edge 及其余角色一起回滚。只有核实备份之后的写入都已妥善处理，才能恢复同一检查点的数据库与节点状态。不要清空缓冲、重建批次 ID 或只回退一端。
-
-Edge 的 `performance.v1` 不再包含 `cache_capacity_mib`。即使策略未修改，升级后资源摘要也会变化。按旧摘要拉取会收到 HTTP 409，请使用下次心跳中的新摘要。OFC 配额和 `cache_max_object_mib` 单对象上限沿用原值，无需清空缓存。
-
-## 升级至配置契约 v4（TLS 私钥内存态）
-
-配置契约 v4（`tls-memory-keys-v1`）不再将 TLS 私钥写入快照文件：
-
-1. 将 Server 与所有 `openflare-edge` 同步升级至支持 `POST /api/v1/agent/tls/keys` 的兼容版本。
-2. 迁移 `202611230002_scrub_config_version_private_keys.sql` 会自动清除历史快照中残留的私钥字段并触发重编。
-3. 离线冷重启期间，节点立即从本地快照恢复 HTTP 服务，待控制端恢复连通后自动拉取内存私钥恢复 HTTPS，无需重启。
-
-## 独立 Relay 迁入 Edge
-
-升级主控会清除旧 Relay、中继池和仅由旧 Relay 监听的 TCP/UDP 服务。现有逻辑隧道、令牌和站点绑定继续使用。按[迁移独立内网穿透中继](./relay.md)启用 Edge 接入并更新连接器。站点会在新版连接器建立 Edge 会话后恢复。
+本文档说明 OpenFlare 主控与各组件的常规升级、更新与回滚流程。涉及特定版本的破坏性变更或迁移步骤时，请先查阅 [更新日志](../changelog/index.md) 下的对应版本升级说明（未发版变更见 `unrelease`）。
 
 ## OpenFlare Server 升级
 
@@ -41,18 +18,6 @@ cp ./openflare-data/openflare.db ./openflare-data/openflare_backup_$(date +%Y%m%
 
 Worker 需要足够的临时磁盘空间生成备份。API 与 Worker 分开部署且使用本地存储时，两者需访问同一个上传目录。使用对象存储时，控制台从存储源站读取备份，桶和 CDN 自身的访问权限由存储配置决定。
 
-### 首次升级威胁情报中心
-
-1. 安排维护窗口，暂停写入并备份主库和日志库。若主库的 `log_database` 是 `clickhouse`，升级时仍需启用并连接原 ClickHouse 实例；禁用它会阻止主控启动。另见[日志库升级与切换](../design/logstore.md#访问小时首次升级和切库)。
-2. 从早于 `202612120036` 的版本升级时，在主库执行以下只读检查。若返回键名，说明自定义配置占用了新版保留键。先备份并迁移原有配置及其引用，再升级。不要沿用原值开启详情采集，也不要跳过迁移。
-
-   ```sql
-   SELECT key FROM w_system_configs
-   WHERE key IN ('request_detail_capture_enabled', 'request_detail_retention_days');
-   ```
-
-3. 按 [Edge 上报协议 v3](#edge-上报协议-v3) 切换全部组件，验证迁移和回执后恢复服务。
-
 ### 更新服务
 
 ```bash
@@ -64,7 +29,7 @@ git fetch --tags && git checkout <TARGET_VERSION_TAG>
 make build-embedded && ./bin/openflare-server all
 ```
 
-Server 启动时自动执行未运行的 goose 迁移并重编站点快照。低于 `v3.5.0` 的旧部署须先升级至 `v3.5.0`，再继续升级至当前版本（`v3.5.0` 及之前的历史迁移已合并为基线脚本）。
+Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 ### 平台版本升级框架与通知弹窗
 
@@ -138,4 +103,4 @@ sudo journalctl -u openflare-dns -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 
-跨协议回滚请先按上面的整套回滚流程核对数据。手动指定各组件历史标签时，使用对应更新脚本传入 `--version <TAG>` 即可，无需重设令牌或状态目录。
+跨协议或破坏性版本的回滚步骤请先查阅对应版本的[更新日志](../changelog/index.md)升级说明。手动指定各组件历史标签时，使用对应更新脚本传入 `--version <TAG>` 即可，无需重设令牌或状态目录。

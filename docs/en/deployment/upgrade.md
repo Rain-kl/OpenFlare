@@ -1,23 +1,6 @@
 # Upgrades & maintenance
 
-Back up the primary relational database and verify site configuration sync before upgrading components.
-
-## Edge report schema v3
-
-The controller and Edge must use the same report schema. **Stage the entire release before switching.** The new controller rejects older registration and heartbeat requests (HTTP 400). Older clients may log only the status code. The new Edge ignores receipts and update instructions from older responses. A node that can no longer send heartbeats cannot rely on the console to upgrade itself.
-
-1. Inventory all roles, including offline nodes. Stage matching release artifacts and rollback packages on each host or through an independent deployment channel. Do not let an old image rejoin automatically. The `access-log-receipts-v1` capability alone does not establish schema v3.
-2. Drain traffic in a maintenance window. While the old stack is still running, drain all unreceipted legacy queues and reconcile uncertain database writes. If any such queue cannot be verified, postpone the upgrade. Stop writers and cleanup jobs. Back up both databases and the private Edge state directory, including `identity.json`, `access-logs.jsonl` and `access-logs.inflight.json` when present. Keep the original node identity, permissions and frozen batch bytes.
-3. With old processes stopped, start one new controller to finish migrations and verify the log writer. Start all other roles and Edge nodes from the same release before restoring traffic. Check registration, heartbeat, configuration sync and a test request through to its matching database receipt. HTTP 200 alone is not a receipt. The seven-day receipt window and local buffer limits still apply.
-4. On failure, keep traffic drained, stop the new writers and preserve current state. Reconcile writes and receipts before reverting the controller, all Edge nodes and other roles together. Restore a consistent database and spool checkpoint only after accounting for any later writes. Never clear the spool, regenerate batch IDs or revert just one side.
-
-## Upgrading to configuration contract v4 (in-memory TLS keys)
-
-Contract v4 (`tls-memory-keys-v1`) removes TLS private keys from edge disk snapshots:
-
-1. Upgrade Server and all `openflare-edge` nodes together to versions supporting `POST /api/v1/agent/tls/keys`.
-2. Migration `202611230002_scrub_config_version_private_keys.sql` automatically strips legacy private keys from stored snapshots and triggers recompilation.
-3. During control-plane outages, cold-restarted edge nodes recover HTTP routes immediately from `snapshot.json` and hydrate HTTPS keys into memory automatically once connectivity returns, with no restart needed.
+This guide covers the general upgrade, update, and rollback workflow for OpenFlare Server and its components. Before upgrading across breaking changes or protocol revisions, review the matching version notes under [Changelog](../changelog/index.md) (unreleased changes live in `unrelease`).
 
 ## OpenFlare Server upgrades
 
@@ -96,4 +79,4 @@ sudo journalctl -u openflare-dns -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 
-To roll back across protocol versions, follow the coordinated rollback procedure above. To pin or roll back manually, rerun the component updater with `--version <TAG>`; existing tokens and state directories stay intact.
+To roll back across protocol or breaking versions, review the matching version notes in the [Changelog](../changelog/index.md). To pin or roll back manually, rerun the component updater with `--version <TAG>`; existing tokens and state directories stay intact.

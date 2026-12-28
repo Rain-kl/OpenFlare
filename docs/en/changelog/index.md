@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 >
 > [4.3.2] Production environments reject empty or default placeholder session secrets, and database credentials must be re-encrypted before the secret is changed. See [v4.3.2](#v432---2026-12-05) and [Rotate the Session Secret](../guide/session-secret-rotation.md).
 >
-> [4.4.0] Registration and heartbeat are unified as v3 and legacy heartbeats are rejected; the Compute and Tunnel relay protocol and the inter-node cache protocol were updated, so old and new components cannot interoperate and the control plane and all components must be upgraded together. `openflare-compute` no longer accepts the public direct-connection flags, and the automation contract was consolidated from 242 operations to 94. See [v4.4.0](#v440---2026-12-14) and [Upgrades & maintenance](../deployment/upgrade.md#edge-report-schema-v3).
+> [4.4.0] Registration and heartbeat are unified as v3 and legacy heartbeats are rejected; the Compute and Tunnel relay protocol and the inter-node cache protocol were updated, so old and new components cannot interoperate and the control plane and all components must be upgraded together. `openflare-compute` no longer accepts the public direct-connection flags, and the automation contract was consolidated from 242 operations to 94. See [v4.4.0](#v440---2026-12-14) and [Upgrades & maintenance](./upgrade/v4.4.0.md#edge-report-schema-v3).
 
 ## [v4.4.0] - 2026-12-14
 
@@ -55,7 +55,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/), and versi
 
 ### ⚡️ Improvements
 
-- **Component protocol upgrade — upgrade the control plane and all components together**: Registration and heartbeat are unified as v3 and legacy heartbeats are rejected; Compute and Tunnel cross-node streams now carry signed payloads directly, so old and new relay protocols cannot interoperate; the inter-node cache protocol was updated as well. Prepare the installation packages for every component before upgrading. See [Upgrades & maintenance](../deployment/upgrade.md#edge-report-schema-v3).
+- **Component protocol upgrade — upgrade the control plane and all components together**: Registration and heartbeat are unified as v3 and legacy heartbeats are rejected; Compute and Tunnel cross-node streams now carry signed payloads directly, so old and new relay protocols cannot interoperate; the inter-node cache protocol was updated as well. Prepare the installation packages for every component before upgrading. See [Upgrades & maintenance](./upgrade/v4.4.0.md#edge-report-schema-v3).
 - Consolidated the automation contract and CLI surface: the original 242 operations were merged into 94 strongly typed operations exposed to both the CLI and MCP, while endpoints returning one-time install commands or secrets stay in the web console; existing automation scripts must be adjusted to the new contract.
 - Removed all remaining OpenResty compatibility layers: node status, health message, connection count, and restart flag fields were renamed to `edge_status`, `edge_message`, `edge_connections`, and `restart_edge_requested`, and legacy engine migration paths, old agent update branches, and historical config aliases were retired.
 - Removed the retired public direct-connection flags from `openflare-compute`; after upgrading, a legacy systemd unit or start command that still passes them fails to start and must be updated first.
