@@ -462,10 +462,36 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(b"original", 503)
         elif self.path == "/empty-origin-error":
             self.answer(b"", 503)
-        elif self.path == "/assets/session.js":
+        elif self.path.startswith("/assets/"):
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
-            self.answer(self.headers.get("Cookie", "anonymous").encode(),
-                        headers=(("Content-Type", "text/javascript; charset=utf-8"),))
+            cookie = self.headers.get("Cookie")
+            headers = [("Content-Type", "text/javascript; charset=utf-8")]
+            if self.path == "/assets/public.js" and not cookie:
+                if any(self.headers.get(name) for name in ("X-Real-IP", "X-Forwarded-For", "Referer")):
+                    self.answer(b"identifying header forwarded", 400)
+                    return
+            elif self.path == "/assets/session.js":
+                headers.extend((("Vary", "Accept-Encoding, cOoKiE"), ("Cache-Control", "public, max-age=60")))
+            elif self.path == "/assets/change.js":
+                if self.server.origins[self.path] == 1:
+                    headers.extend((("ETag", '"shared"'), ("Cache-Control", "public, max-age=60")))
+                elif not cookie:
+                    headers.append(("Cache-Control", "private"))
+                elif self.headers.get("If-None-Match"):
+                    self.answer(b"", 304)
+                    return
+            elif self.path == "/assets/store.js":
+                headers.append(("Cache-Control", "no-store"))
+            elif self.path == "/assets/private.js":
+                headers.append(("Cache-Control", "private"))
+            elif self.path == "/assets/login.js" and not cookie:
+                self.answer(b"sign in", 403)
+                return
+            elif self.path == "/assets/profile.js":
+                headers = [("Content-Type", "application/json")]
+            elif self.path == "/assets/set.js":
+                headers.append(("Set-Cookie", "new=1"))
+            self.answer((cookie or "anonymous").encode(), headers=headers)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1), headers=(("Cache-Control", "public, max-age=60"),))

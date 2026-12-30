@@ -384,7 +384,18 @@ pub fn decode(
         .map(|route| {
             // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
             let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
-            Ok((route.id, hex::encode(Sha256::digest(encoded))))
+            let mut digest = Sha256::new();
+            if !route.is_compute()
+                && route
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.policy == "static")
+            {
+                // A peer running the previous policy may have filled this URL with credentials.
+                digest.update(b"anonymous-static-v1");
+            }
+            digest.update(encoded);
+            Ok((route.id, hex::encode(digest.finalize())))
         })
         .collect::<Result<HashMap<_, _>>>()?;
     let upstream_cursors = Arc::new(

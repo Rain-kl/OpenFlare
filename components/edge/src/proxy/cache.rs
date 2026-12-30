@@ -83,7 +83,7 @@ impl EdgeCache {
         response: &ResponseHeader,
         matched: &MatchedRoute,
         host: &str,
-        changed_vary: bool,
+        invalidate_variants: bool,
     ) {
         let route = matched.route();
         let Some(cache) = route.cache.as_ref().filter(|_| !route.is_pages()) else {
@@ -92,7 +92,7 @@ impl EdgeCache {
         let request = session.req_header();
         let wrote = !request.method.is_safe()
             && (response.status.is_success() || response.status.is_redirection());
-        let invalidate_current = changed_vary
+        let invalidate_current = invalidate_variants
             || (session.cache.enabled()
                 && session.cache.maybe_cache_meta().is_some()
                 && response_rejection(response).is_some());
@@ -128,8 +128,24 @@ impl EdgeCache {
         policy: &CachePolicy,
         route: &RouteCache,
         tuning: Option<&Cache>,
-    ) -> std::result::Result<(), &'static str> {
+        standard_headers: Option<&[CustomHeader]>,
+    ) -> std::result::Result<StaticFetch, &'static str> {
         self.check_request(session.req_header(), policy, route, tuning)?;
+        let mut fetch = StaticFetch::Off;
+        if let Some(headers) = standard_headers {
+            let req = session.req_header();
+            if !public_request(req, headers) {
+                return Err("bypass");
+            }
+            if !static_types(req.uri.path()).is_empty() {
+                fetch = StaticFetch::Anonymous;
+            } else if req.headers.contains_key(header::COOKIE) {
+                return Err("bypass");
+            }
+            if !session.as_downstream_mut().is_body_empty() {
+                return Err("bypass");
+            }
+        }
         let mut timeouts = CacheOptionOverrides::default();
         timeouts.wait_timeout = Some(tuning.map_or_else(
             || Duration::from_secs(5),
@@ -144,7 +160,7 @@ impl EdgeCache {
         session
             .cache
             .set_max_file_size_bytes((max_object * MIB).min(self.max_object_bytes));
-        Ok(())
+        Ok(fetch)
     }
 
     fn check_request(
@@ -243,7 +259,7 @@ pub(super) fn request_prohibits_stale(request: &RequestHeader) -> bool {
         || CacheControl::from_req_headers(request).is_some_and(|control| control.no_store())
 }
 
-fn varies_on(response: &ResponseHeader, name: &str) -> bool {
+pub(super) fn varies_on(response: &ResponseHeader, name: &str) -> bool {
     response.headers.get_all(header::VARY).iter().any(|value| {
         value.to_str().map_or(true, |value| {
             value
@@ -323,7 +339,7 @@ fn path_matches(route: &RouteCache, static_extensions: &[String], path: &str) ->
             !has_dot_dot_segment(path) && route.rules.iter().any(|rule| path.starts_with(rule))
         }
         "suffix" => suffix_matches(path, &route.rules),
-        _ => suffix_matches(path, static_extensions),
+        _ => suffix_matches(path, static_extensions) && !has_dot_dot_segment(path),
     }
 }
 
@@ -510,13 +526,73 @@ pub(super) fn use_validation_vary(
     Ok(())
 }
 
-// Only apply a heuristic lifetime to cookie-bearing assets with a matching media type.
-// A URL suffix alone cannot distinguish a static file from an application response.
-fn static_media(path: &str, media: &str) -> bool {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StaticFetch {
+    #[default]
+    Off,
+    Anonymous,
+    Session,
+}
+
+// A nonstandard header may carry credentials even when Authorization is absent.
+// Such requests must neither read nor populate the public representation.
+fn public_request(req: &RequestHeader, custom: &[CustomHeader]) -> bool {
+    !custom.iter().any(|h| {
+        [
+            "cookie",
+            "authorization",
+            "proxy-authorization",
+            "x-api-key",
+            "x-auth-token",
+            "x-access-token",
+        ]
+        .iter()
+        .any(|name| h.key.eq_ignore_ascii_case(name))
+    }) && req.headers.keys().all(|name| {
+        matches!(
+            name.as_str(),
+            "host"
+                | "connection"
+                | "accept"
+                | "accept-encoding"
+                | "accept-language"
+                | "cache-control"
+                | "pragma"
+                | "cookie"
+                | "origin"
+                | "referer"
+                | "user-agent"
+                | "range"
+                | "if-range"
+                | "if-none-match"
+                | "if-modified-since"
+                | "if-match"
+                | "if-unmodified-since"
+                | "priority"
+                | "dnt"
+                | "te"
+                | "content-length"
+                | "upgrade-insecure-requests"
+                | "sec-gpc"
+                | "sec-fetch-dest"
+                | "sec-fetch-site"
+                | "sec-fetch-mode"
+                | "sec-fetch-user"
+                | "sec-ch-ua"
+                | "sec-ch-ua-platform"
+                | "sec-ch-ua-mobile"
+                | "x-forwarded-for"
+                | "x-forwarded-proto"
+                | "x-real-ip"
+        )
+    })
+}
+
+fn static_types(path: &str) -> &'static [&'static str] {
     let Some((_, ext)) = path.rsplit_once('.') else {
-        return false;
+        return &[];
     };
-    let types: &[&str] = match ext.to_ascii_lowercase().as_str() {
+    match ext.to_ascii_lowercase().as_str() {
         "js" | "mjs" => &[
             "text/javascript",
             "application/javascript",
@@ -526,6 +602,7 @@ fn static_media(path: &str, media: &str) -> bool {
         "woff" => &["font/woff", "application/font-woff"],
         "woff2" => &["font/woff2"],
         "otf" => &["font/otf"],
+        "eot" => &["application/vnd.ms-fontobject"],
         "ttf" => &["font/ttf"],
         "jpg" | "jpeg" => &["image/jpeg"],
         "png" => &["image/png"],
@@ -533,20 +610,42 @@ fn static_media(path: &str, media: &str) -> bool {
         "webp" => &["image/webp"],
         "avif" => &["image/avif"],
         "svg" | "svgz" => &["image/svg+xml"],
-        "ico" => &["image/x-icon", "image/vnd.microsoft.icon"],
+        "ico" | "cur" => &["image/x-icon", "image/vnd.microsoft.icon"],
         "wasm" => &["application/wasm"],
-        _ => return false,
-    };
-    types
+        _ => &[],
+    }
+}
+
+fn media_type(response: &ResponseHeader) -> &str {
+    response
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim()
+}
+
+fn static_media(path: &str, media: &str) -> bool {
+    static_types(path)
         .iter()
         .any(|expected| media.eq_ignore_ascii_case(expected))
+}
+
+pub(super) fn needs_session(path: &str, response: &ResponseHeader) -> bool {
+    !response.status.is_informational()
+        && response.status != http::StatusCode::NOT_MODIFIED
+        && (response.status != http::StatusCode::OK
+            || response_rejection(response).is_some()
+            || varies_on(response, "cookie")
+            || !static_media(path, media_type(response)))
 }
 
 pub(super) fn response_for_request(
     req: &RequestHeader,
     response: &ResponseHeader,
     policy: &CachePolicy,
-    standard: bool,
+    fetch: StaticFetch,
     compute: bool,
     validation: Option<&ResponseHeader>,
     response_delay: Duration,
@@ -592,37 +691,31 @@ pub(super) fn response_for_request(
     }
     let controls = CacheControl::from_resp_headers(&response);
     let path = req.uri.path();
-    let media = response
-        .headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .unwrap_or_default()
-        .trim();
+    let media = media_type(&response);
     let cookie = req.headers.contains_key(header::COOKIE);
+    if fetch != StaticFetch::Off {
+        if response.status != http::StatusCode::OK {
+            return Err("response_status");
+        }
+        if !static_media(path, media) {
+            return Err("response_policy");
+        }
+    }
+    // A response obtained with the original cookie must never become the
+    // public variant, even if the second response omits the original Vary.
+    if fetch == StaticFetch::Session && !varies_on(&response, "cookie") {
+        return Err("response_policy");
+    }
     let static_response = suffix_matches(path, &policy.static_extensions)
         && !media.eq_ignore_ascii_case("text/html")
-        && !media.eq_ignore_ascii_case("application/xhtml+xml");
-    let vary_cookie = standard
-        && static_response
-        && response.status == http::StatusCode::OK
-        && !response.headers.contains_key(header::CACHE_CONTROL)
-        && !response.headers.contains_key(header::EXPIRES)
-        && !has_dot_dot_segment(path)
-        && static_media(path, media);
-    if vary_cookie && !varies_on(&response, "cookie") {
-        // Store the Vary field in the metadata so lookups, including anonymous
-        // requests, must match the original cookie variant before reading the body.
-        response
-            .append_header(header::VARY, "Cookie")
-            .map_err(|_| "invalid_metadata")?;
-    }
+        && !media.eq_ignore_ascii_case("application/xhtml+xml")
+        && (!cookie || fetch != StaticFetch::Off);
     let zero_max_age = controls.as_ref().is_some_and(|control| {
         let s_maxage = control.s_maxage().ok().flatten();
         s_maxage == Some(0) || (s_maxage.is_none() && control.max_age().ok().flatten() == Some(0))
     });
     let defaults = CacheMetaDefaults::new(
-        if static_response && (!cookie || vary_cookie) {
+        if static_response {
             static_ttl
         } else {
             |_| None
@@ -910,74 +1003,53 @@ mod tests {
             Err("authorization")
         );
 
-        // Non-cacheable statuses (401/403/429/500) must be rejected even with public max-age.
         let req = RequestHeader::build("GET", b"/app.js", None).unwrap();
-        for status in [401, 403, 429, 500, 502, 503] {
-            let mut resp = ResponseHeader::build(status, None).unwrap();
-            resp.insert_header("Cache-Control", "public, max-age=60")
-                .unwrap();
-            assert!(
-                response_for_request(&req, &resp, &policy, true, false, None, Duration::ZERO)
-                    .is_err()
-            );
-        }
-
-        // max-age=0 must not inherit 60s default SWR/SIE.
-        let mut zero_resp = ResponseHeader::build(200, None).unwrap();
-        zero_resp
-            .insert_header("Cache-Control", "public, max-age=0")
-            .unwrap();
-        let meta =
-            response_for_request(&req, &zero_resp, &policy, true, false, None, Duration::ZERO)
-                .unwrap();
-        assert_eq!(meta.stale_while_revalidate_sec(), 0);
-        assert_eq!(meta.stale_if_error_sec(), 0);
-
-        // A suffix without a matching media type is insufficient for a cookie request.
-        let mut cookie_req = RequestHeader::build("GET", b"/app.js", None).unwrap();
-        cookie_req.insert_header("Cookie", "sid=secret").unwrap();
-        let plain_js = ResponseHeader::build(200, None).unwrap();
-        assert!(response_for_request(
-            &cookie_req,
-            &plain_js,
-            &policy,
-            true,
-            false,
-            None,
-            Duration::ZERO
-        )
-        .is_err());
-        assert!(
-            response_for_request(&req, &plain_js, &policy, true, false, None, Duration::ZERO)
-                .is_ok()
-        );
-
-        let mut js = plain_js.clone();
-        js.insert_header("Content-Type", "text/javascript; charset=utf-8")
-            .unwrap();
-        js.insert_header("Vary", "Accept-Encoding").unwrap();
-        let check = |resp: &ResponseHeader, standard| {
+        let mut cookie_req = req.clone();
+        cookie_req.insert_header("Cookie", "visitor=a").unwrap();
+        let check = |resp: &ResponseHeader, fetch| {
             response_for_request(
                 &cookie_req,
                 resp,
                 &policy,
-                standard,
+                fetch,
                 false,
                 None,
                 Duration::ZERO,
             )
         };
-        let meta = check(&js, true).unwrap();
+        for status in [401, 403, 429, 500, 502, 503] {
+            let mut resp = ResponseHeader::build(status, None).unwrap();
+            resp.insert_header("Cache-Control", "public, max-age=60")
+                .unwrap();
+            assert_eq!(
+                check(&resp, StaticFetch::Anonymous).err(),
+                Some("response_status")
+            );
+        }
+
+        let mut js = ResponseHeader::build(200, None).unwrap();
+        js.insert_header("Content-Type", "text/javascript; charset=utf-8")
+            .unwrap();
+        js.insert_header("Vary", "Accept-Encoding").unwrap();
+        let meta = check(&js, StaticFetch::Anonymous).unwrap();
         assert!(meta.fresh_until() > SystemTime::now());
         assert!(varies_on(meta.response_header(), "accept-encoding"));
+        assert_eq!(
+            variance(&meta, &cookie_req, &[]),
+            variance(&meta, &req, &[])
+        );
+        assert!(check(&js, StaticFetch::Off).is_err());
+        assert!(check(&js, StaticFetch::Session).is_err());
+        let mut varied = js.clone();
+        varied.append_header("Vary", "Cookie").unwrap();
+        let meta = check(&varied, StaticFetch::Session).unwrap();
         assert_ne!(
             variance(&meta, &cookie_req, &[]),
             variance(&meta, &req, &[])
         );
-        assert!(check(&js, false).is_err());
         for (key, value, reason) in [
-            ("Content-Type", "application/json", "no_freshness"),
-            ("Content-Type", "text/html", "no_freshness"),
+            ("Content-Type", "application/json", "response_policy"),
+            ("Content-Type", "text/html", "response_policy"),
             ("Set-Cookie", "test=1", "set_cookie"),
             ("Cache-Control", "private", "private"),
             ("Cache-Control", "no-store", "response_no_store"),
@@ -985,14 +1057,25 @@ mod tests {
         ] {
             let mut restricted = js.clone();
             restricted.insert_header(key, value).unwrap();
-            assert_eq!(check(&restricted, true).err(), Some(reason));
+            assert_eq!(
+                check(&restricted, StaticFetch::Anonymous).err(),
+                Some(reason)
+            );
         }
         js.insert_header("Cache-Control", "public, max-age=60")
             .unwrap();
+        assert!(check(&js, StaticFetch::Session).is_err());
         assert!(!varies_on(
-            check(&js, true).unwrap().response_header(),
+            check(&js, StaticFetch::Anonymous)
+                .unwrap()
+                .response_header(),
             "cookie"
         ));
+        js.insert_header("Cache-Control", "public, max-age=0")
+            .unwrap();
+        let meta = check(&js, StaticFetch::Anonymous).unwrap();
+        assert_eq!(meta.stale_while_revalidate_sec(), 0);
+        assert_eq!(meta.stale_if_error_sec(), 0);
 
         // Revalidation response carrying Set-Cookie / private / no-store / Vary: * turns uncacheable.
         let mut reval_set_cookie = ResponseHeader::build(304, None).unwrap();
@@ -1000,7 +1083,7 @@ mod tests {
             .insert_header("Set-Cookie", "sid=new")
             .unwrap();
         assert_eq!(response_rejection(&reval_set_cookie), Some("set_cookie"));
-        let mut ok_public = ResponseHeader::build(200, None).unwrap();
+        let mut ok_public = js.clone();
         ok_public
             .insert_header("Cache-Control", "public, max-age=60")
             .unwrap();
@@ -1008,7 +1091,7 @@ mod tests {
             &req,
             &ok_public,
             &policy,
-            true,
+            StaticFetch::Anonymous,
             false,
             Some(&reval_set_cookie),
             Duration::ZERO

@@ -44,7 +44,7 @@ zip 7z gz tar
 ```
 
 > [!NOTE]
-> 普通 Cookie 不会阻止缓存查找。源站已声明有效期时，Edge 沿用源站的缓存指令和 `Vary`。个性化内容应明确返回 `Cache-Control: private` 或 `no-store`。
+> 「标准静态资源」默认让普通 Cookie 请求与匿名请求复用公开文件。带请求体或未识别请求头（例如自定义身份头）的请求跳过缓存。带 Cookie 访问 PDF、压缩包、音视频、源映射文件等其他类型时，Edge 直接回源。
 
 ### 2.2 响应侧可缓存性与默认 TTL（Stage B）
 
@@ -58,7 +58,11 @@ zip 7z gz tar
 
 源站没有提供显式有效期时，默认 TTL 仅适用于后缀匹配的静态资源。HTML 响应和临时跳转需要源站声明有效期。
 
-带 Cookie 的请求仅在「标准静态资源」策略下使用默认有效期。源站需返回 `200`，未设置 `Cache-Control` 和 `Expires`，且路径没有目录穿越片段。JS、MJS、CSS、常用图片、字体和 WebAssembly 的扩展名必须与 `Content-Type` 相符。符合这些条件时，Edge 在缓存元数据中追加 `Vary: Cookie`，保留原有的 `Vary` 字段。匿名请求和不同 Cookie 各自填充缓存，带 Cookie 的变体仅供本节点使用。Cookie 频繁变化会降低复用率。
+普通反向代理使用「标准静态资源」时，JS、MJS、CSS、常用图片、字体和 WebAssembly 文件默认跨用户共享。首次获取和重新验证时，Edge 移除 `Cookie`、`Referer`、`X-Real-IP` 和 `X-Forwarded-For`。只有源站返回 `200`、扩展名与 `Content-Type` 相符且满足上述缓存条件，Edge 才保存文件。源站声明的有效期和 `Vary` 仍然生效。
+
+如果匿名响应要求登录、禁止共享、类型不符或声明 `Vary: Cookie`，Edge 会为带 Cookie 的请求按原会话重试一次。重试预算不足时，Edge 直接按原会话回源。只有源站明确返回 `Vary: Cookie`，Edge 才允许保存带 Cookie 回源的响应，且只供本节点相同 Cookie 的请求使用。已知按 Cookie 区分的文件可直接按原会话回源。
+
+如果同一 URL 会根据登录状态返回不同内容，请在匿名响应和登录响应上都声明 `Vary: Cookie`，或对该路径禁用缓存。否则，登录用户也可能看到已缓存的匿名版本。涉及个人信息的响应应明确返回 `Cache-Control: private` 或 `no-store`。
 
 | 响应状态码 | 默认 Edge TTL |
 | :--- | :--- |

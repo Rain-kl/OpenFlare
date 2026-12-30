@@ -422,14 +422,41 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
 
 
 def _verify_static_cache(smoke: SmokeEdge):
+    def get(path, cookie, *extra):
+        headers = ((f"Cookie: {cookie}",) if cookie else ()) + extra
+        return smoke.request("static.edge.test", path, headers=headers)[::3]
+
+    public = "/assets/public.js"
+    assert get(public, "visitor=a", "Referer: https://static.edge.test/user/1") == (200, "anonymous")
+    wait_for(lambda: get(public, "visitor=b", "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert get(public, None) == (200, "anonymous")
+    assert smoke.origin_server.origins[public] == 1
+    for header in ("Authorization: Bearer fixture", "X-Api-Key: fixture", "X-User: c", "Cache-Control: no-store"):
+        assert get(public, "visitor=c", header) == (200, "visitor=c")
+    assert get(public, "visitor=d") == (200, "anonymous")
+    assert smoke.origin_server.origins[public] == 5
+
     path = "/assets/session.js"
     for cookie in ("visitor=a", "visitor=b", None) * 2:
-        headers = (f"Cookie: {cookie}",) if cookie else ()
-        expected = cookie or "anonymous"
-        assert smoke.request("static.edge.test", path, headers=headers)[::3] == (200, expected)
-        wait_for(lambda: smoke.request("static.edge.test", path,
-                 headers=headers + ("Cache-Control: only-if-cached",))[::3] == (200, expected))
-    assert smoke.origin_server.origins[path] == 3
+        expected = (200, cookie or "anonymous")
+        assert get(path, cookie) == expected
+        wait_for(lambda: get(path, cookie, "Cache-Control: only-if-cached") == expected)
+    # One anonymous discovery request plus one fill per Vary variant.
+    assert smoke.origin_server.origins[path] == 4
+
+    # A forced revalidation discovers a private response. Do not send the
+    # previous public validator on retry or keep serving the old entry.
+    path = "/assets/change.js"
+    assert get(path, None) == (200, "anonymous")
+    wait_for(lambda: get(path, "visitor=b", "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert get(path, "visitor=b", "Cache-Control: no-cache") == (200, "visitor=b")
+    assert get(path, None, "Cache-Control: only-if-cached")[0] == 504
+
+    for name in ("private", "login", "profile", "set", "store"):
+        path = f"/assets/{name}.js"
+        for cookie in ("visitor=a", "visitor=b"):
+            assert get(path, cookie) == (200, cookie), name
+        assert get(path, None, "Cache-Control: only-if-cached")[0] == 504, name
 
 
 def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):

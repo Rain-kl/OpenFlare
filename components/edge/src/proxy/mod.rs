@@ -23,6 +23,7 @@ use crate::{
     telemetry::{AccessLogBuffer, NodeAccessLog, SiteMatch},
 };
 use async_trait::async_trait;
+use cache::StaticFetch;
 use pingora::{
     cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
     proxy::{ProxyHttp, Session},
@@ -36,6 +37,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const RETRY_WITH_SESSION: pingora_error::ErrorType =
+    pingora_error::ErrorType::new("StaticAssetNeedsSession");
 
 #[derive(Debug)]
 pub struct RequestLogContext {
@@ -70,6 +74,7 @@ pub struct RequestLogContext {
     request_bytes: u64,
     response_rate: u64,
     next_response_write: Option<Instant>,
+    static_fetch: StaticFetch,
     cache_request_sent_at: Option<Instant>,
     cache_validation: Option<ResponseHeader>,
     cache_validation_changed_vary: bool,
@@ -120,6 +125,7 @@ impl Default for RequestLogContext {
             request_bytes: 0,
             response_rate: 0,
             next_response_write: None,
+            static_fetch: StaticFetch::Off,
             cache_request_sent_at: None,
             cache_validation: None,
             cache_validation_changed_vary: false,
@@ -286,6 +292,9 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
         client_reused: bool,
     ) -> Box<Error> {
+        if error.etype() == &RETRY_WITH_SESSION {
+            return error;
+        }
         let mut error = error.more_context(format!("Peer: {peer}"));
         if matches!(error.etype(), HTTPStatus(_)) {
             error.set_retry(false);
@@ -320,6 +329,16 @@ impl ProxyHttp for ProxyService {
         error
     }
 
+    fn suppress_proxy_warn_log(
+        &self,
+        _: &Session,
+        _: &Self::CTX,
+        error: &Error,
+        _: pingora::proxy::ProxyWarnLogContext,
+    ) -> bool {
+        error.etype() == &RETRY_WITH_SESSION
+    }
+
     async fn connected_to_upstream(
         &self,
         _: &mut Session,
@@ -350,13 +369,12 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        if response.status.is_server_error() {
-            ctx.failure_reason = Some(if ctx.compute_deployment.is_some() {
-                "compute_response"
-            } else {
-                "origin_response"
-            });
-        }
+        let retry_with_session = ctx.static_fetch == StaticFetch::Anonymous
+            && session
+                .req_header()
+                .headers
+                .contains_key(http::header::COOKIE)
+            && cache::needs_session(session.req_header().uri.path(), response);
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
             ctx.cache_validation_changed_vary =
                 session.cache.maybe_cache_meta().is_some_and(|meta| {
@@ -370,8 +388,25 @@ impl ProxyHttp for ProxyService {
                 response,
                 matched,
                 &ctx.host,
-                ctx.cache_validation_changed_vary,
+                ctx.cache_validation_changed_vary
+                    || (retry_with_session && session.cache.maybe_cache_meta().is_some()),
             );
+        }
+        // Retry this GET against the same origin before exposing the anonymous
+        // response to the client or admitting it to the cache.
+        if retry_with_session {
+            ctx.static_fetch = StaticFetch::Session;
+            ctx.upstream_index -= 1;
+            let mut retry = Error::new(RETRY_WITH_SESSION);
+            retry.set_retry(true);
+            return Err(retry);
+        }
+        if response.status.is_server_error() {
+            ctx.failure_reason = Some(if ctx.compute_deployment.is_some() {
+                "compute_response"
+            } else {
+                "origin_response"
+            });
         }
         if let Some(attempt) = ctx
             .remote_compute
@@ -501,10 +536,18 @@ impl ProxyHttp for ProxyService {
             return Ok(());
         }
         let tuning = site.map(|site| site.cache(node));
-        ctx.cache_reason = self
-            .cache
-            .enable(session, policy, route_cache, tuning.as_ref().or(node))
-            .err();
+        let standard_headers = (route_cache.policy == "static" && !route.is_compute())
+            .then_some(route.custom_headers.as_slice());
+        match self.cache.enable(
+            session,
+            policy,
+            route_cache,
+            tuning.as_ref().or(node),
+            standard_headers,
+        ) {
+            Ok(fetch) => ctx.static_fetch = fetch,
+            Err(reason) => ctx.cache_reason = Some(reason),
+        }
         Ok(())
     }
 
@@ -580,6 +623,12 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
         request: &pingora_http::RequestHeader,
     ) -> Option<pingora::cache::key::HashBinary> {
+        if ctx.static_fetch == StaticFetch::Anonymous
+            && request.headers.contains_key(http::header::COOKIE)
+            && cache::varies_on(meta.response_header(), "cookie")
+        {
+            ctx.static_fetch = StaticFetch::Session;
+        }
         let custom_headers = ctx
             .matched
             .as_ref()
@@ -619,14 +668,11 @@ impl ProxyHttp for ProxyService {
         response: &ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::RespCacheable> {
-        let Some((policy, route)) = ctx.matched.as_ref().and_then(|matched| {
-            matched
-                .snapshot()
-                .config
-                .cache
-                .as_ref()
-                .zip(matched.route().cache.as_ref())
-        }) else {
+        let Some(policy) = ctx
+            .matched
+            .as_ref()
+            .and_then(|matched| matched.snapshot().config.cache.as_ref())
+        else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };
         // Revalidation passes merged cached headers, which can differ from the
@@ -642,7 +688,7 @@ impl ProxyHttp for ProxyService {
                 session.req_header(),
                 response,
                 policy,
-                route.policy == "static",
+                ctx.static_fetch,
                 ctx.compute_release.is_some(),
                 ctx.cache_validation.as_ref(),
                 ctx.cache_request_sent_at
@@ -667,6 +713,34 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> Result<()> {
         self.prepare_upstream_request(session, request, ctx).await?;
+        if !session.cache.enabled() {
+            ctx.static_fetch = StaticFetch::Off;
+        }
+        if ctx.static_fetch == StaticFetch::Anonymous {
+            // Reserve one attempt for an origin that requires the original session.
+            let has_budget = !ctx.origin_attempts_exhausted()
+                && ctx
+                    .node_policy
+                    .as_ref()
+                    .and_then(|p| p.policy.settings.as_ref())
+                    .is_none_or(|s| ctx.upstream_index < s.startup.max_retries);
+            if !has_budget && request.headers.contains_key(http::header::COOKIE) {
+                ctx.static_fetch = StaticFetch::Session;
+            } else {
+                for name in ["cookie", "x-real-ip", "x-forwarded-for", "referer"] {
+                    request.remove_header(name);
+                }
+            }
+        }
+        if ctx.static_fetch == StaticFetch::Session
+            && session
+                .cache
+                .maybe_cache_meta()
+                .is_some_and(|meta| !cache::varies_on(meta.response_header(), "cookie"))
+        {
+            request.remove_header(&http::header::IF_NONE_MATCH);
+            request.remove_header(&http::header::IF_MODIFIED_SINCE);
+        }
         // Preserve Pingora's standard authority validation and protocol
         // selection until the request is prepared. Reuse the adapter on retry.
         if !ctx.transfer_installed {

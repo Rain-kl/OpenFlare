@@ -41,7 +41,7 @@
 
 | 策略 | 适用范围 |
 | --- | --- |
-| **标准静态资源**（默认） | 仅缓存内置静态扩展名，不含 HTML/JSON；带 Cookie 请求仍可命中 |
+| **标准静态资源**（默认） | 匹配内置静态扩展名，不含 HTML 和 JSON。公开的脚本、样式、图片、字体和 WebAssembly 文件默认跨用户共享，源站返回 `Vary: Cookie` 时按 Cookie 隔离 |
 | **所有可缓存 GET** | 不限扩展名；源站动态页须返回 `Cache-Control: private` 或 `no-store` |
 
 响应带 `Set-Cookie` 时不写入缓存，策略规则与故障排查见 [故障排查](./troubleshooting.md#边缘缓存命中率异常)。
