@@ -2,7 +2,7 @@ use super::{ProxyService, RequestLogContext};
 use crate::policy::{self, PolicyDecision, RequestContext};
 use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{
-    ConnectionClosed, HTTPStatus, InternalError, ReadError, WriteError, WriteTimedout,
+    ConnectionClosed, HTTPStatus, InternalError, ReadError, ReadTimedout, WriteError, WriteTimedout,
 };
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
@@ -142,19 +142,7 @@ impl ProxyService {
         error: &Error,
         ctx: &mut RequestLogContext,
     ) -> pingora::proxy::FailToProxy {
-        let status = match error.etype() {
-            HTTPStatus(status) => *status,
-            _ => match error.esource() {
-                pingora::ErrorSource::Upstream => 502,
-                pingora::ErrorSource::Downstream => match error.etype() {
-                    WriteTimedout if session.req_header().version == http::Version::HTTP_2 => 0,
-                    WriteError | ReadError | ConnectionClosed => 0,
-                    _ => 400,
-                },
-                _ if error.etype() == &ConnectionClosed => 0,
-                _ => 500,
-            },
-        };
+        let status = failure_status(error, session.req_header().version);
         if status > 0 && session.as_downstream().response_written().is_none() {
             let page = ctx
                 .matched
@@ -193,6 +181,23 @@ impl ProxyService {
             // on a truncated response. Dropping the H2 stream keeps siblings alive.
             can_reuse_downstream: false,
         }
+    }
+}
+
+fn failure_status(error: &Error, version: http::Version) -> u16 {
+    match error.etype() {
+        HTTPStatus(status) => *status,
+        _ => match error.esource() {
+            pingora::ErrorSource::Upstream => 502,
+            pingora::ErrorSource::Downstream => match error.etype() {
+                ReadTimedout if version == http::Version::HTTP_2 => 408,
+                WriteTimedout if version == http::Version::HTTP_2 => 0,
+                WriteError | ReadError | ConnectionClosed => 0,
+                _ => 400,
+            },
+            _ if error.etype() == &ConnectionClosed => 0,
+            _ => 500,
+        },
     }
 }
 
@@ -535,8 +540,26 @@ impl ProxyService {
 
 #[cfg(test)]
 mod tests {
-    use super::should_compress;
+    use super::{failure_status, should_compress};
+    use pingora::Error;
+    use pingora_error::ErrorType::{HTTPStatus, ReadTimedout, WriteTimedout};
     use pingora_http::ResponseHeader;
+
+    #[test]
+    fn failure_status_maps_downstream_h2_read_timeout_to_408() {
+        let down_read = Error::new_down(ReadTimedout);
+        assert_eq!(failure_status(&down_read, http::Version::HTTP_2), 408);
+        assert_eq!(failure_status(&down_read, http::Version::HTTP_11), 400);
+
+        let up_read = Error::new_up(ReadTimedout);
+        assert_eq!(failure_status(&up_read, http::Version::HTTP_2), 502);
+
+        let down_write = Error::new_down(WriteTimedout);
+        assert_eq!(failure_status(&down_write, http::Version::HTTP_2), 0);
+
+        let status_504 = Error::explain(HTTPStatus(504), "timeout");
+        assert_eq!(failure_status(&status_504, http::Version::HTTP_2), 504);
+    }
 
     #[test]
     fn should_compress_skips_partial_and_already_encoded_responses() {

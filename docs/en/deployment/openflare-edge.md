@@ -70,6 +70,14 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 
 New Linux installations and upgrades using the legacy wildcard pair on TCP ports 80 and 443 try dual-stack sockets at startup. If either check fails, both listeners stay on IPv4. Review IPv6 firewall rules before upgrading. Legacy service arguments cannot distinguish the old defaults from explicitly configured identical addresses. To keep IPv4 only, pass `--http-listen 0.0.0.0:80 --tls-listen 0.0.0.0:443` to the new installer. Custom addresses, custom ports, disabled TLS and HTTP/3 settings are preserved.
 
+## HTTP/2 timeouts
+
+After TLS negotiates HTTP/2, the client has 60 seconds to send the connection preface, including the first SETTINGS frame. Otherwise Edge closes the connection. When h2c is enabled, protocol detection counts toward the same deadline. The deadline ends once Edge receives the complete preface.
+
+Before upstream proxying begins (WAF body inspection and site-auth login POSTs), an HTTP/2 stream that delivers no non-empty body data for 60 seconds before response headers are sent receives `408`, while other streams continue on the same connection. Proxied HTTP/2 request-body reads remain on Pingora 0.9.1's native session path until upstream read-timeout support lands.
+
+An individual HTTP/2 response write defaults to a 60-second limit; matching site performance rules may override it with `downstream_write_timeout`. A stalled write cancels only its stream. The entire download can take longer than the per-write limit. Local policy responses and Pages files use chunks of at most 16 KiB, each with a fresh deadline. Partial flow-control credit does not reset a pending write. Pages OFPD blocks retain their separate 15-second limit.
+
 ## Experimental HTTP/3 ingress (QUIC)
 
 HTTP/3 is disabled by default. To opt in on a test node, pass `--http3-listen 0.0.0.0:443` to `openflare-edge run` or to the Linux installer, alongside an enabled `--tls-listen 0.0.0.0:443`. QUIC negotiates TLS 1.3/ALPN `h3` and uses the existing node-authorized TLS keys. Early data (0-RTT) is disabled; the current Pingora HTTP/1.1/HTTP/2 listeners stay available. The UDP and TCP sockets may share port 443, but the firewall and any container port mapping must explicitly expose **443/udp**. `Alt-Svc` is advertised only when HTTP/3 ingress is enabled.

@@ -1,5 +1,6 @@
 pub(crate) mod cache;
 pub(crate) mod compute_paths;
+mod h2_preface;
 mod http3;
 mod listener;
 mod prebuffer;

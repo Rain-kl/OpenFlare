@@ -28,6 +28,10 @@ type observation struct {
 }
 
 func get(client *http.Client, host, path string) (observation, error) {
+	return getExpect(client, host, path, "http2-fixture /test")
+}
+
+func getExpect(client *http.Client, host, path, want string) (observation, error) {
 	var seen observation
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+host+path, nil)
 	if err != nil {
@@ -45,7 +49,7 @@ func get(client *http.Client, host, path string) (observation, error) {
 	if err != nil {
 		return seen, err
 	}
-	if resp.ProtoMajor != 2 || resp.StatusCode != 200 || string(body) != "http2-fixture /test" {
+	if resp.ProtoMajor != 2 || resp.StatusCode != 200 || string(body) != want {
 		return seen, fmt.Errorf("GET %s: protocol=%s status=%s body=%q", path, resp.Proto, resp.Status, body)
 	}
 	return seen, nil
@@ -233,9 +237,8 @@ func run(client *http.Client, host string, wait time.Duration, resets <-chan tim
 	return nil
 }
 
-// Run these #87 acceptance checks separately when evaluating a new Pingora
-// release. A timeout in the probe is a failure, never a server reset.
-func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
+// A timeout in the probe is a failure, never a server reset.
+func checkPreface(addr string, cfg *tls.Config, wait time.Duration, partial bool) error {
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, cfg)
 	if err != nil {
 		return err
@@ -248,7 +251,13 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 	if err := conn.SetReadDeadline(started.Add(wait)); err != nil {
 		return err
 	}
-	// Consume server SETTINGS without sending the client connection preface.
+	if partial {
+		// Complete the magic string, then stop partway through the first SETTINGS.
+		if _, err := conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00")); err != nil {
+			return err
+		}
+	}
+	// Consume server SETTINGS while waiting for Edge to close.
 	_, err = io.Copy(io.Discard, conn)
 	if err != nil || time.Since(started) < 50*time.Second {
 		return fmt.Errorf("expected server to close before %s, elapsed %s, error %v", wait, time.Since(started), err)
@@ -256,31 +265,53 @@ func checkPreface(addr string, cfg *tls.Config, wait time.Duration) error {
 	return nil
 }
 
-func checkIdleUpload(client *http.Client, host string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func checkIdleLoginUpload(client *http.Client, host, prefix string, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait+10*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer writer.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/progress", reader)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/.openflare/site-auth", reader)
 	if err != nil {
 		return err
 	}
 	req.ContentLength = 100
+	var uploadConn net.Conn
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { uploadConn = info.Conn },
+	}))
 	started := time.Now()
 	done := make(chan error, 1)
 	go func() {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || time.Since(started) < 20*time.Second {
-				err = fmt.Errorf("unexpected response %s after %s", resp.Status, time.Since(started))
+			elapsed := time.Since(started)
+			if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusRequestTimeout || elapsed < 50*time.Second || elapsed > wait+5*time.Second {
+				err = fmt.Errorf("unexpected response %s after %s", resp.Status, elapsed)
 			}
 		}
 		done <- err
 	}()
+	if prefix != "" {
+		// Keep the pipe reader directly closable by net/http on an early 408.
+		if _, err := io.WriteString(writer, prefix); err != nil {
+			return err
+		}
+	}
 	select {
 	case err := <-done:
-		return err
+		if err != nil {
+			return err
+		}
+		after, err := getExpect(client, host, "/.openflare/site-auth", "<form>fixture sign-in </form>")
+		if err != nil {
+			return err
+		}
+		if after.conn != uploadConn || !after.reused {
+			return fmt.Errorf("HTTP/2 connection was lost after the 408")
+		}
+		fmt.Printf("PASS HTTP/2 pre-upstream 408 and connection reuse after %s (%d upload bytes)\n", time.Since(started), len(prefix))
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -289,6 +320,7 @@ func checkIdleUpload(client *http.Client, host string) error {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:443", "isolated Edge TLS listener")
 	host := flag.String("host", "h2-stream.edge.test", "TLS SNI and HTTP authority")
+	authHost := flag.String("auth-host", "", "site-auth host for pre-upstream upload deadline probe")
 	cert := flag.String("ca-cert", "", "temporary local certificate PEM")
 	wait := flag.Duration("wait", 65*time.Second, "bounded response flow-control stall")
 	flag.Parse()
@@ -329,16 +361,23 @@ func main() {
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr}
 	if os.Getenv("OPENFLARE_H2_READ_DEADLINES") == "1" {
-		preface := make(chan error, 1)
+		if *authHost == "" {
+			panic("--auth-host is required when OPENFLARE_H2_READ_DEADLINES=1")
+		}
+		preface, settings := make(chan error, 1), make(chan error, 1)
+		uploadZero, uploadOne := make(chan error, 1), make(chan error, 1)
 		cfg := tr.TLSClientConfig.Clone()
-		go func() { preface <- checkPreface(*addr, cfg, *wait) }()
-		uploadErr := checkIdleUpload(client, *host)
-		prefaceErr := <-preface
-		if uploadErr != nil || prefaceErr != nil {
-			fmt.Fprintf(os.Stderr, "H2 preface: %v, request-body deadline: %v\n", prefaceErr, uploadErr)
+		go func() { preface <- checkPreface(*addr, cfg, *wait, false) }()
+		go func() { settings <- checkPreface(*addr, cfg, *wait, true) }()
+		go func() { uploadZero <- checkIdleLoginUpload(client, *authHost, "", *wait) }()
+		go func() { uploadOne <- checkIdleLoginUpload(client, *authHost, "x", *wait) }()
+		prefaceErr, settingsErr := <-preface, <-settings
+		uploadZeroErr, uploadOneErr := <-uploadZero, <-uploadOne
+		if prefaceErr != nil || settingsErr != nil || uploadZeroErr != nil || uploadOneErr != nil {
+			fmt.Fprintf(os.Stderr, "H2 preface: %v, SETTINGS: %v, login-0B: %v, login-1B: %v\n", prefaceErr, settingsErr, uploadZeroErr, uploadOneErr)
 			os.Exit(1)
 		}
-		fmt.Println("PASS HTTP/2 preface and request-body deadlines")
+		fmt.Println("PASS HTTP/2 preface and pre-upstream body deadlines")
 		return
 	}
 	if err := run(client, *host, *wait, resets); err != nil {

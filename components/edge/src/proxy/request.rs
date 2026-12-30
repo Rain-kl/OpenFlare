@@ -21,6 +21,7 @@ use std::{
 // Scope a blocked HTTP/2 response writer to its own stream. Pingora 0.9.1
 // already honors downstream H2 write timeouts; no core fork is required.
 const H2_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+const H2_PREUPSTREAM_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MAX_INSPECTED_BODY_BYTES: usize = 64 * 1024;
 const COMPUTE_REQUEST_BYTES: u64 = 1 << 20;
@@ -289,6 +290,10 @@ impl ProxyService {
         let mut body_truncated = false;
         let mut replay = None;
         if inspected_body {
+            let h2_body_timeout = session
+                .as_downstream()
+                .is_http2()
+                .then_some(H2_PREUPSTREAM_BODY_IDLE_TIMEOUT);
             let prebuffered = match read_preupstream_waf_body(
                 &self.security,
                 session,
@@ -296,6 +301,7 @@ impl ProxyService {
                 ctx.request_limit,
                 pages_local,
                 &matched.waf_route().site_name,
+                h2_body_timeout,
             )
             .await?
             {
@@ -441,7 +447,12 @@ impl ProxyService {
                     session.respond_error(413).await?;
                     return Ok(true);
                 }
-                while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+                let h2_body_timeout = session
+                    .as_downstream()
+                    .is_http2()
+                    .then_some(H2_PREUPSTREAM_BODY_IDLE_TIMEOUT);
+                let mut upload = prebuffer::Upload::new(h2_body_timeout);
+                while let Some(chunk) = upload.read(session.as_downstream_mut()).await? {
                     if context.body.len().saturating_add(chunk.len()) > MAX_LOGIN_BODY_BYTES {
                         session.respond_error(413).await?;
                         return Ok(true);
@@ -645,6 +656,7 @@ async fn read_preupstream_waf_body(
     request_limit: u64,
     pages_local: bool,
     tenant: &str,
+    upload_timeout: Option<Duration>,
 ) -> Result<PrebufferReadOutcome> {
     let mut reservation = if pages_local {
         None
@@ -667,7 +679,8 @@ async fn read_preupstream_waf_body(
     let mut chunks = VecDeque::new();
     let mut total_read = 0_usize;
     let mut truncated = false;
-    while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+    let mut upload = prebuffer::Upload::new(upload_timeout);
+    while let Some(chunk) = upload.read(session.as_downstream_mut()).await? {
         total_read = total_read.saturating_add(chunk.len());
         if request_limit != 0 && (total_read as u64) > request_limit {
             session.respond_error(413).await?;
@@ -1175,6 +1188,7 @@ mod tests {
             128 * 1024,
             false,
             "ai.example.test",
+            None,
         )
         .await
         .unwrap();

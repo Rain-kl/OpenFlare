@@ -25,6 +25,7 @@ use pingora_http::{RequestHeader, ResponseHeader};
 use std::{
     cell::RefCell,
     collections::VecDeque,
+    future::Future,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -225,6 +226,54 @@ impl Transfer {
 
     fn idle(&self) -> Option<Duration> {
         self.response.get().map_or(self.header, |(body, _)| *body)
+    }
+}
+
+/// Bound idle waits when reading a downstream HTTP/2 body before any upstream
+/// read timeout exists (WAF prebuffering and site-auth login POSTs).
+pub(super) struct Upload {
+    timeout: Option<Duration>,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl Upload {
+    pub(super) fn new(timeout: Option<Duration>) -> Self {
+        Self {
+            timeout,
+            deadline: None,
+        }
+    }
+
+    pub(super) async fn read(&mut self, inner: &mut ServerSession) -> Result<Option<Bytes>> {
+        self.read_future(inner.read_request_body()).await
+    }
+
+    async fn read_future<F>(&mut self, fut: F) -> Result<Option<Bytes>>
+    where
+        F: Future<Output = Result<Option<Bytes>>>,
+    {
+        let Some(timeout) = self.timeout else {
+            return fut.await;
+        };
+        let deadline = *self
+            .deadline
+            .get_or_insert_with(|| tokio::time::Instant::now() + timeout);
+        // Poll the inner body first so ready data/EOF is never aborted after expiry.
+        let chunk = tokio::time::timeout_at(deadline, fut)
+            .await
+            .map_err(|_| pingora::Error::new_down(pingora_error::ErrorType::ReadTimedout))??;
+        match chunk.as_ref() {
+            Some(bytes) if bytes.is_empty() => {
+                // Empty DATA frames must not bypass the deadline once it passes.
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(pingora::Error::new_down(
+                        pingora_error::ErrorType::ReadTimedout,
+                    ));
+                }
+            }
+            _ => self.deadline = None,
+        }
+        Ok(chunk)
     }
 }
 
@@ -795,5 +844,68 @@ mod tests {
         assert!(!downstream.request_summary().is_empty());
         assert!(!downstream.is_upgrade_req());
         assert!(!downstream.was_upgraded());
+    }
+
+    #[tokio::test]
+    async fn upload_allows_ready_data_and_eof_past_deadline_but_rejects_empty() {
+        let past = tokio::time::Instant::now() - Duration::from_secs(1);
+
+        let mut upload = Upload::new(Some(Duration::from_secs(4)));
+        upload.deadline = Some(past);
+        let chunk = upload
+            .read_future(std::future::ready(Ok(Some(Bytes::from_static(b"ok")))))
+            .await
+            .unwrap();
+        assert_eq!(chunk, Some(Bytes::from_static(b"ok")));
+        assert!(upload.deadline.is_none());
+
+        upload.deadline = Some(past);
+        let eof = upload
+            .read_future(std::future::ready(Ok(None)))
+            .await
+            .unwrap();
+        assert!(eof.is_none());
+        assert!(upload.deadline.is_none());
+
+        let future_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        upload.deadline = Some(future_deadline);
+        let empty = upload
+            .read_future(std::future::ready(Ok(Some(Bytes::new()))))
+            .await
+            .unwrap();
+        assert_eq!(empty, Some(Bytes::new()));
+        assert_eq!(upload.deadline, Some(future_deadline));
+
+        upload.deadline = Some(past);
+        let err = upload
+            .read_future(std::future::ready(Ok(Some(Bytes::new()))))
+            .await
+            .unwrap_err();
+        assert_eq!(err.etype(), &pingora_error::ErrorType::ReadTimedout);
+        assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
+    }
+
+    #[tokio::test]
+    async fn upload_preserves_deadline_across_cancelled_poll_and_times_out() {
+        let mut upload = Upload::new(Some(Duration::from_secs(30)));
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let mut pending_read = Box::pin(upload.read_future(std::future::pending()));
+        assert!(std::future::Future::poll(pending_read.as_mut(), &mut cx).is_pending());
+        drop(pending_read);
+        let first_deadline = upload.deadline.expect("deadline must be armed");
+
+        let mut pending_again = Box::pin(upload.read_future(std::future::pending()));
+        assert!(std::future::Future::poll(pending_again.as_mut(), &mut cx).is_pending());
+        drop(pending_again);
+        assert_eq!(upload.deadline, Some(first_deadline));
+
+        upload.deadline = Some(tokio::time::Instant::now() - Duration::from_secs(1));
+        let err = upload
+            .read_future(std::future::pending())
+            .await
+            .unwrap_err();
+        assert_eq!(err.etype(), &pingora_error::ErrorType::ReadTimedout);
+        assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
     }
 }

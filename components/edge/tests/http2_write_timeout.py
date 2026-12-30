@@ -3,8 +3,8 @@
 
 No deployed services or production credentials are accessed. The Go client
 trusts only the test's ephemeral SAN certificate and verifies its hostname.
-Set OPENFLARE_H2_READ_DEADLINES=1 to run the separate preface and upload
-acceptance checks, currently blocked on Pingora 0.9.1.
+Set OPENFLARE_H2_READ_DEADLINES=1 to run the separate preface and pre-upstream
+body deadline checks against the same standard Edge binary.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from smoke_harness import Controller, SmokeEdge, release, route, wait_for
 
 
 HOST = "h2-stream.edge.test"
+AUTH_HOST = "h2-auth.edge.test"
 STALL_SIZE = 32 * 1024 * 1024
 CHUNK = b"x" * (16 * 1024)
 
@@ -63,7 +64,7 @@ def main(binary: Path) -> None:
         subprocess.run(
             ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
              "-subj", f"/CN={HOST}", "-days", "1",
-             "-addext", f"subjectAltName=DNS:{HOST}",
+             "-addext", f"subjectAltName=DNS:{HOST},DNS:{AUTH_HOST}",
              "-out", str(edge.certificate), "-keyout", str(edge.key)],
             check=True, capture_output=True,
         )
@@ -104,9 +105,23 @@ def main(binary: Path) -> None:
                 },
             },
         }
+        read_deadlines = os.environ.get("OPENFLARE_H2_READ_DEADLINES") == "1"
+        routes = [route(edge.origin, 90, HOST)]
+        if read_deadlines:
+            routes.append(
+                route(
+                    edge.origin,
+                    91,
+                    AUTH_HOST,
+                    basic_auth_username="alice",
+                    basic_auth_password="fixture-password",
+                    site_auth_ttl_hours=1,
+                    site_auth_key="a" * 64,
+                )
+            )
         edge.server.active = release(
             2, edge.origin, edge.tls_origin, cert, key,
-            extra_routes=(route(edge.origin, 90, HOST),),
+            extra_routes=tuple(routes),
             extra_groups=(local_stall_group,),
             extra_bindings=({"route_id": 90, "rule_group_ids": [90]},),
         )
@@ -149,10 +164,15 @@ def main(binary: Path) -> None:
             env={**os.environ, "GO111MODULE": "off", "CGO_ENABLED": "0"},
             timeout=70,
         )
+        cmd = [
+            str(helper), "--host", HOST,
+            "--addr", f"127.0.0.1:{edge.tls_port}",
+            "--ca-cert", str(edge.certificate), "--wait", "65s",
+        ]
+        if read_deadlines:
+            cmd.extend(["--auth-host", AUTH_HOST])
         result = subprocess.run(
-            [str(helper), "--host", HOST,
-             "--addr", f"127.0.0.1:{edge.tls_port}",
-             "--ca-cert", str(edge.certificate), "--wait", "65s"],
+            cmd,
             capture_output=True, text=True, timeout=145,
         )
         print(result.stdout, end="", flush=True)
@@ -160,7 +180,7 @@ def main(binary: Path) -> None:
             f"HTTP/2 flow-control regression failed (exit {result.returncode}): "
             f"{result.stdout[-3000:]} {result.stderr[-3000:]}"
         )
-    if os.environ.get("OPENFLARE_H2_READ_DEADLINES") != "1":
+    if not read_deadlines:
         print("ALL_HTTP2_FLOW_CONTROL_ISOLATION_GATES_PASS", flush=True)
 
 

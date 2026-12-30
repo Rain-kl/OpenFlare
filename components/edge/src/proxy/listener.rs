@@ -220,8 +220,10 @@ pub fn run_server(
         }
     }
     let h3_proxy = app.proxy();
-    let mut service =
-        pingora::services::listening::Service::new("OpenFlare HTTP Proxy Service".to_owned(), app);
+    let mut service = pingora::services::listening::Service::new(
+        "OpenFlare HTTP Proxy Service".to_owned(),
+        super::h2_preface::HttpListener(Arc::new(app)),
+    );
     if let Some(startup) = startup {
         service.add_tcp_with_settings(
             &listeners.http.to_string(),
