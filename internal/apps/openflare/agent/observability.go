@@ -188,6 +188,17 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 			TCPRTTUs:       item.TCPRTTUs,
 			OriginTCPRTTUs: item.OriginTCPRTTUs,
 		}
+		if item.CacheStatus == "-" || item.CacheStatus == "BYPASS" {
+			switch item.CacheReason {
+			case "site_disabled", "site_auth", "compute_policy", "site_bypass", "site_no_store",
+				"node_disabled", "method", "authorization", "upgrade", "request_no_store",
+				"path_mismatch", "set_cookie", "vary_all", "private", "response_no_store",
+				"partial_response", "response_status", "invalid_metadata", "no_freshness",
+				"local_response", "response_policy", "too_large", "storage_error", "cache_lock",
+				"origin_error", "only_if_cached", "deferred", "cache_error", "bypass", "incomplete":
+				record.CacheReason = item.CacheReason
+			}
+		}
 		if item.Failure != nil && item.StatusCode >= 500 && item.StatusCode < 600 {
 			attachRequestFailure(record, item.Failure)
 		}

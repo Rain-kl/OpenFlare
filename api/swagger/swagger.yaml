@@ -6269,6 +6269,8 @@ definitions:
     properties:
       bytes_sent:
         type: integer
+      cache_reason:
+        type: string
       cache_status:
         type: string
       created_at:
@@ -6677,6 +6679,8 @@ definitions:
     properties:
       bytes_sent:
         type: integer
+      cache_reason:
+        type: string
       cache_status:
         type: string
       client_ip_source:
@@ -10402,6 +10406,8 @@ definitions:
     properties:
       bytes_sent:
         type: integer
+      cache_reason:
+        type: string
       cache_status:
         type: string
       created_at:
@@ -12490,6 +12496,8 @@ definitions:
       bytes_sent:
         description: body bytes = 已提供数据
         type: integer
+      cache_reason:
+        type: string
       cache_status:
         description: $upstream_cache_status
         type: string

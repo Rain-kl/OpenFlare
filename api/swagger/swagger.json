@@ -46037,6 +46037,9 @@
                 "bytes_sent": {
                     "type": "integer"
                 },
+                "cache_reason": {
+                    "type": "string"
+                },
                 "cache_status": {
                     "type": "string"
                 },
@@ -46652,6 +46655,9 @@
             "properties": {
                 "bytes_sent": {
                     "type": "integer"
+                },
+                "cache_reason": {
+                    "type": "string"
                 },
                 "cache_status": {
                     "type": "string"
@@ -52292,6 +52298,9 @@
                 "bytes_sent": {
                     "type": "integer"
                 },
+                "cache_reason": {
+                    "type": "string"
+                },
                 "cache_status": {
                     "type": "string"
                 },
@@ -55445,6 +55454,9 @@
                 "bytes_sent": {
                     "description": "body bytes = 已提供数据",
                     "type": "integer"
+                },
+                "cache_reason": {
+                    "type": "string"
                 },
                 "cache_status": {
                     "description": "$upstream_cache_status",

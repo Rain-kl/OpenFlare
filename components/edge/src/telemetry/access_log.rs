@@ -2,6 +2,7 @@ use super::detail::{DetailCache, DetailState};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs::{File, OpenOptions, Permissions},
     io::{ErrorKind, Write},
@@ -81,6 +82,8 @@ pub struct NodeAccessLog {
     pub path: String,
     pub user_agent: String,
     pub cache_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_reason: Option<Cow<'static, str>>,
     pub status_code: i32,
     pub bytes_sent: i64,
     pub request_length: i64,
@@ -123,6 +126,10 @@ impl NodeAccessLog {
             + self.path.capacity()
             + self.user_agent.capacity()
             + self.cache_status.capacity()
+            + match &self.cache_reason {
+                Some(Cow::Owned(code)) => code.capacity(),
+                _ => 0,
+            }
             + self.waf.as_ref().map_or(0, |waf| waf.heap_bytes())
             + self
                 .detections
@@ -674,6 +681,7 @@ mod tests {
             path: path.into(),
             user_agent: "curl/8".into(),
             cache_status: "-".into(),
+            cache_reason: None,
             status_code: 200,
             bytes_sent: 123,
             request_length: 45,

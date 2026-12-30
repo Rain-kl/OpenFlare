@@ -63,6 +63,7 @@ func TestRequestSearch(t *testing.T) {
 		require.NoError(t, db.Create(&flowOne).Error)
 		require.NoError(t, db.Create(&flowTwo).Error)
 		row := m.NodeAccessLog{ID: 101, LoggedAt: now, NodeID: "test", Host: "example.test", Path: "/one?PRIVATE", RemoteAddr: "192.0.2.1", RequestID: requestID, HTTPMethod: "POST", StatusCode: 200, DetailState: "collected",
+			CacheStatus: "-", CacheReason: "method",
 			WAFAudit:  `{"request":{"message":"PRIVATE"},"raw_units":7,"display_score":33.5,"actual_action":"observe"}`,
 			WAFAction: "observed", DetectionCount: 2, SecurityEvents: []m.RequestSecurityEvent{
 				{EventID: first, RuleID: &rule, FlowID: 1, FlowNodeID: "one", Reason: "rule", RuleLevel: "observe"},
@@ -252,6 +253,7 @@ func TestRequestSearch(t *testing.T) {
 		okOnly := lookup("status_class=2xx", http.StatusOK)
 		require.EqualValues(t, 1, okOnly.TotalRecord)
 		require.Equal(t, 200, okOnly.Items[0].StatusCode)
+		require.Equal(t, "method", okOnly.Items[0].CacheReason)
 		lookup("status_class=9xx", http.StatusBadRequest)
 		lookup("status_class=5xx&status_code=502", http.StatusBadRequest)
 		summary := lookup("http_method=POST&remote_addr=192.0.2.1&waf_action=all&rule_id=101&detail_state=collected", http.StatusOK)

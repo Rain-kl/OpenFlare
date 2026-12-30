@@ -60,7 +60,7 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 	}
 	return chBatchInsert(ctx, s, query, len(logs), func(batch driver.Batch, now time.Time) error {
 		// Append consumes the arguments synchronously, so only the current row needs storage.
-		const rowCapacity = 34 // 33 request fields plus rollup_input on import
+		const rowCapacity = 35 // 34 request fields plus rollup_input on import
 		row := make([]any, 0, rowCapacity)
 		for i := range logs {
 			logItem := &logs[i]
@@ -102,6 +102,7 @@ func (s *clickhouseLogStore) insertRequestRows(ctx context.Context, logs []analy
 				logItem.ErrorReason,
 				logItem.ErrorOrigin,
 				logItem.OriginAttempts,
+				logItem.CacheReason,
 			)
 			if imported {
 				row = append(row, uint8(0))

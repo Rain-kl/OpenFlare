@@ -202,7 +202,7 @@ function RequestRows({
                 {visible.includes('cache') && (
                   <TableCell className='text-muted-foreground max-sm:order-3'>
                     <span className='sm:sr-only'>{t('cache')}: </span>
-                    <CacheOutcomeBadge status={row.cache_status} />
+                    <CacheOutcomeBadge item={row} />
                   </TableCell>
                 )}
                 {visible.includes('waf_action') && (

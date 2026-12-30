@@ -60,6 +60,7 @@ def _verify_core_routing_and_auth(smoke: SmokeEdge):
         row for heartbeat in server.heartbeats for row in heartbeat["access_logs"]
         if row["path"] == "/origin-error"
     ), None))
+    assert failed["cache_reason"] == "site_disabled"
     assert failed["failure"] == {
         "reason": "origin_response", "origin": smoke.origin.removeprefix("http://"), "attempts": 1,
     }
@@ -420,6 +421,17 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     assert server.pulls.count("sites.v1") == 1
 
 
+def _verify_static_cache(smoke: SmokeEdge):
+    path = "/assets/session.js"
+    for cookie in ("visitor=a", "visitor=b", None) * 2:
+        headers = (f"Cookie: {cookie}",) if cookie else ()
+        expected = cookie or "anonymous"
+        assert smoke.request("static.edge.test", path, headers=headers)[::3] == (200, expected)
+        wait_for(lambda: smoke.request("static.edge.test", path,
+                 headers=headers + ("Cache-Control: only-if-cached",))[::3] == (200, expected))
+    assert smoke.origin_server.origins[path] == 3
+
+
 def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     request = smoke.request
     server = smoke.server
@@ -460,6 +472,7 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
                              headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/cache-test")[0] == 200
     assert smoke.origin_server.origins["/cache-test"] == 1
+    _verify_static_cache(smoke)
     for bucket in ("first", "second"):
         hostname = f"{bucket}.buckets.edge.test"
         status, _, _, body = wait_for(lambda h=hostname: request(h))

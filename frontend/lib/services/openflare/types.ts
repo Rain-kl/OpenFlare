@@ -993,6 +993,7 @@ export interface AccessLogItem {
   path: string;
   user_agent: string;
   cache_status: string;
+  cache_reason?: string;
   status_code: number;
   bytes_sent: number;
   request_length: number;

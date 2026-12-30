@@ -88,6 +88,7 @@ struct Index {
 
 #[derive(Clone)]
 struct Record {
+    local_only: bool,
     id: CacheEntryId,
     revision: u64,
     metadata: Arc<(Vec<u8>, Vec<u8>)>,
@@ -329,6 +330,7 @@ impl HttpStorage {
         key: CompactCacheKey,
         metadata: (Vec<u8>, Vec<u8>),
         declared_length: Option<usize>,
+        local_only: bool,
         resource: Option<ResourceStamp>,
     ) -> Option<Admission> {
         if resource.as_ref().is_some_and(|stamp| !stamp.is_current()) {
@@ -346,6 +348,7 @@ impl HttpStorage {
         let id = CacheEntryId::new(index.next);
         index.pending.insert(key, id);
         Some(Admission {
+            local_only,
             id,
             metadata,
             declared_length,
@@ -593,6 +596,7 @@ impl HttpStorage {
                 index.next += 1;
                 let id = CacheEntryId::new(index.next);
                 let record = Record {
+                    local_only: false,
                     id,
                     revision: 0,
                     metadata: Arc::new(serialized_meta),
@@ -679,7 +683,10 @@ impl HttpStorage {
                 None
             }?;
             let entry = index.entries.get(&lookup_key)?;
-            if entry.length > max_bytes || entry.blocks.len() > max_bytes.div_ceil(BLOCK_SIZE) {
+            if entry.local_only
+                || entry.length > max_bytes
+                || entry.blocks.len() > max_bytes.div_ceil(BLOCK_SIZE)
+            {
                 return None;
             }
             (
@@ -771,6 +778,13 @@ impl Storage for HttpStorage {
         _: &SpanHandle,
     ) -> Result<MissHandler> {
         let resource = key.extensions.get::<ResourceStamp>().cloned();
+        // The primary Vary slot can be read without specifying a variant. Never
+        // export a cookie-bound body to a peer, even on that initial lookup.
+        let local_only = super::varies_on(meta.response_header(), "cookie")
+            && !key
+                .extensions
+                .get::<LookupPolicy>()
+                .is_some_and(|p| p.distributed_allowed);
         let key = key.to_compact();
         let admission = self.reserve_fill(
             key.clone(),
@@ -778,6 +792,7 @@ impl Storage for HttpStorage {
             meta.headers()
                 .get(http::header::CONTENT_LENGTH)
                 .and_then(|value| value.to_str().ok()?.parse().ok()),
+            local_only,
             resource,
         );
         Ok(Box::new(Miss::new(self, key, admission)))
@@ -871,6 +886,7 @@ impl Storage for HttpStorage {
 }
 
 struct Admission {
+    local_only: bool,
     id: CacheEntryId,
     metadata: (Vec<u8>, Vec<u8>),
     declared_length: Option<usize>,
@@ -994,6 +1010,7 @@ impl HandleMiss for Miss {
             || !index.insert(
                 self.key.clone(),
                 Record {
+                    local_only: admission.local_only,
                     id: admission.id,
                     revision: 0,
                     metadata: Arc::new(admission.metadata),
@@ -1903,6 +1920,40 @@ mod tests {
         let mut a_secret = CacheKey::new("secret-cookie", "");
         storage_a.bind_request(&mut a_secret, 11, [8u8; 16], allowed_policy);
         assert!(storage_a.lookup(&a_secret, &trace).await.unwrap().is_none());
+
+        // A cookie variant can occupy the primary slot. No peer may fetch that body.
+        let mut cookie_header = ResponseHeader::build(200, None).unwrap();
+        cookie_header.insert_header("Vary", "Cookie").unwrap();
+        let mut cookie_meta =
+            CacheMeta::new(now + Duration::from_secs(60), now, 0, 0, cookie_header);
+        cookie_meta.set_variance_key(var_key);
+        let mut cookie_key = CacheKey::new("cookie-variant", "");
+        storage_b.bind_request(
+            &mut cookie_key,
+            11,
+            [9; 16],
+            LookupPolicy {
+                distributed_allowed: false,
+                ..allowed_policy
+            },
+        );
+        let mut fill = storage_b
+            .get_miss_handler(&cookie_key, &cookie_meta, &trace)
+            .await
+            .unwrap();
+        fill.write_body(Bytes::from_static(b"local"), true)
+            .await
+            .unwrap();
+        fill.finish().await.unwrap();
+        assert!(storage_b
+            .lookup(&cookie_key, &trace)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(storage_b
+            .serve_peer_get(cookie_key.to_compact(), 1024)
+            .await
+            .is_none());
 
         // 3. Async write-invalidation broadcast removes locally admitted entry on node-a.
         storage_b.notify_write(10, resource, true);

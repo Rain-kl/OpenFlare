@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { CacheOutcomeBadge } from './cache-outcome-badge';
 import { RequestFailureSummary } from './request-failure-summary';
 import { useState } from 'react';
 
@@ -16,12 +17,7 @@ import type { AccessLogItem } from '@/lib/services/openflare';
 import { formatDateTime } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
 
-import {
-  cacheOutcomeLabel,
-  formatRequestTimeMs,
-  formatTcpRttUs,
-  resolveCacheOutcome,
-} from './access-log-utils';
+import { formatRequestTimeMs, formatTcpRttUs } from './access-log-utils';
 
 function DetailField({
   label,
@@ -127,12 +123,7 @@ export function AccessLogDetailDialog({
               label={t('detail.cache')}
               value={
                 <div className='flex flex-wrap items-center gap-2'>
-                  <Badge variant='outline' className='text-[10px]'>
-                    {cacheOutcomeLabel(
-                      resolveCacheOutcome(activeItem.cache_status),
-                      (key) => t(key),
-                    )}
-                  </Badge>
+                  <CacheOutcomeBadge item={activeItem} detail />
                   <span className='font-mono text-xs text-muted-foreground'>
                     {activeItem.cache_status || '—'}
                   </span>

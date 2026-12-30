@@ -462,6 +462,10 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(b"original", 503)
         elif self.path == "/empty-origin-error":
             self.answer(b"", 503)
+        elif self.path == "/assets/session.js":
+            self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
+            self.answer(self.headers.get("Cookie", "anonymous").encode(),
+                        headers=(("Content-Type", "text/javascript; charset=utf-8"),))
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1), headers=(("Cache-Control", "public, max-age=60"),))
@@ -811,6 +815,7 @@ def release(
             },
         ),
         route(origin, 6, "cache.edge.test", cache_enabled=True, cache_policy="all"),
+        route(origin, 14, "static.edge.test", cache_enabled=True, cache_policy="static"),
         route(origin, 7, "waf.edge.test"),
         route(origin, 8, "strict.edge.test"),
         route(origin, 9, "observe.edge.test"),
@@ -895,7 +900,7 @@ def release(
             "assets": {
                 "certificates": {"1": {"cert_pem": certificate, "cert_sha256": cert_sha256}},
                 "origin_error_html": "<h1>{{host}} {{status}}</h1>",
-                "static_cache_extensions": ["css"],
+                "static_cache_extensions": ["css", "js"],
             },
         }
     )

@@ -46044,6 +46044,9 @@ const docTemplate = `{
                 "bytes_sent": {
                     "type": "integer"
                 },
+                "cache_reason": {
+                    "type": "string"
+                },
                 "cache_status": {
                     "type": "string"
                 },
@@ -46659,6 +46662,9 @@ const docTemplate = `{
             "properties": {
                 "bytes_sent": {
                     "type": "integer"
+                },
+                "cache_reason": {
+                    "type": "string"
                 },
                 "cache_status": {
                     "type": "string"
@@ -52299,6 +52305,9 @@ const docTemplate = `{
                 "bytes_sent": {
                     "type": "integer"
                 },
+                "cache_reason": {
+                    "type": "string"
+                },
                 "cache_status": {
                     "type": "string"
                 },
@@ -55452,6 +55461,9 @@ const docTemplate = `{
                 "bytes_sent": {
                     "description": "body bytes = 已提供数据",
                     "type": "integer"
+                },
+                "cache_reason": {
+                    "type": "string"
                 },
                 "cache_status": {
                     "description": "$upstream_cache_status",

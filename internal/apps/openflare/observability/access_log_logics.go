@@ -66,6 +66,7 @@ type AccessLogView struct {
 	Path          string    `json:"path"`
 	UserAgent     string    `json:"user_agent"`
 	CacheStatus   string    `json:"cache_status"`
+	CacheReason   string    `json:"cache_reason,omitempty"`
 	StatusCode    int       `json:"status_code"`
 	BytesSent     int64     `json:"bytes_sent"`
 	RequestLength int64     `json:"request_length"`
@@ -669,6 +670,7 @@ func buildAccessLogView(item *model.OpenFlareAccessLog, nodeNames map[string]str
 		Path:          item.Path,
 		UserAgent:     item.UserAgent,
 		CacheStatus:   item.CacheStatus,
+		CacheReason:   item.CacheReason,
 		StatusCode:    item.StatusCode,
 		BytesSent:     item.BytesSent,
 		RequestLength: item.RequestLength,

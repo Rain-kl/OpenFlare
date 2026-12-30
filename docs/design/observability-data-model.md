@@ -92,6 +92,7 @@ NodePayload (schema_version=3, engine="pingora")
 | `host` | `string` | 请求 Host（用于 Zone 归属） |
 | `path` | `string` | 只保留路径，不含查询串和片段。普通记录最多 100 字符，WAF 审计最多 2048 字符 |
 | `user_agent` | `string` | User-Agent（入库截断至 `512` 字符） |
+| `cache_reason` | `string` | 可选。仅在 `cache_status` 为 `-` 或 `BYPASS` 时记录阻止缓存的原因，如 `path_mismatch`、`set_cookie`、`private`、`response_no_store`、`no_freshness`、`too_large`。主控只接收已知原因码，不保存原始请求头或响应头。旧日志留空。 |
 | `cache_status` | `string` | 缓存阶段：`HIT`、`HIT_MESH`、`PAGES_HIT`、`PAGES_MESH`、`PAGES_MISS`、`MISS`、`BYPASS`、`EXPIRED`、`STALE`、`UPDATING`、`REVALIDATED`、`-` |
 | `status_code` | `int` | 最终 HTTP 响应状态码 |
 | `bytes_sent` | `int64` | 响应体交付字节数（业务口径「已提供数据」） |
@@ -113,7 +114,7 @@ NodePayload (schema_version=3, engine="pingora")
 ### 3.1 `of_node_access_logs`（L1 业务明细，默认 90 天保留）
 
 * **ClickHouse 主键排序**：`ORDER BY (node_id, logged_at, remote_addr, host, path, status_code)`，明细由应用定期清理。
-* **核心列**：`id`、`node_id`、`logged_at`、`remote_addr`、`region`、`host`、`path`、`user_agent`、`cache_status`、`status_code`、`bytes_sent`、`request_length`、`request_time_ms`、`waf_action`、`waf_audit`、`client_asn`、`tcp_rtt_us`、`created_at`。
+* **核心列**：`id`、`node_id`、`logged_at`、`remote_addr`、`region`、`host`、`path`、`user_agent`、`cache_status`、`cache_reason`、`status_code`、`bytes_sent`、`request_length`、`request_time_ms`、`waf_action`、`waf_audit`、`client_asn`、`tcp_rtt_us`、`created_at`。
 * **访问小时（三库）**：`of_access_log_hourly` 按 `(node_id, hour, host)` 汇总请求数、服务端错误数与双向字节数，各数据库均保留 90 天。趋势查询合并本库和已转移的小时来源，详见[日志存储解耦](./logstore.md)。
 
 ### 3.2 `of_node_metric_snapshots`（L3 主机快照，默认 30 天保留）

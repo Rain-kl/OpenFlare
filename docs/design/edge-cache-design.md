@@ -44,7 +44,7 @@ zip 7z gz tar
 ```
 
 > [!NOTE]
-> 请求携带常规站点 Cookie 时，请求侧**不会**单纯因 Cookie 跳过 `static` 等可缓存路径；个性化防泄密由响应侧的 `Set-Cookie` 与源站 `Cache-Control` 闸门保证。
+> 普通 Cookie 不会阻止缓存查找。源站已声明有效期时，Edge 沿用源站的缓存指令和 `Vary`。个性化内容应明确返回 `Cache-Control: private` 或 `no-store`。
 
 ### 2.2 响应侧可缓存性与默认 TTL（Stage B）
 
@@ -57,6 +57,8 @@ zip 7z gz tar
 * `only-if-cached` 只使用可直接复用的缓存响应，未命中返回 `504`。`304` 显式改变 `Vary` 时，本次验证的响应随附新规则，原 URL 的旧变体失效，后续请求按新规则重新填充。
 
 源站没有提供显式有效期时，默认 TTL 仅适用于后缀匹配的静态资源。HTML 响应和临时跳转需要源站声明有效期。
+
+带 Cookie 的请求仅在「标准静态资源」策略下使用默认有效期。源站需返回 `200`，未设置 `Cache-Control` 和 `Expires`，且路径没有目录穿越片段。JS、MJS、CSS、常用图片、字体和 WebAssembly 的扩展名必须与 `Content-Type` 相符。符合这些条件时，Edge 在缓存元数据中追加 `Vary: Cookie`，保留原有的 `Vary` 字段。匿名请求和不同 Cookie 各自填充缓存，带 Cookie 的变体仅供本节点使用。Cookie 频繁变化会降低复用率。
 
 | 响应状态码 | 默认 Edge TTL |
 | :--- | :--- |

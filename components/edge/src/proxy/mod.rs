@@ -74,6 +74,7 @@ pub struct RequestLogContext {
     cache_validation: Option<ResponseHeader>,
     cache_validation_changed_vary: bool,
     pages_api: Option<Box<url::Url>>,
+    cache_reason: Option<&'static str>,
     pages_cache_status: Option<&'static str>,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
@@ -123,6 +124,7 @@ impl Default for RequestLogContext {
             cache_validation: None,
             cache_validation_changed_vary: false,
             pages_api: None,
+            cache_reason: None,
             pages_cache_status: None,
             origin_error_body: None,
             origin_error_replaced: false,
@@ -464,11 +466,16 @@ impl ProxyHttp for ProxyService {
             return Ok(());
         };
         let route = matched.route();
+        if route.is_pages() {
+            return Ok(());
+        }
         let (Some(policy), Some(route_cache)) = (&matched.snapshot().config.cache, &route.cache)
         else {
+            ctx.cache_reason = Some("site_disabled");
             return Ok(());
         };
-        if route.is_pages() || route.site_auth_ttl_hours != 0 || route.basic_auth_enabled {
+        if route.site_auth_ttl_hours != 0 || route.basic_auth_enabled {
+            ctx.cache_reason = Some("site_auth");
             return Ok(());
         }
         if route.is_compute()
@@ -478,6 +485,7 @@ impl ProxyHttp for ProxyService {
                 .is_none_or(|release| release.rolling)
                 || !cache::allows_compute_request(session.req_header()))
         {
+            ctx.cache_reason = Some("compute_policy");
             return Ok(());
         }
         let performance = ctx
@@ -489,11 +497,14 @@ impl ProxyHttp for ProxyService {
             .as_deref()
             .or(route.performance.as_deref());
         if site.is_some_and(|s| s.cache_bypass == Some(true)) {
+            ctx.cache_reason = Some("site_bypass");
             return Ok(());
         }
         let tuning = site.map(|site| site.cache(node));
-        self.cache
-            .enable(session, policy, route_cache, tuning.as_ref().or(node));
+        ctx.cache_reason = self
+            .cache
+            .enable(session, policy, route_cache, tuning.as_ref().or(node))
+            .err();
         Ok(())
     }
 
@@ -608,33 +619,45 @@ impl ProxyHttp for ProxyService {
         response: &ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::RespCacheable> {
-        let Some(policy) = ctx
-            .matched
-            .as_ref()
-            .and_then(|matched| matched.snapshot().config.cache.as_ref())
-        else {
+        let Some((policy, route)) = ctx.matched.as_ref().and_then(|matched| {
+            matched
+                .snapshot()
+                .config
+                .cache
+                .as_ref()
+                .zip(matched.route().cache.as_ref())
+        }) else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };
         // Revalidation passes merged cached headers, which can differ from the
         // upstream 304. Decide storage against the actual representation.
-        if ctx.request_policy.as_ref().is_some_and(|p| {
+        let result = if ctx.request_policy.as_ref().is_some_and(|p| {
             p.response_settings(session.req_header(), response)
                 .cache_no_store
                 == Some(true)
         }) {
-            return Ok(pingora::cache::RespCacheable::Uncacheable(
-                pingora::cache::NoCacheReason::OriginNotCache,
-            ));
-        }
-        Ok(cache::response(
-            session,
-            response,
-            policy,
-            ctx.compute_release.is_some(),
-            ctx.cache_validation.as_ref(),
-            ctx.cache_request_sent_at
-                .map_or(Duration::ZERO, |sent| sent.elapsed()),
-        ))
+            Err("site_no_store")
+        } else {
+            cache::response_for_request(
+                session.req_header(),
+                response,
+                policy,
+                route.policy == "static",
+                ctx.compute_release.is_some(),
+                ctx.cache_validation.as_ref(),
+                ctx.cache_request_sent_at
+                    .map_or(Duration::ZERO, |sent| sent.elapsed()),
+            )
+        };
+        Ok(match result {
+            Ok(meta) => pingora::cache::RespCacheable::Cacheable(meta),
+            Err(reason) => {
+                ctx.cache_reason = Some(reason);
+                pingora::cache::RespCacheable::Uncacheable(
+                    pingora::cache::NoCacheReason::OriginNotCache,
+                )
+            }
+        })
     }
 
     async fn upstream_request_filter(
@@ -707,6 +730,10 @@ impl ProxyHttp for ProxyService {
         // Derive legacy seconds and precise UTC time from the same clock read.
         // Keep using the monotonic clock for elapsed request time.
         let logged_at_unix_us = unix_micros_now();
+        let (cache_status, cache_reason) = match ctx.pages_cache_status {
+            Some(status) => (status, None),
+            None => cache::outcome(session, ctx.cache_reason),
+        };
         let log = NodeAccessLog {
             failure: ctx.request_failure(status, error),
             request_id: std::mem::take(&mut ctx.request_id),
@@ -725,10 +752,8 @@ impl ProxyHttp for ProxyService {
                     .unwrap_or_else(|| self.access_logs.details.inactive_state()),
             ),
             user_agent: std::mem::take(&mut ctx.user_agent),
-            cache_status: ctx
-                .pages_cache_status
-                .unwrap_or_else(|| cache::status(session))
-                .to_owned(),
+            cache_status: cache_status.to_owned(),
+            cache_reason: cache_reason.map(std::borrow::Cow::Borrowed),
             status_code: i32::from(status),
             bytes_sent: downstream.body_bytes_sent() as i64,
             request_length: (downstream.body_bytes_read() + ctx.request_header_bytes) as i64,

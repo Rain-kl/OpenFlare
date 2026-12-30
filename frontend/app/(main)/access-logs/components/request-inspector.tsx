@@ -73,7 +73,7 @@ function RequestOverview({ item }: { item: RequestSummary }) {
           { label: t('status_code'), value: item.status_code },
           {
             label: t('cache'),
-            value: <CacheOutcomeBadge status={item.cache_status} />,
+            value: <CacheOutcomeBadge item={item} detail />,
           },
           { label: t('duration'), value: item.request_time_ms },
           {

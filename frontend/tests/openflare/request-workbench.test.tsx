@@ -195,7 +195,17 @@ it('keeps rows collapsed until selected and loads protected details only on dema
               },
             ],
           }
-        : page,
+        : {
+            ...page,
+            items: [
+              sample,
+              {
+                ...page.items[1],
+                cache_status: '-',
+                cache_reason: 'path_mismatch',
+              },
+            ],
+          },
     );
   const read = vi.spyOn(AccessLogService, 'inspectDetail').mockResolvedValue({
     query: 'token=raw-secret&id=1',
@@ -285,6 +295,9 @@ it('keeps rows collapsed until selected and loads protected details only on dema
   expect(read).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('{"page":3,"password":"raw"}')).toBeVisible();
   await user.click(screen.getByTestId(`request-row-toggle-${other}`));
+  expect(await screen.findByTestId('cache-reason')).toHaveTextContent(
+    messages.accessLogs.cacheReason.path_mismatch,
+  );
   const failure = await screen.findByTestId('request-failure');
   expect(failure).toHaveTextContent(t.failure.origin_dns);
   expect(failure).toHaveTextContent('c1:10881');

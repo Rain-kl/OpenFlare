@@ -24,7 +24,11 @@ HTTP 索引按字节预算执行 LRU 淘汰。访问只更新 LRU 顺序，条�
 
 Pingora 完成响应准入后，Edge 用上游 `Age`、`Date` 与请求到响应耗时修正 Age 基准与过期时间；相对有效期从该基准起算，`Expires` 用 `Date` 计算有效期；OFC 直接使用修正后的时间，不重复扣除年龄。`304` 复用 Pingora 的合并与条件验证流程，单独替换这次响应的 `Age` 与 `Date`。`no-cache` 禁止两种陈旧响应路径；后台重验证接 Pingora 的陈旧响应回调并继续遵守响应元数据窗口。
 
-状态白名单：200/203/204/30x/404/405/410/414/501。`max-age=0` / `s-maxage=0` 禁用默认 60 秒 SWR/SIE；`Proxy-Authorization` 旁路；`Cookie` 禁用启发式 `static_ttl`；自定义覆盖头纳入 `Vary`；`304` 返回 `Set-Cookie` / `private` / `no-store` / `Vary: *` 时立即驱逐旧缓存并透传 `Set-Cookie`。SWR 后台子请求跳过 WAF / PoW / 限流与重复访问日志。`only-if-cached` 在代理尝试回源之前终止，既有本机或邻居命中继续可用。
+状态白名单：200/203/204/30x/404/405/410/414/501。`max-age=0` / `s-maxage=0` 禁用默认 60 秒 SWR/SIE；`Proxy-Authorization` 旁路；自定义覆盖头纳入 `Vary`；`304` 返回 `Set-Cookie` / `private` / `no-store` / `Vary: *` 时立即驱逐旧缓存并透传 `Set-Cookie`。SWR 后台子请求跳过 WAF / PoW / 限流与重复访问日志。`only-if-cached` 在代理尝试回源之前终止，既有本机或邻居命中继续可用。
+
+标准静态策略允许携带 Cookie 的 GET 在源站没有 `Cache-Control` 和 `Expires` 时复用类型匹配的 200 静态资源。仅按后缀跨会话共享会混用个性化内容。只在携带 Cookie 的响应上补 `Vary` 也不安全，匿名填充会替换主变体，后续登录请求可能读到匿名版本。因此两类请求都要在缓存元数据中补 `Vary: Cookie`，带 Cookie 的变体禁止邻居读取。每个 Cookie 组合都占用索引和容量，源站明确声明可共享有效期的响应沿用源站策略。
+
+代理按最终缓存阶段记录 `cache_reason`。准入和响应过滤只记录固定原因码，保留原有的缓存锁释放语义。普通 `MISS`、命中和 Pages 缓存结果不附加原因。
 
 ### 缓存键
 

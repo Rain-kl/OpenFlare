@@ -176,7 +176,7 @@ export function DetailTab({
                       {item.path}
                     </TableCell>
                     <TableCell>
-                      <CacheOutcomeBadge status={item.cache_status} />
+                      <CacheOutcomeBadge item={item} />
                     </TableCell>
                     <TableCell>
                       <Badge variant='outline' className='text-[10px]'>

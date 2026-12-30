@@ -77,7 +77,10 @@ func TestAccessFailureProjection(t *testing.T) {
         {"status_code":500,"failure":{"reason":"waf_failed","origin":"user:secret@example.org:80/path?token=unsafe"}},
         {"status_code":502,"failure":{"reason":"raw secret"}},
         {"status_code":200,"failure":{"reason":"origin_dns","origin":"c1:80"}},
-        {"status_code":502}
+        {"status_code":502},
+        {"status_code":200,"cache_status":"-","cache_reason":"set_cookie"},
+        {"status_code":200,"cache_status":"-","cache_reason":"arbitrary private data"},
+        {"status_code":200,"cache_status":"HIT","cache_reason":"private"}
     ]`), &logs))
 	for _, readback := range []bool{false, true} {
 		rows, err := buildAccessRecords(t.Context(), "node", logs, time.Now(), nil, false, readback)
@@ -89,6 +92,9 @@ func TestAccessFailureProjection(t *testing.T) {
 		require.Equal(t, "[::1]:8080", rows[1].ErrorOrigin)
 		require.Equal(t, "waf_failed", rows[2].ErrorReason)
 		require.Empty(t, rows[2].ErrorOrigin)
+		require.Equal(t, "set_cookie", rows[6].CacheReason)
+		require.Empty(t, rows[7].CacheReason)
+		require.Empty(t, rows[8].CacheReason)
 		for _, row := range rows[3:] {
 			require.Empty(t, row.ErrorReason)
 			require.Empty(t, row.ErrorOrigin)

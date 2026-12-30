@@ -24,6 +24,11 @@ sidebar: false
 >
 >[4.4.3] 主控不再内嵌 SmartDNS（移除 Go DNS 引擎、托管子进程与 `smartdns.*` / `SMARTDNS_*` 启动配置）。使用 SmartDNS 须先部署独立 `openflare-dns` 实例，再将 `53` 端口切换至独立实例并删除控制台遗留的 `embedded` 记录。详见 [v4.4.3 升级说明](./upgrade/v4.4.3.md)。
 
+## [Unreleased]
+
+- 优化 Edge 的「标准静态资源」策略。源站未设置缓存头时，带 Cookie 的请求也能在同一节点复用类型匹配的 JS、CSS、图片、字体和 WebAssembly 文件。不同 Cookie 与匿名请求分别缓存。
+- 访问日志新增未缓存原因。升级主控和 Edge 后，悬停在新请求的「未缓存」标签上或展开请求，即可查看路径未匹配、源站禁止缓存、文件过大等原因。
+
 ## [v4.4.3] - 2026-12-28
 
 ### ✨ 新功能
