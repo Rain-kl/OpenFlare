@@ -58,7 +58,9 @@ zip 7z gz tar
 
 源站没有提供显式有效期时，默认 TTL 仅适用于后缀匹配的静态资源。HTML 响应和临时跳转需要源站声明有效期。
 
-普通反向代理使用「标准静态资源」时，JS、MJS、CSS、常用图片、字体和 WebAssembly 文件默认跨用户共享。首次获取和重新验证时，Edge 移除 `Cookie`、`Referer`、`X-Real-IP` 和 `X-Forwarded-For`。只有源站返回 `200`、扩展名与 `Content-Type` 相符且满足上述缓存条件，Edge 才保存文件。源站声明的有效期和 `Vary` 仍然生效。
+普通反向代理使用「标准静态资源」时，JS、MJS、CSS、常用图片、字体和 WebAssembly 文件默认跨用户共享。首次获取和重新验证共享文件时，Edge 移除 `Cookie`，保留原有的来源头和访客 IP 转发规则。只有源站返回 `200`、扩展名与 `Content-Type` 相符且满足上述缓存条件，Edge 才保存文件。源站声明的有效期和 `Vary` 仍然生效。
+
+即使源站未声明 `Vary`，Edge 也按完整的 `Referer` 和 `Origin` 区分缓存。来源页的路径或查询串发生变化，或请求缺少来源头，都可能需要重新回源。源站在 `Vary` 中指定 `X-Real-IP` 或 `X-Forwarded-For` 时，Edge 不缓存该响应。若源站需要逐次校验 IP、签名有效期或访问权限，请对相应路径禁用缓存。
 
 如果匿名响应要求登录、禁止共享、类型不符或声明 `Vary: Cookie`，Edge 会为带 Cookie 的请求按原会话重试一次。重试预算不足时，Edge 直接按原会话回源。只有源站明确返回 `Vary: Cookie`，Edge 才允许保存带 Cookie 回源的响应，且只供本节点相同 Cookie 的请求使用。已知按 Cookie 区分的文件可直接按原会话回源。
 

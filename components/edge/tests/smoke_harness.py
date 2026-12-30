@@ -466,10 +466,14 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             cookie = self.headers.get("Cookie")
             headers = [("Content-Type", "text/javascript; charset=utf-8")]
-            if self.path == "/assets/public.js" and not cookie:
-                if any(self.headers.get(name) for name in ("X-Real-IP", "X-Forwarded-For", "Referer")):
-                    self.answer(b"identifying header forwarded", 400)
+            if self.path == "/assets/protected.js":
+                if (self.headers.get("Referer") != "https://static.edge.test/page?allow=1"
+                        or self.headers.get("Origin") or not self.headers.get("X-Real-IP")
+                        or not self.headers.get("X-Forwarded-For")):
+                    self.answer(b"forbidden", 403)
                     return
+            elif self.path == "/assets/ip.js":
+                headers.append(("Vary", "Accept-Encoding, X-Real-IP"))
             elif self.path == "/assets/session.js":
                 headers.extend((("Vary", "Accept-Encoding, cOoKiE"), ("Cache-Control", "public, max-age=60")))
             elif self.path == "/assets/change.js":

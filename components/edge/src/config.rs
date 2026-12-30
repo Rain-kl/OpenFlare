@@ -385,14 +385,9 @@ pub fn decode(
             // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
             let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
             let mut digest = Sha256::new();
-            if !route.is_compute()
-                && route
-                    .cache
-                    .as_ref()
-                    .is_some_and(|cache| cache.policy == "static")
-            {
-                // A peer running the previous policy may have filled this URL with credentials.
-                digest.update(b"anonymous-static-v1");
+            if route.uses_standard_cache() {
+                // Do not reuse entries from peers that ignored hotlink checks.
+                digest.update(b"anonymous-static-v2");
             }
             digest.update(encoded);
             Ok((route.id, hex::encode(digest.finalize())))
@@ -607,6 +602,14 @@ impl Route {
 
     pub fn is_compute(&self) -> bool {
         self.upstream_type == "compute"
+    }
+
+    pub fn uses_standard_cache(&self) -> bool {
+        !self.is_compute()
+            && self
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.policy == "static")
     }
 
     pub fn is_tunnel(&self) -> bool {

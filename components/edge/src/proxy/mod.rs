@@ -536,7 +536,8 @@ impl ProxyHttp for ProxyService {
             return Ok(());
         }
         let tuning = site.map(|site| site.cache(node));
-        let standard_headers = (route_cache.policy == "static" && !route.is_compute())
+        let standard_headers = route
+            .uses_standard_cache()
             .then_some(route.custom_headers.as_slice());
         match self.cache.enable(
             session,
@@ -578,6 +579,7 @@ impl ProxyHttp for ProxyService {
             if ctx.https { "https" } else { "http" },
             &ctx.host,
             release_namespace.as_deref().unwrap_or(route_revision),
+            route.uses_standard_cache(),
         );
         let local_only = ctx
             .request_policy
@@ -668,10 +670,10 @@ impl ProxyHttp for ProxyService {
         response: &ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::RespCacheable> {
-        let Some(policy) = ctx
+        let Some((policy, route)) = ctx
             .matched
             .as_ref()
-            .and_then(|matched| matched.snapshot().config.cache.as_ref())
+            .and_then(|matched| Some((matched.snapshot().config.cache.as_ref()?, matched.route())))
         else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };
@@ -683,6 +685,14 @@ impl ProxyHttp for ProxyService {
                 == Some(true)
         }) {
             Err("site_no_store")
+        } else if route.uses_standard_cache()
+            && (cache::varies_on_client_ip(response)
+                || ctx
+                    .cache_validation
+                    .as_ref()
+                    .is_some_and(cache::varies_on_client_ip))
+        {
+            Err("response_policy")
         } else {
             cache::response_for_request(
                 session.req_header(),
@@ -727,9 +737,7 @@ impl ProxyHttp for ProxyService {
             if !has_budget && request.headers.contains_key(http::header::COOKIE) {
                 ctx.static_fetch = StaticFetch::Session;
             } else {
-                for name in ["cookie", "x-real-ip", "x-forwarded-for", "referer"] {
-                    request.remove_header(name);
-                }
+                request.remove_header(&http::header::COOKIE);
             }
         }
         if ctx.static_fetch == StaticFetch::Session

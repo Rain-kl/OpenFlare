@@ -269,6 +269,12 @@ pub(super) fn varies_on(response: &ResponseHeader, name: &str) -> bool {
     })
 }
 
+// The proxy sets these after lookup, so the incoming header values cannot
+// identify the IP variant seen by the origin.
+pub(super) fn varies_on_client_ip(response: &ResponseHeader) -> bool {
+    varies_on(response, "x-real-ip") || varies_on(response, "x-forwarded-for")
+}
+
 fn response_rejection(response: &ResponseHeader) -> Option<&'static str> {
     if response.headers.contains_key(header::SET_COOKIE) {
         return Some("set_cookie");
@@ -463,7 +469,13 @@ fn invalidation_targets(
     targets
 }
 
-pub(super) fn key(request: &RequestHeader, scheme: &str, host: &str, digest: &str) -> CacheKey {
+pub(super) fn key(
+    request: &RequestHeader,
+    scheme: &str,
+    host: &str,
+    digest: &str,
+    standard: bool,
+) -> CacheKey {
     let target = raw_request_target(request);
     let mut raw = Vec::with_capacity(digest.len() + scheme.len() + host.len() + target.len() + 3);
     raw.extend_from_slice(digest.as_bytes());
@@ -473,6 +485,15 @@ pub(super) fn key(request: &RequestHeader, scheme: &str, host: &str, digest: &st
     raw.extend_from_slice(host.as_bytes());
     raw.push(b'|');
     raw.extend_from_slice(target);
+    if standard {
+        // Separate hotlink checks before lookup and miss coalescing, even if
+        // the origin omits Vary. Keep invalidation scoped to the whole URL.
+        for name in ["referer", "origin"] {
+            let values = vary_values(request, name);
+            raw.extend_from_slice(&values);
+            raw.extend_from_slice(&(values.len() as u64).to_be_bytes());
+        }
+    }
     // Keep URL/query out of storage logs while omitting per-node capacity bounds so
     // heterogeneous edge peers compute identical keys and enforce size caps on admission.
     CacheKey::new(hash_key(raw), "")
@@ -912,18 +933,18 @@ mod tests {
     fn cache_keys_isolate_host_query_snapshot_across_heterogeneous_nodes() {
         let request = RequestHeader::build("GET", b"/route?ticket=secret", None).unwrap();
         let other = RequestHeader::build("GET", b"/route?ticket=other", None).unwrap();
-        let base = key(&request, "https", "one.example", "snapshot-a");
+        let base = key(&request, "https", "one.example", "snapshot-a", true);
         for changed in [
-            key(&request, "http", "one.example", "snapshot-a"),
-            key(&request, "https", "two.example", "snapshot-a"),
-            key(&other, "https", "one.example", "snapshot-a"),
-            key(&request, "https", "one.example", "snapshot-b"),
+            key(&request, "http", "one.example", "snapshot-a", true),
+            key(&request, "https", "two.example", "snapshot-a", true),
+            key(&other, "https", "one.example", "snapshot-a", true),
+            key(&request, "https", "one.example", "snapshot-b", true),
         ] {
             assert_ne!(base.combined(), changed.combined());
         }
         assert_eq!(
             base.combined(),
-            key(&request, "https", "one.example", "snapshot-a").combined()
+            key(&request, "https", "one.example", "snapshot-a", true).combined()
         );
         assert_eq!(base.primary_key().len(), 16);
     }
@@ -1157,8 +1178,8 @@ mod tests {
         let encoded = RequestHeader::build("GET", b"/assets/a%2Fb", None).unwrap();
         let plain = RequestHeader::build("GET", b"/assets/a/b", None).unwrap();
         assert_ne!(
-            key(&encoded, "https", "example.com", "r1").combined(),
-            key(&plain, "https", "example.com", "r1").combined()
+            key(&encoded, "https", "example.com", "r1", true).combined(),
+            key(&plain, "https", "example.com", "r1", true).combined()
         );
 
         assert!(!path_matches(&route, &policy.static_extensions, "/assets/../secret"));

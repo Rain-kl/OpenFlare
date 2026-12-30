@@ -427,7 +427,7 @@ def _verify_static_cache(smoke: SmokeEdge):
         return smoke.request("static.edge.test", path, headers=headers)[::3]
 
     public = "/assets/public.js"
-    assert get(public, "visitor=a", "Referer: https://static.edge.test/user/1") == (200, "anonymous")
+    assert get(public, "visitor=a") == (200, "anonymous")
     wait_for(lambda: get(public, "visitor=b", "Cache-Control: only-if-cached") == (200, "anonymous"))
     assert get(public, None) == (200, "anonymous")
     assert smoke.origin_server.origins[public] == 1
@@ -435,6 +435,19 @@ def _verify_static_cache(smoke: SmokeEdge):
         assert get(public, "visitor=c", header) == (200, "visitor=c")
     assert get(public, "visitor=d") == (200, "anonymous")
     assert smoke.origin_server.origins[public] == 5
+
+    path = "/assets/protected.js"
+    allowed = "Referer: https://static.edge.test/page?allow=1"
+    assert get(path, "visitor=a", allowed) == (200, "anonymous")
+    wait_for(lambda: get(path, "visitor=b", allowed, "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert smoke.origin_server.origins[path] == 1
+    for headers in ((), ("Referer: https://other.test/",), ("Referer: https://static.edge.test/page?allow=0",),
+                    (allowed, "Origin: https://other.test")):
+        assert get(path, None, *headers)[0] == 403, headers
+
+    path = "/assets/ip.js"
+    assert get(path, None)[0] == 200
+    assert get(path, None, "Cache-Control: only-if-cached")[0] == 504
 
     path = "/assets/session.js"
     for cookie in ("visitor=a", "visitor=b", None) * 2:
