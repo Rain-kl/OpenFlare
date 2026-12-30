@@ -386,8 +386,8 @@ pub fn decode(
             let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
             let mut digest = Sha256::new();
             if route.uses_standard_cache() {
-                // Do not reuse entries from peers that ignored hotlink checks.
-                digest.update(b"anonymous-static-v2");
+                // Keep peers with different source partitioning rules separate.
+                digest.update(b"anonymous-static-v3");
             }
             digest.update(encoded);
             Ok((route.id, hex::encode(digest.finalize())))

@@ -436,8 +436,18 @@ def _verify_static_cache(smoke: SmokeEdge):
     assert get(public, "visitor=d") == (200, "anonymous")
     assert smoke.origin_server.origins[public] == 5
 
-    path = "/assets/protected.js"
     allowed = "Referer: https://static.edge.test/page?allow=1"
+    path = "/assets/shared.js"
+    assert get(path, "visitor=one", allowed) == (200, "anonymous")
+    cached = "Cache-Control: only-if-cached"
+    wait_for(lambda: get(path, "visitor=two", cached, "Referer: https://STATIC.edge.test:443/other?a=2")
+             == (200, "anonymous"))
+    assert smoke.origin_server.origins[path] == 1
+    for headers in ((), ("Referer: https://other.test/",), ("Referer: http://static.edge.test/",),
+                    ("Referer: https://static.edge.test:8443/",), (allowed, "Origin: https://other.test")):
+        assert get(path, None, cached, *headers)[0] == 504, headers
+
+    path = "/assets/protected.js"
     assert get(path, "visitor=a", allowed) == (200, "anonymous")
     wait_for(lambda: get(path, "visitor=b", allowed, "Cache-Control: only-if-cached") == (200, "anonymous"))
     assert smoke.origin_server.origins[path] == 1

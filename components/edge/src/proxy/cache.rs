@@ -469,6 +469,24 @@ fn invalidation_targets(
     targets
 }
 
+// Only normalize the primary key. Vary: Referer still uses the full header.
+fn referer_origin(request: &RequestHeader) -> Option<String> {
+    let mut values = request.headers.get_all(header::REFERER).iter();
+    let raw = values.next()?.to_str().ok()?;
+    let (_, rest) = raw.split_once("://")?;
+    if values.next().is_some() || rest.starts_with('/') || raw.contains('\\') {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
 pub(super) fn key(
     request: &RequestHeader,
     scheme: &str,
@@ -486,10 +504,11 @@ pub(super) fn key(
     raw.push(b'|');
     raw.extend_from_slice(target);
     if standard {
-        // Separate hotlink checks before lookup and miss coalescing, even if
-        // the origin omits Vary. Keep invalidation scoped to the whole URL.
-        for name in ["referer", "origin"] {
-            let values = vary_values(request, name);
+        // Unknown or repeated Referer values retain their exact partitions.
+        let source = referer_origin(request)
+            .map(String::into_bytes)
+            .unwrap_or_else(|| vary_values(request, "referer"));
+        for values in [source, vary_values(request, "origin")] {
             raw.extend_from_slice(&values);
             raw.extend_from_slice(&(values.len() as u64).to_be_bytes());
         }

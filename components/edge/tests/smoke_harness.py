@@ -467,6 +467,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             cookie = self.headers.get("Cookie")
             headers = [("Content-Type", "text/javascript; charset=utf-8")]
             if self.path == "/assets/protected.js":
+                headers.append(("Vary", "Accept-Encoding, ReFeReR"))
                 if (self.headers.get("Referer") != "https://static.edge.test/page?allow=1"
                         or self.headers.get("Origin") or not self.headers.get("X-Real-IP")
                         or not self.headers.get("X-Forwarded-For")):
