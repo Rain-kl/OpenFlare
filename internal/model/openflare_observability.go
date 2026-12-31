@@ -77,6 +77,8 @@ type OpenFlareAccessLog struct {
 	Path           string    `json:"path" gorm:"size:2048"`
 	UserAgent      string    `json:"user_agent" gorm:"column:user_agent;size:512"`
 	CacheStatus    string    `json:"cache_status" gorm:"column:cache_status;size:32"`
+	OriginFetched  bool      `json:"origin_fetched,omitempty" gorm:"column:origin_fetched"`
+	OriginBytes    uint64    `json:"origin_bytes,omitempty" gorm:"column:origin_bytes"`
 	CacheReason    string    `json:"cache_reason,omitempty" gorm:"column:cache_reason;size:32"`
 	StatusCode     int       `json:"status_code" gorm:"index"`
 	BytesSent      int64     `json:"bytes_sent" gorm:"column:bytes_sent;not null;default:0"`

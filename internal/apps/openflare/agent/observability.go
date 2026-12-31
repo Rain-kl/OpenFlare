@@ -188,6 +188,10 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 			TCPRTTUs:       item.TCPRTTUs,
 			OriginTCPRTTUs: item.OriginTCPRTTUs,
 		}
+		if item.OriginFetched {
+			record.OriginFetched = true
+			record.OriginBytes = min(item.OriginBytes, uint64(1<<63-1))
+		}
 		if item.CacheStatus == "-" || item.CacheStatus == "BYPASS" {
 			switch item.CacheReason {
 			case "site_disabled", "site_auth", "compute_policy", "site_bypass", "site_no_store",
@@ -195,7 +199,10 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 				"path_mismatch", "set_cookie", "vary_all", "private", "response_no_store",
 				"partial_response", "response_status", "invalid_metadata", "no_freshness",
 				"local_response", "response_policy", "too_large", "storage_error", "cache_lock",
-				"origin_error", "only_if_cached", "deferred", "cache_error", "bypass", "incomplete":
+				"origin_error", "only_if_cached", "deferred", "cache_error", "bypass", "incomplete",
+				"shared_cache_not_declared", "origin_auth_required", "unrecognized_request_header", "sensitive_cookie",
+				"vary_cookie", "vary_client_ip", "vary_unsupported", "content_type_mismatch",
+				"cache_excluded", "access_policy_changed", "signed_resource":
 				record.CacheReason = item.CacheReason
 			}
 		}

@@ -10002,14 +10002,44 @@
             "cache_enabled": {
               "type": "boolean"
             },
+            "cache_exclude_paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cache_extra_vary_headers": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "cache_policy": {
               "type": "string"
+            },
+            "cache_public_paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cache_query_mode": {
+              "type": "string"
+            },
+            "cache_query_params": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "cache_rules": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "cache_share_scope": {
+              "type": "string"
             },
             "custom_header_names": {
               "items": {
@@ -10045,6 +10075,18 @@
             },
             "redirect_http": {
               "type": "boolean"
+            },
+            "signed_url_bind_client_ip": {
+              "type": "boolean"
+            },
+            "signed_url_enabled": {
+              "type": "boolean"
+            },
+            "signed_url_paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"
@@ -10722,6 +10764,21 @@
         }
       },
       {
+        "name": "cache_exclude_paths",
+        "in": "body",
+        "description": "Replacement excluded cache path prefixes that always bypass reads and writes.",
+        "schema": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      {
         "name": "cache_policy",
         "in": "body",
         "description": "Cache policy: static, all, suffix, path_prefix, or path_exact.",
@@ -10737,6 +10794,21 @@
         }
       },
       {
+        "name": "cache_public_paths",
+        "in": "body",
+        "description": "Replacement public resource path prefixes used by the public_paths share scope.",
+        "schema": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      {
         "name": "cache_rules",
         "in": "body",
         "description": "Replacement custom cache rules (empty array clears rules when permitted).",
@@ -10749,6 +10821,19 @@
           "maxItems": 256,
           "minItems": 0,
           "type": "array"
+        }
+      },
+      {
+        "name": "cache_share_scope",
+        "in": "body",
+        "description": "Cache sharing scope: origin_explicit, public_paths, or edge_protected.",
+        "schema": {
+          "enum": [
+            "origin_explicit",
+            "public_paths",
+            "edge_protected"
+          ],
+          "type": "string"
         }
       },
       {

@@ -386,6 +386,70 @@ export function validateCacheRules(
   return null;
 }
 
+export function normalizeCacheShareScope(
+  scope: string | undefined | null,
+  enabled = true,
+): 'origin_explicit' | 'public_paths' | 'edge_protected' {
+  if (!enabled) {
+    return 'origin_explicit';
+  }
+  const value = (scope || '').trim();
+  if (value === 'public_paths' || value === 'edge_protected') {
+    return value;
+  }
+  return 'origin_explicit';
+}
+
+export function hasCachePathTraversal(raw: string): boolean {
+  const hasTraversal = (candidate: string) =>
+    candidate.includes('\\') ||
+    candidate.split('/').some((seg) => seg === '.' || seg === '..');
+  if (hasTraversal(raw)) {
+    return true;
+  }
+  try {
+    const decoded = decodeURIComponent(raw);
+    return decoded !== raw && hasTraversal(decoded);
+  } catch {
+    return false;
+  }
+}
+
+export function validateCachePathRule(
+  rule: string,
+  t: TranslateFn,
+): string | null {
+  const trimmed = rule.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.includes('://') ||
+    /\s/.test(trimmed)
+  ) {
+    return t('validation.invalidCachePath', { rule: trimmed });
+  }
+  if (hasCachePathTraversal(trimmed)) {
+    return t('validation.invalidCachePathTraversal', { rule: trimmed });
+  }
+  return null;
+}
+
+export function validateCachePathList(
+  paths: string[],
+  required: boolean,
+  t: TranslateFn,
+): string | null {
+  if (required && paths.length === 0) {
+    return t('validation.cachePublicPathsRequired');
+  }
+  for (const item of paths) {
+    const error = validateCachePathRule(item, t);
+    if (error) {
+      return error;
+    }
+  }
+  return null;
+}
+
 export function buildPayloadFromRoute(
   route: ProxyRouteItem,
   overrides: Partial<ProxyRouteMutationPayload>,
@@ -427,6 +491,12 @@ export function buildPayloadFromRoute(
       return policy;
     })(),
     cache_rules: route.cache_rule_list ?? [],
+    cache_share_scope: normalizeCacheShareScope(
+      route.cache_share_scope,
+      route.cache_enabled,
+    ),
+    cache_public_paths: route.cache_public_path_list ?? [],
+    cache_exclude_paths: route.cache_exclude_path_list ?? [],
     custom_headers: route.custom_header_list ?? [],
     basic_auth_enabled: route.basic_auth_enabled,
     site_auth_ttl_hours: route.site_auth_ttl_hours ?? 0,

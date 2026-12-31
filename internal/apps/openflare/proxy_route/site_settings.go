@@ -31,6 +31,12 @@ type SettingsPatch struct {
 	CachePolicy *string `json:"cache_policy,omitempty" enums:"static,all,suffix,path_prefix,path_exact"`
 	// Replace custom cache rules; an empty array clears the rules when permitted by the cache policy.
 	CacheRules *[]string `json:"cache_rules,omitempty"`
+	// Cache sharing scope: origin_explicit, public_paths, or edge_protected.
+	CacheShareScope *string `json:"cache_share_scope,omitempty" enums:"origin_explicit,public_paths,edge_protected"`
+	// Replace public resource path prefixes used by the public_paths share scope.
+	CachePublicPaths *[]string `json:"cache_public_paths,omitempty"`
+	// Replace excluded cache path prefixes that always bypass reads and writes.
+	CacheExcludePaths *[]string `json:"cache_exclude_paths,omitempty"`
 	// Replace custom response headers; an empty array clears them.
 	CustomHeaders *[]CustomHeaderInput `json:"custom_headers,omitempty"`
 	// Update site-specific connection, bandwidth, and request limits. Omitted limits are preserved.
@@ -95,11 +101,12 @@ func applySettingsPatch(ctx context.Context, route *cpsite.ProxyRoute, patch Set
 	if err := validateSettingsTLS(ctx, route, patch.EnableHTTPS); err != nil {
 		return nil, err
 	}
-	if patch.CacheEnabled != nil || patch.CachePolicy != nil || patch.CacheRules != nil {
+	if patch.CacheEnabled != nil || patch.CachePolicy != nil || patch.CacheRules != nil ||
+		patch.CacheShareScope != nil || patch.CachePublicPaths != nil || patch.CacheExcludePaths != nil {
 		if err := applyCachePatch(route, patch); err != nil {
 			return nil, err
 		}
-		fields = append(fields, "CacheEnabled", "CachePolicy", "CacheRules")
+		fields = append(fields, "CacheEnabled", "CachePolicy", "CacheRules", "CacheShareScope", "CachePublicPaths", "CacheExcludePaths")
 	}
 	if patch.CustomHeaders != nil {
 		headers, err := normalizeCustomHeaders(*patch.CustomHeaders)
@@ -159,6 +166,9 @@ func applyCachePatch(route *cpsite.ProxyRoute, patch SettingsPatch) error {
 	if patch.CachePolicy != nil {
 		route.CachePolicy = *patch.CachePolicy
 	}
+	if patch.CacheShareScope != nil {
+		route.CacheShareScope = *patch.CacheShareScope
+	}
 	rules, err := decodeStoredCacheRules(route.CacheRules)
 	if err != nil && patch.CacheRules == nil {
 		return err
@@ -166,7 +176,33 @@ func applyCachePatch(route *cpsite.ProxyRoute, patch SettingsPatch) error {
 	if patch.CacheRules != nil {
 		rules = *patch.CacheRules
 	}
+	publicPaths, err := decodeStoredCachePublicPaths(route.CachePublicPaths)
+	if err != nil && patch.CachePublicPaths == nil {
+		return err
+	}
+	if patch.CachePublicPaths != nil {
+		publicPaths = *patch.CachePublicPaths
+	}
+	excludePaths, err := decodeStoredCacheExcludePaths(route.CacheExcludePaths)
+	if err != nil && patch.CacheExcludePaths == nil {
+		return err
+	}
+	if patch.CacheExcludePaths != nil {
+		excludePaths = *patch.CacheExcludePaths
+	}
 	rules, err = normalizeCacheRules(route.CacheEnabled, route.CachePolicy, rules)
+	if err != nil {
+		return invalidSiteSettings(err)
+	}
+	scope, err := normalizeCacheShareScope(route.CacheEnabled, route.CacheShareScope)
+	if err != nil {
+		return invalidSiteSettings(err)
+	}
+	publicPaths, err = normalizeCachePublicPaths(route.CacheEnabled, scope, publicPaths)
+	if err != nil {
+		return invalidSiteSettings(err)
+	}
+	excludePaths, err = normalizeCacheExcludePaths(route.CacheEnabled, excludePaths)
 	if err != nil {
 		return invalidSiteSettings(err)
 	}
@@ -174,8 +210,19 @@ func applyCachePatch(route *cpsite.ProxyRoute, patch SettingsPatch) error {
 	if err != nil {
 		return err
 	}
+	rawPublic, err := json.Marshal(publicPaths)
+	if err != nil {
+		return err
+	}
+	rawExclude, err := json.Marshal(excludePaths)
+	if err != nil {
+		return err
+	}
 	route.CacheRules = string(raw)
+	route.CachePublicPaths = string(rawPublic)
+	route.CacheExcludePaths = string(rawExclude)
 	route.CachePolicy = normalizeCachePolicy(route.CacheEnabled, route.CachePolicy)
+	route.CacheShareScope = scope
 	return nil
 }
 

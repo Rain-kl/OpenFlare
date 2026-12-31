@@ -38,6 +38,7 @@ const (
 	proxyRouteCachePolicySuffix     = "suffix"
 	proxyRouteCachePolicyPathPrefix = "path_prefix"
 	proxyRouteCachePolicyPathExact  = "path_exact"
+	maxCacheScopePaths              = 128
 	proxyRouteSchemeHTTP            = "http"
 	proxyRouteSchemeHTTPS           = "https"
 	originURIPathQueryParts         = 2
@@ -489,12 +490,112 @@ func normalizeCachePathRules(rules []string, allowPrefix bool) ([]string, error)
 	return normalized, nil
 }
 
+func normalizeCacheShareScope(enabled bool, raw string) (string, error) {
+	if !enabled {
+		return "", nil
+	}
+	scope := strings.TrimSpace(strings.ToLower(raw))
+	switch scope {
+	case "", edgeconfig.CacheShareScopeOriginExplicit:
+		return edgeconfig.CacheShareScopeOriginExplicit, nil
+	case edgeconfig.CacheShareScopePublicPaths, edgeconfig.CacheShareScopeEdgeProtected:
+		return scope, nil
+	default:
+		return "", badRequestError(errProxyRouteCacheShareScope)
+	}
+}
+
+func displayCacheShareScope(enabled bool, raw string) string {
+	if !enabled {
+		return ""
+	}
+	return edgeconfig.NormalizeCacheShareScope(raw)
+}
+
+func hasPathTraversalSegment(raw string) bool {
+	containsTraversal := func(candidate string) bool {
+		if strings.Contains(candidate, `\`) {
+			return true
+		}
+		for seg := range strings.SplitSeq(candidate, "/") {
+			if seg == "." || seg == ".." {
+				return true
+			}
+		}
+		return false
+	}
+	if containsTraversal(raw) {
+		return true
+	}
+	decoded, err := url.PathUnescape(raw)
+	return err == nil && decoded != raw && containsTraversal(decoded)
+}
+
+func normalizeCacheScopePaths(paths []string, requireNonEmpty bool, emptyErr string) ([]string, error) {
+	normalized := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, raw := range paths {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if !strings.HasPrefix(item, "/") || strings.Contains(item, "://") || strings.ContainsAny(item, " \t\r\n") {
+			return nil, badRequestError(errProxyRouteCachePath)
+		}
+		if hasPathTraversalSegment(item) {
+			return nil, badRequestError(errProxyRouteCachePathTraversal)
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		normalized = append(normalized, item)
+	}
+	if len(normalized) > maxCacheScopePaths {
+		return nil, badRequestError(errProxyRouteCachePath)
+	}
+	if requireNonEmpty && len(normalized) == 0 {
+		return nil, badRequestError(emptyErr)
+	}
+	return normalized, nil
+}
+
+func normalizeCachePublicPaths(enabled bool, scope string, paths []string) ([]string, error) {
+	if !enabled || scope != edgeconfig.CacheShareScopePublicPaths {
+		return []string{}, nil
+	}
+	return normalizeCacheScopePaths(paths, true, errProxyRouteCachePublicPathsReq)
+}
+
+func normalizeCacheExcludePaths(enabled bool, paths []string) ([]string, error) {
+	if !enabled {
+		return []string{}, nil
+	}
+	return normalizeCacheScopePaths(paths, false, "")
+}
+
 func decodeStoredCacheRules(raw string) ([]string, error) {
 	rules, err := edgeconfig.DecodeStoredCacheRules(raw)
 	if err != nil {
 		return nil, badRequestError(err.Error())
 	}
 	return rules, nil
+}
+
+func decodeStoredCachePublicPaths(raw string) ([]string, error) {
+	paths, err := edgeconfig.DecodeStoredCachePublicPaths(raw)
+	if err != nil {
+		return nil, badRequestError(err.Error())
+	}
+	return paths, nil
+}
+
+func decodeStoredCacheExcludePaths(raw string) ([]string, error) {
+	paths, err := edgeconfig.DecodeStoredCacheExcludePaths(raw)
+	if err != nil {
+		return nil, badRequestError(err.Error())
+	}
+	return paths, nil
 }
 
 func decodeStoredUpstreams(raw string, fallbackOriginURL string) ([]string, error) {

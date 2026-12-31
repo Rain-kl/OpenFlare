@@ -12485,6 +12485,14 @@ const docTemplate = `{
                     "cli": "site update",
                     "effect": "write",
                     "parameters": {
+                        "cache_exclude_paths": {
+                            "maxItems": 128,
+                            "minItems": 0
+                        },
+                        "cache_public_paths": {
+                            "maxItems": 128,
+                            "minItems": 0
+                        },
                         "cache_rules": {
                             "maxItems": 256,
                             "minItems": 0
@@ -16171,6 +16179,93 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/apps_openflare_observability.AccessLogList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限或不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/cache-analytics": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "返回全站命中率、符合条件请求命中率、带宽命中率、本机/邻居命中占比、未缓存原因分布及重复回源资源排行，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "获取边缘缓存分析报告",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "节点 ID",
+                        "name": "node_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "请求 Host",
+                        "name": "host",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "统计时间范围（小时，默认 24，最大 168）",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "排行条目上限（默认 20，最大 100）",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "边缘缓存分析报告",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_observability.CacheAnalyticsResponse"
                                         }
                                     }
                                 }
@@ -27638,6 +27733,88 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/apps_openflare_proxy_route.View"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限或规则不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/proxy-routes/{id}/cache/purge": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "按全站、路径前缀或精确 URL 清理缓存，可用 host 限定单个已绑定的具体域名，省略时覆盖规则下全部域名。需要管理员权限",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-proxy-route"
+                ],
+                "summary": "清理代理规则边缘缓存",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "代理规则 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "缓存清理参数",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_proxy_route.CachePurgeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "已下发清理指令",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_proxy_route.CachePurgeResult"
                                         }
                                     }
                                 }
@@ -41397,14 +41574,44 @@ const docTemplate = `{
                 "cache_enabled": {
                     "type": "boolean"
                 },
+                "cache_exclude_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cache_extra_vary_headers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "cache_policy": {
                     "type": "string"
+                },
+                "cache_public_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cache_query_mode": {
+                    "type": "string"
+                },
+                "cache_query_params": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "cache_rules": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "cache_share_scope": {
+                    "type": "string"
                 },
                 "custom_header_names": {
                     "type": "array",
@@ -41420,6 +41627,18 @@ const docTemplate = `{
                 },
                 "redirect_http": {
                     "type": "boolean"
+                },
+                "signed_url_bind_client_ip": {
+                    "type": "boolean"
+                },
+                "signed_url_enabled": {
+                    "type": "boolean"
+                },
+                "signed_url_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -42609,6 +42828,13 @@ const docTemplate = `{
                     "description": "Whether edge caching is enabled.",
                     "type": "boolean"
                 },
+                "cache_exclude_paths": {
+                    "description": "Replacement excluded cache path prefixes that always bypass reads and writes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "cache_policy": {
                     "description": "Cache policy: static, all, suffix, path_prefix, or path_exact.",
                     "type": "string",
@@ -42620,12 +42846,28 @@ const docTemplate = `{
                         "path_exact"
                     ]
                 },
+                "cache_public_paths": {
+                    "description": "Replacement public resource path prefixes used by the public_paths share scope.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "cache_rules": {
                     "description": "Replacement custom cache rules (empty array clears rules when permitted).",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "cache_share_scope": {
+                    "description": "Cache sharing scope: origin_explicit, public_paths, or edge_protected.",
+                    "type": "string",
+                    "enum": [
+                        "origin_explicit",
+                        "public_paths",
+                        "edge_protected"
+                    ]
                 },
                 "compute_project_id": {
                     "description": "Compute project ID when upstream_type is compute.",
@@ -46097,6 +46339,35 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_observability.CacheAnalyticsResponse": {
+            "type": "object",
+            "properties": {
+                "hours": {
+                    "type": "integer"
+                },
+                "repeated_origin_assets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheOriginResourceRank"
+                    }
+                },
+                "since": {
+                    "type": "string"
+                },
+                "summary": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheAnalyticsSummary"
+                },
+                "uncached_reasons": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheReasonCount"
+                    }
+                },
+                "until": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_observability.DistributionItem": {
             "type": "object",
             "properties": {
@@ -47685,6 +47956,93 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_proxy_route.CacheAdvancedInput": {
+            "type": "object",
+            "properties": {
+                "cache_key": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.CacheKeyInput"
+                },
+                "signed_url": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.SignedURLInput"
+                }
+            }
+        },
+        "apps_openflare_proxy_route.CacheAdvancedView": {
+            "type": "object",
+            "properties": {
+                "cache_key": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.RouteCacheKeyConfig"
+                },
+                "signed_url": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.SignedURLView"
+                }
+            }
+        },
+        "apps_openflare_proxy_route.CacheKeyInput": {
+            "type": "object",
+            "properties": {
+                "extra_vary_headers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "query_mode": {
+                    "type": "string"
+                },
+                "query_params": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "apps_openflare_proxy_route.CachePurgeInput": {
+            "type": "object",
+            "required": [
+                "mode"
+            ],
+            "properties": {
+                "host": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "site",
+                        "prefix",
+                        "url"
+                    ]
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_proxy_route.CachePurgeResult": {
+            "type": "object",
+            "properties": {
+                "host": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "purge_generation": {
+                    "type": "integer"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "route_id": {
+                    "type": "integer"
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_proxy_route.CustomHeaderInput": {
             "type": "object",
             "properties": {
@@ -47708,17 +48066,35 @@ const docTemplate = `{
                 "basic_auth_username": {
                     "type": "string"
                 },
+                "cache_advanced": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.CacheAdvancedInput"
+                },
                 "cache_enabled": {
                     "type": "boolean"
                 },
+                "cache_exclude_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "cache_policy": {
                     "type": "string"
+                },
+                "cache_public_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "cache_rules": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "cache_share_scope": {
+                    "type": "string"
                 },
                 "compute_project_id": {
                     "type": "integer"
@@ -47815,6 +48191,64 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_proxy_route.SignedURLInput": {
+            "type": "object",
+            "properties": {
+                "bind_client_ip": {
+                    "type": "boolean"
+                },
+                "clock_skew_sec": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expires_param": {
+                    "type": "string"
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "sign_param": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_proxy_route.SignedURLView": {
+            "type": "object",
+            "properties": {
+                "bind_client_ip": {
+                    "type": "boolean"
+                },
+                "clock_skew_sec": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expires_param": {
+                    "type": "string"
+                },
+                "has_secret": {
+                    "type": "boolean"
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "sign_param": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_proxy_route.View": {
             "type": "object",
             "properties": {
@@ -47827,11 +48261,35 @@ const docTemplate = `{
                 "basic_auth_username": {
                     "type": "string"
                 },
+                "cache_advanced": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.CacheAdvancedView"
+                },
                 "cache_enabled": {
                     "type": "boolean"
                 },
+                "cache_exclude_path_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cache_exclude_paths": {
+                    "type": "string"
+                },
                 "cache_policy": {
                     "type": "string"
+                },
+                "cache_public_path_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cache_public_paths": {
+                    "type": "string"
+                },
+                "cache_purge_generation": {
+                    "type": "integer"
                 },
                 "cache_rule_list": {
                     "type": "array",
@@ -47840,6 +48298,9 @@ const docTemplate = `{
                     }
                 },
                 "cache_rules": {
+                    "type": "string"
+                },
+                "cache_share_scope": {
                     "type": "string"
                 },
                 "compute_project_id": {
@@ -54113,6 +54574,90 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheAnalyticsSummary": {
+            "type": "object",
+            "properties": {
+                "bandwidth_hit_rate": {
+                    "type": "number"
+                },
+                "bypass_requests": {
+                    "type": "integer"
+                },
+                "eligible_hit_rate": {
+                    "type": "number"
+                },
+                "eligible_requests": {
+                    "type": "integer"
+                },
+                "hit_bytes": {
+                    "type": "integer"
+                },
+                "hit_requests": {
+                    "type": "integer"
+                },
+                "local_hit_requests": {
+                    "type": "integer"
+                },
+                "local_hit_share": {
+                    "type": "number"
+                },
+                "mesh_hit_requests": {
+                    "type": "integer"
+                },
+                "mesh_hit_share": {
+                    "type": "number"
+                },
+                "miss_requests": {
+                    "type": "integer"
+                },
+                "origin_requests": {
+                    "type": "integer"
+                },
+                "overall_hit_rate": {
+                    "type": "number"
+                },
+                "total_bytes": {
+                    "type": "integer"
+                },
+                "total_requests": {
+                    "type": "integer"
+                },
+                "uncached_eligible_requests": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheOriginResourceRank": {
+            "type": "object",
+            "properties": {
+                "host": {
+                    "type": "string"
+                },
+                "last_reason": {
+                    "type": "string"
+                },
+                "miss_count": {
+                    "type": "integer"
+                },
+                "origin_bytes": {
+                    "type": "integer"
+                },
+                "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheReasonCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_model_analytics.ClickHouseOperationalStats": {
             "type": "object",
             "properties": {
@@ -54300,6 +54845,26 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.PoWPathMatch"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.RouteCacheKeyConfig": {
+            "type": "object",
+            "properties": {
+                "extra_vary_headers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "query_mode": {
+                    "type": "string"
+                },
+                "query_params": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 }
             }
@@ -55492,6 +56057,12 @@ const docTemplate = `{
                 },
                 "logged_at_unix_us": {
                     "type": "integer"
+                },
+                "origin_bytes": {
+                    "type": "integer"
+                },
+                "origin_fetched": {
+                    "type": "boolean"
                 },
                 "origin_tcp_rtt_us": {
                     "type": "integer"

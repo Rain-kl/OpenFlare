@@ -491,6 +491,8 @@ type NodeAccessLog struct {
 	Path           string    `json:"path"`
 	UserAgent      string    `json:"user_agent,omitempty"`
 	CacheStatus    string    `json:"cache_status,omitempty"` // $upstream_cache_status
+	OriginFetched  bool      `json:"origin_fetched,omitempty"`
+	OriginBytes    uint64    `json:"origin_bytes,omitempty"`
 	CacheReason    string    `json:"cache_reason,omitempty"`
 	StatusCode     int       `json:"status_code"`
 	BytesSent      int64     `json:"bytes_sent"`      // body bytes = 已提供数据

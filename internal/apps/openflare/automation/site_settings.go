@@ -25,6 +25,15 @@ type SiteSettings struct {
 	CacheEnabled      bool                        `json:"cache_enabled"`
 	CachePolicy       string                      `json:"cache_policy"`
 	CacheRules        []string                    `json:"cache_rules"`
+	CacheShareScope       string                      `json:"cache_share_scope"`
+	CachePublicPaths      []string                    `json:"cache_public_paths"`
+	CacheExcludePaths     []string                    `json:"cache_exclude_paths"`
+	CacheQueryMode        string                      `json:"cache_query_mode"`
+	CacheQueryParams      []string                    `json:"cache_query_params"`
+	CacheExtraVaryHeaders []string                    `json:"cache_extra_vary_headers"`
+	SignedURLEnabled      bool                        `json:"signed_url_enabled"`
+	SignedURLPaths        []string                    `json:"signed_url_paths"`
+	SignedURLBindClientIP bool                        `json:"signed_url_bind_client_ip"`
 	CustomHeaderNames []string                    `json:"custom_header_names"`
 	Limits            proxy_route.SiteLimitsPatch `json:"limits"`
 	AuthMode          string                      `json:"auth_mode"`
@@ -62,6 +71,7 @@ func summarizeSiteSettings(view *proxy_route.View) SiteSettings {
 	result := SiteSettings{
 		HTTP2Enabled: view.EnableHTTP2, RedirectHTTP: view.RedirectHTTP,
 		CacheEnabled: view.CacheEnabled, CachePolicy: view.CachePolicy, CacheRules: view.CacheRuleList,
+		CacheShareScope: view.CacheShareScope, CachePublicPaths: view.CachePublicPathList, CacheExcludePaths: view.CacheExcludePathList,
 		CustomHeaderNames: make([]string, 0, len(view.CustomHeaderList)), AuthMode: "off",
 		Limits: proxy_route.SiteLimitsPatch{
 			Connections:      &view.LimitConnPerServer,
@@ -69,6 +79,14 @@ func summarizeSiteSettings(view *proxy_route.View) SiteSettings {
 			Rate:             &view.LimitRate,
 			RequestsPerIP:    &view.LimitReqPerIP,
 		},
+	}
+	if view.CacheAdvanced != nil {
+		result.CacheQueryMode = view.CacheAdvanced.CacheKey.QueryMode
+		result.CacheQueryParams = view.CacheAdvanced.CacheKey.QueryParams
+		result.CacheExtraVaryHeaders = view.CacheAdvanced.CacheKey.ExtraVaryHeaders
+		result.SignedURLEnabled = view.CacheAdvanced.SignedURL.Enabled
+		result.SignedURLPaths = view.CacheAdvanced.SignedURL.Paths
+		result.SignedURLBindClientIP = view.CacheAdvanced.SignedURL.BindClientIP
 	}
 	for _, header := range view.CustomHeaderList {
 		result.CustomHeaderNames = append(result.CustomHeaderNames, header.Key)

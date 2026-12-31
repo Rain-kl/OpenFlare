@@ -23,6 +23,7 @@
         "console-smartdns": "smartdns|authoritative dns|ecs|jdm|policy|simulator",
         "console-origins": "origin|backend",
         "console-responses": "502|503|5xx|Service Worker|error page",
+        "console-cache-analytics": "cache|cache analytics|hit rate|origin|miss",
         "console-waf": "waf|security",
         "console-ip-groups": "ip|ip group",
         "console-security-settings": "global settings|security|rate limit|limit_conn|limit_rate",

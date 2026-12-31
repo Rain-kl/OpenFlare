@@ -707,7 +707,18 @@
       "deferred": "节点暂缓写入缓存",
       "cache_error": "节点处理缓存时出错",
       "bypass": "请求跳过了缓存",
-      "incomplete": "缓存处理未完成"
+      "incomplete": "缓存处理未完成",
+      "shared_cache_not_declared": "源站未明确允许共享缓存",
+      "unrecognized_request_header": "请求头不在缓存允许列表中",
+      "origin_auth_required": "资源需要源站鉴权",
+      "sensitive_cookie": "请求包含身份凭据",
+      "vary_cookie": "源站根据 Cookie 返回不同内容",
+      "vary_client_ip": "源站根据访客 IP 返回不同内容",
+      "vary_unsupported": "源站指定了不支持的缓存变体",
+      "content_type_mismatch": "文件扩展名与响应类型不匹配",
+      "cache_excluded": "命中缓存排除规则",
+      "access_policy_changed": "访问控制策略已变更",
+      "signed_resource": "临时授权资源需要验证"
     },
     "cache": {
       "hit": "命中",

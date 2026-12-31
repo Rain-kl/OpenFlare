@@ -1,5 +1,10 @@
 import { OpenFlareBaseService } from './base.service';
-import type { ProxyRouteItem, ProxyRouteMutationPayload } from './types';
+import type {
+  CachePurgePayload,
+  CachePurgeResult,
+  ProxyRouteItem,
+  ProxyRouteMutationPayload,
+} from './types';
 
 export class ProxyRouteService extends OpenFlareBaseService {
   protected static override readonly basePath: string =
@@ -28,5 +33,12 @@ export class ProxyRouteService extends OpenFlareBaseService {
 
   static async deleteById(id: number): Promise<void> {
     return this.post<void>(`/${id}/delete`);
+  }
+
+  static async purgeCache(
+    id: number,
+    payload: CachePurgePayload,
+  ): Promise<CachePurgeResult> {
+    return this.post<CachePurgeResult>(`/${id}/cache/purge`, payload);
   }
 }

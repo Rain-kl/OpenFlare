@@ -19,7 +19,26 @@ const (
 	TunnelTargetProtocolHTTP  = "http"
 	TunnelTargetProtocolHTTPS = "https"
 	TunnelTargetProtocolTCP   = "tcp"
+
+	// CacheShareScopeOriginExplicit caches only responses explicitly declaring public or s-maxage.
+	CacheShareScopeOriginExplicit = "origin_explicit"
+	// CacheShareScopePublicPaths allows sharing static assets under admin-confirmed public path prefixes.
+	CacheShareScopePublicPaths = "public_paths"
+	// CacheShareScopeEdgeProtected allows sharing identical assets protected by Edge WAF or authentication rules.
+	CacheShareScopeEdgeProtected = "edge_protected"
 )
+
+// NormalizeCacheShareScope maps stored or wire share scopes to canonical values.
+func NormalizeCacheShareScope(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case CacheShareScopePublicPaths:
+		return CacheShareScopePublicPaths
+	case CacheShareScopeEdgeProtected:
+		return CacheShareScopeEdgeProtected
+	default:
+		return CacheShareScopeOriginExplicit
+	}
+}
 
 // NormalizeUpstreamType maps raw upstream types to supported route modes.
 func NormalizeUpstreamType(raw string) string {
@@ -47,25 +66,39 @@ func NormalizeTunnelTargetProtocol(raw string) string {
 	}
 }
 
-// DecodeStoredCacheRules parses persisted JSON cache rules, trimming blanks and discarding empty entries.
-func DecodeStoredCacheRules(raw string) ([]string, error) {
+func decodeStoredStringList(raw, errMsg string) ([]string, error) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return []string{}, nil
 	}
-	var rules []string
-	if err := json.Unmarshal([]byte(text), &rules); err != nil {
-		return nil, errors.New("cache_rules payload is invalid")
+	var items []string
+	if err := json.Unmarshal([]byte(text), &items); err != nil {
+		return nil, errors.New(errMsg)
 	}
-	normalized := make([]string, 0, len(rules))
-	for _, rule := range rules {
-		item := strings.TrimSpace(rule)
-		if item == "" {
+	normalized := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
 			continue
 		}
-		normalized = append(normalized, item)
+		normalized = append(normalized, trimmed)
 	}
 	return normalized, nil
+}
+
+// DecodeStoredCacheRules parses persisted JSON cache rules, trimming blanks and discarding empty entries.
+func DecodeStoredCacheRules(raw string) ([]string, error) {
+	return decodeStoredStringList(raw, "cache_rules payload is invalid")
+}
+
+// DecodeStoredCachePublicPaths parses persisted JSON public cache path prefixes.
+func DecodeStoredCachePublicPaths(raw string) ([]string, error) {
+	return decodeStoredStringList(raw, "cache_public_paths payload is invalid")
+}
+
+// DecodeStoredCacheExcludePaths parses persisted JSON excluded cache path prefixes.
+func DecodeStoredCacheExcludePaths(raw string) ([]string, error) {
+	return decodeStoredStringList(raw, "cache_exclude_paths payload is invalid")
 }
 
 // DecodeStoredUpstreams parses persisted upstream JSON arrays and falls back to fallbackOriginURL when empty.

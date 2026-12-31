@@ -92,6 +92,7 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 	{
 		httpx.RegisterCollection(accessLogRoute, "GET", observability.GetAccessLogsHandler)
 		accessLogRoute.GET("/overview", observability.GetAccessLogOverviewHandler)
+		accessLogRoute.GET("/cache-analytics", observability.GetCacheAnalyticsHandler)
 		accessLogRoute.GET("/:request_id/detail", oauth.DisallowTokenAuth(), observability.GetRequestDetailHandler)
 		accessLogRoute.GET("/intelligence", oauth.DisallowTokenAuth(), observability.IntelligenceHandler(logwriter.DetectorRunning, func(ctx context.Context) bool {
 			return task.HasActiveWorkers(ctx, task.QueueDefault)

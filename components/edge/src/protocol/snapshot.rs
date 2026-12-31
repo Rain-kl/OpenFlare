@@ -1,6 +1,7 @@
 use super::config::{
-    deserialize_null_default_vec, Assets, CachePolicy, Config, LimitConfig, OriginErrorPage,
-    PoWPageConfig, Route, RouteCache, ServiceWorker, WafDocument,
+    deserialize_null_default_vec, Assets, CachePolicy, CacheShareScope, Config, LimitConfig,
+    OriginErrorPage, PoWPageConfig, Route, RouteCache, RouteCacheAdvanced, ServiceWorker,
+    WafDocument,
 };
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -35,6 +36,14 @@ struct SharedRoute {
     cache_policy: String,
     #[serde(default)]
     cache_rules: Vec<String>,
+    #[serde(default)]
+    cache_share_scope: String,
+    #[serde(default)]
+    cache_public_paths: Vec<String>,
+    #[serde(default)]
+    cache_exclude_paths: Vec<String>,
+    #[serde(default)]
+    cache_advanced: Option<RouteCacheAdvanced>,
 }
 
 #[derive(Default, Deserialize)]
@@ -164,9 +173,25 @@ impl SharedRoute {
                 &settings.default_limit_req_per_ip,
             ),
         };
-        route.cache = self.cache_enabled.then_some(RouteCache {
+        let cache_key = self
+            .cache_advanced
+            .as_ref()
+            .and_then(|adv| adv.cache_key.clone());
+        route.signed_url = self
+            .cache_advanced
+            .and_then(|adv| adv.signed_url)
+            .filter(|su| su.enabled);
+        route.cache = self.cache_enabled.then(|| RouteCache {
             policy: self.cache_policy,
             rules: self.cache_rules,
+            share_scope: match self.cache_share_scope.trim().to_ascii_lowercase().as_str() {
+                "public_paths" => CacheShareScope::PublicPaths,
+                "edge_protected" => CacheShareScope::EdgeProtected,
+                _ => CacheShareScope::OriginExplicit,
+            },
+            public_paths: self.cache_public_paths,
+            exclude_paths: self.cache_exclude_paths,
+            cache_key,
         });
         route
     }

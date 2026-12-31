@@ -1,4 +1,6 @@
-use crate::protocol::config::{Config, PoWPageConfig, Route, UpstreamUrl, WafIPGroup};
+use crate::protocol::config::{
+    CacheQueryMode, CacheShareScope, Config, PoWPageConfig, Route, UpstreamUrl, WafIPGroup,
+};
 use anyhow::{bail, Context, Result};
 use pingora::tls::pkey::{PKey, Private};
 use pingora::tls::x509::X509;
@@ -20,6 +22,8 @@ const BASE_CAPABILITY: &str = "tls-sni-h2-v1";
 const POLICY_CAPABILITY: &str = "policy-runtime-v1";
 const MEMORY_KEYS_CAPABILITY: &str = "tls-memory-keys-v1";
 const WAF_WHITELIST_CAPABILITY: &str = "waf-request-whitelist-v1";
+const CACHE_SCOPE_CAPABILITY: &str = "site-cache-scope-v1";
+const CACHE_ADVANCED_CAPABILITY: &str = "site-cache-advanced-v1";
 
 #[derive(Debug, Clone)]
 pub struct LoadedCertificate {
@@ -377,22 +381,7 @@ pub fn decode(
     validate(&config)?;
     let waf = crate::policy::compile_waf(&config.waf)?;
     let certificates = load_certificates(&config)?;
-    let cache_routes = config
-        .routes
-        .iter()
-        .filter(|route| route.enabled && route.cache.is_some())
-        .map(|route| {
-            // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
-            let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
-            let mut digest = Sha256::new();
-            if route.uses_standard_cache() {
-                // Keep peers with different source partitioning rules separate.
-                digest.update(b"anonymous-static-v3");
-            }
-            digest.update(encoded);
-            Ok((route.id, hex::encode(digest.finalize())))
-        })
-        .collect::<Result<HashMap<_, _>>>()?;
+    let cache_routes = compute_cache_routes(&config)?;
     let upstream_cursors = Arc::new(
         config
             .routes
@@ -435,6 +424,8 @@ fn validate(config: &Config) -> Result<()> {
                 | WAF_WHITELIST_CAPABILITY
                 | "site-performance-v1"
                 | "site-performance-v2"
+                | CACHE_SCOPE_CAPABILITY
+                | CACHE_ADVANCED_CAPABILITY
         ) {
             bail!("unsupported required capability {capability}");
         }
@@ -456,6 +447,128 @@ fn validate(config: &Config) -> Result<()> {
     for route in &config.routes {
         if !route.enabled {
             continue;
+        }
+        if let Some(cache) = &route.cache {
+            let uses_scope_ext = cache.share_scope != CacheShareScope::OriginExplicit
+                || !cache.public_paths.is_empty()
+                || !cache.exclude_paths.is_empty();
+            if uses_scope_ext
+                && !config
+                    .required_capabilities
+                    .iter()
+                    .any(|c| c == CACHE_SCOPE_CAPABILITY)
+            {
+                bail!("missing {CACHE_SCOPE_CAPABILITY} capability");
+            }
+            if cache.share_scope == CacheShareScope::PublicPaths && cache.public_paths.is_empty() {
+                bail!(
+                    "site {} public_paths cache scope requires at least one path",
+                    route.display_name()
+                );
+            }
+            for path in cache.public_paths.iter().chain(cache.exclude_paths.iter()) {
+                if !is_valid_cache_scope_path(path) {
+                    bail!(
+                        "site {} has invalid cache scope path {path}",
+                        route.display_name()
+                    );
+                }
+            }
+            if let Some(ck) = &cache.cache_key {
+                let uses_adv = ck.query_mode != CacheQueryMode::IncludeAll
+                    || !ck.query_params.is_empty()
+                    || !ck.extra_vary_headers.is_empty();
+                if uses_adv
+                    && !config
+                        .required_capabilities
+                        .iter()
+                        .any(|c| c == CACHE_ADVANCED_CAPABILITY)
+                {
+                    bail!("missing {CACHE_ADVANCED_CAPABILITY} capability");
+                }
+                if matches!(
+                    ck.query_mode,
+                    CacheQueryMode::IgnoreList | CacheQueryMode::IncludeList
+                ) && ck.query_params.is_empty()
+                {
+                    bail!(
+                        "site {} cache key list mode requires query_params",
+                        route.display_name()
+                    );
+                }
+                if ck.query_params.len() > 64
+                    || ck
+                        .query_params
+                        .iter()
+                        .any(|p| !is_valid_query_param_pattern(p))
+                {
+                    bail!(
+                        "site {} specifies an invalid cache key query_params entry",
+                        route.display_name()
+                    );
+                }
+                if ck.extra_vary_headers.len() > 8
+                    || ck.extra_vary_headers.iter().any(|h| {
+                        is_forbidden_extra_vary_header(h) || !is_valid_header_token(h)
+                    })
+                {
+                    bail!(
+                        "site {} specifies an invalid or forbidden extra Vary header",
+                        route.display_name()
+                    );
+                }
+            }
+        }
+        if let Some(su) = &route.signed_url {
+            if su.enabled {
+                if !config
+                    .required_capabilities
+                    .iter()
+                    .any(|c| c == CACHE_ADVANCED_CAPABILITY)
+                {
+                    bail!("missing {CACHE_ADVANCED_CAPABILITY} capability");
+                }
+                if su.secret.len() < 16
+                    || su.secret.len() > 256
+                    || su.secret.bytes().any(|b| b.is_ascii_whitespace())
+                {
+                    bail!(
+                        "site {} signed_url secret is invalid",
+                        route.display_name()
+                    );
+                }
+                let sign_param = su.effective_sign_param();
+                let expires_param = su.effective_expires_param();
+                if !is_valid_signed_param(sign_param)
+                    || !is_valid_signed_param(expires_param)
+                    || sign_param == expires_param
+                {
+                    bail!(
+                        "site {} signed_url sign_param and expires_param must be valid and distinct",
+                        route.display_name()
+                    );
+                }
+                if su.clock_skew_sec > 300 {
+                    bail!(
+                        "site {} signed_url clock_skew_sec exceeds 300",
+                        route.display_name()
+                    );
+                }
+                if su.paths.len() > 32 {
+                    bail!(
+                        "site {} signed_url paths exceeds 32 entries",
+                        route.display_name()
+                    );
+                }
+                for path in &su.paths {
+                    if !is_valid_cache_scope_path(path) {
+                        bail!(
+                            "site {} has invalid signed_url path {path}",
+                            route.display_name()
+                        );
+                    }
+                }
+            }
         }
         if let Some(site) = &route.performance {
             site.validate()?;
@@ -604,17 +717,109 @@ impl Route {
         self.upstream_type == "compute"
     }
 
-    pub fn uses_standard_cache(&self) -> bool {
-        !self.is_compute()
-            && self
-                .cache
-                .as_ref()
-                .is_some_and(|cache| cache.policy == "static")
-    }
-
     pub fn is_tunnel(&self) -> bool {
         self.upstream_type == "tunnel" && self.tunnel_id.is_some()
     }
+}
+
+pub(crate) fn has_path_traversal(path: &str) -> bool {
+    let contains_traversal = |candidate: &str| {
+        candidate.contains('\\')
+            || candidate
+                .split('/')
+                .any(|segment| segment == "." || segment == "..")
+    };
+    if contains_traversal(path) {
+        return true;
+    }
+    let decoded = crate::policy::percent_decode(path);
+    decoded != path && contains_traversal(&decoded)
+}
+
+pub(crate) fn is_forbidden_extra_vary_header(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "*" | "cookie"
+            | "authorization"
+            | "proxy-authorization"
+            | "x-real-ip"
+            | "x-forwarded-for"
+            | "forwarded"
+            | "user-agent"
+    )
+}
+
+fn is_valid_query_param_pattern(pattern: &str) -> bool {
+    if pattern.is_empty() || pattern.len() > 64 {
+        return false;
+    }
+    let stem = pattern.strip_suffix('*').unwrap_or(pattern);
+    !stem.is_empty()
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn is_valid_signed_param(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn is_valid_header_token(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn is_valid_cache_scope_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.contains("://")
+        || trimmed.contains('\\')
+        || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return false;
+    }
+    !has_path_traversal(trimmed)
+}
+
+// Authorization runs before every lookup. Only bind inputs that determine
+// the representation or its sharing policy, never the global WAF revision.
+fn compute_cache_routes(config: &Config) -> Result<HashMap<u64, String>> {
+    config
+        .routes
+        .iter()
+        .filter(|route| route.enabled && route.cache.is_some())
+        .map(|route| {
+            let mut digest = Sha256::new();
+            digest.update(b"shared-cache-v5");
+            digest.update(serde_json::to_vec(&(
+                route.id,
+                &route.origin_url,
+                &route.origin_host,
+                &route.upstreams,
+                &route.custom_headers,
+                &route.upstream_type,
+                route.tunnel_id,
+                route.compute_project_id,
+                route.compute_region_id,
+                // Basic credentials can reach the origin. Site cookies are consumed locally.
+                route.basic_auth_enabled.then_some((
+                    &route.basic_auth_username,
+                    &route.basic_auth_password,
+                )),
+                route.site_auth_ttl_hours != 0,
+                &route.cache,
+                &config.cache,
+            ))?);
+            Ok((route.id, hex::encode(digest.finalize())))
+        })
+        .collect()
 }
 
 #[derive(Clone, Default)]
@@ -1485,5 +1690,133 @@ mod tests {
         let invalid = body.to_string();
         let invalid_digest = format!("{:x}", Sha256::digest(invalid.as_bytes()));
         assert!(decode("v2", "checksum2", 2, &invalid_digest, &invalid).is_err());
+    }
+
+    #[test]
+    fn decode_validates_cache_scope_capability_and_rotates_cache_digest_on_policy_change() {
+        let decode_body = |body: &serde_json::Value| {
+            let encoded = body.to_string();
+            let digest = format!("{:x}", Sha256::digest(encoded.as_bytes()));
+            decode("v1", "checksum", 1, &digest, &encoded)
+        };
+
+        let mut body: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        body["snapshot"]["routes"][0]["cache_enabled"] = serde_json::json!(true);
+        body["snapshot"]["routes"][0]["cache_policy"] = serde_json::json!("static");
+        body["snapshot"]["routes"][0]["cache_share_scope"] = serde_json::json!("public_paths");
+        body["snapshot"]["routes"][0]["cache_public_paths"] = serde_json::json!(["/assets/"]);
+        assert!(decode_body(&body).is_err());
+
+        body["required_capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(CACHE_SCOPE_CAPABILITY));
+        let mut applied = decode_body(&body).unwrap();
+        let route_id = applied.routes().next().unwrap().id;
+        let base_digest = applied.cache_routes.get(&route_id).unwrap().clone();
+
+        // Rejects empty public_paths and traversal segments.
+        let mut invalid = body.clone();
+        invalid["snapshot"]["routes"][0]["cache_public_paths"] = serde_json::json!([]);
+        assert!(decode_body(&invalid).is_err());
+        invalid["snapshot"]["routes"][0]["cache_public_paths"] =
+            serde_json::json!(["/assets/../secret"]);
+        assert!(decode_body(&invalid).is_err());
+
+        // A sharing scope change rotates keys. Access-only updates do not.
+        let mut protected = body.clone();
+        protected["snapshot"]["routes"][0]["cache_share_scope"] =
+            serde_json::json!("edge_protected");
+        protected["snapshot"]["routes"][0]["cache_public_paths"] = serde_json::json!([]);
+        let protected_applied = decode_body(&protected).unwrap();
+        assert_ne!(
+            base_digest,
+            *protected_applied.cache_routes.get(&route_id).unwrap()
+        );
+
+        applied.config.waf.ip_groups.push(WafIPGroup {
+            id: 99,
+            name: "allow".into(),
+            enabled: true,
+            ip_list: vec!["198.51.100.1/32".into()],
+            checksum: "sum-1".into(),
+        });
+        assert!(applied.merge_ip_groups(&[WafIPGroup {
+            id: 99,
+            name: "allow".into(),
+            enabled: true,
+            ip_list: vec!["198.51.100.2/32".into()],
+            checksum: "sum-2".into(),
+        }]));
+        assert_eq!(base_digest, applied.cache_routes[&route_id]);
+        assert_eq!(base_digest, compute_cache_routes(&applied.config).unwrap()[&route_id]);
+        applied.config.routes[0].origin_host = "new.example.com".into();
+        assert_ne!(base_digest, compute_cache_routes(&applied.config).unwrap()[&route_id]);
+
+        let mut adv = body.clone();
+        adv["snapshot"]["routes"][0]["cache_advanced"] = serde_json::json!({
+            "cache_key": {
+                "query_mode": "ignore_list",
+                "query_params": ["utm_*"],
+                "extra_vary_headers": ["x-device-class"]
+            },
+            "signed_url": {
+                "enabled": true,
+                "secret": "0123456789abcdef0123456789abcdef",
+                "paths": ["/downloads/"],
+                "sign_param": "sign",
+                "expires_param": "expires",
+                "bind_client_ip": false,
+                "clock_skew_sec": 30
+            }
+        });
+        assert!(decode_body(&adv).is_err());
+
+        adv["required_capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(CACHE_ADVANCED_CAPABILITY));
+        let adv_applied = decode_body(&adv).unwrap();
+        let adv_digest_1 = adv_applied.cache_routes.get(&route_id).unwrap().clone();
+
+        let mut rotated = adv.clone();
+        rotated["snapshot"]["routes"][0]["cache_advanced"]["signed_url"]["secret"] =
+            serde_json::json!("{{SECRET_c4rdw8vr}}");
+        assert_eq!(adv_digest_1, decode_body(&rotated).unwrap().cache_routes[&route_id]);
+
+        adv["snapshot"]["routes"][0]["cache_purge_generation"] = serde_json::json!(2);
+        let adv_purged = decode_body(&adv).unwrap();
+        assert_eq!(
+            adv_digest_1,
+            *adv_purged.cache_routes.get(&route_id).unwrap()
+        );
+
+        let mut forbidden_vary = adv.clone();
+        forbidden_vary["snapshot"]["routes"][0]["cache_advanced"]["cache_key"]
+            ["extra_vary_headers"] = serde_json::json!(["Cookie"]);
+        assert!(decode_body(&forbidden_vary).is_err());
+
+        let mut bad_query_param = adv.clone();
+        bad_query_param["snapshot"]["routes"][0]["cache_advanced"]["cache_key"]["query_params"] =
+            serde_json::json!(["utm**"]);
+        assert!(decode_body(&bad_query_param).is_err());
+
+        let mut too_many_vary = adv.clone();
+        too_many_vary["snapshot"]["routes"][0]["cache_advanced"]["cache_key"]
+            ["extra_vary_headers"] = serde_json::json!([
+            "x-h1", "x-h2", "x-h3", "x-h4", "x-h5", "x-h6", "x-h7", "x-h8", "x-h9"
+        ]);
+        assert!(decode_body(&too_many_vary).is_err());
+
+        let mut bad_sign_param = adv.clone();
+        bad_sign_param["snapshot"]["routes"][0]["cache_advanced"]["signed_url"]["sign_param"] =
+            serde_json::json!("bad param");
+        assert!(decode_body(&bad_sign_param).is_err());
+
+        let mut too_many_paths = adv.clone();
+        let paths: Vec<String> = (0..33).map(|i| format!("/p{i}/")).collect();
+        too_many_paths["snapshot"]["routes"][0]["cache_advanced"]["signed_url"]["paths"] =
+            serde_json::json!(paths);
+        assert!(decode_body(&too_many_paths).is_err());
     }
 }

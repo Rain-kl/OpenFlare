@@ -19,6 +19,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -42,6 +43,12 @@ type snapshotRoute struct {
 	CacheEnabled       bool                        `json:"cache_enabled"`
 	CachePolicy        string                      `json:"cache_policy,omitempty"`
 	CacheRules         []string                    `json:"cache_rules,omitempty"`
+	CacheShareScope      string                         `json:"cache_share_scope,omitempty"`
+	CachePublicPaths     []string                       `json:"cache_public_paths,omitempty"`
+	CacheExcludePaths    []string                       `json:"cache_exclude_paths,omitempty"`
+	CachePurgeHistory    []protocol.CachePurgeCommand   `json:"cache_purge_history,omitempty"`
+	CachePurgeGeneration uint64                         `json:"cache_purge_generation,omitempty"`
+	CacheAdvanced        *edgeconfig.RouteCacheAdvanced `json:"cache_advanced,omitempty"`
 	CustomHeaders      []edgeconfig.CustomHeader   `json:"custom_headers,omitempty"`
 	PoWEnabled         bool                        `json:"pow_enabled,omitempty"`
 	PoWConfig          *edgeconfig.PoWConfig       `json:"pow_config,omitempty"`
@@ -152,6 +159,34 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 		if err != nil {
 			return nil, fmt.Errorf("invalid cache rules for route %s", route.SiteName)
 		}
+		var cacheShareScope string
+		var cachePublicPaths []string
+		var cacheExcludePaths []string
+		if route.CacheEnabled {
+			cacheShareScope = edgeconfig.NormalizeCacheShareScope(route.CacheShareScope)
+			cachePublicPaths, err = edgeconfig.DecodeStoredCachePublicPaths(route.CachePublicPaths)
+			if err != nil {
+				return nil, fmt.Errorf("invalid cache public paths for route %s", route.SiteName)
+			}
+			cacheExcludePaths, err = edgeconfig.DecodeStoredCacheExcludePaths(route.CacheExcludePaths)
+			if err != nil {
+				return nil, fmt.Errorf("invalid cache exclude paths for route %s", route.SiteName)
+			}
+			if cacheShareScope == edgeconfig.CacheShareScopeOriginExplicit {
+				cacheShareScope = ""
+			}
+		}
+		var purgeHistory []protocol.CachePurgeCommand
+		if route.CachePurgeGeneration > 0 {
+			if err := json.Unmarshal([]byte(route.CachePurgeHistory), &purgeHistory); err != nil {
+				return nil, fmt.Errorf("invalid cache purge history for route %d", route.ID)
+			}
+		}
+		advanced, err := edgeconfig.DecodeStoredRouteCacheAdvanced(route.CacheAdvancedJSON)
+		if err != nil {
+			return nil, fmt.Errorf("route %d: %w", route.ID, err)
+		}
+		cacheAdvanced := edgeconfig.EffectiveRouteCacheAdvanced(route.CacheEnabled, advanced)
 		items = append(items, snapshotRoute{
 			ID:                 route.ID,
 			SiteName:           route.SiteName,
@@ -172,6 +207,12 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 			CacheEnabled:       route.CacheEnabled,
 			CachePolicy:        route.CachePolicy,
 			CacheRules:         cacheRules,
+			CacheShareScope:      cacheShareScope,
+			CachePublicPaths:     cachePublicPaths,
+			CacheExcludePaths:    cacheExcludePaths,
+			CachePurgeGeneration: route.CachePurgeGeneration,
+			CachePurgeHistory:    purgeHistory,
+			CacheAdvanced:        cacheAdvanced,
 			CustomHeaders:      customHeaders,
 			BasicAuthEnabled:   route.BasicAuthEnabled,
 			BasicAuthUsername:  route.BasicAuthUsername,

@@ -24,6 +24,7 @@ const (
 	netProbeTaskDispatchChan   = "edge:net_probe_task"
 	remoteExecDispatchChannel  = "edge:remote_exec"
 	pingScheduleReloadChannel  = "edge:ping_schedule_reload"
+	cachePurgeChannel          = "edge:cache_purge"
 	tunnelConnectorWakeChannel = "tunnel:connector_wake"
 	tunnelDisconnectChannel    = "tunnel:disconnect"
 	dnsSnapshotChangedChannel  = "dns:snapshot_changed"
@@ -52,6 +53,11 @@ type nodeQuarantinedEvent struct {
 	PublisherID string `json:"publisher_id"`
 	NodeID      string `json:"node_id"`
 	Reason      string `json:"reason,omitempty"`
+}
+
+type cachePurgeEvent struct {
+	PublisherID string                     `json:"publisher_id"`
+	Command     protocol.CachePurgeCommand `json:"command"`
 }
 
 type tunnelWakeEvent struct {
@@ -266,6 +272,16 @@ func NotifyPingScheduleChanged(ctx context.Context) {
 	}
 }
 
+// BroadcastCachePurge delivers an active HTTP cache purge command to all local and peer-connected edge nodes.
+func BroadcastCachePurge(ctx context.Context, cmd protocol.CachePurgeCommand) int {
+	sent := broadcastLocalCachePurge(cmd)
+	publishTunnelEvent(ctx, cachePurgeChannel, cachePurgeEvent{
+		PublisherID: configPublisherID,
+		Command:     cmd,
+	}, "cache purge")
+	return sent
+}
+
 // StartConfigChangeListener forwards cross-process changes to local edge and tunnel WebSockets.
 func StartConfigChangeListener(ctx context.Context) {
 	client := db.Redis
@@ -280,11 +296,12 @@ func StartConfigChangeListener(ctx context.Context) {
 		netProbeTaskKey := db.PrefixedKey(netProbeTaskDispatchChan)
 		remoteExecKey := db.PrefixedKey(remoteExecDispatchChannel)
 		pingReloadKey := db.PrefixedKey(pingScheduleReloadChannel)
+		cachePurgeKey := db.PrefixedKey(cachePurgeChannel)
 		connectorWakeKey := db.PrefixedKey(tunnelConnectorWakeChannel)
 		tunnelDisconnectKey := db.PrefixedKey(tunnelDisconnectChannel)
 		dnsSnapshotKey := db.PrefixedKey(dnsSnapshotChangedChannel)
 		dnsDisconnectKey := db.PrefixedKey(dnsDisconnectChannel)
-		subscription := client.Subscribe(subscriberCtx, configKey, quarantineKey, pingTaskKey, netProbeTaskKey, remoteExecKey, pingReloadKey, connectorWakeKey, tunnelDisconnectKey, dnsSnapshotKey, dnsDisconnectKey)
+		subscription := client.Subscribe(subscriberCtx, configKey, quarantineKey, pingTaskKey, netProbeTaskKey, remoteExecKey, pingReloadKey, cachePurgeKey, connectorWakeKey, tunnelDisconnectKey, dnsSnapshotKey, dnsDisconnectKey)
 		lifecycle.OnShutdown("edge configuration notifications", func(context.Context) error {
 			cancel()
 			return subscription.Close()
@@ -293,7 +310,7 @@ func StartConfigChangeListener(ctx context.Context) {
 			handlers := buildConfigChangeHandlers(
 				subscriberCtx,
 				configKey, quarantineKey, pingTaskKey, netProbeTaskKey, remoteExecKey,
-				pingReloadKey, connectorWakeKey, tunnelDisconnectKey,
+				pingReloadKey, cachePurgeKey, connectorWakeKey, tunnelDisconnectKey,
 				dnsSnapshotKey, dnsDisconnectKey,
 			)
 			for message := range subscription.Channel() {
@@ -308,7 +325,7 @@ func StartConfigChangeListener(ctx context.Context) {
 func buildConfigChangeHandlers(
 	subscriberCtx context.Context,
 	configKey, quarantineKey, pingTaskKey, netProbeTaskKey, remoteExecKey string,
-	pingReloadKey, connectorWakeKey, tunnelDisconnectKey string,
+	pingReloadKey, cachePurgeKey, connectorWakeKey, tunnelDisconnectKey string,
 	dnsSnapshotKey, dnsDisconnectKey string,
 ) map[string]func(string) {
 	return map[string]func(string){
@@ -321,6 +338,7 @@ func buildConfigChangeHandlers(
 		netProbeTaskKey:  handleNetProbeTaskPayload,
 		remoteExecKey:    handleRemoteExecPayload,
 		pingReloadKey:    func(payload string) { handlePingReloadPayload(subscriberCtx, payload) },
+		cachePurgeKey:    handleCachePurgePayload,
 		quarantineKey:    func(payload string) { handleQuarantinePayload(subscriberCtx, payload) },
 		connectorWakeKey: handleConnectorWakePayload,
 		tunnelDisconnectKey: func(payload string) {
@@ -362,6 +380,13 @@ func handlePingReloadPayload(subscriberCtx context.Context, payload string) {
 	}
 	if handler := currentPingScheduleReloadHandler(); handler != nil {
 		handler(subscriberCtx)
+	}
+}
+
+func handleCachePurgePayload(payload string) {
+	var event cachePurgeEvent
+	if err := json.Unmarshal([]byte(payload), &event); err == nil && event.PublisherID != configPublisherID && event.Command.RouteID > 0 {
+		broadcastLocalCachePurge(event.Command)
 	}
 }
 

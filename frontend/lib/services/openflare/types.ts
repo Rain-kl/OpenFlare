@@ -576,6 +576,118 @@ export interface ProxyRouteZoneDomain {
   cert_id: number | null;
 }
 
+export type CacheShareScope =
+  | 'origin_explicit'
+  | 'public_paths'
+  | 'edge_protected';
+
+export type CacheQueryMode =
+  | 'include_all'
+  | 'ignore_all'
+  | 'ignore_list'
+  | 'include_list';
+
+export interface RouteCacheKeyConfig {
+  query_mode?: CacheQueryMode;
+  query_params?: string[];
+  extra_vary_headers?: string[];
+}
+
+export interface RouteSignedURLView {
+  enabled: boolean;
+  has_secret: boolean;
+  paths: string[];
+  sign_param: string;
+  expires_param: string;
+  bind_client_ip: boolean;
+  clock_skew_sec: number;
+}
+
+export interface RouteSignedURLInput {
+  enabled: boolean;
+  secret?: string;
+  paths?: string[];
+  sign_param?: string;
+  expires_param?: string;
+  bind_client_ip?: boolean;
+  clock_skew_sec?: number;
+}
+
+export interface RouteCacheAdvancedView {
+  cache_key: Required<RouteCacheKeyConfig>;
+  signed_url: RouteSignedURLView;
+}
+
+export interface RouteCacheAdvancedInput {
+  cache_key?: RouteCacheKeyConfig;
+  signed_url?: RouteSignedURLInput;
+}
+
+export type CachePurgeMode = 'site' | 'prefix' | 'url';
+
+export interface CachePurgePayload {
+  host?: string;
+  mode: CachePurgeMode;
+  target?: string;
+}
+
+export interface CachePurgeResult {
+  host?: string;
+  route_id: number;
+  mode: CachePurgeMode;
+  target?: string;
+  request_id: string;
+  purge_generation?: number;
+}
+
+export interface CacheAnalyticsFilters {
+  node_id?: string;
+  host?: string;
+  hours?: number;
+  limit?: number;
+}
+
+export interface CacheAnalyticsSummary {
+  total_requests: number;
+  eligible_requests: number;
+  hit_requests: number;
+  local_hit_requests: number;
+  mesh_hit_requests: number;
+  origin_requests: number;
+  miss_requests: number;
+  uncached_eligible_requests: number;
+  bypass_requests: number;
+  total_bytes: number;
+  hit_bytes: number;
+  overall_hit_rate: number;
+  eligible_hit_rate: number;
+  bandwidth_hit_rate: number;
+  local_hit_share: number;
+  mesh_hit_share: number;
+}
+
+export interface CacheReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface CacheOriginResourceRank {
+  host: string;
+  path: string;
+  miss_count: number;
+  origin_bytes: number;
+  last_reason?: string;
+}
+
+export interface CacheAnalyticsResponse {
+  hours: number;
+  since: string;
+  until: string;
+  summary: CacheAnalyticsSummary;
+  uncached_reasons: CacheReasonCount[];
+  repeated_origin_assets: CacheOriginResourceRank[];
+}
+
 export interface ProxyRouteItem {
   id: number;
   site_name: string;
@@ -598,6 +710,13 @@ export interface ProxyRouteItem {
   cache_policy: string;
   cache_rules: string;
   cache_rule_list: string[];
+  cache_share_scope?: CacheShareScope | '';
+  cache_public_paths?: string;
+  cache_public_path_list?: string[];
+  cache_exclude_paths?: string;
+  cache_exclude_path_list?: string[];
+  cache_purge_generation?: number;
+  cache_advanced?: RouteCacheAdvancedView;
   custom_headers: string;
   custom_header_list: ProxyRouteCustomHeader[];
   basic_auth_enabled: boolean;
@@ -638,6 +757,10 @@ export interface ProxyRouteMutationPayload {
   cache_enabled: boolean;
   cache_policy: string;
   cache_rules: string[];
+  cache_share_scope?: CacheShareScope;
+  cache_public_paths?: string[];
+  cache_exclude_paths?: string[];
+  cache_advanced?: RouteCacheAdvancedInput;
   custom_headers: ProxyRouteCustomHeader[];
   basic_auth_enabled: boolean;
   site_auth_ttl_hours?: number;

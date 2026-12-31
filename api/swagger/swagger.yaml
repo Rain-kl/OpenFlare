@@ -3143,12 +3143,32 @@ definitions:
         type: integer
       cache_enabled:
         type: boolean
+      cache_exclude_paths:
+        items:
+          type: string
+        type: array
+      cache_extra_vary_headers:
+        items:
+          type: string
+        type: array
       cache_policy:
         type: string
+      cache_public_paths:
+        items:
+          type: string
+        type: array
+      cache_query_mode:
+        type: string
+      cache_query_params:
+        items:
+          type: string
+        type: array
       cache_rules:
         items:
           type: string
         type: array
+      cache_share_scope:
+        type: string
       custom_header_names:
         items:
           type: string
@@ -3159,6 +3179,14 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_proxy_route.SiteLimitsPatch'
       redirect_http:
         type: boolean
+      signed_url_bind_client_ip:
+        type: boolean
+      signed_url_enabled:
+        type: boolean
+      signed_url_paths:
+        items:
+          type: string
+        type: array
     type: object
   apps_openflare_automation.SiteSummary:
     properties:
@@ -3986,6 +4014,12 @@ definitions:
       cache_enabled:
         description: Whether edge caching is enabled.
         type: boolean
+      cache_exclude_paths:
+        description: Replacement excluded cache path prefixes that always bypass reads
+          and writes.
+        items:
+          type: string
+        type: array
       cache_policy:
         description: 'Cache policy: static, all, suffix, path_prefix, or path_exact.'
         enum:
@@ -3995,12 +4029,25 @@ definitions:
         - path_prefix
         - path_exact
         type: string
+      cache_public_paths:
+        description: Replacement public resource path prefixes used by the public_paths
+          share scope.
+        items:
+          type: string
+        type: array
       cache_rules:
         description: Replacement custom cache rules (empty array clears rules when
           permitted).
         items:
           type: string
         type: array
+      cache_share_scope:
+        description: 'Cache sharing scope: origin_explicit, public_paths, or edge_protected.'
+        enum:
+        - origin_explicit
+        - public_paths
+        - edge_protected
+        type: string
       compute_project_id:
         description: Compute project ID when upstream_type is compute.
         type: string
@@ -6304,6 +6351,25 @@ definitions:
       user_agent:
         type: string
     type: object
+  apps_openflare_observability.CacheAnalyticsResponse:
+    properties:
+      hours:
+        type: integer
+      repeated_origin_assets:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheOriginResourceRank'
+        type: array
+      since:
+        type: string
+      summary:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheAnalyticsSummary'
+      uncached_reasons:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheReasonCount'
+        type: array
+      until:
+        type: string
+    type: object
   apps_openflare_observability.DistributionItem:
     properties:
       key:
@@ -7350,6 +7416,63 @@ definitions:
       route_id:
         type: integer
     type: object
+  apps_openflare_proxy_route.CacheAdvancedInput:
+    properties:
+      cache_key:
+        $ref: '#/definitions/apps_openflare_proxy_route.CacheKeyInput'
+      signed_url:
+        $ref: '#/definitions/apps_openflare_proxy_route.SignedURLInput'
+    type: object
+  apps_openflare_proxy_route.CacheAdvancedView:
+    properties:
+      cache_key:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.RouteCacheKeyConfig'
+      signed_url:
+        $ref: '#/definitions/apps_openflare_proxy_route.SignedURLView'
+    type: object
+  apps_openflare_proxy_route.CacheKeyInput:
+    properties:
+      extra_vary_headers:
+        items:
+          type: string
+        type: array
+      query_mode:
+        type: string
+      query_params:
+        items:
+          type: string
+        type: array
+    type: object
+  apps_openflare_proxy_route.CachePurgeInput:
+    properties:
+      host:
+        type: string
+      mode:
+        enum:
+        - site
+        - prefix
+        - url
+        type: string
+      target:
+        type: string
+    required:
+    - mode
+    type: object
+  apps_openflare_proxy_route.CachePurgeResult:
+    properties:
+      host:
+        type: string
+      mode:
+        type: string
+      purge_generation:
+        type: integer
+      request_id:
+        type: string
+      route_id:
+        type: integer
+      target:
+        type: string
+    type: object
   apps_openflare_proxy_route.CustomHeaderInput:
     properties:
       key:
@@ -7365,14 +7488,26 @@ definitions:
         type: string
       basic_auth_username:
         type: string
+      cache_advanced:
+        $ref: '#/definitions/apps_openflare_proxy_route.CacheAdvancedInput'
       cache_enabled:
         type: boolean
+      cache_exclude_paths:
+        items:
+          type: string
+        type: array
       cache_policy:
         type: string
+      cache_public_paths:
+        items:
+          type: string
+        type: array
       cache_rules:
         items:
           type: string
         type: array
+      cache_share_scope:
+        type: string
       compute_project_id:
         type: integer
       compute_region_id:
@@ -7436,6 +7571,44 @@ definitions:
           type: integer
         type: array
     type: object
+  apps_openflare_proxy_route.SignedURLInput:
+    properties:
+      bind_client_ip:
+        type: boolean
+      clock_skew_sec:
+        type: integer
+      enabled:
+        type: boolean
+      expires_param:
+        type: string
+      paths:
+        items:
+          type: string
+        type: array
+      secret:
+        type: string
+      sign_param:
+        type: string
+    type: object
+  apps_openflare_proxy_route.SignedURLView:
+    properties:
+      bind_client_ip:
+        type: boolean
+      clock_skew_sec:
+        type: integer
+      enabled:
+        type: boolean
+      expires_param:
+        type: string
+      has_secret:
+        type: boolean
+      paths:
+        items:
+          type: string
+        type: array
+      sign_param:
+        type: string
+    type: object
   apps_openflare_proxy_route.View:
     properties:
       basic_auth_enabled:
@@ -7444,15 +7617,33 @@ definitions:
         type: string
       basic_auth_username:
         type: string
+      cache_advanced:
+        $ref: '#/definitions/apps_openflare_proxy_route.CacheAdvancedView'
       cache_enabled:
         type: boolean
+      cache_exclude_path_list:
+        items:
+          type: string
+        type: array
+      cache_exclude_paths:
+        type: string
       cache_policy:
         type: string
+      cache_public_path_list:
+        items:
+          type: string
+        type: array
+      cache_public_paths:
+        type: string
+      cache_purge_generation:
+        type: integer
       cache_rule_list:
         items:
           type: string
         type: array
       cache_rules:
+        type: string
+      cache_share_scope:
         type: string
       compute_project_id:
         type: integer
@@ -11605,6 +11796,61 @@ definitions:
       running:
         type: boolean
     type: object
+  github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheAnalyticsSummary:
+    properties:
+      bandwidth_hit_rate:
+        type: number
+      bypass_requests:
+        type: integer
+      eligible_hit_rate:
+        type: number
+      eligible_requests:
+        type: integer
+      hit_bytes:
+        type: integer
+      hit_requests:
+        type: integer
+      local_hit_requests:
+        type: integer
+      local_hit_share:
+        type: number
+      mesh_hit_requests:
+        type: integer
+      mesh_hit_share:
+        type: number
+      miss_requests:
+        type: integer
+      origin_requests:
+        type: integer
+      overall_hit_rate:
+        type: number
+      total_bytes:
+        type: integer
+      total_requests:
+        type: integer
+      uncached_eligible_requests:
+        type: integer
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheOriginResourceRank:
+    properties:
+      host:
+        type: string
+      last_reason:
+        type: string
+      miss_count:
+        type: integer
+      origin_bytes:
+        type: integer
+      path:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_model_analytics.CacheReasonCount:
+    properties:
+      count:
+        type: integer
+      reason:
+        type: string
+    type: object
   github_com_Rain-kl_OpenFlare_internal_model_analytics.ClickHouseOperationalStats:
     properties:
       active_parts:
@@ -11729,6 +11975,19 @@ definitions:
       whitelist:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.PoWPathMatch'
+        type: array
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.RouteCacheKeyConfig:
+    properties:
+      extra_vary_headers:
+        items:
+          type: string
+        type: array
+      query_mode:
+        type: string
+      query_params:
+        items:
+          type: string
         type: array
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_performance.Parameter:
@@ -12517,6 +12776,10 @@ definitions:
         type: integer
       logged_at_unix_us:
         type: integer
+      origin_bytes:
+        type: integer
+      origin_fetched:
+        type: boolean
       origin_tcp_rtt_us:
         type: integer
       path:
@@ -22162,6 +22425,12 @@ paths:
         cli: site update
         effect: write
         parameters:
+          cache_exclude_paths:
+            maxItems: 128
+            minItems: 0
+          cache_public_paths:
+            maxItems: 128
+            minItems: 0
           cache_rules:
             maxItems: 256
             minItems: 0
@@ -24690,6 +24959,59 @@ paths:
       security:
       - SessionCookie: []
       summary: 查看请求头与正文的受控详情
+      tags:
+      - openflare-observability
+  /api/v1/d/access-logs/cache-analytics:
+    get:
+      description: 返回全站命中率、符合条件请求命中率、带宽命中率、本机/邻居命中占比、未缓存原因分布及重复回源资源排行，需要管理员权限
+      parameters:
+      - description: 节点 ID
+        in: query
+        name: node_id
+        type: string
+      - description: 请求 Host
+        in: query
+        name: host
+        type: string
+      - description: 统计时间范围（小时，默认 24，最大 168）
+        in: query
+        name: hours
+        type: integer
+      - description: 排行条目上限（默认 20，最大 100）
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 边缘缓存分析报告
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_observability.CacheAnalyticsResponse'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限或不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取边缘缓存分析报告
       tags:
       - openflare-observability
   /api/v1/d/access-logs/cleanup:
@@ -31629,6 +31951,56 @@ paths:
       security:
       - SessionCookie: []
       summary: 获取代理规则详情
+      tags:
+      - openflare-proxy-route
+  /api/v1/d/proxy-routes/{id}/cache/purge:
+    post:
+      consumes:
+      - application/json
+      description: 按全站、路径前缀或精确 URL 清理缓存，可用 host 限定单个已绑定的具体域名，省略时覆盖规则下全部域名。需要管理员权限
+      parameters:
+      - description: 代理规则 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 缓存清理参数
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_proxy_route.CachePurgeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 已下发清理指令
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_proxy_route.CachePurgeResult'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限或规则不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 清理代理规则边缘缓存
       tags:
       - openflare-proxy-route
   /api/v1/d/proxy-routes/{id}/delete:

@@ -161,6 +161,7 @@ pub fn run_server(
     let cache =
         super::cache::EdgeCache::new(control.block_cache(), control.mesh(), performance.clone());
     control.set_http_cache_rpc(cache.rpc_handler());
+    control.set_http_cache_purger(cache.purger(shared.clone()));
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {
             upgrade,

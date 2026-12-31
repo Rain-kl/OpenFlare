@@ -217,6 +217,12 @@ type UpdateSiteBody struct {
 	CachePolicy *string `json:"cache_policy,omitempty" enums:"static,all,suffix,path_prefix,path_exact"`
 	// Replacement custom cache rules (empty array clears rules when permitted).
 	CacheRules *[]string `json:"cache_rules,omitempty"`
+	// Cache sharing scope: origin_explicit, public_paths, or edge_protected.
+	CacheShareScope *string `json:"cache_share_scope,omitempty" enums:"origin_explicit,public_paths,edge_protected"`
+	// Replacement public resource path prefixes used by the public_paths share scope.
+	CachePublicPaths *[]string `json:"cache_public_paths,omitempty"`
+	// Replacement excluded cache path prefixes that always bypass reads and writes.
+	CacheExcludePaths *[]string `json:"cache_exclude_paths,omitempty"`
 	// Replacement custom response headers (empty array clears them).
 	CustomHeaders *[]proxy_route.CustomHeaderInput `json:"custom_headers,omitempty"`
 	// Partial site connection, bandwidth, and request limits.
@@ -617,7 +623,7 @@ func createSite(ctx context.Context, _ identity, input map[string]string) (any, 
 // @Param body body UpdateSiteBody true "Partial website routing or proxy settings update"
 // @Success 200 {object} OperationResponse{data=SiteWriteResult}
 // @Failure 400,401,403,404,409,500 {object} OperationResponse
-// @x-automation {"cli":"site update","scope":"sites:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"},"cache_rules":{"minItems":0,"maxItems":256},"custom_headers":{"minItems":0,"maxItems":64}}}
+// @x-automation {"cli":"site update","scope":"sites:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"},"cache_rules":{"minItems":0,"maxItems":256},"cache_public_paths":{"minItems":0,"maxItems":128},"cache_exclude_paths":{"minItems":0,"maxItems":128},"custom_headers":{"minItems":0,"maxItems":64}}}
 // @Router /api/v1/automation/sites/{site_id} [patch]
 func updateSite(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
 	id, err := recordID(input, "site_id")
@@ -660,14 +666,17 @@ func extractSiteSettingsPatch(body UpdateSiteBody) proxy_route.SettingsPatch {
 	return proxy_route.SettingsPatch{
 		Enabled: body.Enabled, EnableHTTPS: body.EnableHTTPS, EnableHTTP2: body.EnableHTTP2,
 		RedirectHTTP: body.RedirectHTTP, CacheEnabled: body.CacheEnabled, CachePolicy: body.CachePolicy,
-		CacheRules: body.CacheRules, CustomHeaders: body.CustomHeaders, Limits: body.Limits,
+		CacheRules: body.CacheRules, CacheShareScope: body.CacheShareScope,
+		CachePublicPaths: body.CachePublicPaths, CacheExcludePaths: body.CacheExcludePaths,
+		CustomHeaders: body.CustomHeaders, Limits: body.Limits,
 	}
 }
 
 func hasSiteSettingsPatch(patch proxy_route.SettingsPatch) bool {
 	return patch.Enabled != nil || patch.EnableHTTPS != nil || patch.EnableHTTP2 != nil ||
 		patch.RedirectHTTP != nil || patch.CacheEnabled != nil || patch.CachePolicy != nil ||
-		patch.CacheRules != nil || patch.CustomHeaders != nil || patch.Limits != nil
+		patch.CacheRules != nil || patch.CacheShareScope != nil || patch.CachePublicPaths != nil ||
+		patch.CacheExcludePaths != nil || patch.CustomHeaders != nil || patch.Limits != nil
 }
 
 func hasSiteRoutingUpdate(body UpdateSiteBody) bool {
@@ -766,6 +775,7 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		RedirectHTTP: current.RedirectHTTP, LimitConnPerServer: current.LimitConnPerServer,
 		LimitConnPerIP: current.LimitConnPerIP, LimitRate: current.LimitRate, LimitReqPerIP: current.LimitReqPerIP,
 		CacheEnabled: current.CacheEnabled, CachePolicy: current.CachePolicy, CacheRules: current.CacheRuleList,
+		CacheShareScope: current.CacheShareScope, CachePublicPaths: current.CachePublicPathList, CacheExcludePaths: current.CacheExcludePathList,
 		CustomHeaders: current.CustomHeaderList, BasicAuthEnabled: current.BasicAuthEnabled,
 		BasicAuthUsername: current.BasicAuthUsername, BasicAuthPassword: current.BasicAuthPassword,
 		ComputeProjectID: current.ComputeProjectID, ComputeRegionID: current.ComputeRegionID,

@@ -54,6 +54,7 @@ pub struct Runtime {
     pages_ofpd: crate::pages::ofpd::Reader,
     mesh: Arc<OnceLock<Arc<Mesh>>>,
     http_cache_rpc: Option<Arc<dyn RpcHandler>>,
+    http_cache_purger: Option<crate::proxy::cache::CachePurger>,
     cache_peers: CachePeers,
     block_cache: Arc<openflare_ofc::Cache>,
     keys: CertificateKeyRing,
@@ -312,6 +313,7 @@ impl Runtime {
             pages_ofpd,
             mesh: Arc::default(),
             http_cache_rpc: None,
+            http_cache_purger: None,
             cache_peers,
             block_cache,
             keys: CertificateKeyRing::new(),
@@ -440,6 +442,13 @@ impl Runtime {
 
     pub(crate) fn set_http_cache_rpc(&mut self, handler: Arc<dyn RpcHandler>) {
         self.http_cache_rpc = Some(handler);
+    }
+
+    pub(crate) fn set_http_cache_purger(&mut self, purger: crate::proxy::cache::CachePurger) {
+        if let Some(active) = self.state.current() {
+            purger.reconcile(&active);
+        }
+        self.http_cache_purger = Some(purger);
     }
 
     pub(crate) fn block_cache(&self) -> Arc<openflare_ofc::Cache> {
@@ -586,6 +595,7 @@ impl Runtime {
                     &authenticated.keys,
                     authenticated.offline_tls.as_ref(),
                     authenticated.mesh.get().map(Arc::as_ref),
+                    authenticated.http_cache_purger.as_ref(),
                 ),
                 async {
                     if let Some((mesh, rpc_handler, relay_handler)) = mesh {

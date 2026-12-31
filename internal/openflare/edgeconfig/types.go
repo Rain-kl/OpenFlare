@@ -92,6 +92,11 @@ type Route struct {
 	CacheEnabled       bool             `json:"cache_enabled"`
 	CachePolicy        string           `json:"cache_policy,omitempty"`
 	CacheRules         []string         `json:"cache_rules,omitempty"`
+	CacheShareScope      string              `json:"cache_share_scope,omitempty"`
+	CachePublicPaths     []string            `json:"cache_public_paths,omitempty"`
+	CacheExcludePaths    []string            `json:"cache_exclude_paths,omitempty"`
+	CachePurgeGeneration uint64              `json:"cache_purge_generation,omitempty"`
+	CacheAdvanced        *RouteCacheAdvanced `json:"cache_advanced,omitempty"`
 	CustomHeaders      []CustomHeader   `json:"custom_headers,omitempty"`
 	PoWEnabled         bool             `json:"pow_enabled,omitempty"`
 	PoWConfig          *PoWConfig       `json:"pow_config,omitempty"`

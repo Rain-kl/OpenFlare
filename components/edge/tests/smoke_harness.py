@@ -466,25 +466,35 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             cookie = self.headers.get("Cookie")
             headers = [("Content-Type", "text/javascript; charset=utf-8")]
-            if self.path == "/assets/protected.js":
-                headers.append(("Vary", "Accept-Encoding, ReFeReR"))
+            if self.path == "/assets/public.js":
+                headers.append(("Cache-Control", "public, max-age=3600"))
+            elif self.path == "/assets/smaxage.js":
+                headers.append(("Cache-Control", "s-maxage=3600"))
+            elif self.path == "/assets/bare.js":
+                pass
+            elif self.path == "/assets/bare-max-age.js":
+                headers.append(("Cache-Control", "max-age=3600"))
+            elif self.path == "/assets/shared.js":
+                headers.append(("Cache-Control", "public, max-age=3600"))
+            elif self.path == "/assets/protected.js":
+                headers.extend((("Vary", "Accept-Encoding, ReFeReR"), ("Cache-Control", "public, max-age=3600")))
                 if (self.headers.get("Referer") != "https://static.edge.test/page?allow=1"
                         or self.headers.get("Origin") or not self.headers.get("X-Real-IP")
                         or not self.headers.get("X-Forwarded-For")):
                     self.answer(b"forbidden", 403)
                     return
             elif self.path == "/assets/ip.js":
-                headers.append(("Vary", "Accept-Encoding, X-Real-IP"))
+                headers.extend((("Vary", "Accept-Encoding, X-Real-IP"), ("Cache-Control", "public, max-age=3600")))
             elif self.path == "/assets/session.js":
                 headers.extend((("Vary", "Accept-Encoding, cOoKiE"), ("Cache-Control", "public, max-age=60")))
             elif self.path == "/assets/change.js":
                 if self.server.origins[self.path] == 1:
                     headers.extend((("ETag", '"shared"'), ("Cache-Control", "public, max-age=60")))
-                elif not cookie:
-                    headers.append(("Cache-Control", "private"))
                 elif self.headers.get("If-None-Match"):
-                    self.answer(b"", 304)
+                    self.answer(b"", 403)
                     return
+                else:
+                    headers.append(("Cache-Control", "private"))
             elif self.path == "/assets/store.js":
                 headers.append(("Cache-Control", "no-store"))
             elif self.path == "/assets/private.js":
@@ -493,9 +503,9 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 self.answer(b"sign in", 403)
                 return
             elif self.path == "/assets/profile.js":
-                headers = [("Content-Type", "application/json")]
+                headers = [("Content-Type", "application/json"), ("Cache-Control", "public, max-age=60")]
             elif self.path == "/assets/set.js":
-                headers.append(("Set-Cookie", "new=1"))
+                headers.extend((("Set-Cookie", "new=1"), ("Cache-Control", "public, max-age=60")))
             self.answer((cookie or "anonymous").encode(), headers=headers)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1

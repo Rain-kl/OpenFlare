@@ -34,9 +34,9 @@
 
 在「访问日志」中找到目标请求，将指针悬停在「未缓存」标签上，或展开请求查看「缓存」一栏。升级主控和 Edge 后，新请求会记录原因，无需开启详情采集。
 
-- **未缓存**。根据原因检查站点与节点缓存开关、路径规则及源站响应头。源站返回 `private`、`no-store` 或 `Set-Cookie` 时，Edge 会跳过缓存。
+- **未缓存**。根据原因检查站点与节点缓存开关、路径规则、排除规则及源站响应头。常见新增原因包括：`shared_cache_not_declared`（源站未声明 `public` 或 `s-maxage`）、`content_type_mismatch`（扩展名与响应 `Content-Type` 不符）、`vary_cookie` / `vary_client_ip` / `vary_unsupported`（源站返回了不支持共享的 `Vary`）、`cache_excluded`（命中排除缓存规则）与 `origin_auth_required`（源站返回 `401`/`403` 或请求携带非标准凭据头）。
 - **反复回源**。在同一节点上，用两个账号依次请求同一份公开 JS。保持资源地址、`Origin` 请求头和源站 `Vary` 指定的请求头一致。来源页面可以不同，只要协议、主机名和端口相同。如果源站返回 `Vary: Referer`，完整的 `Referer` 也必须一致。首次请求显示 `MISS`，写入完成后，另一个账号通常会看到 `HIT`。浏览器强制刷新可能要求重新验证。
-- **同一次访问回源两次**。采用[标准静态资源策略](../design/edge-cache-design.md)时，Edge 先匿名获取文件。若源站要求登录、返回私有内容、声明 `Vary: Cookie`，或文件类型与扩展名不符，Edge 会带上原始 Cookie 重试。源站按账号生成的文件应返回 `Cache-Control: private` 或 `no-store`。
+- **静态资源在默认策略下不命中缓存**。采用[保守默认共享缓存策略](../design/edge-cache-design.md)时，仅明确返回 `public` 或 `s-maxage` 的响应会自动跨用户共享；若源站无法补齐响应头且目录确实不含私有数据，请在站点缓存页签将「共享范围」切换为「指定公开资源范围」并添加对应目录前缀。
 
 ## 访问分析页面无数据
 

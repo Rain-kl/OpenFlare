@@ -74,3 +74,68 @@ func TestEncodeAddsSitePerformanceCapabilityForOverrides(t *testing.T) {
 	require.Contains(t, env.RequiredCapabilities, "site-performance-v2")
 	require.Equal(t, withRules, string(env.Snapshot))
 }
+
+func TestEncodeAddsSiteCacheScopeCapabilityWhenConfigured(t *testing.T) {
+	const defaultScope = `{"routes":[{"id":1,"enabled":true,"cache_enabled":true,"cache_policy":"static"}]}`
+	body, err := Encode(defaultScope, `[]`)
+	require.NoError(t, err)
+	var env Envelope
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-cache-scope-v1")
+
+	for _, snapshot := range []string{
+		`{"routes":[{"id":1,"enabled":true,"cache_enabled":true,"cache_share_scope":"public_paths","cache_public_paths":["/assets/"]}]}`,
+		`{"routes":[{"id":1,"enabled":true,"cache_enabled":true,"cache_share_scope":"edge_protected"}]}`,
+		`{"routes":[{"id":1,"enabled":true,"cache_enabled":true,"cache_exclude_paths":["/private/"]}]}`,
+	} {
+		body, err = Encode(snapshot, `[]`)
+		require.NoError(t, err)
+		env = Envelope{}
+		require.NoError(t, json.Unmarshal([]byte(body), &env))
+		require.Contains(t, env.RequiredCapabilities, "site-cache-scope-v1")
+	}
+
+	const disabledRoute = `{"routes":[{"id":1,"enabled":true,"cache_enabled":false,"cache_share_scope":"public_paths","cache_public_paths":["/assets/"]}]}`
+	body, err = Encode(disabledRoute, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-cache-scope-v1")
+
+	const routeDisabled = `{"routes":[{"id":1,"enabled":false,"cache_enabled":true,"cache_share_scope":"public_paths","cache_public_paths":["/assets/"]}]}`
+	body, err = Encode(routeDisabled, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-cache-scope-v1")
+}
+
+func TestEncodeAddsSiteCacheAdvancedCapabilityWhenConfigured(t *testing.T) {
+	const signedOnly = `{"routes":[{"id":1,"enabled":true,"cache_enabled":false,"cache_advanced":{"signed_url":{"enabled":true,"secret":"0123456789abcdef0123456789abcdef"}}}]}`
+	body, err := Encode(signedOnly, `[]`)
+	require.NoError(t, err)
+	var env Envelope
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.Contains(t, env.RequiredCapabilities, "site-cache-advanced-v1")
+
+	const queryIgnore = `{"routes":[{"id":1,"enabled":true,"cache_enabled":true,"cache_advanced":{"cache_key":{"query_mode":"ignore_all"}}}]}`
+	body, err = Encode(queryIgnore, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.Contains(t, env.RequiredCapabilities, "site-cache-advanced-v1")
+
+	const disabledRoute = `{"routes":[{"id":1,"enabled":false,"cache_enabled":true,"cache_advanced":{"cache_key":{"query_mode":"ignore_all"}}}]}`
+	body, err = Encode(disabledRoute, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-cache-advanced-v1")
+
+	const cacheDisabledQueryOnly = `{"routes":[{"id":1,"enabled":true,"cache_enabled":false,"cache_advanced":{"cache_key":{"query_mode":"ignore_all"}}}]}`
+	body, err = Encode(cacheDisabledQueryOnly, `[]`)
+	require.NoError(t, err)
+	env = Envelope{}
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.NotContains(t, env.RequiredCapabilities, "site-cache-advanced-v1")
+}

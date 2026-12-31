@@ -78,9 +78,14 @@ func TestAccessFailureProjection(t *testing.T) {
         {"status_code":502,"failure":{"reason":"raw secret"}},
         {"status_code":200,"failure":{"reason":"origin_dns","origin":"c1:80"}},
         {"status_code":502},
-        {"status_code":200,"cache_status":"-","cache_reason":"set_cookie"},
+        {"status_code":200,"cache_status":"-","cache_reason":"set_cookie","origin_fetched":true,"origin_bytes":87},
         {"status_code":200,"cache_status":"-","cache_reason":"arbitrary private data"},
-        {"status_code":200,"cache_status":"HIT","cache_reason":"private"}
+        {"status_code":200,"cache_status":"HIT","cache_reason":"private"},
+        {"status_code":200,"cache_status":"-","cache_reason":"shared_cache_not_declared"},
+        {"status_code":200,"cache_status":"-","cache_reason":"cache_excluded"},
+        {"status_code":200,"cache_status":"-","cache_reason":"content_type_mismatch"},
+        {"status_code":200,"cache_status":"-","cache_reason":"vary_unsupported"},
+        {"status_code":200,"cache_status":"-","cache_reason":"unrecognized_request_header"}
     ]`), &logs))
 	for _, readback := range []bool{false, true} {
 		rows, err := buildAccessRecords(t.Context(), "node", logs, time.Now(), nil, false, readback)
@@ -93,8 +98,15 @@ func TestAccessFailureProjection(t *testing.T) {
 		require.Equal(t, "waf_failed", rows[2].ErrorReason)
 		require.Empty(t, rows[2].ErrorOrigin)
 		require.Equal(t, "set_cookie", rows[6].CacheReason)
+		require.True(t, rows[6].OriginFetched)
+		require.EqualValues(t, 87, rows[6].OriginBytes)
 		require.Empty(t, rows[7].CacheReason)
 		require.Empty(t, rows[8].CacheReason)
+		require.Equal(t, "shared_cache_not_declared", rows[9].CacheReason)
+		require.Equal(t, "cache_excluded", rows[10].CacheReason)
+		require.Equal(t, "content_type_mismatch", rows[11].CacheReason)
+		require.Equal(t, "vary_unsupported", rows[12].CacheReason)
+		require.Equal(t, "unrecognized_request_header", rows[13].CacheReason)
 		for _, row := range rows[3:] {
 			require.Empty(t, row.ErrorReason)
 			require.Empty(t, row.ErrorOrigin)

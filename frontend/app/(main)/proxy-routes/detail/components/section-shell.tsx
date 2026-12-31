@@ -45,6 +45,7 @@ export function SectionShell({
           type='submit'
           form={formId}
           size='sm'
+          data-testid={`section-save-${formId}`}
           className='h-8 shrink-0 text-xs'
           disabled={saving}
         >

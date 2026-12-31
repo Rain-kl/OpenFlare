@@ -707,7 +707,18 @@
       "deferred": "Node deferred cache storage",
       "cache_error": "Node cache processing failed",
       "bypass": "Request bypassed the cache",
-      "incomplete": "Cache processing was interrupted"
+      "incomplete": "Cache processing was interrupted",
+      "shared_cache_not_declared": "Origin did not declare shared cache eligibility",
+      "unrecognized_request_header": "Request header outside the cache allowlist",
+      "origin_auth_required": "Resource requires origin authentication",
+      "sensitive_cookie": "Request contains authentication credentials",
+      "vary_cookie": "Origin varies response by Cookie",
+      "vary_client_ip": "Origin varies response by client IP",
+      "vary_unsupported": "Origin specified an unsupported Vary header",
+      "content_type_mismatch": "File extension does not match Content-Type",
+      "cache_excluded": "Matched a cache exclusion rule",
+      "access_policy_changed": "Access control policy changed",
+      "signed_resource": "Signed resource requires verification"
     },
     "cache": {
       "hit": "Hit",

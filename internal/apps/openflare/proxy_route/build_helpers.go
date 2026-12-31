@@ -23,9 +23,11 @@ const (
 )
 
 type proxyRouteJSONFields struct {
-	cacheRulesJSON    string
-	upstreamsJSON     string
-	customHeadersJSON string
+	cacheRulesJSON        string
+	cachePublicPathsJSON  string
+	cacheExcludePathsJSON string
+	upstreamsJSON         string
+	customHeadersJSON     string
 }
 
 type resolvedRouteFields struct {
@@ -34,6 +36,7 @@ type resolvedRouteFields struct {
 	upstreams          []string
 	originHost         string
 	cachePolicy        string
+	cacheShareScope    string
 	limitConnPerServer int
 	limitConnPerIP     int
 	limitRate          string
@@ -70,12 +73,43 @@ func resolveProxyRouteUpstreams(ctx context.Context, upstreamType string, input 
 	}
 }
 
+func resolveProxyRouteCacheInput(input Input) (string, string, []string, []string, []string, error) {
+	cachePolicy := strings.TrimSpace(input.CachePolicy)
+	cacheRules, err := normalizeCacheRules(input.CacheEnabled, cachePolicy, input.CacheRules)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cacheShareScope, err := normalizeCacheShareScope(input.CacheEnabled, input.CacheShareScope)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cachePublicPaths, err := normalizeCachePublicPaths(input.CacheEnabled, cacheShareScope, input.CachePublicPaths)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cacheExcludePaths, err := normalizeCacheExcludePaths(input.CacheEnabled, input.CacheExcludePaths)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	return cachePolicy, cacheShareScope, cacheRules, cachePublicPaths, cacheExcludePaths, nil
+}
+
 func marshalProxyRouteJSONFields(
 	upstreams []string,
 	cacheRules []string,
+	cachePublicPaths []string,
+	cacheExcludePaths []string,
 	customHeaders []CustomHeaderInput,
 ) (*proxyRouteJSONFields, error) {
 	cacheRulesJSON, err := json.Marshal(cacheRules)
+	if err != nil {
+		return nil, err
+	}
+	cachePublicPathsJSON, err := json.Marshal(cachePublicPaths)
+	if err != nil {
+		return nil, err
+	}
+	cacheExcludePathsJSON, err := json.Marshal(cacheExcludePaths)
 	if err != nil {
 		return nil, err
 	}
@@ -88,9 +122,11 @@ func marshalProxyRouteJSONFields(
 		return nil, err
 	}
 	return &proxyRouteJSONFields{
-		cacheRulesJSON:    string(cacheRulesJSON),
-		upstreamsJSON:     string(upstreamsJSON),
-		customHeadersJSON: string(customHeadersJSON),
+		cacheRulesJSON:        string(cacheRulesJSON),
+		cachePublicPathsJSON:  string(cachePublicPathsJSON),
+		cacheExcludePathsJSON: string(cacheExcludePathsJSON),
+		upstreamsJSON:         string(upstreamsJSON),
+		customHeadersJSON:     string(customHeadersJSON),
 	}, nil
 }
 
@@ -167,6 +203,9 @@ func populateProxyRouteFields(route *cpsite.ProxyRoute, input Input, resolved re
 	route.CacheEnabled = input.CacheEnabled
 	route.CachePolicy = normalizeCachePolicy(input.CacheEnabled, resolved.cachePolicy)
 	route.CacheRules = resolved.jsonFields.cacheRulesJSON
+	route.CacheShareScope = resolved.cacheShareScope
+	route.CachePublicPaths = resolved.jsonFields.cachePublicPathsJSON
+	route.CacheExcludePaths = resolved.jsonFields.cacheExcludePathsJSON
 	route.CustomHeaders = resolved.jsonFields.customHeadersJSON
 	route.BasicAuthEnabled = input.BasicAuthEnabled
 	route.BasicAuthUsername = input.BasicAuthUsername

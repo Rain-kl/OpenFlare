@@ -24,7 +24,6 @@ use crate::{
     telemetry::{AccessLogBuffer, NodeAccessLog, SiteMatch},
 };
 use async_trait::async_trait;
-use cache::StaticFetch;
 use pingora::{
     cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
     proxy::{ProxyHttp, Session},
@@ -38,9 +37,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-
-const RETRY_WITH_SESSION: pingora_error::ErrorType =
-    pingora_error::ErrorType::new("StaticAssetNeedsSession");
 
 #[derive(Debug)]
 pub struct RequestLogContext {
@@ -75,13 +71,15 @@ pub struct RequestLogContext {
     request_bytes: u64,
     response_rate: u64,
     next_response_write: Option<Instant>,
-    static_fetch: StaticFetch,
+    strip_cookie_upstream: bool,
     cache_request_sent_at: Option<Instant>,
     cache_validation: Option<ResponseHeader>,
     cache_validation_changed_vary: bool,
     pages_api: Option<Box<url::Url>>,
+    origin_fetched: bool,
     cache_reason: Option<&'static str>,
     pages_cache_status: Option<&'static str>,
+    signed_url_verified: bool,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
     permit: Option<policy::RequestPermit>,
@@ -126,13 +124,15 @@ impl Default for RequestLogContext {
             request_bytes: 0,
             response_rate: 0,
             next_response_write: None,
-            static_fetch: StaticFetch::Off,
+            strip_cookie_upstream: false,
             cache_request_sent_at: None,
             cache_validation: None,
             cache_validation_changed_vary: false,
             pages_api: None,
+            origin_fetched: false,
             cache_reason: None,
             pages_cache_status: None,
+            signed_url_verified: false,
             origin_error_body: None,
             origin_error_replaced: false,
             permit: None,
@@ -293,9 +293,6 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
         client_reused: bool,
     ) -> Box<Error> {
-        if error.etype() == &RETRY_WITH_SESSION {
-            return error;
-        }
         let mut error = error.more_context(format!("Peer: {peer}"));
         if matches!(error.etype(), HTTPStatus(_)) {
             error.set_retry(false);
@@ -330,16 +327,6 @@ impl ProxyHttp for ProxyService {
         error
     }
 
-    fn suppress_proxy_warn_log(
-        &self,
-        _: &Session,
-        _: &Self::CTX,
-        error: &Error,
-        _: pingora::proxy::ProxyWarnLogContext,
-    ) -> bool {
-        error.etype() == &RETRY_WITH_SESSION
-    }
-
     async fn connected_to_upstream(
         &self,
         _: &mut Session,
@@ -370,12 +357,6 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        let retry_with_session = ctx.static_fetch == StaticFetch::Anonymous
-            && session
-                .req_header()
-                .headers
-                .contains_key(http::header::COOKIE)
-            && cache::needs_session(session.req_header().uri.path(), response);
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
             ctx.cache_validation_changed_vary =
                 session.cache.maybe_cache_meta().is_some_and(|meta| {
@@ -389,18 +370,9 @@ impl ProxyHttp for ProxyService {
                 response,
                 matched,
                 &ctx.host,
-                ctx.cache_validation_changed_vary
-                    || (retry_with_session && session.cache.maybe_cache_meta().is_some()),
+                ctx.signed_url_verified,
+                ctx.cache_validation_changed_vary,
             );
-        }
-        // Retry this GET against the same origin before exposing the anonymous
-        // response to the client or admitting it to the cache.
-        if retry_with_session {
-            ctx.static_fetch = StaticFetch::Session;
-            ctx.upstream_index -= 1;
-            let mut retry = Error::new(RETRY_WITH_SESSION);
-            retry.set_retry(true);
-            return Err(retry);
         }
         if response.status.is_server_error() {
             ctx.failure_reason = Some(if ctx.compute_deployment.is_some() {
@@ -510,7 +482,9 @@ impl ProxyHttp for ProxyService {
             ctx.cache_reason = Some("site_disabled");
             return Ok(());
         };
-        if route.site_auth_ttl_hours != 0 || route.basic_auth_enabled {
+        if (route.site_auth_ttl_hours != 0 || route.basic_auth_enabled)
+            && route_cache.share_scope != crate::protocol::config::CacheShareScope::EdgeProtected
+        {
             ctx.cache_reason = Some("site_auth");
             return Ok(());
         }
@@ -537,17 +511,11 @@ impl ProxyHttp for ProxyService {
             return Ok(());
         }
         let tuning = site.map(|site| site.cache(node));
-        let standard_headers = route
-            .uses_standard_cache()
-            .then_some(route.custom_headers.as_slice());
-        match self.cache.enable(
-            session,
-            policy,
-            route_cache,
-            tuning.as_ref().or(node),
-            standard_headers,
-        ) {
-            Ok(fetch) => ctx.static_fetch = fetch,
+        match self
+            .cache
+            .enable(session, route, policy, route_cache, tuning.as_ref().or(node))
+        {
+            Ok(strip_cookie) => ctx.strip_cookie_upstream = strip_cookie,
             Err(reason) => ctx.cache_reason = Some(reason),
         }
         Ok(())
@@ -575,12 +543,19 @@ impl ProxyHttp for ProxyService {
                 route_revision, release.deployment_id, release.release_sequence
             )
         });
-        let mut key = cache::key(
+        let normalized_target = cache::normalized_cache_target(
+            session.req_header(),
+            route.cache.as_ref(),
+            route.signed_url.as_ref(),
+            ctx.signed_url_verified,
+        );
+        let mut key = cache::key_for_target(
             session.req_header(),
             if ctx.https { "https" } else { "http" },
             &ctx.host,
             release_namespace.as_deref().unwrap_or(route_revision),
-            route.uses_standard_cache(),
+            ctx.signed_url_verified,
+            &normalized_target,
         );
         let local_only = ctx
             .request_policy
@@ -591,14 +566,19 @@ impl ProxyHttp for ProxyService {
             // Peer GETs only address untagged objects, including Vary fallbacks.
             key.user_tag = "local".into();
         }
+        let edge_basic_auth = route.basic_auth_enabled
+            && route.cache.as_ref().is_some_and(|c| {
+                c.share_scope == crate::protocol::config::CacheShareScope::EdgeProtected
+            });
         // Storage checks the live node switch before contacting a peer.
         let distributed_allowed =
-            !local_only && cache::allows_distributed_request(session.req_header());
+            !local_only && cache::allows_distributed_request(session.req_header(), edge_basic_auth);
         self.cache.bind_request(
             &mut key,
             route.id,
             &ctx.host,
             session.req_header(),
+            &normalized_target,
             max_object,
             distributed_allowed,
         );
@@ -626,12 +606,6 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
         request: &pingora_http::RequestHeader,
     ) -> Option<pingora::cache::key::HashBinary> {
-        if ctx.static_fetch == StaticFetch::Anonymous
-            && request.headers.contains_key(http::header::COOKIE)
-            && cache::varies_on(meta.response_header(), "cookie")
-        {
-            ctx.static_fetch = StaticFetch::Session;
-        }
         let custom_headers = ctx
             .matched
             .as_ref()
@@ -656,13 +630,24 @@ impl ProxyHttp for ProxyService {
     fn should_serve_stale(
         &self,
         session: &mut Session,
-        _: &mut Self::CTX,
+        ctx: &mut Self::CTX,
         error: Option<&Error>,
     ) -> bool {
+        let edge_protected = ctx.matched.as_ref().is_some_and(|m| {
+            m.route().cache.as_ref().is_some_and(|c| {
+                c.share_scope == crate::protocol::config::CacheShareScope::EdgeProtected
+            })
+        });
+        if edge_protected || ctx.signed_url_verified {
+            return false;
+        }
         // Pingora checks the response's stale window before calling this hook.
         !cache::only_if_cached(session.req_header())
             && !cache::request_prohibits_stale(session.req_header())
-            && error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
+            && error.is_none_or(|error| {
+                error.esource() == &pingora_error::ErrorSource::Upstream
+                    && !matches!(error.etype(), HTTPStatus(code) if *code < 500)
+            })
     }
 
     fn response_cache_filter(
@@ -671,13 +656,18 @@ impl ProxyHttp for ProxyService {
         response: &ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<pingora::cache::RespCacheable> {
-        let Some((policy, route)) = ctx
-            .matched
-            .as_ref()
-            .and_then(|matched| Some((matched.snapshot().config.cache.as_ref()?, matched.route())))
-        else {
+        let Some((policy, route, route_cache)) = ctx.matched.as_ref().and_then(|matched| {
+            let route = matched.route();
+            Some((
+                matched.snapshot().config.cache.as_ref()?,
+                route,
+                route.cache.as_ref()?,
+            ))
+        }) else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };
+        let edge_basic_auth = route.basic_auth_enabled
+            && route_cache.share_scope == crate::protocol::config::CacheShareScope::EdgeProtected;
         // Revalidation passes merged cached headers, which can differ from the
         // upstream 304. Decide storage against the actual representation.
         let result = if ctx.request_policy.as_ref().is_some_and(|p| {
@@ -686,20 +676,14 @@ impl ProxyHttp for ProxyService {
                 == Some(true)
         }) {
             Err("site_no_store")
-        } else if route.uses_standard_cache()
-            && (cache::varies_on_client_ip(response)
-                || ctx
-                    .cache_validation
-                    .as_ref()
-                    .is_some_and(cache::varies_on_client_ip))
-        {
-            Err("response_policy")
         } else {
             cache::response_for_request(
                 session.req_header(),
                 response,
                 policy,
-                ctx.static_fetch,
+                route_cache,
+                edge_basic_auth,
+                ctx.signed_url_verified,
                 ctx.compute_release.is_some(),
                 ctx.cache_validation.as_ref(),
                 ctx.cache_request_sent_at
@@ -725,30 +709,10 @@ impl ProxyHttp for ProxyService {
     ) -> Result<()> {
         self.prepare_upstream_request(session, request, ctx).await?;
         if !session.cache.enabled() {
-            ctx.static_fetch = StaticFetch::Off;
+            ctx.strip_cookie_upstream = false;
         }
-        if ctx.static_fetch == StaticFetch::Anonymous {
-            // Reserve one attempt for an origin that requires the original session.
-            let has_budget = !ctx.origin_attempts_exhausted()
-                && ctx
-                    .node_policy
-                    .as_ref()
-                    .and_then(|p| p.policy.settings.as_ref())
-                    .is_none_or(|s| ctx.upstream_index < s.startup.max_retries);
-            if !has_budget && request.headers.contains_key(http::header::COOKIE) {
-                ctx.static_fetch = StaticFetch::Session;
-            } else {
-                request.remove_header(&http::header::COOKIE);
-            }
-        }
-        if ctx.static_fetch == StaticFetch::Session
-            && session
-                .cache
-                .maybe_cache_meta()
-                .is_some_and(|meta| !cache::varies_on(meta.response_header(), "cookie"))
-        {
-            request.remove_header(&http::header::IF_NONE_MATCH);
-            request.remove_header(&http::header::IF_MODIFIED_SINCE);
+        if ctx.strip_cookie_upstream {
+            request.remove_header(&http::header::COOKIE);
         }
         // Preserve Pingora's standard authority validation and protocol
         // selection until the request is prepared. Reuse the adapter on retry.
@@ -768,6 +732,7 @@ impl ProxyHttp for ProxyService {
         ctx.request_bytes = 0;
         ctx.cache_validation = None;
         ctx.cache_validation_changed_vary = false;
+        ctx.origin_fetched = true;
         ctx.cache_request_sent_at = session.cache.enabled().then(Instant::now);
         Ok(())
     }
@@ -835,6 +800,8 @@ impl ProxyHttp for ProxyService {
                     .unwrap_or_else(|| self.access_logs.details.inactive_state()),
             ),
             user_agent: std::mem::take(&mut ctx.user_agent),
+            origin_fetched: ctx.origin_fetched,
+            origin_bytes: session.upstream_body_bytes_received() as u64,
             cache_status: cache_status.to_owned(),
             cache_reason: cache_reason.map(std::borrow::Cow::Borrowed),
             status_code: i32::from(status),

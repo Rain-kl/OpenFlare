@@ -73,6 +73,9 @@ func RegisterSecurityDomainEvents() {
 		listener.OnAgentConfigChanged(func(ctx context.Context, _ listener.AgentConfigChanged) {
 			websocket.NotifyAgentConfigChanged(ctx)
 		})
+		listener.OnEdgeCachePurgeRequested(func(ctx context.Context, event listener.EdgeCachePurgeRequested) {
+			websocket.BroadcastCachePurge(ctx, event.Command)
+		})
 		listener.OnDNSInstanceDisconnected(func(ctx context.Context, event listener.DNSInstanceDisconnected) {
 			websocket.DisconnectDNSInstance(ctx, event.InstanceID, event.Reason)
 		})

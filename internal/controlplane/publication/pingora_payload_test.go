@@ -24,7 +24,9 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +97,47 @@ func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	digest := sha256.Sum256([]byte(payloadJSON))
 	assert.Equal(t, hex.EncodeToString(digest[:]), pingoraVersion.PayloadChecksum)
 
+}
+
+func TestCacheCorruptionRetainsSignedSiteSnapshot(t *testing.T) {
+	conn := testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
+	route := &cpsite.ProxyRoute{SiteName: "protected", OriginURL: "http://origin.example.com", Enabled: true}
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
+	zone := &fixtures.Zone{Domain: "example.com"}
+	require.NoError(t, conn.Create(zone).Error)
+	require.NoError(t, conn.Create(&fixtures.ZoneDomain{
+		ZoneID: zone.ID, ProxyRouteID: &route.ID, Domain: "protected.example.com",
+	}).Error)
+	// Signed access stays active with HTTP caching off, even if a later edit is corrupt.
+	route.CacheAdvancedJSON = `{"signed_url":{"enabled":true,"secret":"test-only-key-for-snapshot"}}`
+	require.NoError(t, cpsite.UpdateProxyRouteRecord(ctx, route))
+	require.NoError(t, RefreshSiteSnapshot(ctx))
+	protected, err := ActiveSiteRelease(ctx, "pingora")
+	require.NoError(t, err)
+	require.Contains(t, protected.SnapshotJSON, `"signed_url":{"enabled":true`)
+	_, err = cpsite.RecordCachePurge(ctx, protocol.CachePurgeCommand{
+		RouteID: uint64(route.ID), Mode: "url", Target: "/a?sign=private", RequestID: "purge-1",
+	})
+	require.NoError(t, err)
+	require.NoError(t, cpsite.UpdateProxyRouteRecord(ctx, route))
+	require.NoError(t, RefreshSiteSnapshot(ctx))
+	protected, err = ActiveSiteRelease(ctx, "pingora")
+	require.NoError(t, err)
+	require.Contains(t, protected.SnapshotJSON, `"cache_purge_generation":1`)
+	require.Contains(t, protected.SnapshotJSON, `"request_id":"purge-1"`)
+	require.NotContains(t, protected.SnapshotJSON, "sign=private")
+	for _, invalid := range []string{
+		"", `"broken"`, `{"signed_url":`, "null", `{} {}`, `{"signed_ur":{}}`,
+		`{"signed_url":null}`, `{"signed_url":{}}`, `{"signed_url":{"enabled":true}}`,
+	} {
+		route.CacheAdvancedJSON = invalid
+		require.NoError(t, cpsite.UpdateProxyRouteRecord(ctx, route))
+		require.ErrorContains(t, RefreshSiteSnapshot(ctx), "invalid stored cache")
+		last, err := ActiveSiteRelease(ctx, "pingora")
+		require.NoError(t, err)
+		require.Equal(t, protected.PayloadChecksum, last.PayloadChecksum)
+	}
 }
 
 func TestWAFWhitelistHandlersAffectEdgePayload(t *testing.T) {

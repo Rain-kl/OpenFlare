@@ -217,6 +217,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.console-responses',
   },
   {
+    id: 'console-cache-analytics',
+    titleKey: 'nav.cacheAnalytics',
+    descriptionKey: 'search.items.cacheAnalyticsDesc',
+    url: '/cache-analytics',
+    category: 'page',
+    keywordKey: 'search.keywords.console-cache-analytics',
+  },
+  {
     id: 'console-waf',
     titleKey: 'nav.waf',
     descriptionKey: 'search.items.wafDesc',

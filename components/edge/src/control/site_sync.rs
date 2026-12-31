@@ -235,6 +235,9 @@ impl Runtime {
             } else {
                 None
             };
+            if let Some(purger) = &self.http_cache_purger {
+                purger.reconcile(&candidate);
+            }
             let previous = self.state.current();
             if let Err(error) = self.state.commit(&self.state_dir, candidate) {
                 // The new snapshot might already have been renamed into place

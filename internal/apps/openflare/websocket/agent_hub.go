@@ -152,16 +152,34 @@ func IsAgentConnected(nodeID string) bool {
 }
 
 func wakeAgents() {
-	message := Message{Type: agentMessageTypeConfigChanged}
+	broadcastAgentMessage(Message{Type: agentMessageTypeConfigChanged})
+}
+
+func broadcastLocalCachePurge(cmd protocol.CachePurgeCommand) int {
+	sent := broadcastAgentMessage(Message{
+		Type:    protocol.WSMessageTypeCachePurge,
+		Payload: cmd,
+	})
+	slog.Info("cache purge queued", "request_id", cmd.RequestID, "route_id", cmd.RouteID, "generation", cmd.Generation, "queued", sent)
+	return sent
+}
+
+func broadcastAgentMessage(message Message) int {
 	defaultAgentHub.mu.RLock()
 	clients := make([]*agentClient, 0, len(defaultAgentHub.clients))
 	for _, client := range defaultAgentHub.clients {
 		clients = append(clients, client)
 	}
 	defaultAgentHub.mu.RUnlock()
+	sent := 0
 	for _, client := range clients {
-		client.enqueue(message)
+		if client.enqueue(message) {
+			sent++
+		} else if cmd, ok := message.Payload.(protocol.CachePurgeCommand); ok {
+			slog.Warn("cache purge enqueue failed", "node_id", client.nodeID, "request_id", cmd.RequestID, "generation", cmd.Generation)
+		}
 	}
+	return sent
 }
 
 // SendForceSyncConfig asks a specific node to reload its active configuration.
@@ -253,6 +271,23 @@ func (c *agentClient) readPump() {
 		case messageTypePing:
 			_ = c.enqueue(Message{Type: messageTypePong})
 		case messageTypePong:
+		case protocol.WSMessageTypeCachePurgeResult:
+			var result struct {
+				RequestID  string `json:"request_id"`
+				RouteID    uint64 `json:"route_id"`
+				Generation uint64 `json:"generation"`
+				Applied    bool   `json:"applied"`
+				Evicted    uint64 `json:"evicted"`
+			}
+			if err := json.Unmarshal(inbound.Payload, &result); err != nil || result.RequestID == "" {
+				slog.Warn("invalid cache purge acknowledgement", "node_id", c.nodeID)
+				continue
+			}
+			level := slog.LevelInfo
+			if !result.Applied {
+				level = slog.LevelWarn
+			}
+			slog.Log(context.Background(), level, "cache purge result", "node_id", c.nodeID, "request_id", result.RequestID, "route_id", result.RouteID, "generation", result.Generation, "applied", result.Applied, "evicted", result.Evicted)
 		case protocol.WSMessageTypePingResult:
 			var payload protocol.PingResultPayload
 			if err := json.Unmarshal(inbound.Payload, &payload); err != nil {

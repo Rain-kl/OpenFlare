@@ -84,6 +84,15 @@ func TrafficSummaryAccessLogs(ctx context.Context, query model.OpenFlareAccessLo
 	return s.AccessLogs.TrafficSummary(ctx, query)
 }
 
+// CacheAnalyticsAccessLogs returns hit rates, local/mesh share, uncached reasons, and repeated origin assets.
+func CacheAnalyticsAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, limit int) (analyticsmodel.CacheAnalyticsReport, error) {
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return analyticsmodel.CacheAnalyticsReport{}, err
+	}
+	return s.AccessLogs.CacheAnalytics(ctx, query, limit)
+}
+
 // SiteTrafficAccessLogs groups a window by the current site hostname bindings.
 func SiteTrafficAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) ([]analyticsmodel.OpenFlareAccessLogSiteTraffic, error) {
 	s, err := logstore.Active(ctx)

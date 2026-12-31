@@ -1,5 +1,6 @@
 mod invalidation;
 
+use crate::protocol::config::CachePurgeCommand;
 use crate::runtime::performance::LivePolicy;
 use async_trait::async_trait;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -38,14 +39,14 @@ pub(super) type ResourceId = [u8; 16];
 #[derive(Clone, Copy)]
 pub(super) struct RemoteMeshHit;
 
-pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v2";
+pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v3";
 const METHOD_GET: &str = "get";
 const METHOD_INVALIDATE: &str = "invalidate";
 const WIRE_HTTP_META_VERSION: u8 = 1;
 const MIN_INDEX_BYTES: usize = 4 << 20;
 const MAX_INDEX_BYTES: usize = 64 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
-const RESOURCE_INDEX_OVERHEAD: usize = 128;
+const RESOURCE_INDEX_OVERHEAD: usize = 256;
 const MIB: usize = 1 << 20;
 const FENCE_PRUNE_MIN: usize = 4096;
 const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
@@ -73,6 +74,103 @@ pub(in crate::proxy) struct HttpStorage {
     fills: Arc<Semaphore>,
 }
 
+#[derive(Clone)]
+pub(crate) struct CachePurger(&'static HttpStorage, crate::config::SnapshotStore);
+
+impl CachePurger {
+    pub(crate) fn apply(&self, cmd: &CachePurgeCommand) -> Option<usize> {
+        let current = self.1.current();
+        let route = current.as_ref().and_then(|cfg| cfg.routes().find(|r| r.id == cmd.route_id));
+        self.0.apply_purge(cmd, route)
+    }
+
+    pub(crate) fn reconcile(&self, config: &crate::config::AppliedConfig) {
+        for route in config.routes().filter(|r| r.cache_purge_generation > 0) {
+            self.reconcile_route(route);
+        }
+    }
+
+    fn reconcile_route(&self, route: &crate::protocol::config::Route) {
+        let latest = route.cache_purge_generation;
+        if latest == 0 {
+            return;
+        }
+        let mut logs = Vec::new();
+        {
+            let mut index = self
+                .0
+                .index
+                .lock()
+                .expect("OFC HTTP cache index lock poisoned");
+            let mut consumed = index.sequence(route.id);
+            if consumed >= latest {
+                return;
+            }
+            let mut flushed = false;
+            for cmd in &route.cache_purge_history {
+                if cmd.route_id != route.id
+                    || cmd.generation <= consumed
+                    || cmd.generation > latest
+                {
+                    continue;
+                }
+                let Some((flush, evicted)) =
+                    self.0.apply_purge_locked(&mut index, cmd, Some(route))
+                else {
+                    continue;
+                };
+                consumed = cmd.generation;
+                logs.push((
+                    cmd.request_id.clone(),
+                    cmd.generation,
+                    cmd.mode.clone(),
+                    flush,
+                    evicted,
+                ));
+                if flush {
+                    flushed = true;
+                    break;
+                }
+            }
+            // A missing or incomplete tail must never leave the route at an older sequence.
+            if consumed < latest {
+                if flushed {
+                    index.applied_purges.insert(route.id, latest);
+                } else {
+                    let fallback = CachePurgeCommand {
+                        route_id: route.id,
+                        generation: latest,
+                        mode: "site".into(),
+                        ..Default::default()
+                    };
+                    if let Some((flush, evicted)) =
+                        self.0.apply_purge_locked(&mut index, &fallback, Some(route))
+                    {
+                        logs.push((
+                            fallback.request_id,
+                            fallback.generation,
+                            fallback.mode,
+                            flush,
+                            evicted,
+                        ));
+                    }
+                }
+            }
+        }
+        for (request_id, generation, mode, flush, evicted) in logs {
+            tracing::info!(
+                request_id = %request_id,
+                route_id = route.id,
+                generation,
+                mode = %mode,
+                flush,
+                evicted,
+                "applied active edge cache purge"
+            );
+        }
+    }
+}
+
 struct Index {
     // Bound residency by bytes and LRU. HTTP freshness is checked separately,
     // so infrequent reads can still use long-lived responses and validators.
@@ -81,7 +179,11 @@ struct Index {
     max_bytes: usize,
     pending: HashMap<CompactCacheKey, CacheEntryId>,
     resources: HashMap<ResourceKey, HashSet<CompactCacheKey>>,
-    active_fences: HashMap<ResourceKey, Weak<AtomicU64>>,
+    // Include in-flight fills before their first variant becomes resident.
+    targets: HashMap<u64, HashMap<Arc<str>, HashSet<ResourceKey>>>,
+    active_fences: HashMap<ResourceKey, (Arc<str>, Weak<AtomicU64>)>,
+    route_generations: HashMap<u64, Arc<AtomicU64>>,
+    applied_purges: HashMap<u64, u64>,
     fence_prune_at: usize,
     next: u64,
 }
@@ -94,6 +196,8 @@ struct Record {
     metadata: Arc<(Vec<u8>, Vec<u8>)>,
     blocks: Arc<[BlockKey]>,
     length: usize,
+    route_id: u64,
+    target: Arc<str>,
     resource: Option<ResourceKey>,
 }
 
@@ -110,6 +214,7 @@ impl Record {
             + self.metadata.0.len()
             + self.metadata.1.len()
             + self.blocks.len() * size_of::<BlockKey>()
+            + self.target.len()
     }
 
     fn decode(&self) -> Result<CacheMeta> {
@@ -135,47 +240,98 @@ struct ResourceKey {
 #[derive(Clone)]
 struct ResourceStamp {
     id: ResourceKey,
+    target: Arc<str>,
     counter: Arc<AtomicU64>,
     version: u64,
+    route_counter: Arc<AtomicU64>,
+    route_version: u64,
+    purge_sequence: u64,
 }
 
 impl ResourceStamp {
     fn is_current(&self) -> bool {
         self.counter.load(Ordering::Acquire) == self.version
+            && self.route_counter.load(Ordering::Acquire) == self.route_version
     }
 }
 
 impl Index {
     fn prune_fences_if_needed(&mut self) {
         if self.active_fences.len() >= self.fence_prune_at {
-            self.active_fences.retain(|_, weak| weak.strong_count() > 0);
+            self.active_fences.retain(|key, (target, weak)| {
+                if weak.strong_count() > 0 || self.resources.contains_key(key) {
+                    return true;
+                }
+                if let Some(targets) = self.targets.get_mut(&key.route) {
+                    if let Some(ids) = targets.get_mut(target) {
+                        ids.remove(key);
+                        if ids.is_empty() {
+                            targets.remove(target);
+                        }
+                    }
+                    if targets.is_empty() {
+                        self.targets.remove(&key.route);
+                    }
+                }
+                false
+            });
             self.fence_prune_at = (self.active_fences.len() * 2).max(FENCE_PRUNE_MIN);
         }
     }
 
-    fn stamp(&mut self, id: ResourceKey) -> ResourceStamp {
+    fn sequence(&self, route_id: u64) -> u64 {
+        self.applied_purges.get(&route_id).copied().unwrap_or(0)
+    }
+
+    fn route_generation(&mut self, route_id: u64) -> Arc<AtomicU64> {
+        Arc::clone(
+            self.route_generations
+                .entry(route_id)
+                .or_insert_with(|| Arc::new(AtomicU64::new(0))),
+        )
+    }
+
+    fn bump_route_generation(&mut self, route_id: u64) {
+        self.route_generation(route_id)
+            .fetch_add(1, Ordering::Release);
+    }
+
+    fn stamp(&mut self, id: ResourceKey, target: Arc<str>) -> ResourceStamp {
         self.prune_fences_if_needed();
-        let counter = self
-            .active_fences
-            .get(&id)
-            .and_then(Weak::upgrade)
-            .unwrap_or_else(|| {
-                let counter = Arc::new(AtomicU64::new(0));
-                self.active_fences.insert(id, Arc::downgrade(&counter));
-                counter
-            });
+        let (target, weak) = self.active_fences.entry(id).or_insert_with(|| {
+            self.targets
+                .entry(id.route)
+                .or_default()
+                .entry(target.clone())
+                .or_default()
+                .insert(id);
+            (target, Weak::new())
+        });
+        let target = target.clone();
+        let counter = weak.upgrade().unwrap_or_else(|| {
+            let counter = Arc::new(AtomicU64::new(0));
+            *weak = Arc::downgrade(&counter);
+            counter
+        });
+        let route_counter = self.route_generation(id.route);
         ResourceStamp {
+            purge_sequence: self.sequence(id.route),
             id,
+            target,
             version: counter.load(Ordering::Acquire),
             counter,
+            route_version: route_counter.load(Ordering::Acquire),
+            route_counter,
         }
     }
 
     fn invalidate_resource(&mut self, id: ResourceKey) -> bool {
         let mut invalidated = false;
-        if let Some(counter) = self.active_fences.get(&id).and_then(Weak::upgrade) {
-            counter.fetch_add(1, Ordering::Release);
-            invalidated = true;
+        if let Some((_, weak)) = self.active_fences.get(&id) {
+            if let Some(counter) = weak.upgrade() {
+                counter.fetch_add(1, Ordering::Release);
+                invalidated = true;
+            }
         }
         if let Some(keys) = self.resources.remove(&id) {
             for key in keys {
@@ -258,7 +414,10 @@ impl HttpStorage {
                 max_bytes,
                 pending: HashMap::new(),
                 resources: HashMap::new(),
+                targets: HashMap::new(),
                 active_fences: HashMap::new(),
+                route_generations: HashMap::new(),
+                applied_purges: HashMap::new(),
                 fence_prune_at: FENCE_PRUNE_MIN,
                 next: 0,
             }),
@@ -272,6 +431,119 @@ impl HttpStorage {
         Arc::new(HttpCacheRpc(self))
     }
 
+    pub(super) fn purger(&'static self, state: crate::config::SnapshotStore) -> CachePurger {
+        CachePurger(self, state)
+    }
+
+    fn apply_purge(
+        &self,
+        cmd: &CachePurgeCommand,
+        route: Option<&crate::protocol::config::Route>,
+    ) -> Option<usize> {
+        let (flush, evicted) = {
+            let mut index = self.index.lock().expect("OFC HTTP cache index lock poisoned");
+            self.apply_purge_locked(&mut index, cmd, route)?
+        };
+        tracing::info!(request_id = %cmd.request_id, route_id = cmd.route_id,
+            generation = cmd.generation, mode = %cmd.mode, flush, evicted,
+            "applied active edge cache purge");
+        Some(evicted)
+    }
+
+    fn apply_purge_locked(
+        &self,
+        index: &mut Index,
+        cmd: &CachePurgeCommand,
+        route: Option<&crate::protocol::config::Route>,
+    ) -> Option<(bool, usize)> {
+        let route_id = cmd.route_id;
+        let valid = match cmd.mode.as_str() {
+            "site" => true,
+            "prefix" | "url" => cmd.target.starts_with('/'),
+            _ => false,
+        };
+        if !valid || cmd.generation == 0 || route_id == 0 {
+            return None;
+        }
+        let host = cmd.host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !cmd.host.is_empty() && host.is_empty() {
+            return None;
+        }
+        let previous = index.sequence(route_id);
+        if cmd.generation <= previous {
+            return Some((false, 0));
+        }
+        let normalized = route
+            .filter(|_| cmd.mode == "url" && !cmd.path_only)
+            .map(|r| super::invalidation_target(r, cmd.target.as_bytes()));
+        let exact = normalized.as_deref().unwrap_or(cmd.target.as_bytes());
+        // A gap can hide an invalidation of any key. Only a route flush closes it safely.
+        let gap = cmd.generation != previous + 1;
+        let flush = gap || (cmd.mode == "site" && host.is_empty());
+        let mut selected = Vec::new();
+        if flush {
+            index.bump_route_generation(route_id);
+        }
+        if let Some(targets) = index.targets.get(&route_id) {
+            let mut collect = |target: &str, ids: &HashSet<ResourceKey>| {
+                if flush || host.is_empty() {
+                    selected.extend(ids.iter().copied());
+                } else {
+                    let id = ResourceKey {
+                        route: route_id,
+                        target: super::resource_id_for_target(route_id, &host, target.as_bytes()),
+                    };
+                    if ids.contains(&id) {
+                        selected.push(id);
+                    }
+                }
+            };
+            // Exact lookups touch only this target and its host/representation variants.
+            if !gap && cmd.mode == "url" && !cmd.path_only && route.is_some() {
+                let target = std::str::from_utf8(exact).ok()?;
+                if let Some(ids) = targets.get(target) {
+                    collect(target, ids);
+                }
+            } else {
+                let wanted = cmd.target.split('?').next().unwrap_or_default();
+                for (target, ids) in targets {
+                    let path = target.split('?').next().unwrap_or(target);
+                    let matches = flush || match cmd.mode.as_str() {
+                        "site" => true,
+                        "url" => path == wanted,
+                        _ => {
+                            if super::path_prefix_matches(path, wanted) {
+                                true
+                            } else if path.contains(['%', '\\'])
+                                || path.contains("/.")
+                                || path.contains("//")
+                            {
+                                let decoded = crate::policy::percent_decode(path);
+                                super::path_prefix_matches(&decoded, wanted)
+                                    || super::path_prefix_matches(
+                                        &super::normalize_match_path(&decoded),
+                                        wanted,
+                                    )
+                            } else {
+                                false
+                            }
+                        }
+                    };
+                    if matches {
+                        collect(target, ids);
+                    }
+                }
+            }
+        }
+        let before = index.entries.len();
+        for id in selected {
+            index.invalidate_resource(id);
+        }
+        let evicted = before - index.entries.len();
+        index.applied_purges.insert(route_id, cmd.generation);
+        Some((flush, evicted))
+    }
+
     fn distributed_enabled(&self) -> bool {
         self.performance
             .as_ref()
@@ -281,6 +553,7 @@ impl HttpStorage {
             })
     }
 
+    #[cfg(test)]
     pub(super) fn bind_request(
         &self,
         key: &mut CacheKey,
@@ -288,14 +561,28 @@ impl HttpStorage {
         resource: ResourceId,
         policy: LookupPolicy,
     ) {
+        self.bind_request_with_target(key, route, resource, "", policy);
+    }
+
+    pub(super) fn bind_request_with_target(
+        &self,
+        key: &mut CacheKey,
+        route: u64,
+        resource: ResourceId,
+        target: &str,
+        policy: LookupPolicy,
+    ) {
         let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        key.extensions.insert(index.stamp(ResourceKey {
-            route,
-            target: resource,
-        }));
+        key.extensions.insert(index.stamp(
+            ResourceKey {
+                route,
+                target: resource,
+            },
+            Arc::from(target),
+        ));
         key.extensions.insert(policy);
     }
 
@@ -505,6 +792,7 @@ impl HttpStorage {
         }
         let targets = select_http_peers(mesh.node_id(), compact.primary, routes);
         let Ok(payload) = serde_json::to_vec(&HttpGetRequest {
+            purge_sequence: resource.as_ref().map_or(0, |stamp| stamp.purge_sequence),
             primary: compact.primary,
             variance: compact.variance.as_deref().copied(),
             max_bytes,
@@ -602,6 +890,8 @@ impl HttpStorage {
                     metadata: Arc::new(serialized_meta),
                     blocks: block_keys.clone(),
                     length,
+                    route_id: resource.map_or(0, |stamp| stamp.id.route),
+                    target: resource.map_or_else(|| Arc::from(""), |stamp| stamp.target.clone()),
                     resource: resource.map(|stamp| stamp.id),
                 };
                 index.insert(compact.clone(), record).then_some(id)
@@ -654,6 +944,7 @@ impl HttpStorage {
         &'static self,
         compact: CompactCacheKey,
         max_bytes: usize,
+        purge_sequence: u64,
     ) -> Option<Bytes> {
         let _permit = self.peer_gets.clone().try_acquire_owned().ok()?;
         let (blocks, length, metadata) = {
@@ -682,6 +973,10 @@ impl HttpStorage {
             } else {
                 None
             }?;
+            let route_id = index.entries.peek(&lookup_key)?.route_id;
+            if index.sequence(route_id) != purge_sequence {
+                return None;
+            }
             let entry = index.entries.get(&lookup_key)?;
             if entry.local_only
                 || entry.length > max_bytes
@@ -778,13 +1073,7 @@ impl Storage for HttpStorage {
         _: &SpanHandle,
     ) -> Result<MissHandler> {
         let resource = key.extensions.get::<ResourceStamp>().cloned();
-        // The primary Vary slot can be read without specifying a variant. Never
-        // export a cookie-bound body to a peer, even on that initial lookup.
-        let local_only = super::varies_on(meta.response_header(), "cookie")
-            && !key
-                .extensions
-                .get::<LookupPolicy>()
-                .is_some_and(|p| p.distributed_allowed);
+        let local_only = key.user_tag == "local";
         let key = key.to_compact();
         let admission = self.reserve_fill(
             key.clone(),
@@ -1016,6 +1305,11 @@ impl HandleMiss for Miss {
                     metadata: Arc::new(admission.metadata),
                     blocks: self.blocks.iter().map(BlockRef::key).collect(),
                     length: self.length,
+                    route_id: admission.resource.as_ref().map_or(0, |stamp| stamp.id.route),
+                    target: admission
+                        .resource
+                        .as_ref()
+                        .map_or_else(|| Arc::from(""), |stamp| stamp.target.clone()),
                     resource: admission.resource.map(|stamp| stamp.id),
                 },
             )
@@ -1172,6 +1466,7 @@ fn key_namespace(key: &CompactCacheKey) -> u64 {
 
 #[derive(Serialize, Deserialize)]
 struct HttpGetRequest {
+    purge_sequence: u64,
     primary: [u8; 16],
     variance: Option<[u8; 16]>,
     max_bytes: usize,
@@ -1332,7 +1627,7 @@ impl RpcHandler for HttpCacheRpc {
                 };
                 let payload = self
                     .0
-                    .serve_peer_get(compact, max_bytes)
+                    .serve_peer_get(compact, max_bytes, req.purge_sequence)
                     .await
                     .unwrap_or_default();
                 Ok(RpcResponse {
@@ -1831,6 +2126,27 @@ mod tests {
         );
         assert!(storage_a.lookup(&a_priv_key, &trace).await.unwrap().is_none());
 
+        // A peer which missed the command must not repopulate the purged node.
+        let purge = CachePurgeCommand {
+            route_id: 10,
+            generation: 1,
+            mode: "site".into(),
+            ..Default::default()
+        };
+        assert_eq!(storage_a.apply_purge(&purge, None), Some(0));
+        let mut isolated = CacheKey::new("shared-asset", "");
+        isolated.set_variance_key(var_key);
+        storage_a.bind_request(&mut isolated, 10, resource, allowed_policy);
+        assert!(storage_a.lookup(&isolated, &trace).await.unwrap().is_none());
+        assert_eq!(storage_b.apply_purge(&purge, None), Some(1));
+        let mut refreshed = CacheKey::new("shared-asset", "");
+        refreshed.set_variance_key(var_key);
+        storage_b.bind_request(&mut refreshed, 10, resource, allowed_policy);
+        let mut refill = storage_b.get_miss_handler(&refreshed, &b_meta, &trace).await.unwrap();
+        refill.write_body(large_body.clone(), true).await.unwrap();
+        refill.finish().await.unwrap();
+        assert_eq!(storage_b.apply_purge(&purge, None), Some(0));
+
         // node-a with allowed_policy hits over mesh, reconstructs relative TTL & reads both blocks.
         let mut a_key = CacheKey::new("shared-asset", "");
         a_key.set_variance_key(var_key);
@@ -1951,7 +2267,7 @@ mod tests {
             .unwrap()
             .is_some());
         assert!(storage_b
-            .serve_peer_get(cookie_key.to_compact(), 1024)
+            .serve_peer_get(cookie_key.to_compact(), 1024, 0)
             .await
             .is_none());
 
@@ -1978,11 +2294,17 @@ mod tests {
             .collect();
         let (stamps, unrelated) = {
             let mut index = storage_a.index.lock().unwrap();
-            let stamps: Vec<_> = resources.iter().map(|&id| index.stamp(id)).collect();
-            let unrelated = index.stamp(ResourceKey {
-                route: 18,
-                ..resources[0]
-            });
+            let stamps: Vec<_> = resources
+                .iter()
+                .map(|&id| index.stamp(id, Arc::from("")))
+                .collect();
+            let unrelated = index.stamp(
+                ResourceKey {
+                    route: 18,
+                    ..resources[0]
+                },
+                Arc::from(""),
+            );
             (stamps, unrelated)
         };
         storage_b.notify_write(resources[0].route, resources[0].target, true);
@@ -2358,5 +2680,327 @@ mod tests {
         assert_eq!(hit_ref.prefetched.as_ref().map(|(idx, _)| *idx), Some(2));
         assert_eq!(hit.read_body().await.unwrap().unwrap().len(), 10);
         assert!(hit.read_body().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn active_purge_evicts_site_prefix_exact_and_fences_inflight_fills() {
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 2,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = local_storage(blocks);
+        let purger = storage.purger(Default::default());
+        let trace = Span::inactive().handle();
+        let now = SystemTime::now();
+        let policy = LookupPolicy {
+            max_object_bytes: 1 << 20,
+            distributed_allowed: false,
+            first_block_index: 0,
+        };
+        let make_meta = || {
+            CacheMeta::new(
+                now + Duration::from_secs(60),
+                now,
+                0,
+                0,
+                ResponseHeader::build(200, None).unwrap(),
+            )
+        };
+        let put = |name: &'static str, route: u64, res: u8, target: &'static str| {
+            let meta = make_meta();
+            let local_trace = Span::inactive().handle();
+            async move {
+                let mut key = CacheKey::new(name, "");
+                storage.bind_request_with_target(&mut key, route, [res; 16], target, policy);
+                let mut fill = storage
+                    .get_miss_handler(&key, &meta, &local_trace)
+                    .await
+                    .unwrap();
+                fill.write_body(Bytes::from_static(b"ok"), true)
+                    .await
+                    .unwrap();
+                fill.finish().await.unwrap();
+                key
+            }
+        };
+
+        let k_exact = put("k-exact", 7, 1, "/assets/app.js?v=1").await;
+        let k_prefix = put("k-prefix", 7, 2, "/assets/sub/main.css").await;
+        let k_other = put("k-other", 7, 3, "/public/logo.png").await;
+        let k_route2 = put("k-route2", 8, 1, "/assets/app.js?v=1").await;
+        let lookup_fresh = |name: &'static str, route: u64, res: u8, target: &'static str| {
+            let mut key = CacheKey::new(name, "");
+            storage.bind_request_with_target(&mut key, route, [res; 16], target, policy);
+            key
+        };
+
+        assert_eq!(
+            purger.apply(&CachePurgeCommand {
+                route_id: 7,
+                mode: "url".into(),
+                target: "/assets/app.js?v=1".into(),
+                request_id: "r1".into(),
+                host: String::new(),
+                generation: 1,
+                path_only: false,
+            }).unwrap(),
+            1
+        );
+        assert!(storage
+            .lookup(&lookup_fresh("k-exact", 7, 1, "/assets/app.js?v=1"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lookup(&lookup_fresh("k-prefix", 7, 2, "/assets/sub/main.css"), &trace)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(storage.lookup(&k_route2, &trace).await.unwrap().is_some());
+        drop((k_exact, k_prefix, k_other));
+
+        // Start an in-flight fill matching prefix AND an unrelated fill on the same route.
+        let mut k_inflight = CacheKey::new("k-inflight", "");
+        storage.bind_request_with_target(
+            &mut k_inflight,
+            7,
+            4u32.to_be_bytes().repeat(4)[..16].try_into().unwrap(),
+            "/assets/new.js",
+            policy,
+        );
+        let fill_meta = make_meta();
+        let mut fill = storage
+            .get_miss_handler(&k_inflight, &fill_meta, &trace)
+            .await
+            .unwrap();
+
+        let mut k_unrelated = CacheKey::new("k-unrelated", "");
+        storage.bind_request_with_target(
+            &mut k_unrelated,
+            7,
+            5u32.to_be_bytes().repeat(4)[..16].try_into().unwrap(),
+            "/public/unrelated.png",
+            policy,
+        );
+        let unrelated_meta = make_meta();
+        let mut unrelated_fill = storage
+            .get_miss_handler(&k_unrelated, &unrelated_meta, &trace)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            purger.apply(&CachePurgeCommand {
+                route_id: 7,
+                mode: "prefix".into(),
+                target: "/assets/".into(),
+                request_id: "r2".into(),
+                host: String::new(),
+                generation: 2,
+                path_only: false,
+            }).unwrap(),
+            1
+        );
+        fill.write_body(Bytes::from_static(b"stale"), true)
+            .await
+            .unwrap();
+        assert!(fill.finish().await.is_err());
+        unrelated_fill
+            .write_body(Bytes::from_static(b"fresh"), true)
+            .await
+            .unwrap();
+        assert!(unrelated_fill.finish().await.is_ok());
+        assert!(storage
+            .lookup(&lookup_fresh("k-prefix", 7, 2, "/assets/sub/main.css"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lookup(
+                &lookup_fresh("k-inflight", 7, 4, "/assets/new.js"),
+                &trace
+            )
+            .await
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lookup(&lookup_fresh("k-other", 7, 3, "/public/logo.png"), &trace)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(storage
+            .lookup(&k_unrelated, &trace)
+            .await
+            .unwrap()
+            .is_some());
+
+        assert_eq!(
+            purger.apply(&CachePurgeCommand {
+                route_id: 7,
+                mode: "site".into(),
+                target: String::new(),
+                request_id: "r3".into(),
+                host: String::new(),
+                generation: 3,
+                path_only: false,
+            }).unwrap(),
+            2
+        );
+        assert!(storage
+            .lookup(&lookup_fresh("k-other", 7, 3, "/public/logo.png"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+        // Retain the reverse mapping after the last request stamp has been dropped.
+        let one = super::super::resource_id_for_target(9, "one.example.com", b"/app.js");
+        let two = super::super::resource_id_for_target(9, "two.example.com", b"/app.js");
+        for (name, id) in [("one", one), ("two", two)] {
+            let mut key = CacheKey::new(name, "");
+            storage.bind_request_with_target(&mut key, 9, id, "/app.js", policy);
+            let mut fill = storage
+                .get_miss_handler(&key, &make_meta(), &trace)
+                .await
+                .unwrap();
+            fill.write_body(Bytes::from_static(b"ok"), true).await.unwrap();
+            fill.finish().await.unwrap();
+        }
+        {
+            let mut index = storage.index.lock().unwrap();
+            index.fence_prune_at = 0;
+            index.prune_fences_if_needed();
+        }
+        let mut scoped = CachePurgeCommand {
+            route_id: 9,
+            mode: "url".into(),
+            host: " ONE.Example.COM. ".into(),
+            target: "/app.js".into(),
+            generation: 1,
+            ..Default::default()
+        };
+        let route = crate::protocol::config::Route::default();
+        assert_eq!(storage.apply_purge(&scoped, Some(&route)), Some(1));
+        scoped.host = "   ".into();
+        scoped.generation = 2;
+        assert_eq!(storage.apply_purge(&scoped, Some(&route)), None);
+        scoped.host = "one.example.com".into();
+        scoped.mode = "site".into();
+        scoped.generation = 2;
+        assert_eq!(storage.apply_purge(&scoped, Some(&route)), Some(0));
+        scoped.host = "two.example.com".into();
+        scoped.mode = "prefix".into();
+        scoped.target = "/".into();
+        scoped.generation = 3;
+        assert_eq!(storage.apply_purge(&scoped, Some(&route)), Some(1));
+
+        // A gap in targeted commands flushes only this route. Late commands are idempotent.
+        put("k-new", 7, 8, "/new.js").await;
+        let mut gap = CachePurgeCommand {
+            route_id: 7,
+            mode: "prefix".into(),
+            target: "/unrelated/".into(),
+            generation: 5,
+            ..Default::default()
+        };
+        assert_eq!(purger.apply(&gap), Some(1));
+        put("k-new", 7, 8, "/new.js").await;
+        gap.generation = 4;
+        gap.target = "/".into();
+        assert_eq!(purger.apply(&gap), Some(0));
+        assert!(storage
+            .lookup(&lookup_fresh("k-route2", 8, 1, "/assets/app.js?v=1"), &trace)
+            .await
+            .unwrap()
+            .is_some());
+
+        // Reconcile replays sequential commands in one lock, keeping unrelated assets warm.
+        put("r10-a", 10, 1, "/assets/a.js").await;
+        put("r10-b", 10, 2, "/assets/b.js").await;
+        put("r10-keep", 10, 3, "/public/keep.png").await;
+        let replay_route = crate::protocol::config::Route {
+            id: 10,
+            cache_purge_generation: 2,
+            cache_purge_history: vec![
+                CachePurgeCommand {
+                    route_id: 10,
+                    generation: 1,
+                    mode: "url".into(),
+                    target: "/assets/a.js".into(),
+                    path_only: true,
+                    ..Default::default()
+                },
+                CachePurgeCommand {
+                    route_id: 10,
+                    generation: 2,
+                    mode: "prefix".into(),
+                    target: "/assets/".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        purger.reconcile_route(&replay_route);
+        assert_eq!(storage.index.lock().unwrap().sequence(10), 2);
+        assert!(storage
+            .lookup(&lookup_fresh("r10-a", 10, 1, "/assets/a.js"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lookup(&lookup_fresh("r10-b", 10, 2, "/assets/b.js"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lookup(&lookup_fresh("r10-keep", 10, 3, "/public/keep.png"), &trace)
+            .await
+            .unwrap()
+            .is_some());
+
+        // A gap in reconcile history flushes the route once and jumps directly to latest.
+        let gap_route = crate::protocol::config::Route {
+            id: 10,
+            cache_purge_generation: 6,
+            cache_purge_history: vec![CachePurgeCommand {
+                route_id: 10,
+                generation: 4,
+                mode: "prefix".into(),
+                target: "/unrelated/".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        purger.reconcile_route(&gap_route);
+        assert_eq!(storage.index.lock().unwrap().sequence(10), 6);
+        assert!(storage
+            .lookup(&lookup_fresh("r10-keep", 10, 3, "/public/keep.png"), &trace)
+            .await
+            .unwrap()
+            .is_none());
+
+        // An incomplete history tail without a gap falls back to flushing the route to latest.
+        put("r10-tail", 10, 4, "/public/tail.png").await;
+        let tail_route = crate::protocol::config::Route {
+            id: 10,
+            cache_purge_generation: 8,
+            cache_purge_history: vec![CachePurgeCommand {
+                route_id: 10,
+                generation: 7,
+                mode: "url".into(),
+                target: "/other.js".into(),
+                path_only: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        purger.reconcile_route(&tail_route);
+        assert_eq!(storage.index.lock().unwrap().sequence(10), 8);
+        assert!(storage
+            .lookup(&lookup_fresh("r10-tail", 10, 4, "/public/tail.png"), &trace)
+            .await
+            .unwrap()
+            .is_none());
     }
 }

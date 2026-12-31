@@ -48,6 +48,10 @@ type Input struct {
 	CacheEnabled         bool                `json:"cache_enabled"`
 	CachePolicy          string              `json:"cache_policy"`
 	CacheRules           []string            `json:"cache_rules"`
+	CacheShareScope      string              `json:"cache_share_scope"`
+	CachePublicPaths     []string            `json:"cache_public_paths"`
+	CacheExcludePaths    []string            `json:"cache_exclude_paths"`
+	CacheAdvanced        *CacheAdvancedInput `json:"cache_advanced,omitempty"`
 	CustomHeaders        []CustomHeaderInput `json:"custom_headers"`
 	BasicAuthEnabled     bool                `json:"basic_auth_enabled"`
 	BasicAuthUsername    string              `json:"basic_auth_username"`
@@ -86,6 +90,13 @@ type View struct {
 	CachePolicy          string              `json:"cache_policy"`
 	CacheRules           string              `json:"cache_rules"`
 	CacheRuleList        []string            `json:"cache_rule_list"`
+	CacheShareScope      string              `json:"cache_share_scope"`
+	CachePublicPaths     string              `json:"cache_public_paths"`
+	CachePublicPathList  []string            `json:"cache_public_path_list"`
+	CacheExcludePaths    string              `json:"cache_exclude_paths"`
+	CacheExcludePathList []string            `json:"cache_exclude_path_list"`
+	CachePurgeGeneration uint64              `json:"cache_purge_generation"`
+	CacheAdvanced        *CacheAdvancedView  `json:"cache_advanced"`
 	CustomHeaders        string              `json:"custom_headers"`
 	CustomHeaderList     []CustomHeaderInput `json:"custom_header_list"`
 	BasicAuthEnabled     bool                `json:"basic_auth_enabled"`
@@ -270,8 +281,7 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 		return nil, err
 	}
 	originHost := strings.TrimSpace(input.OriginHost)
-	cachePolicy := strings.TrimSpace(input.CachePolicy)
-	cacheRules, err := normalizeCacheRules(input.CacheEnabled, cachePolicy, input.CacheRules)
+	cachePolicy, cacheShareScope, cacheRules, cachePublicPaths, cacheExcludePaths, err := resolveProxyRouteCacheInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +308,7 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 	if err := validateProxyRouteZoneDomainCertificates(ctx, domains, input.EnableHTTPS); err != nil {
 		return nil, err
 	}
-	jsonFields, err := marshalProxyRouteJSONFields(upstreams, cacheRules, customHeaders)
+	jsonFields, err := marshalProxyRouteJSONFields(upstreams, cacheRules, cachePublicPaths, cacheExcludePaths, customHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -317,11 +327,16 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 	}
 
 	if route == nil {
-		route = &cpsite.ProxyRoute{}
+		route = &cpsite.ProxyRoute{CacheAdvancedJSON: "{}"}
 	}
 	if err := applyProxyRouteAuth(route, &input); err != nil {
 		return nil, err
 	}
+	cacheAdvancedJSON, err := resolveCacheAdvancedJSON(input.CacheAdvanced, route.CacheAdvancedJSON)
+	if err != nil {
+		return nil, err
+	}
+	route.CacheAdvancedJSON = cacheAdvancedJSON
 	applyProxyRouteHTTP2(route, input)
 	populateProxyRouteFields(route, input, resolvedRouteFields{
 		siteName:           siteName,
@@ -329,6 +344,7 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 		upstreams:          upstreams,
 		originHost:         originHost,
 		cachePolicy:        cachePolicy,
+		cacheShareScope:    cacheShareScope,
 		limitConnPerServer: limitConnPerServer,
 		limitConnPerIP:     limitConnPerIP,
 		limitRate:          limitRate,
@@ -378,6 +394,18 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 	if err != nil {
 		return nil, err
 	}
+	cachePublicPaths, err := decodeStoredCachePublicPaths(route.CachePublicPaths)
+	if err != nil {
+		return nil, err
+	}
+	cacheExcludePaths, err := decodeStoredCacheExcludePaths(route.CacheExcludePaths)
+	if err != nil {
+		return nil, err
+	}
+	advanced, err := edgeconfig.DecodeStoredRouteCacheAdvanced(route.CacheAdvancedJSON)
+	if err != nil {
+		return nil, err
+	}
 	customHeaders, err := decodeStoredCustomHeaders(route.CustomHeaders)
 	if err != nil {
 		return nil, err
@@ -410,6 +438,13 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 		CachePolicy:          displayCachePolicy(route.CacheEnabled, route.CachePolicy),
 		CacheRules:           route.CacheRules,
 		CacheRuleList:        cacheRules,
+		CacheShareScope:      displayCacheShareScope(route.CacheEnabled, route.CacheShareScope),
+		CachePublicPaths:     route.CachePublicPaths,
+		CachePublicPathList:  cachePublicPaths,
+		CacheExcludePaths:    route.CacheExcludePaths,
+		CacheExcludePathList: cacheExcludePaths,
+		CachePurgeGeneration: route.CachePurgeGeneration,
+		CacheAdvanced:        buildCacheAdvancedView(advanced),
 		CustomHeaders:        route.CustomHeaders,
 		CustomHeaderList:     customHeaders,
 		BasicAuthEnabled:     route.BasicAuthEnabled,

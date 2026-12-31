@@ -11,7 +11,7 @@ const tableOfProxyRoutes = "of_proxy_routes"
 
 // ProxyRoute OpenFlare 代理规则实体。
 // 域名与证书仅通过 of_zone_domains 关联，不再持久化在本表。
-type ProxyRoute struct {
+type ProxyRoute struct { //nolint:dupl // Domain projection keeps JSON tags separate from GORM table model.
 	ID                   uint         `json:"id"`
 	SiteName             string       `json:"site_name"`
 	OriginID             *uint        `json:"origin_id"`
@@ -29,6 +29,11 @@ type ProxyRoute struct {
 	CacheEnabled         bool         `json:"cache_enabled"`
 	CachePolicy          string       `json:"cache_policy"`
 	CacheRules           string       `json:"cache_rules"`
+	CacheShareScope      string       `json:"cache_share_scope"`
+	CachePublicPaths     string       `json:"cache_public_paths"`
+	CacheExcludePaths    string       `json:"cache_exclude_paths"`
+	CachePurgeGeneration uint64       `json:"cache_purge_generation"`
+	CacheAdvancedJSON    string       `json:"cache_advanced_json"`
 	CustomHeaders        string       `json:"custom_headers"`
 	BasicAuthEnabled     bool         `json:"basic_auth_enabled"`
 	BasicAuthUsername    string       `json:"basic_auth_username"`
@@ -48,7 +53,7 @@ type ProxyRoute struct {
 	ZoneDomains          []ZoneDomain `json:"zone_domains,omitempty"`
 }
 
-type proxyRouteRow struct {
+type proxyRouteRow struct { //nolint:dupl // GORM persistence model intentionally mirrors ProxyRoute fields with DB tags.
 	ID                   uint         `gorm:"primaryKey;autoIncrement"`
 	SiteName             string       `gorm:"size:255;not null;default:''"`
 	OriginID             *uint        `gorm:"index"`
@@ -66,6 +71,11 @@ type proxyRouteRow struct {
 	CacheEnabled         bool         `gorm:"not null;default:false"`
 	CachePolicy          string       `gorm:"size:32;not null;default:''"`
 	CacheRules           string       `gorm:"type:text;not null;default:'[]'"`
+	CacheShareScope      string       `gorm:"size:32;not null;default:''"`
+	CachePublicPaths     string       `gorm:"type:text;not null;default:'[]'"`
+	CacheExcludePaths    string       `gorm:"type:text;not null;default:'[]'"`
+	CachePurgeGeneration uint64       `gorm:"not null;default:0"`
+	CacheAdvancedJSON    string       `gorm:"type:text;not null;default:'{}'"`
 	CustomHeaders        string       `gorm:"type:text;not null;default:'[]'"`
 	BasicAuthEnabled     bool         `gorm:"not null;default:false"`
 	BasicAuthUsername    string       `gorm:"size:255;not null;default:''"`

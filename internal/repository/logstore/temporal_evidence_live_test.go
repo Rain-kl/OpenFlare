@@ -35,3 +35,10 @@ func TestTemporalEvidenceLiveCH(t *testing.T) {
 	require.NoError(t, err)
 	checkEvidence(t, st.AccessLogs)
 }
+
+func TestCacheAnalyticsClickHouse(t *testing.T) {
+	testdb.OpenMigratedClickHouse(t)
+	s, err := logstore.BuildForMigration(t.Context(), "clickhouse")
+	require.NoError(t, err)
+	exerciseCacheAnalytics(t, s.AccessLogs)
+}

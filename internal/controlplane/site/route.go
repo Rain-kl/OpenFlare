@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site/internal/store"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
 // ProxyRoute describes data owned by the site module.
@@ -90,6 +91,11 @@ func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 // UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
 func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return store.UpdateProxyRouteRecord(ctx, route)
+}
+
+// RecordCachePurge assigns a per-route sequence and records a replayable purge before broadcast.
+func RecordCachePurge(ctx context.Context, cmd protocol.CachePurgeCommand) (uint64, error) {
+	return store.RecordCachePurge(ctx, cmd)
 }
 
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.

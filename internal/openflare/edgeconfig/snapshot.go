@@ -24,6 +24,7 @@ const (
 	pingoraSnapshotCapability     = "shared-snapshot-v1"
 	pingoraMemoryKeysCapability   = "tls-memory-keys-v1"
 	pingoraWAFWhitelistCapability = "waf-request-whitelist-v1"
+	pingoraCacheScopeCapability   = "site-cache-scope-v1"
 )
 
 // Envelope carries the exact shared business snapshot and its immutable assets.
@@ -78,8 +79,23 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 		capabilities = append(capabilities, pingoraWAFWhitelistCapability)
 	}
 	hasPerformance := false
+	hasPerformanceV2 := false
+	hasCacheScope := false
+	hasCacheAdvanced := false
 	for _, route := range snapshot.Routes {
-		if len(route.Performance) == 0 {
+		if route.Enabled && !hasCacheAdvanced && HasCacheAdvancedFeatures(route.CacheEnabled, route.CacheAdvanced) {
+			capabilities = append(capabilities, pingoraCacheAdvancedCapability)
+			hasCacheAdvanced = true
+		}
+		if route.Enabled && route.CacheEnabled && !hasCacheScope {
+			scope := NormalizeCacheShareScope(route.CacheShareScope)
+			if scope == CacheShareScopePublicPaths || scope == CacheShareScopeEdgeProtected ||
+				len(route.CachePublicPaths) > 0 || len(route.CacheExcludePaths) > 0 {
+				capabilities = append(capabilities, pingoraCacheScopeCapability)
+				hasCacheScope = true
+			}
+		}
+		if len(route.Performance) == 0 || hasPerformanceV2 {
 			continue
 		}
 		if !hasPerformance {
@@ -94,7 +110,7 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 		}
 		if len(policy.Rules) > 0 {
 			capabilities = append(capabilities, "site-performance-v2")
-			break
+			hasPerformanceV2 = true
 		}
 	}
 	data, err := json.Marshal(Envelope{

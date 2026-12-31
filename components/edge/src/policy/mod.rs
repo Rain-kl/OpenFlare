@@ -2,6 +2,7 @@ mod auth;
 mod limits;
 mod pow;
 mod service_worker;
+pub mod signed_url;
 mod waf;
 
 pub(crate) use openflare_security::attack::attack_rule_catalog;
@@ -16,6 +17,7 @@ pub use pow::{
     POW_STATIC_PREFIX,
 };
 pub(crate) use service_worker::select as service_worker;
+pub use signed_url::{requires_signed_url, verify_signed_url};
 pub(crate) use waf::{compile as compile_waf, sync_snapshot_registry, DetectionBatch};
 pub use waf::{has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafPrecheck, WafRequest};
 
@@ -196,6 +198,9 @@ mod tests {
             origin_host: String::new(),
             custom_headers: vec![],
             cache: None,
+            cache_purge_generation: 0,
+            cache_purge_history: vec![],
+            signed_url: None,
             upstreams: vec![],
             enabled: true,
             enable_https: true,

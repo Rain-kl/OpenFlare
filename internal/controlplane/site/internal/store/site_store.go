@@ -89,6 +89,12 @@ type SnapshotRoute struct {
 	CacheEnabled         bool
 	CachePolicy          string
 	CacheRules           string
+	CacheShareScope      string
+	CachePublicPaths     string
+	CacheExcludePaths    string
+	CachePurgeGeneration uint64
+	CachePurgeHistory    string
+	CacheAdvancedJSON    string
 	CustomHeaders        string
 	BasicAuthEnabled     bool
 	BasicAuthUsername    string

@@ -58,6 +58,7 @@ pub(super) async fn run(
     keys: &crate::config::CertificateKeyRing,
     offline_tls: Option<&crate::offline_tls::OfflineTls>,
     mesh: Option<&openflare_mesh::Mesh>,
+    cache_purger: Option<&crate::proxy::cache::CachePurger>,
 ) {
     let mut retry = super::RetryDelay::default();
     let ping_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_PINGS));
@@ -77,6 +78,7 @@ pub(super) async fn run(
             keys,
             offline_tls,
             mesh,
+            cache_purger,
             &mut retry,
             Arc::clone(&ping_limiter),
             Arc::clone(&net_probe_limiter),
@@ -170,6 +172,7 @@ async fn connect(
     keys: &crate::config::CertificateKeyRing,
     offline_tls: Option<&crate::offline_tls::OfflineTls>,
     mesh: Option<&openflare_mesh::Mesh>,
+    cache_purger: Option<&crate::proxy::cache::CachePurger>,
     retry: &mut super::RetryDelay,
     ping_limiter: Arc<Semaphore>,
     net_probe_limiter: Arc<Semaphore>,
@@ -215,6 +218,31 @@ async fn connect(
                                     }
                                 }
                                 wake.notify.notify_one();
+                            }
+                            "cache_purge" => {
+                                if let (Some(purger), Some(payload)) = (cache_purger, message.payload) {
+                                    match serde_json::from_value::<crate::protocol::config::CachePurgeCommand>(payload) {
+                                        Ok(cmd) => {
+                                            let evicted = purger.apply(&cmd);
+                                            let ack = serde_json::json!({
+                                                "type": "cache_purge_result",
+                                                "payload": {
+                                                    "request_id": cmd.request_id,
+                                                    "route_id": cmd.route_id,
+                                                    "generation": cmd.generation,
+                                                    "applied": evicted.is_some(),
+                                                    "evicted": evicted.unwrap_or_default(),
+                                                }
+                                            });
+                                            if outbound_tx.try_send(ack.to_string()).is_err() {
+                                                tracing::warn!(request_id = %cmd.request_id, "cache purge acknowledgement queue full");
+                                            }
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(%error, "invalid cache_purge payload");
+                                        }
+                                    }
+                                }
                             }
                             "quarantined" => {
                                 tracing::warn!("received node quarantine notification over websocket; wiping memory TLS keys");

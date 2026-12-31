@@ -10,7 +10,7 @@ import (
 
 const (
 	nodeAccessLogTableName     = "of_node_access_logs"
-	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated, detail_state, http_method, origin_tcp_rtt_us, error_reason, error_origin, origin_attempts, cache_reason"
+	nodeAccessLogInsertColumns = "id, node_id, logged_at, remote_addr, region, host, path, user_agent, cache_status, status_code, bytes_sent, request_length, request_time_ms, created_at, waf_action, waf_audit, client_asn, tcp_rtt_us, request_id, started_at_unix_us, peer_addr, client_ip_source, site_route_id, site_release_sequence, site_payload_checksum, detection_count, detections_truncated, detail_state, http_method, origin_tcp_rtt_us, error_reason, error_origin, origin_attempts, cache_reason, origin_fetched, origin_bytes"
 )
 
 // NodeAccessLog stores OpenFlare edge node access records in ClickHouse.
@@ -43,6 +43,8 @@ type NodeAccessLog struct {
 	Path           string    `gorm:"column:path"`
 	UserAgent      string    `gorm:"column:user_agent"`
 	CacheStatus    string    `gorm:"column:cache_status"`
+	OriginFetched  bool      `json:"origin_fetched,omitempty" gorm:"column:origin_fetched"`
+	OriginBytes    uint64    `json:"origin_bytes,omitempty" gorm:"column:origin_bytes"`
 	CacheReason    string    `json:",omitempty" gorm:"column:cache_reason"`
 	StatusCode     int32     `gorm:"column:status_code"`
 	BytesSent      uint64    `gorm:"column:bytes_sent"`

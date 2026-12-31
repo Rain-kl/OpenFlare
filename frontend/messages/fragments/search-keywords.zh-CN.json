@@ -23,6 +23,7 @@
         "console-smartdns": "smartdns|智能dns|权威dns|ecs|jdm|策略|模拟器",
         "console-origins": "origin|源站|后端|backend|服务器|负载均衡",
         "console-responses": "响应页面|错误页|联系页|源站|502|503|5xx|Service Worker|离线兜底|error page",
+        "console-cache-analytics": "缓存分析|命中率|回源|未缓存原因|cache analytics|hit rate",
         "console-waf": "waf|防火墙|安全|security|拦截|规则",
         "console-ip-groups": "ip|ip group|ip组|黑名单|白名单|访问控制",
         "console-security-settings": "全局设置|安全|限流|rate limit|limit_conn|limit_rate|并发|带宽",

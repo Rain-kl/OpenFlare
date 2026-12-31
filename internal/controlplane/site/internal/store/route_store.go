@@ -5,9 +5,12 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -216,6 +219,53 @@ func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return conn.Model(&proxyRouteRow{}).Where("id = ?", route.ID).Updates(proxyRouteUpdateMap(route)).Error
 }
 
+// RecordCachePurge assigns a per-route sequence and records a replayable purge before broadcast.
+func RecordCachePurge(ctx context.Context, cmd protocol.CachePurgeCommand) (uint64, error) {
+	var state struct {
+		CachePurgeGeneration uint64
+		CachePurgeHistory    []protocol.CachePurgeCommand `gorm:"serializer:json"`
+	}
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		conn := db.DB(txCtx)
+		if conn == nil {
+			return db.ErrDatabaseNotInitialized
+		}
+		// The increment takes the write lock before reading history on both databases.
+		res := conn.Model(&proxyRouteRow{}).
+			Where("id = ?", cmd.RouteID).
+			UpdateColumn("cache_purge_generation", gorm.Expr("cache_purge_generation + 1"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := conn.Model(&proxyRouteRow{}).Select("cache_purge_generation", "cache_purge_history").
+			Where("id = ?", cmd.RouteID).Take(&state).Error; err != nil {
+			return err
+		}
+		cmd.Generation = state.CachePurgeGeneration
+		// Never store query parameters. Replay invalidates all variants of that path.
+		cmd.Target, _, cmd.PathOnly = strings.Cut(cmd.Target, "?")
+		history := state.CachePurgeHistory
+		const replayLimit = 16
+		if (cmd.Mode == protocol.CachePurgeModeSite && cmd.Host == "") || len(cmd.Target) > 4096 {
+			// Oversized targets are sent live but replayed as route purges.
+			history = nil
+			cmd.Host, cmd.Mode, cmd.Target, cmd.PathOnly = "", protocol.CachePurgeModeSite, "", false
+		} else if len(history) >= replayLimit {
+			history = history[len(history)-replayLimit+1:]
+		}
+		raw, err := json.Marshal(append(history, cmd))
+		if err != nil {
+			return err
+		}
+		return conn.Model(&proxyRouteRow{}).Where("id = ?", cmd.RouteID).
+			UpdateColumn("cache_purge_history", string(raw)).Error
+	})
+	return state.CachePurgeGeneration, err
+}
+
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.
 func UpdateProxyRouteFields(ctx context.Context, route *ProxyRoute, fields []string) error {
 	conn := db.DB(ctx)
@@ -242,6 +292,10 @@ func proxyRouteUpdateMap(route *ProxyRoute) map[string]any {
 		"cache_enabled":          route.CacheEnabled,
 		"cache_policy":           route.CachePolicy,
 		"cache_rules":            route.CacheRules,
+		"cache_share_scope":      route.CacheShareScope,
+		"cache_public_paths":     route.CachePublicPaths,
+		"cache_exclude_paths":    route.CacheExcludePaths,
+		"cache_advanced_json":    route.CacheAdvancedJSON,
 		"custom_headers":         route.CustomHeaders,
 		"basic_auth_enabled":     route.BasicAuthEnabled,
 		"basic_auth_username":    route.BasicAuthUsername,

@@ -29,6 +29,11 @@ type ProxyRoute struct {
 	CacheEnabled         bool         `json:"cache_enabled" gorm:"not null;default:false"`
 	CachePolicy          string       `json:"cache_policy" gorm:"size:32;not null;default:''"`
 	CacheRules           string       `json:"cache_rules" gorm:"type:text;not null;default:'[]'"`
+	CacheShareScope      string       `json:"cache_share_scope" gorm:"size:32;not null;default:''"`
+	CachePublicPaths     string       `json:"cache_public_paths" gorm:"type:text;not null;default:'[]'"`
+	CacheExcludePaths    string       `json:"cache_exclude_paths" gorm:"type:text;not null;default:'[]'"`
+	CachePurgeGeneration uint64       `json:"cache_purge_generation" gorm:"not null;default:0"`
+	CacheAdvancedJSON    string       `json:"cache_advanced_json" gorm:"type:text;not null;default:'{}'"`
 	CustomHeaders        string       `json:"custom_headers" gorm:"type:text;not null;default:'[]'"`
 	BasicAuthEnabled     bool         `json:"basic_auth_enabled" gorm:"not null;default:false"`
 	BasicAuthUsername    string       `json:"basic_auth_username" gorm:"size:255;not null;default:''"`

@@ -30,6 +30,7 @@ func registerOpenFlareTrafficRoutes(apiGroup *gin.RouterGroup) {
 		httpx.RegisterCollection(proxyRouteGroup, "POST", proxy_route.CreateProxyRouteHandler)
 		proxyRouteGroup.POST("/:id/update", proxy_route.UpdateProxyRouteHandler)
 		proxyRouteGroup.POST("/:id/delete", proxy_route.DeleteProxyRouteHandler)
+		proxyRouteGroup.POST("/:id/cache/purge", proxy_route.PurgeProxyRouteCacheHandler)
 	}
 
 	zoneGroup := apiGroup.Group("/zones")

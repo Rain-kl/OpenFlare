@@ -515,6 +515,22 @@ impl ProxyService {
         if !matches!(decision, PolicyDecision::Continue) {
             return respond_policy_decision(session, decision).await;
         }
+        if let Some(signed_cfg) = route.signed_url.as_ref() {
+            if policy::requires_signed_url(signed_cfg, session.req_header().uri.path()) {
+                if let Err(reason) = policy::verify_signed_url(
+                    signed_cfg,
+                    session.req_header().uri.path(),
+                    session.req_header().uri.query(),
+                    &context.remote_addr,
+                    policy::unix_now(),
+                ) {
+                    ctx.cache_reason = Some(reason);
+                    session.respond_error(403).await?;
+                    return Ok(true);
+                }
+                ctx.signed_url_verified = true;
+            }
+        }
         if pages_local {
             ctx.failure_reason = Some("pages_unavailable");
             if crate::pages::serve_pages(

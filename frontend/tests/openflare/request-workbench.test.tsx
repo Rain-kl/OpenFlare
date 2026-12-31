@@ -202,7 +202,7 @@ it('keeps rows collapsed until selected and loads protected details only on dema
               {
                 ...page.items[1],
                 cache_status: '-',
-                cache_reason: 'path_mismatch',
+                cache_reason: 'shared_cache_not_declared',
               },
             ],
           },
@@ -296,7 +296,7 @@ it('keeps rows collapsed until selected and loads protected details only on dema
   expect(await screen.findByText('{"page":3,"password":"raw"}')).toBeVisible();
   await user.click(screen.getByTestId(`request-row-toggle-${other}`));
   expect(await screen.findByTestId('cache-reason')).toHaveTextContent(
-    messages.accessLogs.cacheReason.path_mismatch,
+    messages.accessLogs.cacheReason.shared_cache_not_declared,
   );
   const failure = await screen.findByTestId('request-failure');
   expect(failure).toHaveTextContent(t.failure.origin_dns);

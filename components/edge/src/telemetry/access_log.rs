@@ -81,6 +81,10 @@ pub struct NodeAccessLog {
     pub host: String,
     pub path: String,
     pub user_agent: String,
+    #[serde(default)]
+    pub origin_fetched: bool,
+    #[serde(default)]
+    pub origin_bytes: u64,
     pub cache_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_reason: Option<Cow<'static, str>>,
@@ -680,6 +684,8 @@ mod tests {
             host: "example.com".into(),
             path: path.into(),
             user_agent: "curl/8".into(),
+            origin_fetched: false,
+            origin_bytes: 0,
             cache_status: "-".into(),
             cache_reason: None,
             status_code: 200,
