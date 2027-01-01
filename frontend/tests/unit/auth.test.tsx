@@ -1,4 +1,12 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactNode } from 'react';
@@ -15,6 +23,16 @@ import {
 } from '@/components/auth/auth-form-utils';
 import { CapWidget } from '@/components/auth/cap-widget';
 import { RequireAdminAuth, RequireAuth } from '@/components/auth/require-auth';
+import { LoginForm } from '@/components/auth/login-form';
+import en from '@/messages/en.json';
+
+const mockLogin = vi.fn();
+vi.mock('@/lib/services/auth', () => ({
+  AuthService: {
+    login: (...args: unknown[]) => mockLogin(...args),
+    getAuthSources: async () => [],
+  },
+}));
 
 const mockGetCapToken = vi.fn();
 vi.mock('@/lib/cap-solver', () => ({
@@ -33,6 +51,8 @@ vi.mock('@/hooks/use-public-config', () => ({
 
 const messages = {
   auth: {
+    login: en.auth.login,
+    otp: en.auth.otp,
     capWidget: {
       clickToStart: 'Click to verify',
       waitingVerification: 'Waiting for verification',
@@ -171,6 +191,51 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
       </RequireAdminAuth>,
     );
     expect(screen.queryByText('Demo Blocked Panel')).not.toBeInTheDocument();
+  });
+
+  it('uses a fresh Cap token for email verification and each retry', async () => {
+    const user = userEvent.setup();
+    const setUser = vi.fn();
+    mockUseUser.mockReturnValue({ setUser });
+    mockUsePublicConfig.mockReturnValue({
+      config: { cap_login_enabled: 'true', cap_auto_solve: 'true' },
+    });
+    mockGetCapToken
+      .mockResolvedValueOnce('password-token')
+      .mockResolvedValueOnce('otp-token')
+      .mockResolvedValueOnce('retry-token');
+    mockLogin
+      .mockRejectedValueOnce(new Error('need_email_code:a***@example.com'))
+      .mockRejectedValueOnce(new Error('Invalid code'))
+      .mockResolvedValueOnce({ id: '1' });
+
+    renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <LoginForm />
+      </QueryClientProvider>,
+    );
+    await user.type(screen.getByRole('textbox'), 'alice');
+    await user.type(document.getElementById('password')!, 'password{Enter}');
+    await screen.findByText(en.auth.otp.title);
+    await screen.findByText(messages.auth.capWidget.verificationPassed);
+    const otp = screen.getByRole('textbox');
+    fireEvent.change(otp, { target: { value: '123456' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid code');
+    await screen.findByText(messages.auth.capWidget.verificationPassed);
+    fireEvent.change(otp, { target: { value: '' } });
+    fireEvent.change(otp, { target: { value: '654321' } });
+
+    await waitFor(() => expect(setUser).toHaveBeenCalledWith({ id: '1' }));
+    expect(
+      mockLogin.mock.calls.map(([req, headers]) => [
+        req.code,
+        headers['X-Cap-Token'],
+      ]),
+    ).toEqual([
+      [undefined, 'password-token'],
+      ['123456', 'otp-token'],
+      ['654321', 'retry-token'],
+    ]);
   });
 
   it('supports manual CapWidget solving, error recovery, and token delivery', async () => {
