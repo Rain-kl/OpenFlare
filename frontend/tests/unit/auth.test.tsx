@@ -24,7 +24,7 @@ import {
 import { CapWidget } from '@/components/auth/cap-widget';
 import { RequireAdminAuth, RequireAuth } from '@/components/auth/require-auth';
 import { LoginForm } from '@/components/auth/login-form';
-import en from '@/messages/en.json';
+import messages from '@/messages/en.json';
 
 const mockLogin = vi.fn();
 vi.mock('@/lib/services/auth', () => ({
@@ -48,32 +48,6 @@ const mockUsePublicConfig = vi.fn();
 vi.mock('@/hooks/use-public-config', () => ({
   usePublicConfig: () => mockUsePublicConfig(),
 }));
-
-const messages = {
-  auth: {
-    login: en.auth.login,
-    otp: en.auth.otp,
-    capWidget: {
-      clickToStart: 'Click to verify',
-      waitingVerification: 'Waiting for verification',
-      verifying: 'Verifying...',
-      verificationPassed: 'Verification passed',
-      verificationFailed: 'Verification failed',
-      retry: 'Retry',
-    },
-    requireAuth: {
-      accessDenied: 'Access Denied',
-      noPermission: 'You do not have permission to view this page.',
-    },
-  },
-  runtime: {
-    load_failed_d1d04482: 'Load failed',
-    retry_b8784c8d: 'Retry',
-    an_unknown_error_occurred_please_try_again_79a9f98a:
-      'An unknown error occurred',
-    view_error_details_9e7e4e37: 'View error details',
-  },
-};
 
 function renderWithIntl(ui: ReactNode) {
   return render(
@@ -166,7 +140,9 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
         <span>Admin Panel</span>
       </RequireAdminAuth>,
     );
-    expect(screen.getByText('Access Denied')).toBeInTheDocument();
+    expect(
+      screen.getByText(messages.auth.requireAuth.accessDenied),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Admin Panel')).not.toBeInTheDocument();
 
     mockUseUser.mockReturnValue({
@@ -216,7 +192,7 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
     );
     await user.type(screen.getByRole('textbox'), 'alice');
     await user.type(document.getElementById('password')!, 'password{Enter}');
-    await screen.findByText(en.auth.otp.title);
+    await screen.findByText(messages.auth.otp.title);
     await screen.findByText(messages.auth.capWidget.verificationPassed);
     const otp = screen.getByRole('textbox');
     fireEvent.change(otp, { target: { value: '123456' } });
@@ -255,14 +231,16 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Click to verify' }));
-    expect(await screen.findByText('Challenge timeout')).toBeInTheDocument();
+    await user.click(screen.getByRole('button'));
+    expect(await screen.findByRole('button')).toHaveTextContent(
+      'Challenge timeout',
+    );
     expect(onError).toHaveBeenCalledTimes(1);
 
-    await user.click(
-      screen.getByRole('button', { name: /Challenge timeout/i }),
-    );
-    expect(await screen.findByText('Verification passed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button'));
+    expect(
+      await screen.findByText(messages.auth.capWidget.verificationPassed),
+    ).toBeInTheDocument();
     expect(onToken).toHaveBeenCalledWith('solved-token');
     expect(mockGetCapToken).toHaveBeenCalledWith('register');
   });

@@ -1,11 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { expect, it, vi } from 'vitest';
@@ -125,10 +119,7 @@ it('loads only the summary for routing edits and hides cached impact after rever
   }
 });
 
-it('keeps answer overrides on their own action nodes and omits cleared values', async () => {
-  HTMLElement.prototype.scrollIntoView ??= vi.fn();
-  HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
-  HTMLElement.prototype.releasePointerCapture ??= vi.fn();
+function renderInspector(selected: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity } },
   });
@@ -138,8 +129,6 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
     [{ node_id: 'us-cn2', name: 'US CN2', node_type: 'edge_node' }],
   );
   let draft = { ...createPolicyDraft(), mode: 'flow' as const };
-  let selected = 'action-cn';
-  const user = userEvent.setup();
   const view = () => (
     <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
       <QueryClientProvider client={queryClient}>
@@ -159,51 +148,51 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
     </NextIntlClientProvider>
   );
   const rendered = render(view());
-  const maxAnswers = () =>
-    screen.getByRole('spinbutton', {
-      name: messages.smartdns.policies.maxAnswers,
-    });
-  const ttl = () =>
-    screen.getByRole('spinbutton', {
-      name: messages.smartdns.policies.ttlLabel,
-    });
+  return {
+    payload: () => buildPolicyPayload(draft),
+    selectNode(id: string) {
+      selected = id;
+      rendered.rerender(view());
+    },
+  };
+}
 
-  expect(maxAnswers()).toHaveValue(null);
-  await user.type(maxAnswers(), '3');
-  await user.type(ttl(), '120');
-  await user.click(
-    screen.getByRole('switch', { name: messages.smartdns.flow.enableBackup }),
-  );
-  const backup = within(
-    screen.getByRole('group', { name: messages.smartdns.flow.backupPool }),
-  );
-  await user.click(
-    backup.getByRole('button', { name: messages.smartdns.flow.filterNodes }),
-  );
-  await user.click(screen.getByRole('option', { name: /US CN2/ }));
+function renderActionWithOverrides() {
+  const inspector = renderInspector('action-cn');
+  const maxAnswers = screen.getByTestId('sdns-flow-primary-max_answers');
+  expect(maxAnswers).toHaveValue(null);
+  fireEvent.change(maxAnswers, { target: { value: '3' } });
+  fireEvent.change(screen.getByTestId('sdns-flow-primary-ttl'), {
+    target: { value: '120' },
+  });
+  fireEvent.click(document.getElementById('sdns-flow-backup')!);
+  return inspector;
+}
+
+it('keeps answer overrides on their own action nodes and omits cleared values', async () => {
+  const user = userEvent.setup();
+  const inspector = renderActionWithOverrides();
+  fireEvent.click(document.getElementById('sdns-flow-backup-pool-nodes')!);
+  const option = screen.getByRole('option');
+  expect(option).toHaveTextContent('US CN2');
+  fireEvent.click(option);
   await user.keyboard('{Escape}');
-  await user.type(
-    backup.getByRole('spinbutton', {
-      name: messages.smartdns.policies.ttlLabel,
-    }),
-    '30',
-  );
-  await user.click(
-    backup.getByRole('switch', {
-      name: messages.smartdns.flow.overloadOverflow,
-    }),
-  );
-  selected = 'action-default';
-  rendered.rerender(view());
-  expect(maxAnswers()).toHaveValue(null);
-  expect(ttl()).toHaveValue(null);
-  await user.type(maxAnswers(), '1');
-  await user.type(ttl(), '9');
-  expect(ttl()).toHaveAttribute('aria-invalid', 'true');
-  await user.clear(ttl());
-  expect(ttl()).toHaveAttribute('aria-invalid', 'false');
+  fireEvent.change(screen.getByTestId('sdns-flow-backup-pool-ttl'), {
+    target: { value: '30' },
+  });
+  fireEvent.click(document.getElementById('sdns-flow-overflow')!);
+  inspector.selectNode('action-default');
+  const defaultMaxAnswers = screen.getByTestId('sdns-flow-primary-max_answers');
+  const defaultTTL = screen.getByTestId('sdns-flow-primary-ttl');
+  expect(defaultMaxAnswers).toHaveValue(null);
+  expect(defaultTTL).toHaveValue(null);
+  fireEvent.change(defaultMaxAnswers, { target: { value: '1' } });
+  fireEvent.change(defaultTTL, { target: { value: '9' } });
+  expect(defaultTTL).toHaveAttribute('aria-invalid', 'true');
+  fireEvent.change(defaultTTL, { target: { value: '' } });
+  expect(defaultTTL).toHaveAttribute('aria-invalid', 'false');
 
-  const payload = JSON.parse(JSON.stringify(buildPolicyPayload(draft)));
+  const payload = JSON.parse(JSON.stringify(inspector.payload()));
   const actions = payload.config.graph.nodes.filter(
     (node: { type: string }) => node.type === 'action',
   );
@@ -217,23 +206,29 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
   expect(actions[1].data).not.toHaveProperty('ttl');
   expect(actions[1].data).not.toHaveProperty('backup');
   expect(payload).toMatchObject({ max_answers: 1, ttl: 60 });
+});
 
-  selected = 'action-cn';
-  rendered.rerender(view());
+it('keeps only the TTL for CNAME and drops overrides for an empty answer', async () => {
+  const user = userEvent.setup();
+  const inspector = renderActionWithOverrides();
   await user.click(screen.getByTestId('flow-outcome'));
   await user.click(screen.getByTestId('flow-outcome-cname'));
-  await user.type(screen.getByTestId('flow-cname-target'), 'cdn.example.net');
+  fireEvent.change(screen.getByTestId('flow-cname-target'), {
+    target: { value: 'cdn.example.net' },
+  });
   const savedAction = () =>
-    JSON.parse(
-      JSON.stringify(buildPolicyPayload(draft)),
-    ).config.graph.nodes.find((node: { id: string }) => node.id === selected)
-      .data;
+    JSON.parse(JSON.stringify(inspector.payload())).config.graph.nodes.find(
+      (node: { id: string }) => node.id === 'action-cn',
+    ).data;
   expect(savedAction()).toEqual({ target_cname: 'cdn.example.net', ttl: 120 });
   await user.click(screen.getByTestId('flow-outcome'));
   await user.click(screen.getByTestId('flow-outcome-empty'));
   expect(savedAction()).toEqual({ no_data: true });
-  selected = 'cond-1';
-  rendered.rerender(view());
+});
+
+it('preserves country matching when adding an ASN name expression', async () => {
+  const user = userEvent.setup();
+  const inspector = renderInspector('cond-1');
   await user.click(
     screen.getByRole('button', { name: messages.smartdns.flow.addMatch }),
   );
@@ -254,12 +249,14 @@ it('keeps answer overrides on their own action nodes and omits cleared values', 
   await user.click(
     screen.getByRole('option', { name: messages.smartdns.flow.regex }),
   );
-  await user.type(
-    screen.getByRole('textbox', { name: messages.smartdns.flow.matchValue }),
-    '(?i)chinanet',
+  fireEvent.change(
+    document.getElementById('sdns-flow-match-case-cn-1-value')!,
+    {
+      target: { value: '(?i)chinanet' },
+    },
   );
   expect(
-    buildPolicyPayload(draft).config.graph?.nodes[1].data.cases?.[0],
+    inspector.payload().config.graph?.nodes[1].data.cases?.[0],
   ).toMatchObject({
     condition: '',
     match: [
