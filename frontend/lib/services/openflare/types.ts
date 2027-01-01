@@ -576,6 +576,12 @@ export interface ProxyRouteZoneDomain {
   cert_id: number | null;
 }
 
+interface ProxyRouteSiteOIDC {
+  source_id: number;
+  subjects: string[];
+  emails: string[];
+}
+
 export interface ProxyRouteItem {
   id: number;
   site_name: string;
@@ -602,6 +608,7 @@ export interface ProxyRouteItem {
   custom_header_list: ProxyRouteCustomHeader[];
   basic_auth_enabled: boolean;
   site_auth_ttl_hours?: number;
+  site_oidc?: ProxyRouteSiteOIDC | null;
   basic_auth_username: string;
   basic_auth_password: string;
   upstream_type: 'direct' | 'tunnel' | 'pages' | 'compute';
@@ -641,6 +648,7 @@ export interface ProxyRouteMutationPayload {
   custom_headers: ProxyRouteCustomHeader[];
   basic_auth_enabled: boolean;
   site_auth_ttl_hours?: number;
+  site_oidc?: ProxyRouteSiteOIDC;
   basic_auth_username?: string;
   basic_auth_password?: string;
   upstream_type?: 'direct' | 'tunnel' | 'pages' | 'compute';

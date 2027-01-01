@@ -53,6 +53,7 @@ type Input struct {
 	BasicAuthUsername    string              `json:"basic_auth_username"`
 	BasicAuthPassword    string              `json:"basic_auth_password"`
 	SiteAuthTTLHours     *int                `json:"site_auth_ttl_hours"`
+	SiteOIDC             *SiteOIDCConfig     `json:"site_oidc,omitempty"`
 	UpstreamType         string              `json:"upstream_type"`
 	TunnelID             *uint               `json:"tunnel_id"`
 	TunnelTargetAddr     string              `json:"tunnel_target_addr"`
@@ -92,6 +93,7 @@ type View struct {
 	BasicAuthUsername    string              `json:"basic_auth_username"`
 	BasicAuthPassword    string              `json:"basic_auth_password"`
 	SiteAuthTTLHours     int                 `json:"site_auth_ttl_hours"`
+	SiteOIDC             *SiteOIDCConfig     `json:"site_oidc,omitempty"`
 	UpstreamType         string              `json:"upstream_type"`
 	TunnelID             *uint               `json:"tunnel_id"`
 	TunnelTargetAddr     string              `json:"tunnel_target_addr"`
@@ -165,6 +167,7 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 	}
 	previousPagesProjectID := pagesProjectIDForRoute(route)
 	previousTunnelID := tunnelIDForRoute(route)
+	previousAuthKey := route.SiteAuthKey
 	route, err = buildProxyRoute(ctx, route, input)
 	if err != nil {
 		return nil, err
@@ -176,8 +179,12 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, route); err != nil {
 			return err
 		}
-		if err := cpsite.UpdateProxyRouteRecord(txCtx, route); err != nil {
+		updated, err := cpsite.UpdateProxyRouteRecord(txCtx, route, previousAuthKey)
+		if err != nil {
 			return err
+		}
+		if !updated {
+			return conflictError(errProxyRouteAuthChanged)
 		}
 		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
 	}); err != nil {
@@ -319,7 +326,7 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 	if route == nil {
 		route = &cpsite.ProxyRoute{}
 	}
-	if err := applyProxyRouteAuth(route, &input); err != nil {
+	if err := applyProxyRouteAuth(ctx, route, &input); err != nil {
 		return nil, err
 	}
 	applyProxyRouteHTTP2(route, input)
@@ -382,6 +389,10 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 	if err != nil {
 		return nil, err
 	}
+	oidc, err := decodeStoredSiteOIDC(route)
+	if err != nil {
+		return nil, err
+	}
 	zoneDomainIDs := make([]uint, 0, len(domains))
 	zoneDomains := make([]ZoneDomainView, 0, len(domains))
 	for _, domain := range domains {
@@ -416,6 +427,7 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 		BasicAuthUsername:    route.BasicAuthUsername,
 		BasicAuthPassword:    route.BasicAuthPassword,
 		SiteAuthTTLHours:     route.SiteAuthTTLHours,
+		SiteOIDC:             oidc,
 		UpstreamType:         route.UpstreamType,
 		TunnelID:             route.TunnelID,
 		TunnelTargetAddr:     route.TunnelTargetAddr,

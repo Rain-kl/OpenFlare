@@ -11,7 +11,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
 
@@ -49,44 +48,36 @@ func uniqueUsername(ctx context.Context, base string) (string, error) {
 }
 
 func buildOAuthUserInfo(ctx context.Context, source *identity.AuthSource, code, nonce, redirectURL, codeVerifier string) (*identity.OAuthUserInfo, error) {
-	authConfig, verifier, err := buildOAuthConfig(ctx, source, redirectURL)
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := authConfig.Exchange(ctx, code, oauth2.VerifierOption(codeVerifier))
-	if err != nil {
-		return nil, err
-	}
-
 	userInfo := &identity.OAuthUserInfo{Active: true}
-	if verifier != nil {
-		if verifyErr := verifyIDToken(ctx, verifier, token, nonce, userInfo); verifyErr != nil {
-			return nil, verifyErr
-		}
+	if err := exchangeOIDCClaims(ctx, source, code, nonce, redirectURL, codeVerifier, userInfo); err != nil {
+		return nil, err
 	}
-
 	applyUserInfoFallbacks(userInfo)
 	return userInfo, nil
 }
 
-// verifyIDToken 验证 OIDC ID Token 并将 Claims 解析到 userInfo
-func verifyIDToken(ctx context.Context, verifier *oidc.IDTokenVerifier, token *oauth2.Token, nonce string, userInfo *identity.OAuthUserInfo) error {
+// Site access needs the original signed claims, before any platform username fallbacks.
+func exchangeOIDCClaims(ctx context.Context, source *identity.AuthSource, code, nonce, redirectURL, codeVerifier string, claims any) error {
+	authConfig, verifier, err := buildOAuthConfig(ctx, source, redirectURL)
+	if err != nil {
+		return err
+	}
+	token, err := authConfig.Exchange(ctx, code, oauth2.VerifierOption(codeVerifier))
+	if err != nil {
+		return err
+	}
 	rawIDToken, ok := token.Extra("id_token").(string)
-	if !ok {
-		return nil
+	if !ok || rawIDToken == "" {
+		return errors.New(errIDTokenVerifyFailed)
 	}
-	idToken, verifyErr := verifier.Verify(ctx, rawIDToken)
-	if verifyErr != nil {
-		return fmt.Errorf(errIDTokenVerifyFailedFormat, errIDTokenVerifyFailed, verifyErr)
+	idToken, err := verifier.Verify(ctx, rawIDToken)
+	if err != nil {
+		return fmt.Errorf(errIDTokenVerifyFailedFormat, errIDTokenVerifyFailed, err)
 	}
-	if nonce != "" && idToken.Nonce != nonce {
+	if nonce == "" || idToken.Nonce != nonce {
 		return errors.New(errNonceMismatch)
 	}
-	if claimsErr := idToken.Claims(userInfo); claimsErr != nil {
-		return claimsErr
-	}
-	return nil
+	return idToken.Claims(claims)
 }
 
 func applyUserInfoFallbacks(userInfo *identity.OAuthUserInfo) {

@@ -105,6 +105,8 @@ OpenFlare 控制面包含 16 个功能域。精简设计遵循**高频聚焦聚�
 
 #### 站点管理与代理设置（现行 6 个：MCP 6 / CLI 6；原始基线 11 个）
 
+OIDC 规则的认证信息在 `site_get` 中仅显示 `auth_mode: "oidc"` 和会话有效期。认证源与名单由控制台管理，自动化操作不能替换或关闭现有 OIDC 策略。`/site-auth/start`、`/site-auth/callback` 和 `/site-auth/redeem` 供浏览器与 Edge 完成认证，不作为 MCP 或 CLI 操作开放。
+
 | Operation ID / REST 路径 | MCP / CLI 状态 | Scope · CLI 命令 | 说明 / 参数摘要 / 变更去向 |
 | :--- | :--- | :--- | :--- |
 | `openflare_site_bind_domain`<br/>`POST /sites/{site_id}/domains/{domain_record_id}` | 已合并 → `openflare_site_update` | `sites:write` · write<br/>原 CLI: `openflare site bind-domain` | 合并至 `openflare_site_update`（通过 `add_domain_record_ids` 增量绑定域名） |

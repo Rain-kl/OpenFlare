@@ -124,7 +124,7 @@ func applySettingsPatch(ctx context.Context, route *cpsite.ProxyRoute, patch Set
 }
 
 func validateSettingsTLS(ctx context.Context, route *cpsite.ProxyRoute, https *bool) error {
-	if !route.EnableHTTPS && route.SiteAuthTTLHours > 0 {
+	if !route.EnableHTTPS && (route.SiteAuthTTLHours > 0 || route.SiteOIDCSourceID != 0) {
 		return invalidSiteSettings(errors.New(errProxyRouteSiteAuthHTTPS))
 	}
 	if !route.EnableHTTPS && route.RedirectHTTP {
@@ -226,7 +226,10 @@ func SetSiteAuth(ctx context.Context, id uint, auth SiteAuthInput) error {
 		if err != nil {
 			return err
 		}
-		if err := applySiteAuth(route, auth); err != nil {
+		if route.SiteOIDCSourceID != 0 {
+			return invalidSiteSettings(errors.New(errProxyRouteOIDCConsole))
+		}
+		if err := applySiteAuth(txCtx, route, auth); err != nil {
 			return invalidSiteSettings(err)
 		}
 		fields := []string{"BasicAuthEnabled", "BasicAuthUsername", "BasicAuthPassword", "SiteAuthTTLHours", "SiteAuthKey"}
@@ -234,7 +237,7 @@ func SetSiteAuth(ctx context.Context, id uint, auth SiteAuthInput) error {
 	})
 }
 
-func applySiteAuth(route *cpsite.ProxyRoute, auth SiteAuthInput) error {
+func applySiteAuth(ctx context.Context, route *cpsite.ProxyRoute, auth SiteAuthInput) error {
 	ttl := 0
 	input := Input{EnableHTTPS: route.EnableHTTPS, SiteAuthTTLHours: &ttl}
 	switch auth.Mode {
@@ -263,7 +266,7 @@ func applySiteAuth(route *cpsite.ProxyRoute, auth SiteAuthInput) error {
 			return err
 		}
 	}
-	if err := applyProxyRouteAuth(route, &input); err != nil {
+	if err := applyProxyRouteAuth(ctx, route, &input); err != nil {
 		return err
 	}
 	route.BasicAuthEnabled = input.BasicAuthEnabled

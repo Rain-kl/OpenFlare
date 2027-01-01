@@ -193,6 +193,14 @@ impl ProxyService {
             ctx.pages_api = pages_target();
             return Ok(false);
         }
+        let uri = &session.req_header().uri;
+        let auth_path = uri.path() == SITE_AUTH_PATH;
+        let callback = auth_path && uri.query().is_some_and(policy::has_site_ticket);
+        // A callback may arrive after a mode change. Never relay its ticket to an origin.
+        if callback && (!ctx.https || route.site_oidc_url.is_empty()) {
+            session.respond_error(403).await?;
+            return Ok(true);
+        }
         if !ctx.https && cert_id.is_some() && (route.redirect_http || route.site_auth_ttl_hours > 0)
         {
             let location = format!(
@@ -220,8 +228,7 @@ impl ProxyService {
         }
         let page = config.pow_page();
         let content_length = request_content_length(&session.req_header().headers);
-        let login =
-            route.site_auth_ttl_hours != 0 && session.req_header().uri.path() == SITE_AUTH_PATH;
+        let login = auth_path && route.site_auth_ttl_hours != 0;
         let mut max_body = if login {
             8192
         } else {
@@ -237,6 +244,8 @@ impl ProxyService {
         }
         let mut context =
             build_request_context(session, &host, &ctx.remote_ip, trusted_https, &self.geo_ip)?;
+        // Keep the single-use ticket out of WAF findings, shadow copies and PoW redirects.
+        let callback_query = callback.then(|| std::mem::take(&mut context.query));
         let pow_routed = route.pow_enabled || policy::has_waf_pow(&config.config.waf, route);
         if pow_routed && context.path.starts_with(policy::POW_API_PREFIX) {
             return self
@@ -342,7 +351,7 @@ impl ProxyService {
             unreachable!("full WAF execution must produce a decision");
         };
         if let Some(audit) = audit {
-            if matches!(audit.action.as_str(), "blocked" | "observed") {
+            if !callback && matches!(audit.action.as_str(), "blocked" | "observed") {
                 ctx.detail_state = Some(self.access_logs.details.capture(&ctx.request_id, || {
                     super::request_preview::capture(
                         session.req_header(),
@@ -439,7 +448,8 @@ impl ProxyService {
                 session.respond_error(429).await?;
                 return Ok(true);
             }
-            if session.req_header().method == http::Method::POST
+            if route.site_oidc_url.is_empty()
+                && session.req_header().method == http::Method::POST
                 && !session.as_downstream_mut().is_body_empty()
             {
                 const MAX_LOGIN_BODY_BYTES: usize = 8192;
@@ -460,12 +470,16 @@ impl ProxyService {
                     context.body.extend_from_slice(&chunk);
                 }
             }
+            if let Some(query) = callback_query {
+                context.query = query;
+            }
             let decision = policy::site_auth_login(
                 route,
                 &context,
                 &config.config.site_auth_html,
                 policy::unix_now(),
-            );
+            )
+            .await;
             return respond_policy_decision(session, decision).await;
         }
         if policy::pow_required(route, &context, pow_session.is_some()) {

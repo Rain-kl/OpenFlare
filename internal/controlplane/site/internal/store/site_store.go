@@ -95,6 +95,7 @@ type SnapshotRoute struct {
 	BasicAuthPassword    string
 	SiteAuthTTLHours     int
 	SiteAuthKey          string
+	SiteOIDCSourceID     uint64 `gorm:"column:site_oidc_source_id"`
 	UpstreamType         string
 	TunnelID             *uint
 	TunnelTargetAddr     string

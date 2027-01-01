@@ -31,6 +31,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSiteOIDCSnapshotPublishesOnlyEdgeSettings(t *testing.T) {
+	t.Cleanup(setupConfigVersionTestDB(t))
+	ctx := t.Context()
+	oldPrefix := config.Config.App.APIPrefix
+	config.Config.App.APIPrefix = "/custom"
+	t.Cleanup(func() { config.Config.App.APIPrefix = oldPrefix })
+	route := &cpsite.ProxyRoute{
+		SiteName: "private", OriginURL: "https://origin.example.com", Upstreams: `["https://origin.example.com"]`,
+		Enabled: true, EnableHTTPS: true, SiteAuthTTLHours: 24, SiteAuthKey: strings.Repeat("a", 64),
+		SiteOIDCSourceID: 100, SiteOIDCIssuer: "https://issuer.example.com",
+		SiteOIDCSubjects: `["visitor-123"]`, SiteOIDCEmails: `["private@example.com"]`,
+	}
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
+	createSnapshotZoneDomains(t, ctx, route, "app.example.com")
+	_, err := buildCurrentConfigBundle(ctx)
+	require.Error(t, err, "an unset controller origin must not publish an unprotected route")
+	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
+		Key: model.ConfigKeyServerAddress, Value: "https://console.example.com/", Type: "system",
+	}).Error)
+	bundle, err := buildCurrentConfigBundle(ctx)
+	require.NoError(t, err)
+	var doc edgeconfig.Document
+	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &doc))
+	require.Len(t, doc.Routes, 1)
+	require.Equal(t, "https://console.example.com/custom/v1/site-auth", doc.Routes[0].SiteOIDCURL)
+	require.Equal(t, route.SiteAuthKey, doc.Routes[0].SiteAuthKey)
+	require.Equal(t, 24, doc.Routes[0].SiteAuthTTLHours)
+	for _, private := range []string{"visitor-123", "private@example.com", "issuer.example.com", "site_oidc_source_id"} {
+		require.NotContains(t, bundle.SnapshotJSON, private)
+	}
+}
+
 func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	cleanup := setupConfigVersionTestDB(t)
 	defer cleanup()

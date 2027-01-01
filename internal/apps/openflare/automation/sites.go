@@ -773,7 +773,8 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		TunnelTargetAddr: current.TunnelTargetAddr, TunnelTargetProtocol: current.TunnelTargetProtocol,
 		TunnelOptionsJSON: current.TunnelOptionsJSON,
 	}
-	if current.SiteAuthTTLHours > 0 {
+	// Leave OIDC and its TTL to the controller, not a potentially stale settings copy.
+	if current.SiteOIDC == nil && current.SiteAuthTTLHours > 0 {
 		ttl := current.SiteAuthTTLHours
 		req.SiteAuthTTLHours = &ttl
 	}
@@ -791,6 +792,8 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		if body.OriginID == nil {
 			req.OriginID = nil
 		}
+	} else if current.UpstreamType == upstreamTypeDirect || current.UpstreamType == "" {
+		req.OriginURL = current.OriginURL
 	}
 	if body.OriginHost != nil {
 		req.OriginHost = *body.OriginHost

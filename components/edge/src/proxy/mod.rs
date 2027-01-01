@@ -370,6 +370,7 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        responses::strip_upstream_site_cookies(response)?;
         let retry_with_session = ctx.static_fetch == StaticFetch::Anonymous
             && session
                 .req_header()

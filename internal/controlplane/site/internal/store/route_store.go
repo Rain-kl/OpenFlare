@@ -207,13 +207,15 @@ func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return conn.Create((*proxyRouteRow)(route)).Error
 }
 
-// UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
-func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
+// UpdateProxyRouteRecord refuses to overwrite a concurrent session policy change.
+func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute, previousAuthKey string) (bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return db.ErrDatabaseNotInitialized
+		return false, db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&proxyRouteRow{}).Where("id = ?", route.ID).Updates(proxyRouteUpdateMap(route)).Error
+	result := conn.Model(&proxyRouteRow{}).Where("id = ? AND site_auth_key = ?", route.ID, previousAuthKey).
+		Updates(proxyRouteUpdateMap(route))
+	return result.RowsAffected != 0, result.Error
 }
 
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.
@@ -248,6 +250,10 @@ func proxyRouteUpdateMap(route *ProxyRoute) map[string]any {
 		"basic_auth_password":    route.BasicAuthPassword,
 		"site_auth_ttl_hours":    route.SiteAuthTTLHours,
 		"site_auth_key":          route.SiteAuthKey,
+		"site_oidc_source_id":    route.SiteOIDCSourceID,
+		"site_oidc_issuer":       route.SiteOIDCIssuer,
+		"site_oidc_subjects":     route.SiteOIDCSubjects,
+		"site_oidc_emails":       route.SiteOIDCEmails,
 		"upstream_type":          route.UpstreamType,
 		colTunnelID:              route.TunnelID,
 		"tunnel_target_addr":     route.TunnelTargetAddr,

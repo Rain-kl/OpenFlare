@@ -138,13 +138,13 @@ export function ProxyRouteDetailPageClient() {
       >
         <TabsList
           variant='line'
-          className='mb-6 h-auto max-w-full flex-wrap justify-start gap-x-6 gap-y-2'
+          className='mb-6 max-w-full flex-wrap justify-start gap-x-6 gap-y-2 group-data-[orientation=horizontal]/tabs:h-auto'
         >
           {getProxyRouteConfigSections(t).map((section) => (
             <TabsTrigger
               key={section.key}
               value={section.key}
-              className='px-0 pb-2 text-xs font-semibold'
+              className='h-8 flex-none px-0 pb-2 text-xs font-semibold'
             >
               {section.label}
             </TabsTrigger>

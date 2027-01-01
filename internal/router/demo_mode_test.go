@@ -276,6 +276,7 @@ func TestDemoModeResponseTransformsAndFailClosed(t *testing.T) {
 				{
 					"id":                  10,
 					"basic_auth_password": "plain-basic-password",
+					"site_oidc":           map[string]any{"emails": []string{"admin@example.org"}},
 					"custom_header_list": []map[string]any{
 						{"key": "Authorization", "value": "Bearer origin-secret"},
 						{"key": "X-Api-Key", "value": "api-secret-key"},
@@ -338,6 +339,7 @@ func TestDemoModeResponseTransformsAndFailClosed(t *testing.T) {
 	require.Equal(t, http.StatusOK, wProxy.Code)
 	bodyProxy := wProxy.Body.String()
 	assert.NotContains(t, bodyProxy, "plain-basic-password")
+	assert.NotContains(t, bodyProxy, "admin@example.org")
 	assert.NotContains(t, bodyProxy, "origin-secret")
 	assert.NotContains(t, bodyProxy, "api-secret-key")
 	assert.NotContains(t, bodyProxy, "sid=secret")

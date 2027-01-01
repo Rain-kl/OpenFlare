@@ -87,9 +87,9 @@ func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return store.CreateProxyRouteRecord(ctx, route)
 }
 
-// UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
-func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
-	return store.UpdateProxyRouteRecord(ctx, route)
+// UpdateProxyRouteRecord returns false if the route changed its session policy or was removed.
+func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute, previousAuthKey string) (bool, error) {
+	return store.UpdateProxyRouteRecord(ctx, route, previousAuthKey)
 }
 
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.

@@ -15,6 +15,8 @@ import (
 // OAuth 认证相关错误消息
 const (
 	errInvalidState                     = "Invalid login request"
+	errSiteAuthDenied                   = "access denied; sign in again with an authorized account"
+	errSiteAuthUnavailable              = "site authentication is unavailable; try again later"
 	errIDTokenVerifyFailed              = "ID token verification failed" //nolint:gosec // false positive: this is an error message, not hardcoded credentials
 	errIDTokenVerifyFailedFormat        = "%s: %w"
 	errNonceMismatch                    = "nonce mismatch; possible replay attack"

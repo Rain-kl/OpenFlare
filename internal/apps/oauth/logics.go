@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -61,26 +62,20 @@ func prepareOAuthAuthorize(ctx context.Context, sourceName, purpose string, user
 	return source, normalizedPurpose, nil
 }
 
-func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, purpose, sessionToken string, userID uint64) (string, error) {
+func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, redirectURL string, payload oauthStatePayload) (string, error) {
 	if db.Redis == nil {
 		logger.ErrorF(ctx, "[OAuth] Redis client is nil while creating OAuth state")
 		return "", internalError(errOAuthStateSaveFailed)
 	}
 
-	sessionHash := hashSessionToken(sessionToken)
-	if err := reserveOAuthStateSlot(ctx, sessionHash); err != nil {
+	if err := reserveOAuthStateSlot(ctx, payload.SessionHash, payload.Purpose); err != nil {
 		return "", err
 	}
 
 	state := uuid.NewString()
-	codeVerifier := oauth2.GenerateVerifier()
-	payloadValue, err := encodeOAuthStatePayload(oauthStatePayload{
-		SourceName:   source.Name,
-		Purpose:      purpose,
-		UserID:       userID,
-		SessionHash:  sessionHash,
-		CodeVerifier: codeVerifier,
-	})
+	payload.SourceName = source.Name
+	payload.CodeVerifier = oauth2.GenerateVerifier()
+	payloadValue, err := encodeOAuthStatePayload(payload)
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to encode OAuth state payload: %v", err)
 		return "", internalError(errOAuthStateSaveFailed)
@@ -92,7 +87,7 @@ func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, p
 		return "", internalError(errOAuthStateSaveFailed)
 	}
 
-	authorizeURL, err := buildAuthorizeURL(ctx, source, state, codeVerifier)
+	authorizeURL, err := buildAuthorizeURL(ctx, source, redirectURL, state, payload.CodeVerifier)
 	if err != nil {
 		var apiErr *apiError
 		if errors.As(err, &apiErr) {
@@ -104,7 +99,7 @@ func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, p
 	return authorizeURL, nil
 }
 
-func reserveOAuthStateSlot(ctx context.Context, sessionHash string) error {
+func reserveOAuthStateSlot(ctx context.Context, sessionHash, purpose string) error {
 	if db.Redis == nil || sessionHash == "" {
 		return nil
 	}
@@ -120,6 +115,9 @@ func reserveOAuthStateSlot(ctx context.Context, sessionHash string) error {
 		}
 	}
 	if n > oauthStateLimitMax {
+		if purpose == oauthPurposeSite {
+			return &apiError{status: http.StatusTooManyRequests, message: errOAuthStateRateLimited}
+		}
 		return badRequestError(errOAuthStateRateLimited)
 	}
 	return nil
@@ -156,6 +154,9 @@ func processOAuthCallback(ctx context.Context, req CallbackRequest, currentUserI
 		return nil, err
 	}
 
+	if payload.Purpose != OAuthPurposeLogin && payload.Purpose != OAuthPurposeBind {
+		return nil, badRequestError(errInvalidState)
+	}
 	if payload.Purpose == OAuthPurposeBind && currentUserID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}

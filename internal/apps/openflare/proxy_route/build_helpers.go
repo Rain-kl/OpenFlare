@@ -94,11 +94,30 @@ func marshalProxyRouteJSONFields(
 	}, nil
 }
 
-func applyProxyRouteAuth(route *cpsite.ProxyRoute, input *Input) error {
+func applyProxyRouteAuth(ctx context.Context, route *cpsite.ProxyRoute, input *Input) error {
+	if input.SiteOIDC == nil && route.SiteOIDCSourceID != 0 {
+		// Missing or null is not consent to remove or replace an existing policy.
+		stored, err := decodeStoredSiteOIDC(route)
+		if err != nil {
+			return err
+		}
+		input.SiteOIDC = stored
+	} else if input.SiteOIDC != nil && input.SiteOIDC.SourceID == 0 {
+		if len(input.SiteOIDC.Subjects) != 0 || len(input.SiteOIDC.Emails) != 0 {
+			return badRequestError(errProxyRouteOIDCSource)
+		}
+		input.SiteOIDC = nil
+	}
+
 	ttl := 0
 	if input.SiteAuthTTLHours != nil {
 		ttl = *input.SiteAuthTTLHours
-	} else if !input.BasicAuthEnabled && route.SiteAuthTTLHours > 0 {
+	} else if input.SiteOIDC != nil {
+		ttl = 24
+		if route.SiteOIDCSourceID != 0 {
+			ttl = route.SiteAuthTTLHours
+		}
+	} else if !input.BasicAuthEnabled && route.SiteOIDCSourceID == 0 && route.SiteAuthTTLHours > 0 {
 		// Older clients omit the field when editing other route settings.
 		ttl = route.SiteAuthTTLHours
 		input.BasicAuthUsername = route.BasicAuthUsername
@@ -107,6 +126,9 @@ func applyProxyRouteAuth(route *cpsite.ProxyRoute, input *Input) error {
 	input.BasicAuthUsername = strings.TrimSpace(input.BasicAuthUsername)
 	input.BasicAuthPassword = strings.TrimSpace(input.BasicAuthPassword)
 	if err := validateProxyRouteAuth(input, ttl); err != nil {
+		return err
+	}
+	if err := applySiteOIDCPolicy(ctx, route, input.SiteOIDC); err != nil {
 		return err
 	}
 	if ttl > 0 {
@@ -136,6 +158,12 @@ func validateProxyRouteAuth(input *Input, ttl int) error {
 	}
 	if ttl > 0 && input.BasicAuthEnabled {
 		return badRequestError(errProxyRouteSiteAuthMode)
+	}
+	if input.SiteOIDC != nil {
+		if ttl == 0 || input.BasicAuthUsername != "" || input.BasicAuthPassword != "" {
+			return badRequestError(errProxyRouteOIDCMode)
+		}
+		return nil
 	}
 	if ttl > 0 && (input.BasicAuthUsername == "" || input.BasicAuthPassword == "" ||
 		len(input.BasicAuthUsername) > maxSiteAuthCredentialBytes || len(input.BasicAuthPassword) > maxSiteAuthCredentialBytes ||

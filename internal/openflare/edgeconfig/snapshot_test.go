@@ -39,6 +39,16 @@ func TestPublishedSnapshotPreservesRawFieldsAndLimitsKeyScope(t *testing.T) {
 	require.Equal(t, map[uint]string{2: CertificatePEMDigest("two")}, allowed)
 }
 
+func TestSiteOIDCCapabilityAfterPerformanceRules(t *testing.T) {
+	const snapshot = `{"routes":[{"id":1,"performance":{"rules":[{}]}},{"id":2,"site_oidc_url":"https://console.example.org/api/v1/site-auth"}]}`
+	body, err := Encode(snapshot, `[]`)
+	require.NoError(t, err)
+	var env Envelope
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	require.Contains(t, env.RequiredCapabilities, "site-performance-v2")
+	require.Contains(t, env.RequiredCapabilities, "site-oidc-v1")
+}
+
 func TestEncodeAddsSitePerformanceCapabilityForOverrides(t *testing.T) {
 	const withoutOverride = `{"routes":[{"id":1,"enabled":true}]}`
 	body, err := Encode(withoutOverride, `[]`)

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 )
 
 const (
@@ -61,6 +63,15 @@ func CertificatePEMDigest(certPEM string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SiteOIDCOrigin restricts the browser redirects and Edge ticket exchange to one HTTPS origin.
+func SiteOIDCOrigin(raw string) (string, error) {
+	origin, err := automationcontract.HTTPOrigin(raw)
+	if err != nil || !strings.HasPrefix(origin, "https://") || strings.ContainsAny(origin, ",#") {
+		return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+	}
+	return origin, nil
+}
+
 // Encode encodes an immutable published snapshot for a node.
 // Only public certificate chains are embedded; private keys are fetched separately in memory.
 func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
@@ -77,9 +88,14 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 	if len(snapshot.WAF.RequestWhitelist) > 0 {
 		capabilities = append(capabilities, pingoraWAFWhitelistCapability)
 	}
-	hasPerformance := false
-	for _, route := range snapshot.Routes {
-		if len(route.Performance) == 0 {
+	hasPerformance, hasRules, hasOIDC := false, false, false
+	for i := range snapshot.Routes {
+		route := &snapshot.Routes[i]
+		if !hasOIDC && route.SiteOIDCURL != "" {
+			capabilities = append(capabilities, "site-oidc-v1")
+			hasOIDC = true
+		}
+		if hasRules || len(route.Performance) == 0 {
 			continue
 		}
 		if !hasPerformance {
@@ -94,7 +110,7 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 		}
 		if len(policy.Rules) > 0 {
 			capabilities = append(capabilities, "site-performance-v2")
-			break
+			hasRules = true
 		}
 	}
 	data, err := json.Marshal(Envelope{

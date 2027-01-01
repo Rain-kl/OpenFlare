@@ -666,18 +666,13 @@ impl ProxyService {
             // negotiated HTTP/2 keeps its multiplexing and reuse behavior.
             upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
-        if route.site_auth_ttl_hours != 0
-            && !route
-                .custom_headers
-                .iter()
-                .any(|header| header.key.eq_ignore_ascii_case("cookie"))
-            && upstream_request.headers.contains_key(http::header::COOKIE)
-        {
-            let cookie = super::request::request_cookie_header(&upstream_request.headers);
-            let filtered_cookie = crate::policy::strip_site_auth_cookie(&cookie);
+        if let Some(filtered) = crate::policy::upstream_cookies(
+            &upstream_request.headers,
+            ctx.compute_deployment.is_some(),
+        ) {
             upstream_request.remove_header(&http::header::COOKIE);
-            if !filtered_cookie.is_empty() {
-                upstream_request.insert_header(http::header::COOKIE, filtered_cookie)?;
+            if !filtered.is_empty() {
+                upstream_request.insert_header(http::header::COOKIE, filtered)?;
             }
         }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
@@ -704,16 +699,6 @@ impl ProxyService {
             }
             if route.basic_auth_enabled {
                 upstream_request.remove_header(&http::header::AUTHORIZATION);
-            }
-            if upstream_request.headers.contains_key(http::header::COOKIE) {
-                let cookies = upstream_request.headers.get_all(http::header::COOKIE);
-                let filtered = crate::policy::strip_compute_credentials(
-                    cookies.iter().filter_map(|value| value.to_str().ok()),
-                );
-                upstream_request.remove_header(&http::header::COOKIE);
-                if !filtered.is_empty() {
-                    upstream_request.insert_header(http::header::COOKIE, filtered)?;
-                }
             }
             upstream_request.insert_header("x-forwarded-for", ctx.remote_ip.as_str())?;
             upstream_request.insert_header(

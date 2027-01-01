@@ -14,6 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pow"
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
@@ -50,6 +51,7 @@ type snapshotRoute struct {
 	BasicAuthPassword  string                      `json:"basic_auth_password,omitempty"`
 	SiteAuthTTLHours   int                         `json:"site_auth_ttl_hours,omitempty"`
 	SiteAuthKey        string                      `json:"site_auth_key,omitempty"`
+	SiteOIDCURL        string                      `json:"site_oidc_url,omitempty"`
 	UpstreamType       string                      `json:"upstream_type,omitempty"`
 	TunnelID           *uint                       `json:"tunnel_id,omitempty"`
 	TunnelTargetAddr   string                      `json:"tunnel_target_addr,omitempty"`
@@ -97,6 +99,7 @@ func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
 
 func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]snapshotRoute, error) {
 	items := make([]snapshotRoute, 0, len(routes))
+	var oidcURL string
 	for _, route := range routes {
 		zoneDomains := route.Domains
 		if len(zoneDomains) == 0 {
@@ -152,6 +155,21 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 		if err != nil {
 			return nil, fmt.Errorf("invalid cache rules for route %s", route.SiteName)
 		}
+		var siteOIDCURL string
+		if route.SiteOIDCSourceID != 0 {
+			if oidcURL == "" {
+				values, err := settings.PrimaryValues(ctx, []string{model.ConfigKeyServerAddress})
+				if err != nil {
+					return nil, err
+				}
+				origin, err := edgeconfig.SiteOIDCOrigin(values[model.ConfigKeyServerAddress])
+				if err != nil {
+					return nil, err
+				}
+				oidcURL = origin + config.Config.App.APIPrefix + "/v1/site-auth"
+			}
+			siteOIDCURL = oidcURL
+		}
 		items = append(items, snapshotRoute{
 			ID:                 route.ID,
 			SiteName:           route.SiteName,
@@ -178,6 +196,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 			BasicAuthPassword:  route.BasicAuthPassword,
 			SiteAuthTTLHours:   route.SiteAuthTTLHours,
 			SiteAuthKey:        route.SiteAuthKey,
+			SiteOIDCURL:        siteOIDCURL,
 			UpstreamType:       upstreamType,
 			TunnelID:           tunnelID,
 			TunnelTargetAddr:   tunnelTargetAddr,

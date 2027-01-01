@@ -73,7 +73,9 @@ func summarizeSiteSettings(view *proxy_route.View) SiteSettings {
 	for _, header := range view.CustomHeaderList {
 		result.CustomHeaderNames = append(result.CustomHeaderNames, header.Key)
 	}
-	if view.SiteAuthTTLHours > 0 {
+	if view.SiteOIDC != nil {
+		result.AuthMode, result.AuthTTLHours = "oidc", view.SiteAuthTTLHours
+	} else if view.SiteAuthTTLHours > 0 {
 		result.AuthMode, result.AuthTTLHours = "site", view.SiteAuthTTLHours
 	} else if view.BasicAuthEnabled {
 		result.AuthMode = "basic"

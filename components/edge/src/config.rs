@@ -20,6 +20,7 @@ const BASE_CAPABILITY: &str = "tls-sni-h2-v1";
 const POLICY_CAPABILITY: &str = "policy-runtime-v1";
 const MEMORY_KEYS_CAPABILITY: &str = "tls-memory-keys-v1";
 const WAF_WHITELIST_CAPABILITY: &str = "waf-request-whitelist-v1";
+const SITE_OIDC_CAPABILITY: &str = "site-oidc-v1";
 
 #[derive(Debug, Clone)]
 pub struct LoadedCertificate {
@@ -417,6 +418,26 @@ pub fn decode(
     })
 }
 
+fn valid_site_oidc_url(value: &str) -> bool {
+    let Some((authority, path)) = value
+        .strip_prefix("https://")
+        .and_then(|s| s.split_once('/'))
+    else {
+        return false;
+    };
+    !authority.is_empty()
+        && !authority.contains('@')
+        && !authority.ends_with(':')
+        && !value.contains(['\\', '?', '#'])
+        && value.bytes().all(|b| b.is_ascii_graphic())
+        && value.ends_with("/v1/site-auth")
+        && url::Url::parse(value).is_ok_and(|url| {
+            url.host().is_some()
+                && url.port() != Some(0)
+                && url.path().strip_prefix('/') == Some(path)
+        })
+}
+
 fn validate(config: &Config) -> Result<()> {
     if config.schema_version != 1 || config.contract_version != CONTRACT_VERSION {
         bail!(
@@ -433,6 +454,7 @@ fn validate(config: &Config) -> Result<()> {
                 | PROXY_CAPABILITY
                 | MEMORY_KEYS_CAPABILITY
                 | WAF_WHITELIST_CAPABILITY
+                | SITE_OIDC_CAPABILITY
                 | "site-performance-v1"
                 | "site-performance-v2"
         ) {
@@ -453,7 +475,38 @@ fn validate(config: &Config) -> Result<()> {
             bail!("configuration does not declare required capability {required}");
         }
     }
+    let supports_oidc = config
+        .required_capabilities
+        .iter()
+        .any(|c| c == SITE_OIDC_CAPABILITY);
     for route in &config.routes {
+        let oidc = !route.site_oidc_url.is_empty();
+        if oidc && !supports_oidc {
+            bail!("missing {SITE_OIDC_CAPABILITY} capability");
+        }
+        if oidc || (route.enabled && route.site_auth_ttl_hours != 0) {
+            let key = &route.site_auth_key;
+            let valid_login = if oidc {
+                route.id != 0
+                    && valid_site_oidc_url(&route.site_oidc_url)
+                    && route.basic_auth_username.is_empty()
+                    && route.basic_auth_password.is_empty()
+            } else {
+                !route.basic_auth_username.is_empty() && !route.basic_auth_password.is_empty()
+            };
+            if !route.enable_https
+                || !(1..=720).contains(&route.site_auth_ttl_hours)
+                || key.len() != 64
+                || !key.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || route.basic_auth_enabled
+                || !valid_login
+            {
+                bail!(
+                    "site {} has invalid site authentication configuration",
+                    route.display_name()
+                );
+            }
+        }
         if !route.enabled {
             continue;
         }
@@ -470,23 +523,6 @@ fn validate(config: &Config) -> Result<()> {
         }
         if let Some(pow) = &route.pow {
             crate::policy::validate_pow(pow)?;
-        }
-        if route.site_auth_ttl_hours != 0 {
-            let key = &route.site_auth_key;
-            if !route.enable_https
-                || route.site_auth_ttl_hours < 1
-                || route.site_auth_ttl_hours > 720
-                || key.len() != 64
-                || !key.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || route.basic_auth_enabled
-                || route.basic_auth_username.is_empty()
-                || route.basic_auth_password.is_empty()
-            {
-                bail!(
-                    "site {} has invalid site authentication configuration",
-                    route.display_name()
-                );
-            }
         }
         for header in &route.custom_headers {
             http::header::HeaderName::from_bytes(header.key.as_bytes())?;
@@ -826,6 +862,51 @@ mod tests {
             },
             "assets": { "certificates": {} }
         }).to_string()
+    }
+
+    #[test]
+    fn site_oidc_requires_capability_https_and_exclusive_credentials() {
+        let envelope: crate::protocol::snapshot::SharedSnapshotEnvelope =
+            serde_json::from_str(&payload(0)).unwrap();
+        let mut config = envelope.compile().unwrap();
+        let route = &mut config.routes[0];
+        route.enable_https = true;
+        route.site_auth_ttl_hours = 24;
+        route.site_auth_key = "a".repeat(64);
+        route.site_oidc_url = "https://panel.example:9443/custom/api/v1/site-auth".into();
+        assert!(validate(&config).is_err());
+        config
+            .required_capabilities
+            .push(SITE_OIDC_CAPABILITY.into());
+        validate(&config).unwrap();
+
+        for alter in [
+            |r: &mut Route| r.basic_auth_enabled = true,
+            |r: &mut Route| r.basic_auth_username = "user".into(),
+            |r: &mut Route| r.basic_auth_password = "pass".into(),
+            |r: &mut Route| r.enable_https = false,
+            |r: &mut Route| r.site_auth_ttl_hours = 0,
+            |r: &mut Route| r.site_auth_ttl_hours = 721,
+            |r: &mut Route| r.site_auth_key.clear(),
+            |r: &mut Route| r.site_oidc_url.clear(),
+        ] {
+            let mut invalid = config.clone();
+            alter(&mut invalid.routes[0]);
+            assert!(validate(&invalid).is_err());
+        }
+        for url in [
+            "http://panel.example/api/v1/site-auth",
+            "https:///api/v1/site-auth",
+            "https://user:password@panel.example/api/v1/site-auth",
+            "https://panel.example/api/v1/site-auth/",
+            "https://panel.example/path?query=/v1/site-auth",
+            "https://panel.example/#/v1/site-auth",
+            "https://panel.example/../v1/site-auth",
+            "https://panel.example/wrong",
+        ] {
+            config.routes[0].site_oidc_url = url.into();
+            assert!(validate(&config).is_err(), "accepted {url}");
+        }
     }
 
     #[test]

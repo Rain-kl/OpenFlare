@@ -35530,6 +35530,197 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/site-auth/callback": {
+            "get": {
+                "tags": [
+                    "site-auth"
+                ],
+                "summary": "校验站点身份并返回一次性票据",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "OIDC 状态",
+                        "name": "state",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "OIDC 授权码",
+                        "name": "code",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "303": {
+                        "description": "携带一次性票据返回受保护站点"
+                    },
+                    "400": {
+                        "description": "授权状态无效或已过期",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "无权访问该站点",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "认证服务不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/site-auth/redeem": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "site-auth"
+                ],
+                "summary": "兑换一次性站点访问票据",
+                "parameters": [
+                    {
+                        "description": "票据及站点和浏览器凭据",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_oauth.SiteTicketRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "站内返回路径",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_oauth.SiteTicketResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "请求参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "凭据无效或已过期",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "认证服务不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/site-auth/start": {
+            "get": {
+                "tags": [
+                    "site-auth"
+                ],
+                "summary": "发起站点 OIDC 认证",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "规则 ID",
+                        "name": "route_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "站点域名",
+                        "name": "host",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "浏览器验证摘要",
+                        "name": "challenge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "签发时间（Unix 秒）",
+                        "name": "ts",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "站点请求签名",
+                        "name": "sig",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "站内返回路径",
+                        "name": "next",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "303": {
+                        "description": "跳转至 OIDC 认证源"
+                    },
+                    "400": {
+                        "description": "请求无效或认证源不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "站点认证请求被拒绝",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "429": {
+                        "description": "认证请求过于频繁",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "认证服务不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/tunnel/attachments": {
             "post": {
                 "consumes": [
@@ -38157,6 +38348,41 @@ const docTemplate = `{
                 },
                 "user": {
                     "$ref": "#/definitions/apps_oauth.BasicUserInfo"
+                }
+            }
+        },
+        "apps_oauth.SiteTicketRequest": {
+            "type": "object",
+            "required": [
+                "host",
+                "proof",
+                "route_id",
+                "ticket",
+                "verifier"
+            ],
+            "properties": {
+                "host": {
+                    "type": "string"
+                },
+                "proof": {
+                    "type": "string"
+                },
+                "route_id": {
+                    "type": "integer"
+                },
+                "ticket": {
+                    "type": "string"
+                },
+                "verifier": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_oauth.SiteTicketResult": {
+            "type": "object",
+            "properties": {
+                "next": {
+                    "type": "string"
                 }
             }
         },
@@ -47786,6 +48012,9 @@ const docTemplate = `{
                 "site_name": {
                     "type": "string"
                 },
+                "site_oidc": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.SiteOIDCConfig"
+                },
                 "tunnel_id": {
                     "type": "integer"
                 },
@@ -47811,6 +48040,27 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "integer"
+                    }
+                }
+            }
+        },
+        "apps_openflare_proxy_route.SiteOIDCConfig": {
+            "type": "object",
+            "properties": {
+                "emails": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source_id": {
+                    "description": "Use zero with two empty lists to remove OIDC when changing authentication modes.",
+                    "type": "integer"
+                },
+                "subjects": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 }
             }
@@ -47904,6 +48154,9 @@ const docTemplate = `{
                 },
                 "site_name": {
                     "type": "string"
+                },
+                "site_oidc": {
+                    "$ref": "#/definitions/apps_openflare_proxy_route.SiteOIDCConfig"
                 },
                 "tunnel_id": {
                     "type": "integer"
