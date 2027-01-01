@@ -97,6 +97,18 @@ func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
 	})
 }
 
+func siteOIDCEntryURL(ctx context.Context) (string, error) {
+	values, err := settings.PrimaryValues(ctx, []string{model.ConfigKeyServerAddress})
+	if err != nil {
+		return "", err
+	}
+	origin, err := edgeconfig.SiteOIDCOrigin(values[model.ConfigKeyServerAddress])
+	if err != nil {
+		return "", err
+	}
+	return origin + config.Config.App.APIPrefix + "/v1/site-auth", nil
+}
+
 func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]snapshotRoute, error) {
 	items := make([]snapshotRoute, 0, len(routes))
 	var oidcURL string
@@ -158,15 +170,10 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 		var siteOIDCURL string
 		if route.SiteOIDCSourceID != 0 {
 			if oidcURL == "" {
-				values, err := settings.PrimaryValues(ctx, []string{model.ConfigKeyServerAddress})
+				oidcURL, err = siteOIDCEntryURL(ctx)
 				if err != nil {
 					return nil, err
 				}
-				origin, err := edgeconfig.SiteOIDCOrigin(values[model.ConfigKeyServerAddress])
-				if err != nil {
-					return nil, err
-				}
-				oidcURL = origin + config.Config.App.APIPrefix + "/v1/site-auth"
 			}
 			siteOIDCURL = oidcURL
 		}

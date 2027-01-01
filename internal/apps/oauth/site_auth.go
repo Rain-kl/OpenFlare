@@ -121,6 +121,10 @@ func authorizeSite(ctx context.Context, id uint, host, message, proof string) (*
 	if !slices.ContainsFunc(domains, func(d site.ZoneDomain) bool { return d.Domain == host || d.Domain == "*."+suffix }) {
 		return nil, siteDenied
 	}
+	return loadSiteAuthorization(ctx, route)
+}
+
+func loadSiteAuthorization(ctx context.Context, route *site.ProxyRoute) (*siteAuthorization, error) {
 	values, err := settings.PrimaryValues(ctx, []string{model.ConfigKeyServerAddress, model.ConfigKeyOIDCLoginEnabled})
 	if err != nil {
 		return nil, siteAuthError(ctx, err)

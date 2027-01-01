@@ -95,19 +95,11 @@ func marshalProxyRouteJSONFields(
 }
 
 func applyProxyRouteAuth(ctx context.Context, route *cpsite.ProxyRoute, input *Input) error {
-	if input.SiteOIDC == nil && route.SiteOIDCSourceID != 0 {
-		// Missing or null is not consent to remove or replace an existing policy.
-		stored, err := decodeStoredSiteOIDC(route)
-		if err != nil {
-			return err
-		}
-		input.SiteOIDC = stored
-	} else if input.SiteOIDC != nil && input.SiteOIDC.SourceID == 0 {
-		if len(input.SiteOIDC.Subjects) != 0 || len(input.SiteOIDC.Emails) != 0 {
-			return badRequestError(errProxyRouteOIDCSource)
-		}
-		input.SiteOIDC = nil
+	oidc, err := resolveSiteOIDCConfig(route, input.SiteOIDC)
+	if err != nil {
+		return err
 	}
+	input.SiteOIDC = oidc
 
 	ttl := 0
 	if input.SiteAuthTTLHours != nil {

@@ -25,6 +25,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const maxSiteOIDCListEntries = 100
+
 // SiteOIDCConfig permits an exact subject or a verified email. Two empty lists allow all users of the source.
 type SiteOIDCConfig struct {
 	// Use zero with two empty lists to remove OIDC when changing authentication modes.
@@ -48,6 +50,20 @@ func (c *SiteOIDCConfig) UnmarshalJSON(data []byte) error {
 	}
 	*c = SiteOIDCConfig{SourceID: *wire.SourceID, Subjects: wire.Subjects, Emails: wire.Emails}
 	return nil
+}
+
+func resolveSiteOIDCConfig(route *cpsite.ProxyRoute, policy *SiteOIDCConfig) (*SiteOIDCConfig, error) {
+	if policy == nil {
+		// Missing or null is not consent to remove or replace an existing policy.
+		return decodeStoredSiteOIDC(route)
+	}
+	if policy.SourceID != 0 {
+		return policy, nil
+	}
+	if len(policy.Subjects) != 0 || len(policy.Emails) != 0 {
+		return nil, badRequestError(errProxyRouteOIDCSource)
+	}
+	return nil, nil
 }
 
 func decodeStoredSiteOIDC(route *cpsite.ProxyRoute) (*SiteOIDCConfig, error) {
@@ -135,7 +151,7 @@ func encodeSiteOIDCList(values []string, emails bool) (string, error) {
 	if len(values) == 0 {
 		return "[]", nil
 	}
-	if len(values) > 100 {
+	if len(values) > maxSiteOIDCListEntries {
 		return "", badRequestError(errProxyRouteOIDCLists)
 	}
 	var normalized []string

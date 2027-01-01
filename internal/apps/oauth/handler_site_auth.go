@@ -11,7 +11,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const siteBrowserCookie = "__Host-openflare_site_state"
+const (
+	siteBrowserCookie         = "__Host-openflare_site_state"
+	maxSiteTicketRequestBytes = 2048
+)
 
 // StartSiteAuth redirects a signed Edge request to the rule's OIDC source.
 // @Summary 发起站点 OIDC 认证
@@ -90,7 +93,7 @@ type SiteTicketResult struct {
 // @Router /api/v1/site-auth/redeem [post]
 func RedeemSiteTicket(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSiteTicketRequestBytes)
 	var req SiteTicketRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.AbortBadRequest(c, errOAuthInvalidRequest)
