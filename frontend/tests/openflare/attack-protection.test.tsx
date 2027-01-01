@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactNode } from 'react';
@@ -10,12 +16,15 @@ import AttackProtectionEditorPage from '@/app/(main)/attack-protection/editor/pa
 import { AttackGroupSelect } from '@/app/(main)/waf/rules/editor/components/attack-group-select';
 import type { RequestWhitelistEntry } from '@/lib/services/openflare/attack-types';
 import { WafService } from '@/lib/services/openflare/waf.service';
-import messages from '@/messages/fragments/attack.zh-CN.json';
-
-afterEach(() => vi.restoreAllMocks());
+import messages from '@/messages/zh-CN.json';
 
 const replace = vi.fn();
 let params = new URLSearchParams();
+
+afterEach(() => {
+  params = new URLSearchParams();
+  vi.restoreAllMocks();
+});
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
   useSearchParams: () => params,
@@ -23,53 +32,38 @@ vi.mock('next/navigation', () => ({
 
 function fixture(client: QueryClient, page: ReactNode) {
   return (
-    <NextIntlClientProvider
-      locale='zh-CN'
-      timeZone='UTC'
-      messages={{
-        ...messages,
-        runtime: {
-          ui_closeLabel: '关闭',
-          loading_d04fcbda: '正在加载',
-          fetching_data_9ac5e428: '正在获取数据',
-        },
-      }}
-    >
+    <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
       <QueryClientProvider client={client}>{page}</QueryClientProvider>
     </NextIntlClientProvider>
   );
 }
 
-it('lets editors override individual rules and save them with the category levels', async () => {
-  const stored = {
-    id: 42,
-    name: '平衡',
-    block_threshold: 70,
-    levels: {
-      generic_injection: 'balanced' as const,
-      // Retired fields from earlier releases must be stripped cleanly when re-saved.
-      ...({ asp_injection: 'balanced' } as Record<string, unknown>),
-    },
-    rule_overrides: {
-      934100: 'observe' as const,
-      11131: 'enabled' as const,
-    },
-    updated_at: '2026-11-20T08:00:00Z',
-  };
+const stored = {
+  id: 42,
+  name: '平衡',
+  block_threshold: 70,
+  levels: {
+    generic_injection: 'balanced' as const,
+    // Retired fields from earlier releases must be stripped cleanly when re-saved.
+    ...({ asp_injection: 'balanced' } as Record<string, unknown>),
+  },
+  rule_overrides: {
+    934100: 'observe' as const,
+    11131: 'enabled' as const,
+  },
+  updated_at: '2026-11-20T08:00:00Z',
+};
+
+it('searches the read-only rule catalog and links to the group editor', async () => {
   vi.spyOn(WafService, 'listAttackGroups').mockResolvedValue([stored]);
   vi.spyOn(WafService, 'listRequestWhitelist').mockResolvedValue([]);
-  const save = vi
-    .spyOn(WafService, 'saveAttackGroup')
-    .mockResolvedValue(stored);
-  const client = new QueryClient();
   const user = userEvent.setup();
-  const { rerender } = render(fixture(client, <AttackProtectionPage />));
+  render(fixture(new QueryClient(), <AttackProtectionPage />));
 
   await user.click(screen.getByTestId('attack-protection-catalog-trigger'));
-  let dialog = within(screen.getByTestId('attack-catalog-dialog'));
+  const dialog = within(screen.getByTestId('attack-catalog-dialog'));
   const searchInput = dialog.getByTestId('attack-catalog-search');
-  await user.click(searchInput);
-  await user.paste('934110');
+  fireEvent.change(searchInput, { target: { value: '934110' } });
   const rule934110 = dialog.getByTestId('attack-catalog-rule-934110');
   expect(rule934110).toBeVisible();
   expect(rule934110).toHaveTextContent('934110');
@@ -77,8 +71,7 @@ it('lets editors override individual rules and save them with the category level
   expect(rule934110).toHaveTextContent(
     messages.attackProtection.categories.ssrf,
   );
-  await user.clear(searchInput);
-  await user.paste('11071');
+  fireEvent.change(searchInput, { target: { value: '11071' } });
   const rule11071 = dialog.getByTestId('attack-catalog-rule-11071');
   expect(rule11071).toBeVisible();
   expect(rule11071).toHaveTextContent('11071');
@@ -98,18 +91,26 @@ it('lets editors override individual rules and save them with the category level
   );
   const edit = await screen.findByTestId('attack-group-edit-42');
   expect(edit).toHaveAttribute('href', '/attack-protection/editor?id=42');
+});
+
+it('lets editors override individual rules and save them with the category levels', async () => {
+  vi.spyOn(WafService, 'listAttackGroups').mockResolvedValue([stored]);
+  const save = vi
+    .spyOn(WafService, 'saveAttackGroup')
+    .mockResolvedValue(stored);
+  const user = userEvent.setup();
   params = new URLSearchParams('id=42');
-  rerender(fixture(client, <AttackProtectionEditorPage />));
+  render(fixture(new QueryClient(), <AttackProtectionEditorPage />));
   expect(screen.getByTestId('attack-protection-back-link')).toHaveAttribute(
     'href',
     '/attack-protection',
   );
-  const categoryRulesTrigger = screen.getByTestId(
+  const categoryRulesTrigger = await screen.findByTestId(
     'attack-category-rules-generic_injection',
   );
   expect(categoryRulesTrigger).toHaveTextContent('5');
   await user.click(categoryRulesTrigger);
-  dialog = within(screen.getByTestId('attack-catalog-dialog'));
+  const dialog = within(screen.getByTestId('attack-catalog-dialog'));
   const base = dialog.getByTestId('attack-rule-action-934100');
   const extended = dialog.getByTestId('attack-rule-action-934101');
   expect(base).toHaveTextContent(messages.attackProtection.ruleActions.observe);
@@ -131,21 +132,12 @@ it('lets editors override individual rules and save them with the category level
   const thresholdInput = screen.getByTestId('attack-group-threshold-input');
   expect(thresholdInput).toHaveValue(70);
 
-  await user.clear(thresholdInput);
-  await user.type(thresholdInput, '0');
+  fireEvent.change(thresholdInput, { target: { value: '0' } });
   expect(saveButton).toBeDisabled();
   expect(screen.getByTestId('attack-group-threshold-error')).toBeVisible();
 
-  await user.clear(thresholdInput);
-  await user.type(thresholdInput, '120');
+  fireEvent.change(thresholdInput, { target: { value: '120' } });
   expect(saveButton).toBeEnabled();
-
-  await user.click(screen.getByTestId('attack-group-catalog-trigger'));
-  dialog = within(screen.getByTestId('attack-catalog-dialog'));
-  expect(dialog.getByTestId('attack-catalog-description')).toHaveTextContent(
-    /120/,
-  );
-  await user.keyboard('{Escape}');
 
   const category = screen.getByTestId(
     'attack-category-level-generic_injection',
@@ -166,6 +158,19 @@ it('lets editors override individual rules and save them with the category level
     },
     42,
   );
+}, 10_000);
+
+it('shows the edited block threshold in the full rule catalog', async () => {
+  const user = userEvent.setup();
+  render(fixture(new QueryClient(), <AttackProtectionEditorPage />));
+  fireEvent.change(screen.getByTestId('attack-group-threshold-input'), {
+    target: { value: '120' },
+  });
+  await user.click(screen.getByTestId('attack-group-catalog-trigger'));
+  expect(screen.getByTestId('attack-catalog-description')).toHaveTextContent(
+    /120/,
+  );
+  await user.keyboard('{Escape}');
 }, 10_000);
 
 it('adds a global domain and path exemption from the attack protection page', async () => {
