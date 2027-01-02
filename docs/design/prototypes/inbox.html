@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>站内信 · OpenFlare 交互原型</title>
+<style>
+:root {
+  color-scheme:light;
+  --bg:white; --ink:oklch(.141 .005 286); --muted:#656571; --soft:#f6f6f8; --line:#dddde4;
+  --primary:oklch(51.1% .262 276.966); --tint:#f3f3ff; --red:#c02436; --orange:#ac4b08;
+  --blue:#215abd; --green:#067752; --dot:#ed334b; --radius:10px;
+}
+@media(prefers-color-scheme:dark){
+  :root{color-scheme:dark;--bg:#18181b;--ink:#fafafa;--muted:#b3b3be;--soft:#232327;--line:#414147;
+    --primary:#aaa6ff;--tint:#2a2844;--red:#ff8893;--orange:#ffb672;--blue:#92baff;--green:#5fddb4}
+  .brand img{filter:invert(1)}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 Inter,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;accent-color:var(--primary)}
+button,select{cursor:pointer}
+button{background:none;border:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 11px;font-weight:500;white-space:nowrap}
+button:hover{background:var(--soft);color:var(--ink)}
+button:active{opacity:.76}
+button:disabled,fieldset:disabled{opacity:.52;cursor:default}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+select,input[type=email]{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 10px;font-size:13px;max-width:100%;min-width:0}
+input[type=checkbox]{width:16px;height:16px;margin:0;cursor:pointer}
+svg.icon{width:16px;height:16px;flex:none}
+h1,h2,h3,p,fieldset{margin:0}
+h1,h2,h3{font-weight:600;letter-spacing:-.025em}
+h1{font-size:24px;display:flex;gap:10px;align-items:center}
+h1 .icon{width:21px;height:21px;color:var(--primary)}
+h2{font-size:20px;line-height:1.45}
+h3{font-size:15px}
+small,time,.muted{font-size:13px;color:var(--muted)}
+time{flex:none;font-size:12px}
+p{line-height:1.8;overflow-wrap:anywhere}
+strong{font-weight:600}
+.flex,.between,.nav,.brand,.tools,.label{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.flex>*{min-width:0}
+.outline{border:1px dashed var(--line);font-size:13px}
+.primary,.primary:hover{background:var(--primary);color:var(--bg)}
+.primary:hover{opacity:.9}
+.link,.active{color:var(--primary)}
+.link:hover,.active,.active:hover{background:var(--tint);color:var(--primary)}
+.icon-btn{padding:0;width:34px;height:34px;color:var(--muted)}
+header{border-bottom:1px dashed var(--line)}
+.nav,main{width:100%;padding-inline:clamp(20px,5vw,96px)}
+.nav{height:62px;gap:20px}
+.brand{font-size:19px;letter-spacing:-.7px;font-weight:650;gap:8px}
+.brand img{width:30px}
+.nav nav{display:flex;gap:4px;border-left:1px solid var(--line);padding-left:20px}
+.tools{margin-left:auto;gap:6px}
+.tools select{border:none;background:var(--soft);padding:6px;max-width:130px}
+#bell{position:relative}
+#bell svg{width:19px;height:19px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--primary);flex:none}
+#bell .dot{position:absolute;top:5px;right:6px;background:var(--dot);outline:2px solid var(--bg);width:8px;height:8px}
+.avatar{display:grid;place-items:center;border-radius:50%;background:var(--soft);width:31px;height:31px;margin-left:6px;font-size:13px;font-weight:600}
+.titlebar{margin:26px 0 21px}
+.count{font-size:12px;font-weight:500;letter-spacing:0;background:var(--tint);color:var(--primary);padding:2px 8px;border-radius:6px}
+.frame{border:1px dashed var(--line);border-radius:var(--radius);overflow:hidden}
+.split{display:grid;grid-template-columns:minmax(376px,39%) minmax(0,1fr);height:calc(100dvh - 179px);min-height:530px}
+.left{display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px dashed var(--line)}
+.filters{padding:13px 16px;border-bottom:1px dashed var(--line);gap:6px;flex-wrap:wrap}
+.filters select{padding:5px 6px;font-size:12px}
+.segment{background:var(--soft);padding:3px;border-radius:8px;display:flex;gap:2px}
+.segment button{font-size:13px;color:var(--muted);padding:3px 10px;border-radius:6px}
+.segment .chosen{background:var(--bg);color:var(--ink)}
+.list,article{overflow:auto;scrollbar-width:thin}
+.item{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:16px 18px 16px 25px;width:100%;text-align:left;border-radius:0;border-bottom:1px dashed var(--line);position:relative;white-space:normal;font-weight:400}
+.item[aria-current=true]{background:var(--tint)}
+.item[aria-current=true]:before{content:"";background:var(--primary);position:absolute;inset:0 auto 0 0;width:3px}
+.item .dot{position:absolute;left:10px;top:25px}
+.item b,.ellipsis{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.item b{font-size:14px;font-weight:500}
+.item.unread b{font-weight:650}
+.item .flex{gap:8px;min-width:0}
+.item .muted{font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:5px;color:var(--tone,var(--muted));background:color-mix(in srgb,currentColor 9%,transparent);padding:2px 7px;border-radius:5px;font-size:12px;font-weight:550;flex:none;white-space:nowrap}
+.p0{--tone:var(--red)}.p1{--tone:var(--orange)}.p2{--tone:var(--blue)}.p3{--tone:var(--muted)}.ok{--tone:var(--green)}
+article{padding:24px clamp(22px,3vw,52px) 32px}
+article h2{margin:18px 0 10px;overflow-wrap:anywhere}
+article .summary{white-space:pre-line;font-size:15px;line-height:1.9;margin-bottom:24px}
+.block{padding-top:20px;margin-top:20px;border-top:1px dashed var(--line)}
+.back{display:none}
+.blank{text-align:center;padding:50px 16px;color:var(--muted)}
+.blank .icon{width:28px;height:28px}
+.blank p{margin:10px 0}
+#popup{position:fixed;inset:56px max(14px,5vw) auto auto;margin:0;padding:0;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;box-shadow:0 10px 40px #1112;width:min(406px,calc(100vw - 28px));max-height:calc(100dvh - 72px);overflow:auto}
+#popup .bar{padding:12px 16px;border-bottom:1px dashed var(--line)}
+#popup .item{padding-block:13px}
+#popup .item .dot{top:21px}
+#popup .link{width:100%;padding:12px}
+#popup h3{font-size:16px}
+#popup .muted{font-size:12px}
+.tabs{display:flex;gap:28px;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:24px}
+.tabs button{border-radius:0;padding:10px 0;border-bottom:2px solid transparent;color:var(--muted);font-size:13px}
+.tabs button[aria-current=true]{border-color:var(--primary);color:var(--primary)}
+.panel{padding:22px 25px}
+.panel p{margin-top:4px}
+.switch{width:38px;border-radius:20px;background:var(--line);padding:3px;justify-content:flex-start;flex:none}
+.switch:after{content:"";width:16px;height:16px;border-radius:50%;background:white}
+.switch[aria-checked=true]{background:var(--primary);justify-content:flex-end}
+.switch:not([aria-checked=true]):hover{background:var(--muted)}
+fieldset{padding:0;min-width:0;border:0}
+.route{display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr;gap:16px;align-items:center;padding:17px 0;border-bottom:1px dashed var(--line)}
+.route input[type=email],.route select{width:100%}
+.label{cursor:pointer}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.note{padding:14px 0;color:var(--muted);font-size:13px}
+.note .icon{align-self:flex-start;margin-top:2px}
+.preview{padding:14px 16px;border-radius:8px;background:var(--soft);display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.preview select{font-weight:500}
+.history{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:15px 0;border-bottom:1px dashed var(--line)}
+.history:last-child{border-bottom:none}
+.grow{flex:1;min-width:140px;overflow-wrap:anywhere}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);border-radius:9px;background:var(--ink);color:var(--bg);padding:10px 16px;font-size:13px;text-align:center;width:max-content;max-width:90%;pointer-events:none;z-index:5}
+#toast:empty{display:none}
+@media(max-width:900px){
+  .nav,main{padding-inline:20px}.nav{gap:8px}.nav nav{padding-left:8px}
+  .split{grid-template-columns:355px minmax(0,1fr)}
+  .route{grid-template-columns:1fr 1fr}.route.head{display:none}
+  .avatar{display:none}
+}
+@media(max-width:760px){
+  .brand span,.tools .hint,.nav nav button .icon,.desktop{display:none}
+  .nav,main{padding-inline:14px}.brand img{width:25px}
+  .nav nav{border:none;padding:0;gap:0}.nav nav button{padding:8px}
+  .tools{gap:2px}.tools select{max-width:96px}
+  .titlebar{margin:18px 0 14px;gap:8px;flex-wrap:wrap}
+  h1{font-size:21px;gap:6px}
+  h2{font-size:18px}
+  button,select,.icon-btn{min-height:44px}
+  .switch{min-height:22px}
+  .split{display:block;height:auto;min-height:0}
+  .left{border:0}.list,article{overflow:visible}
+  .split.open .left,.split:not(.open) article{display:none}
+  .back{display:inline-flex;padding-left:0}
+  article{padding:14px}
+  .item{padding-right:12px}
+  .filters{padding:10px}
+  .filters select{max-width:112px}
+  .segment button{padding-inline:8px;min-height:40px}
+  .tabs{gap:20px}
+  .panel{padding:16px}
+  .route{gap:10px;grid-template-columns:1fr}
+  .route .chips{grid-row:2}
+  .route input[type=email]{min-height:44px}
+  .history{gap:10px}
+  .tools button{width:36px}
+  .tools select{max-width:102px}
+  .segment button{min-height:44px}
+  .tabs{gap:14px}
+  .tabs button{font-size:12px}
+}
+@media(max-width:480px){
+  .nav{flex-wrap:wrap;height:auto;padding-block:8px;gap:4px}
+  .nav nav{order:3;width:100%}
+  .nav nav button{flex:1}
+  .nav nav button .icon,.brand span{display:inline}
+  .tools select{font-size:12px}
+  .titlebar>.flex{gap:3px}
+  .titlebar button{padding:7px}
+  .titlebar .outline{border:none}
+  .brand{font-size:16px}
+  .tabs button .icon{display:none}
+  #popup{top:54px}
+  .item time{font-size:11px}
+  .item .flex{gap:5px}
+}
+</style>
+</head>
+<body>
+<header><div class="nav">
+  <div class="brand"><img src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NTAiIGhlaWdodD0iNDU3IiB2aWV3Qm94PSIxNjUgMTU3IDU1MCA0NTciIHJvbGU9ImltZyIgYXJpYS1sYWJlbD0iT3BlbkZsYXJlIGljb24iPgoKPGc+PHBhdGggZD0iTTQzOCwxNTkgNDE4LDE1OCA0MTcsMTU3IDM4NCwxNTggMzgzLDE1OSAzNzYsMTU5IDM3NSwxNjAgMzcxLDE2MCAzNzAsMTYxIDM2MCwxNjIgMzU5LDE2MyAzNTYsMTYzIDM1NSwxNjQgMzQwLDE2NyAzMzksMTY4IDMyOCwxNzEgMzI1LDE3MyAzMjAsMTc0IDMxMCwxNzkgMzA4LDE3OSAyOTAsMTg4IDI4OCwxOTAgMjgzLDE5MiAyNjYsMjAzIDI2MiwyMDcgMjQ2LDIxOSAyMjgsMjM3IDIyOCwyMzggMjE3LDI1MCAyMDIsMjcxIDIwMSwyNzQgMTk2LDI4MSAxODIsMzEwIDE4MiwzMTIgMTgwLDMxNSAxODAsMzE3IDE3NCwzMzMgMTc0LDMzNiAxNzMsMzM3IDE3MSwzNDcgMTcwLDM0OCAxNzAsMzUyIDE2OSwzNTMgMTY5LDM1NyAxNjgsMzU4IDE2OCwzNjIgMTY3LDM2MyAxNjcsMzY4IDE2NiwzNjkgMTY2LDM3OCAxNjUsMzc5IDE2NSw0MDkgMTY2LDQxMCAxNjcsNDI2IDE2OCw0MjcgMTY4LDQzMSAxNjksNDMyIDE2OSw0MzYgMTcwLDQzNyAxNzAsNDQxIDE3MSw0NDIgMTcyLDQ0OSAxNzMsNDUwIDE3NCw0NTYgMTc1LDQ1NyAxNzcsNDY1IDE3OSw0NjggMTgwLDQ3MyAxODcsNDg3IDE4OCw0OTEgMTkwLDQ5MyAxOTQsNTAyIDE5Niw1MDQgMjAwLDUxMiAyMTgsNTM2IDI0Myw1NjEgMjYzLDU3NiAyNzksNTg1IDI4MSw1ODcgMjk1LDU5NCAyOTcsNTk0IDMwMCw1OTYgMzAyLDU5NiAzMTUsNjAyIDMxNyw2MDIgMzIxLDYwNCAzMjQsNjA0IDMyOCw2MDYgMzM5LDYwOCAzNDAsNjA5IDM0NCw2MDkgMzQ1LDYxMCAzNDksNjEwIDM1MCw2MTEgMzU1LDYxMSAzNTYsNjEyIDM2Myw2MTIgMzY0LDYxMyAzNzMsNjEzIDM3NCw2MTQgNDA1LDYxNCA0MDYsNjEzIDQxNSw2MTMgNDE2LDYxMiA0MjIsNjEyIDQyMyw2MTEgNDM3LDYwOSA0MzgsNjA4IDQ0MSw2MDggNDUyLDYwNCA0NTUsNjA0IDQ1Niw2MDMgNDYxLDYwMiA0NjQsNjAwIDQ2Niw2MDAgNDY5LDU5OCA0NzEsNTk4IDQ3NCw1OTYgNDc2LDU5NiA0ODMsNTkyIDQ4NSw1OTIgNDkxLDU4OSA0OTMsNTg3IDUwMCw1ODQgNTAyLDU4MiA1MDUsNTgxIDUwNyw1NzkgNTEwLDU3OCA1MzUsNTYwIDU0Miw1NTMgNTQzLDU1MyA1NTcsNTM5IDU1Nyw1MzggNTY4LDUyNiA1ODUsNTAyIDU4Niw0OTkgNTkwLDQ5NCA1OTAsNDkzIDUyNSw0OTMgNTI1LDQ5NCA1MTgsNTAxIDUxOCw1MDIgNDk4LDUyMSA0NzgsNTM1IDQ2NCw1NDIgNDYyLDU0NCA0NjAsNTQ0IDQ1Myw1NDggNDUxLDU0OCA0NDMsNTUyIDQ0MSw1NTIgNDM0LDU1NSA0MjMsNTU3IDQyMiw1NTggNDE3LDU1OCA0MTYsNTU5IDQxMSw1NTkgNDEwLDU2MCA0MDMsNTYwIDQwMiw1NjEgMzc4LDU2MSAzNzcsNTYwIDM2OCw1NjAgMzY3LDU1OSAzNjEsNTU5IDM1Niw1NTcgMzUyLDU1NyAzNTEsNTU2IDM0MSw1NTQgMzM1LDU1MSAzMjcsNTQ5IDMxMCw1NDEgMzA4LDUzOSAzMDUsNTM4IDMwMyw1MzYgMzAwLDUzNSAyOTEsNTI5IDI4Myw1MjIgMjgyLDUyMiAyNzYsNTE2IDI3NSw1MTYgMjU2LDQ5NiAyNDIsNDc2IDIzMyw0NTkgMjMzLDQ1NyAyMzEsNDU0IDIzMSw0NTIgMjI5LDQ0OSAyMjksNDQ3IDIyNSw0MzcgMjI1LDQzNCAyMjQsNDMzIDIyNCw0MzAgMjIyLDQyNSAyMjIsNDIwIDIyMSw0MTkgMjIxLDQxNCAyMjAsNDEzIDIyMCw0MDMgMjE5LDQwMiAyMTksMzg0IDIyMCwzODMgMjIwLDM3MyAyMjEsMzcyIDIyMSwzNjYgMjIyLDM2NSAyMjIsMzYxIDIyMywzNjAgMjIzLDM1NiAyMjQsMzU1IDIyNSwzNDggMjI2LDM0NyAyMjcsMzQxIDIzMCwzMzUgMjMxLDMzMCAyMzQsMzI1IDIzNCwzMjMgMjQ2LDMwMCAyNTUsMjg4IDI1NywyODQgMjY2LDI3NCAyNjYsMjczIDI4OCwyNTIgMjg5LDI1MiAyOTcsMjQ1IDMwNiwyMzkgMzA5LDIzOCAzMTEsMjM2IDMzNSwyMjQgMzQzLDIyMiAzNDYsMjIwIDM0OCwyMjAgMzUyLDIxOCAzNTUsMjE4IDM1NiwyMTcgMzU5LDIxNyAzNjAsMjE2IDM2MywyMTYgMzY4LDIxNCAzNzksMjEzIDM4MCwyMTIgMzg4LDIxMiAzODksMjExIDQxOSwyMTEgNDIwLDIxMiA0MjgsMjEyIDQyOSwyMTMgNDQwLDIxNCA0NDEsMjE1IDQ1MiwyMTcgNDUzLDIxOCA0NjcsMjIyIDQ3MiwyMjUgNDc0LDIyNSA0ODYsMjMxIDQ5NiwyMzggNDk5LDIzOSA1MjksMjE2IDU0NCwyMDYgNTQyLDIwMyA1MjQsMTkwIDQ5OCwxNzYgNDk2LDE3NiA0ODMsMTcwIDQ4MSwxNzAgNDc3LDE2OCA0NzQsMTY4IDQ2NywxNjUgNDY0LDE2NSA0NjMsMTY0IDQ2MCwxNjQgNDU1LDE2MiA0NTEsMTYyIDQ1MCwxNjEgNDM5LDE2MFoiIGZpbGw9IiMwMDAwMDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPgo8cGF0aCBkPSJNNjcwLDIwMCA2NjgsMjAwIDY2MSwyMTQgNjQ5LDIzMCA2MzIsMjQ2IDYyMiwyNTMgNjExLDI1OSA2MDksMjU5IDYwNiwyNjEgNjA0LDI2MSA1OTEsMjY2IDU4MiwyNjcgNTgxLDI2OCA1NzYsMjY4IDU3NSwyNjkgNTY4LDI2OSA1NjcsMjcwIDUxNywyNzEgNTE2LDI3MiA1MDcsMjcyIDUwNiwyNzMgNDk5LDI3MyA0OTgsMjc0IDQ5MywyNzQgNDkyLDI3NSA0ODIsMjc2IDQ4MSwyNzcgNDc0LDI3OCA0NzAsMjgwIDQ2NywyODAgNDY2LDI4MSA0NTIsMjg1IDQ0NCwyODkgNDQyLDI4OSA0MjAsMzAwIDQxNSwzMDQgNDA2LDMwOSAzOTQsMzE4IDM4OSwzMjMgMzg4LDMyMyAzNjYsMzQ1IDM2NiwzNDYgMzU3LDM1NiAzNTMsMzYzIDM0NiwzNzIgMzQ1LDM3NSAzNDAsMzgyIDMzNSwzOTMgMzMzLDM5NSAzMjgsNDA1IDMyOCw0MDcgMzI0LDQxNCAzMjQsNDE2IDMyMiw0MTkgMzIyLDQyMSAzMjAsNDI0IDMyMCw0MjYgMzE4LDQyOSAzMTcsNDM0IDMxNCw0NDAgMzE0LDQ0MyAzMTEsNDUwIDMxMSw0NTMgMzEwLDQ1NCAzMDksNDYxIDMwOCw0NjIgMzA4LDQ2NiAzMDcsNDY3IDMwOCw0NjcgMzE2LDQ1NSAzMzAsNDM5IDMzMCw0MzggMzQ3LDQyMSAzNDgsNDIxIDM1Myw0MTYgMzY4LDQwNSAzNzEsNDA0IDM3OCwzOTkgNDAwLDM4OSA0MDIsMzg5IDQwNiwzODcgNDA5LDM4NyA0MTMsMzg1IDQxNiwzODUgNDE3LDM4NCA0MjEsMzg0IDQyMiwzODMgNDI2LDM4MyA0MjcsMzgyIDQzMiwzODIgNDMzLDM4MSA0NDEsMzgxIDQ0MiwzODAgNDY2LDM4MCA0NjcsMzgxIDQ3NywzODEgNDc4LDM4MiA0ODYsMzgyIDQ4NywzODMgNTAxLDM4NCA1MDIsMzg1IDUxNCwzODUgNTE1LDM4NiA1MzgsMzg1IDUzOSwzODQgNTQ0LDM4NCA1NDUsMzgzIDU1NCwzODIgNTU1LDM4MSA1NjksMzc3IDU3MiwzNzUgNTc0LDM3NSA1ODYsMzY5IDU4OCwzNjcgNTkxLDM2NiA2MDAsMzYwIDYwOCwzNTMgNjA5LDM1MyA2MzAsMzMxIDY0MCwzMTcgNjU0LDI5MSA2NTQsMjg5IDY1NywyODQgNjU5LDI3NiA2NjEsMjczIDY2MSwyNzEgNjYzLDI2NyA2NjMsMjY0IDY2NCwyNjMgNjY2LDI1MyA2NjcsMjUyIDY2OCwyNDIgNjY5LDI0MSA2NjksMjM1IDY3MCwyMzRaIiBmaWxsPSIjMDAwMDAwIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz4KPHBhdGggZD0iTTU4NiwzOTggNTYwLDQxMSA1NTgsNDExIDU1MSw0MTQgNTQ4LDQxNCA1NDQsNDE2IDUzMSw0MTcgNTMwLDQxOCA1MTAsNDE4IDUwOSw0MTcgNTAwLDQxNyA0OTksNDE2IDQ5Myw0MTYgNDkyLDQxNSA0ODYsNDE1IDQ4NSw0MTQgNDc4LDQxNCA0NzcsNDEzIDQ3MCw0MTMgNDY5LDQxMiA0NTcsNDEyIDQ1Niw0MTEgNDUzLDQxMSA0NTIsNDEyIDQzNCw0MTIgNDMzLDQxMyA0MjIsNDE0IDQyMSw0MTUgNDEwLDQxNyA0MDYsNDE5IDQwMyw0MTkgNDAwLDQyMSAzOTAsNDI0IDM3MSw0MzQgMzU2LDQ0NCAzNTEsNDQ5IDM0NSw0NTMgMzIzLDQ3NiAzMTUsNDg4IDMxMiw0OTEgMzA5LDQ5NyAzMTcsNDkzIDMxOSw0OTEgMzQ4LDQ3NyAzNTAsNDc3IDM1Niw0NzQgMzU4LDQ3NCAzNjIsNDcyIDM2NSw0NzIgMzY5LDQ3MCAzNzIsNDcwIDM3Nyw0NjggMzgxLDQ2OCAzODIsNDY3IDM4OCw0NjcgMzg5LDQ2NiA0MDAsNDY2IDQwMSw0NjUgNDIzLDQ2NiA0MjQsNDY3IDQzNiw0NjggNDM3LDQ2OSA0NTEsNDcxIDQ1Niw0NzMgNDYyLDQ3MyA0NjMsNDc0IDQ4OSw0NzQgNDkwLDQ3MyA0OTUsNDczIDQ5Niw0NzIgNTAwLDQ3MiA1MDEsNDcxIDUwNCw0NzEgNTA1LDQ3MCA1MTAsNDY5IDUxMyw0NjcgNTE4LDQ2NiA1MzUsNDU3IDU0Niw0NDkgNTUyLDQ0MyA1NTMsNDQzIDU2Miw0MzQgNTYyLDQzMyA1NjcsNDI4IDU3Niw0MTYgNTc3LDQxMyA1ODQsNDAzWiIgZmlsbD0iIzAwMDAwMCIgZmlsbC1ydWxlPSJldmVub2RkIi8+CjxwYXRoIGQ9Ik01ODMsNDUwIDU4NCw0NTIgNTg5LDQ1NiA2NjIsNDU2IDY2NSw0NTQgNjY5LDQ0OSA2NzAsNDQyIDY2OCw0MzcgNjY0LDQzMyA2NTksNDMxIDU5Niw0MzEgNTkyLDQzMyA1ODQsNDQyIDU4Myw0NDRaIiBmaWxsPSIjMDAwMDAwIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz4KPHBhdGggZD0iTTYyMiwzOTcgNjIzLDQwMiA2MjksNDA3IDcwNiw0MDcgNzA3LDQwNiA3MDksNDA2IDcxNCw0MDEgNzE0LDM5OSA3MTUsMzk4IDcxNSwzOTEgNzExLDM4NSA3MDgsMzgzIDcwNSwzODMgNzA0LDM4MiA2MzUsMzgyIDYzMSwzODQgNjI4LDM4N1oiIGZpbGw9IiMwMDAwMDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPjwvZz4KPC9zdmc+" alt=""><span>OpenFlare</span></div>
+  <nav aria-label="功能页" id="nav"></nav>
+  <div class="tools">
+    <small class="hint">原型演示</small>
+    <select id="simulate" aria-label="模拟来信"></select>
+    <button id="reset" class="icon-btn" aria-label="重置演示" title="重置演示"></button>
+    <button id="bell" class="icon-btn" popovertarget="popup"></button>
+    <span class="avatar">A</span>
+  </div>
+</div></header>
+<main id="main"></main>
+<div id="popup" popover aria-label="最近的站内信"></div>
+<div id="toast" role="status"></div>
+<script>
+/* ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+ */
+const paths = {
+  "inbox": "<polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\"></polyline><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"></path>",
+  "bell": "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"></path><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"></path>",
+  "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"></path><path d=\"m21.854 2.147-10.94 10.939\"></path>",
+  "mail-open": "<path d=\"M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z\"></path><path d=\"m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10\"></path>",
+  "mail": "<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"></path><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"></rect>",
+  "chevron-right": "<path d=\"m9 18 6-6-6-6\"></path>",
+  "check-check": "<path d=\"M18 6 7 17l-5-5\"></path><path d=\"m22 10-7.5 7.5L13 16\"></path>",
+  "arrow-left": "<path d=\"m12 19-7-7 7-7\"></path><path d=\"M19 12H5\"></path>",
+  "arrow-up-right": "<path d=\"M7 7h10v10\"></path><path d=\"M7 17 17 7\"></path>",
+  "settings-2": "<path d=\"M14 17H5\"></path><path d=\"M19 7h-9\"></path><circle cx=\"17\" cy=\"17\" r=\"3\"></circle><circle cx=\"7\" cy=\"7\" r=\"3\"></circle>",
+  "history": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"></path><path d=\"M3 3v5h5\"></path><path d=\"M12 7v5l4 2\"></path>",
+  "layers": "<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"></path><path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"></path><path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"></path>",
+  "info": "<circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 16v-4\"></path><path d=\"M12 8h.01\"></path>",
+  "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"></path>",
+  "rotate-ccw": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"></path><path d=\"M3 3v5h5\"></path>"
+}
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`
+const $ = id => document.getElementById(id)
+const labels = ['紧急','严重','警告','提示']
+const channels = ['飞书 · 值班群','邮件 · 运维组','Webhook · 告警中心']
+const badge = (p,long=false) => `<span class="badge p${p}">P${p}${long?' '+labels[p]:''}</span>`
+const choices = (items,value) => items.map((s,i)=>`<option value="${i}" ${i===value?'selected':''}>${s}</option>`).join('')
+const go = (page,label,svg) => `<button data-page="${page}" class="${page===view?'active':''}">${icon(svg)}${label}</button>`
+const count = () => messages.filter(m=>!m.read).length
+const clock = at => new Date(at).toTimeString().slice(0,5)
+const day = at => new Date(at).toLocaleDateString('zh-CN',{month:'long',day:'numeric'})
+const delta = mins => Date.now()-mins*60000
+const stamp = at => day(at)+' '+clock(at)
+const demo = [
+  [1,'节点观察','节点 CPU 使用率过高','东京 NRT-02 的 CPU 使用率达到 94.2%，超过 90% 的危险阈值。\n\n建议检查该节点的请求量和进程资源占用。','查看节点详情','/nodes/detail?id=42'],
+  [1,'节点连接','节点已离线','香港 HKG-01 超过 60 秒未上报心跳，已转为离线。\n\n请检查主机网络和节点进程。','查看节点详情','/nodes/detail?id=17'],
+  [2,'任务执行','证书续期失败','证书自动续期任务在 3 次重试后仍未通过 DNS 验证。\n\n请在执行记录中查看失败原因。','查看任务记录','/admin/tasks?tab=executions'],
+  [0,'节点观察','全部入口不可用','亚太生产组的 3 个入口均已离线。请检查入口节点和备用线路。','查看节点观察','/nodes/observability'],
+  [2,'节点观察','回源延迟偏高','首尔 ICN-03 近 1 小时的平均回源 RTT 为 318 ms，超过 250 ms 的警告阈值。','查看节点详情','/nodes/detail?id=29'],
+  [3,'节点连接','节点已恢复在线','新加坡 SIN-02 已重新上报心跳。','查看节点详情','/nodes/detail?id=33'],
+  [1,'运行健康','边缘服务异常','法兰克福 FRA-04 上报边缘服务异常，节点连接正常。','查看节点详情','/nodes/detail?id=35'],
+  [2,'节点观察','系统负载偏高','大阪 KIX-01 近 5 分钟的平均负载为 4.8，按 4 个逻辑核心计算，每核负载为 1.20。','查看节点详情','/nodes/detail?id=26'],
+  [3,'节点观察','内存使用率已恢复','洛杉矶 LAX-01 的内存使用率已降至 62%，低于警告阈值。']
+]
+const sources = [...new Set(demo.map(item=>item[1]))]
+function message(i,id,mins,read){
+  const [p,source,title,body,action,link]=demo[i]
+  return {id,p,source,title,body,action,link,read,at:delta(mins)}
+}
+let fetchError=false,messages,pushHistory,selected,view,unread,priority,source,tab,policy,draft,preview,detailOpen,timer
+function reset(){
+  fetchError=false
+  pushHistory=[]
+  messages=[1,4,9,16,24,32,59,84,107].map((mins,i)=>message(i,i,mins,i===0||i>4))
+  selected=0;view='inbox';tab=1;detailOpen=false
+  policy={enabled:false,routes:[{on:true,limit:1},{on:true,limit:0},{on:false,limit:2}],email:'ops@example.com'}
+  draft=structuredClone(policy);preview=1
+  clearFilters();render()
+}
+function clearFilters(){unread=false;priority=0;source=0}
+function notify(text){
+  clearTimeout(timer);$('toast').textContent=text
+  timer=setTimeout(()=>$('toast').textContent='',3000)
+}
+function row(m,mini=false){
+  return `<button class="item ${m.read?'':'unread'}" data-message="${m.id}" aria-current="${!mini&&m.id===selected}" aria-label="${m.read?'已读':'未读'} P${m.p} ${m.title}，${m.source}">
+    ${m.read?'':'<span class="dot"></span>'}
+    <span class="between"><span class="flex">${badge(m.p)}<b>${m.title}</b></span><time>${stamp(m.at)}</time></span>
+    <span class="ellipsis muted">${m.source}　·　${m.body}</span>
+  </button>`
+}
+function fallback(){
+  if(fetchError)return empty('暂时无法刷新站内信，网络连接已中断。','retry','重新加载')
+  if(!messages.length)return empty('暂无站内信。节点异常或任务失败时，消息会显示在这里。','demo','模拟节点离线')
+  return ''
+}
+function header(){
+  $('nav').innerHTML=go('inbox','站内信','inbox')+go('push','通知推送','send')
+  $('bell').innerHTML=icon('bell')+(count()?'<span class="dot"></span>':'')
+  $('bell').setAttribute('aria-label',`站内信，${count()} 封未读`)
+  $('bell').title=`站内信，${count()} 封未读`
+  $('popup').innerHTML=`<div class="between bar"><h3>站内信　<span class="count">${count()} 未读</span></h3>
+    <button class="muted" data-action="all" ${count()&&!fetchError?'':'disabled'}>${icon('check-check')}全部标为已读</button></div>
+    ${fallback()||messages.slice(0,5).map(m=>row(m,true)).join('')}
+    <button class="link" data-action="full">查看全部站内信 ${icon('chevron-right')}</button>`
+}
+function filtered(){
+  return messages.filter(m=>(!unread||!m.read)&&(!priority||m.p===priority-1)&&(!source||m.source===sources[source-1]))
+}
+function empty(text,action='clear',name='清除筛选'){
+  return `<div class="blank">${icon('inbox')}<p>${text}</p><button class="link" data-action="${action}">${name}</button></div>`
+}
+function inbox(){
+  const current=messages.find(m=>m.id===selected)
+  const rows=filtered()
+  const all=!source&&!priority
+  return `<div class="titlebar between"><h1>${icon('inbox')}站内信 <span class="count">${count()} 未读</span></h1>
+    <div class="flex">
+      <button data-page="push" class="muted">${icon('settings-2')}转发设置</button>
+      <button class="outline" data-action="batch" ${!fetchError&&rows.some(m=>!m.read)?'':'disabled'}>${icon('check-check')}${all?'全部':'筛选结果'}标为已读</button>
+    </div></div>
+    <div class="frame split ${detailOpen?'open':''}">
+      <div class="left">
+        <div class="between filters">
+          <div class="segment">${['全部','未读'].map((s,i)=>`<button data-filter="${i}" aria-pressed="${!!i===unread}" class="${!!i===unread?'chosen':''}">${s}</button>`).join('')}</div>
+          <div class="flex">
+            <select aria-label="优先级" id="priority">${choices(['全部优先级','P0 紧急','P1 严重','P2 警告','P3 提示'],priority)}</select>
+            <select aria-label="来源" id="source">${choices(['全部来源',...sources],source)}</select>
+          </div>
+        </div>
+        <div class="list" id="list">${fallback()||(rows.length?rows.map(m=>row(m)).join(''):empty(all&&unread?'暂无未读站内信':'没有符合条件的站内信','clear','查看全部'))}</div>
+      </div>
+      <article>${current?details(current):'<div class="blank">'+icon('mail-open')+'<p>选择一封站内信查看详情</p></div>'}</article>
+    </div>`
+}
+function details(m){
+  return `<button class="back muted" data-action="back">${icon('arrow-left')}返回列表</button>
+    <div class="between wrap">${badge(m.p,true)}
+      <button data-action="toggle" class="muted">${icon(m.read?'mail':'mail-open')}${m.read?'标为未读':'标为已读'}</button></div>
+    <h2 tabindex="-1" id="subject">${m.title}</h2>
+    <div class="flex wrap muted">${m.source}　·　${stamp(m.at)}</div>
+    <p class="summary block">${m.body}</p>
+    ${m.link?`<button class="primary" data-action="resource">${m.action}${icon('arrow-up-right')}</button>`:''}`
+}
+function resource(){
+  const m=messages.find(m=>m.id===selected)
+  return `<div class="titlebar between wrap"><h1>${icon('activity')}跳转预览</h1>
+    <button data-page="inbox">${icon('arrow-left')}返回站内信</button></div>
+    <section class="frame panel"><h3>${m.action}</h3><p><code>${m.link}</code></p>
+    <p class="muted">正式环境将打开对应的业务页面。原型只展示目标地址。</p></section>`
+}
+const targets = (config,p) => config.enabled?[0,1,2].filter(i=>config.routes[i].on&&p<=config.routes[i].limit):[]
+function policyForm(){
+  const {enabled,routes}=draft
+  const matches=targets(draft,preview)
+  const dirty=JSON.stringify(draft)!==JSON.stringify(policy)
+  return `<form id="policy" class="frame panel">
+    <div class="between"><div><h3>将站内信转发至通知渠道</h3>
+      <p class="muted">关闭后，站内信仍会送达。已有的事件推送独立生效。</p></div>
+      <button type="button" class="switch" role="switch" id="enable" aria-checked="${enabled}" aria-label="启用站内信转发"></button>
+    </div>
+    <fieldset aria-label="各渠道转发规则" class="block" ${enabled?'':'disabled'}>
+      <div class="route head muted"><span>通知渠道</span><span>推送目标</span><span>最低转发优先级</span><span>实际转发范围</span></div>
+      ${routes.map(({on,limit},i)=>`<div class="route">
+        <label class="label"><input type="checkbox" data-channel="${i}" ${on?'checked':''}>${channels[i]}</label>
+        ${i===1?`<input id="email" type="email" required aria-label="收件邮箱" ${on?'':'disabled'}>`:`<span class="muted">使用渠道地址</span>`}
+        <select aria-label="${channels[i]}最低优先级" data-limit="${i}" ${on?'':'disabled'}>${choices(['仅 P0','P1 及以上','P2 及以上','全部（含 P3）'],limit)}</select>
+        <div class="chips">${on?labels.slice(0,limit+1).map((_,p)=>badge(p)).join(''):'<small>未选择</small>'}</div>
+      </div>`).join('')}
+    </fieldset>
+    <div class="note flex">${icon('info')}P0 最紧急。保存后仅转发新消息。若同一事件已向相同目标直接推送，可能重复收到通知。</div>
+    <div class="preview">
+      <strong>转发预览</strong><select aria-label="预览优先级" id="preview">${choices(labels.map((s,p)=>'P'+p+' '+s),preview)}</select>
+      ${icon('chevron-right')}<span>${matches.length?matches.map(i=>channels[i]).join('、'):'不通过站内信转发'}</span>
+    </div>
+    <div class="between wrap block"><span class="muted" id="saveState">${dirty?'有未保存的更改':policy.enabled?'转发已开启':'转发已关闭'}</span>
+      <div class="flex"><button type="button" data-action="discard" ${dirty?'':'disabled'}>放弃更改</button>
+      <button class="primary" id="save" ${dirty?'':'disabled'}>保存设置</button></div>
+    </div>
+  </form>`
+}
+function pushBody(){
+  if(tab===1)return policyForm()
+  if(tab===2){
+    const rows=pushHistory.map(h=>`<div class="history">${badge(h.p)}<span class="grow">${h.title}</span>
+      <span>${h.channel}</span><time>${stamp(h.at)}</time><span class="badge ok">模拟成功</span></div>`)
+    return `<div class="frame panel"><h3>通知历史</h3><p class="muted">仅展示本次演示中的模拟投递。</p>
+      ${rows.join('')||empty('暂无记录。开启转发并模拟来信后，可在这里查看结果。','settings','查看转发设置')}</div>`
+  }
+  const rows=tab===0?['节点连接状态变化','节点运行健康状态变化','管理员登录']:channels
+  return `<div class="frame panel"><h3>${tab===0?'已有事件推送':'可用通知渠道'}</h3><p class="muted">演示数据，仅供查看。</p>
+    ${rows.map(s=>`<div class="history">${icon(tab===0?'layers':'send')}<span class="grow">${s}</span><span class="badge ${tab===0?'':'ok'}">${tab===0?'未启用':'已启用'}</span></div>`).join('')}</div>`
+}
+function push(){
+  return `<div class="titlebar between wrap"><h1>${icon('bell')}通知推送管理</h1><button class="muted" data-page="inbox">${icon('arrow-left')}返回站内信</button></div>
+    <nav class="tabs" aria-label="通知推送">${['事件管理','站内信转发','通知历史','通道管理与设置'].map((s,i)=>
+      `<button data-tab="${i}" aria-current="${tab===i}">${icon(['layers','inbox','history','settings-2'][i])}${s}</button>`).join('')}</nav>
+    ${pushBody()}`
+}
+function render(keepNotice=false){
+  if(!keepNotice)$('toast').textContent=''
+  const listTop=$('list')?.scrollTop||0
+  const focus=document.activeElement
+  header()
+  $('main').innerHTML=view==='inbox'?inbox():view==='push'?push():resource()
+  if($('email'))$('email').value=draft.email
+  if($('list'))$('list').scrollTop=listTop
+  const key=Object.keys(focus.dataset)[0]
+  const next=focus.id?$(focus.id):key?document.querySelector(`main [data-${key}="${focus.dataset[key]}"]`):null
+  next?.focus({preventScroll:true})
+}
+function openMessage(id){
+  if(view!=='inbox'||$('popup').matches(':popover-open'))clearFilters()
+  $('popup').hidePopover()
+  selected=id;detailOpen=true;view='inbox'
+  messages.find(m=>m.id===id).read=true
+  render()
+  $('subject').focus({preventScroll:true})
+  if(matchMedia('(max-width:760px)').matches)window.scrollTo(0,0)
+}
+function simulate(i){
+  fetchError=false
+  if(i<0){
+    if(i===-1)messages=[]
+    fetchError=i===-2
+    view='inbox';clearFilters();detailOpen=false;selected=null
+    render();return
+  }
+  const m=message(i,messages.length,0,false)
+  const sent=targets(policy,m.p)
+  pushHistory.unshift(...sent.map(index=>({p:m.p,title:m.title,at:m.at,channel:channels[index]})))
+  messages.unshift(m)
+  render()
+  if($('list'))$('list').scrollTop=0
+  notify(`P${m.p} · ${m.title}　${sent.length?'模拟转发至 '+sent.length+' 个渠道':'未转发'}`)
+}
+$('simulate').innerHTML='<option value="">模拟来信</option>'+[3,1,0,7,2,4,6,5,8].map(i=>`<option value="${i}">P${demo[i][0]} · ${demo[i][2]}</option>`).join('')+'<optgroup label="界面状态"><option value="-1">空收件箱</option><option value="-2">网络中断</option></optgroup>'
+$('reset').innerHTML=icon('rotate-ccw')
+$('reset').onclick=()=>{reset();notify('演示已重置')}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button')
+  if(!b||b.disabled||['bell','reset','save'].includes(b.id))return
+  const {page,filter,action,message,tab:nextTab}=b.dataset
+  if(message!==undefined){openMessage(+message);return}
+  if(page){view=page;tab=1}
+  if(nextTab!==undefined)tab=+nextTab
+  if(filter!==undefined){unread=!!+filter;detailOpen=false;selected=null}
+  if(b.id==='enable')draft.enabled=!draft.enabled
+  switch(action){
+    case 'retry':fetchError=false;notify('已恢复连接');break
+    case 'demo':$('popup').hidePopover();simulate(1);return
+    case 'toggle':{
+      const m=messages.find(m=>m.id===selected);m.read=!m.read
+      notify(m.read?'已标为已读':'已标为未读');break
+    }
+    case 'all':case 'batch':{
+      const rows=(action==='all'?messages:filtered()).filter(m=>!m.read)
+      rows.forEach(m=>m.read=true);notify(`已将 ${rows.length} 封站内信标为已读`);break
+    }
+    case 'full':$('popup').hidePopover();view='inbox';clearFilters();detailOpen=false;selected=null;break
+    case 'clear':clearFilters();break
+    case 'back':detailOpen=false;break
+    case 'settings':view='push';tab=1;break
+    case 'discard':draft=structuredClone(policy);break
+    case 'resource':view='resource';break
+  }
+  render(['toggle','all','batch','retry'].includes(action))
+  if(filter!==undefined&&$('list'))$('list').scrollTop=0
+  if(page||['back','settings','resource','full'].includes(action))window.scrollTo(0,0)
+})
+document.addEventListener('change',e=>{
+  const {id,value,dataset,checked}=e.target
+  if(id==='simulate'){e.target.value='';if(value!=='')simulate(+value);return}
+  if(id==='email')return
+  if(id==='priority'||id==='source'){
+    if(id==='priority')priority=+value
+    else source=+value
+    selected=null;detailOpen=false
+    $('list').scrollTop=0
+  }
+  if(id==='preview')preview=+value
+  if(dataset.channel!==undefined)draft.routes[+dataset.channel].on=checked
+  if(dataset.limit!==undefined)draft.routes[+dataset.limit].limit=+value
+  render()
+})
+document.addEventListener('input',e=>{
+  if(e.target.id!=='email')return
+  draft.email=e.target.value
+  const dirty=JSON.stringify(draft)!==JSON.stringify(policy)
+  $('save').disabled=!dirty
+  document.querySelector('[data-action=discard]').disabled=!dirty
+  $('saveState').textContent=dirty?'有未保存的更改':policy.enabled?'转发已开启':'转发已关闭'
+})
+document.addEventListener('submit',e=>{
+  e.preventDefault()
+  if(draft.enabled&&!draft.routes.some(r=>r.on)){
+    $('saveState').textContent='请至少选择一个通知渠道'
+    document.querySelector('[data-channel]').focus();return
+  }
+  policy=structuredClone(draft)
+  render();notify('设置已保存到本次演示，刷新后重置')
+})
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&detailOpen&&view==='inbox'&&!$('popup').matches(':popover-open')&&matchMedia('(max-width:760px)').matches){
+    detailOpen=false;render();document.querySelector('.item[aria-current=true]')?.focus();return
+  }
+  if(!e.target.matches('.item')||!['ArrowDown','ArrowUp'].includes(e.key))return
+  e.preventDefault()
+  const next=e.key==='ArrowDown'?e.target.nextElementSibling:e.target.previousElementSibling
+  if(next?.matches('.item'))next.focus()
+})
+reset()
+</script>
+</body>
+</html>
