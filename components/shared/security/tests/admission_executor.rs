@@ -310,35 +310,40 @@ fn tenant_fairness_and_shadow_isolation_under_contention() {
 fn dropping_future_handle_cancels_and_retains_permits_until_worker_exits() {
     let executor = BoundedSecurityExecutor::new(test_limits()).expect("executor");
     let gate = Arc::new(AtomicBool::new(true));
+    let started = Arc::new(AtomicBool::new(false));
     let saw_cancel = Arc::new(AtomicUsize::new(0));
 
     let scope = AdmissionScope::production("tenant-future");
     let buf = executor.admission().reserve_buffer(&scope, 2048).unwrap();
     let mut handle = executor
-        .submit_with_resources(
-            scope,
-            Instant::now() + Duration::from_secs(2),
-            Some(buf),
-            {
-                let g = Arc::clone(&gate);
-                let sc = Arc::clone(&saw_cancel);
-                move |cancel| {
-                    while g.load(Ordering::Acquire) {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    if cancel.is_cancelled() {
-                        sc.fetch_add(1, Ordering::AcqRel);
-                    }
-                    99_u32
+        .submit_with_resources(scope, Instant::now() + Duration::from_secs(2), Some(buf), {
+            let g = Arc::clone(&gate);
+            let started = Arc::clone(&started);
+            let sc = Arc::clone(&saw_cancel);
+            move |cancel| {
+                started.store(true, Ordering::Release);
+                while g.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
                 }
-            },
-        )
+                if cancel.is_cancelled() {
+                    sc.fetch_add(1, Ordering::AcqRel);
+                }
+                99_u32
+            }
+        })
         .unwrap();
 
-    // Wait briefly until worker picks it up, poll Pending once, then drop Future (simulating client disconnect).
-    while executor.admission().metrics().prod_active == 0 {
+    // Wait until the worker actually enters the closure: promotion to active alone
+    // can race with cancellation releasing permits before the closure starts.
+    let wait_start = Instant::now();
+    while !started.load(Ordering::Acquire) {
+        assert!(
+            wait_start.elapsed() < Duration::from_secs(2),
+            "worker did not start in time"
+        );
         thread::sleep(Duration::from_millis(2));
     }
+    // Poll Pending once, then drop Future (simulating client disconnect).
     let waker = noop_waker();
     let mut cx = Context::from_waker(&waker);
     assert!(Pin::new(&mut handle).poll(&mut cx).is_pending());
