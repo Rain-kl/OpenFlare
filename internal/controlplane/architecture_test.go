@@ -46,6 +46,7 @@ var allowedControlPlaneDeps = map[string][]string{
 	"node":           {},
 	"dns/account":    {},
 	"identity":       {},
+	"inbox":          {"identity"},
 	"compute":        {"node"},
 	"pages":          {"identity"},
 	"tunnel":         {"node", "compute"},

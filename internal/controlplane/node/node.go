@@ -70,6 +70,7 @@ func StatusRef(n *OpenFlareNode) listener.NodeStatusRef {
 		return listener.NodeStatusRef{}
 	}
 	return listener.NodeStatusRef{
+		RecordID:    n.ID,
 		NodeID:      n.NodeID,
 		Name:        n.Name,
 		NodeType:    n.NodeType,

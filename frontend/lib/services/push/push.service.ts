@@ -7,6 +7,7 @@ import type {
   CreateChannelRequest,
   CreatePushEventRequest,
   EventMetadata,
+  InboxForwardingPolicy,
   ListPushHistoriesRequest,
   ListPushHistoriesResponse,
   PushChannel,
@@ -14,6 +15,7 @@ import type {
   TestChannelRequest,
   TestPushRequest,
   UpdateChannelRequest,
+  UpdateInboxForwardingRequest,
   UpdatePushEventRequest,
 } from './types';
 
@@ -145,5 +147,24 @@ export class PushService extends BaseService {
    */
   static async listChannelDefinitions(): Promise<ChannelDefinition[]> {
     return this.get<ChannelDefinition[]>('/channels/definitions');
+  }
+
+  /**
+   * 获取站内信分级转发规则
+   */
+  static async getInboxForwarding(): Promise<InboxForwardingPolicy> {
+    return this.get<InboxForwardingPolicy>('/inbox-forwarding');
+  }
+
+  /**
+   * 更新站内信分级转发规则
+   */
+  static async updateInboxForwarding(
+    data: UpdateInboxForwardingRequest,
+  ): Promise<InboxForwardingPolicy> {
+    return this.put<InboxForwardingPolicy>(
+      '/inbox-forwarding',
+      data as unknown as Record<string, unknown>,
+    );
   }
 }

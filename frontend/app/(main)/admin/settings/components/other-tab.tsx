@@ -10,6 +10,7 @@ import {
   FileText,
   FolderOpen,
   Home,
+  Inbox,
   Info,
   Layers,
   LayoutList,
@@ -171,6 +172,12 @@ const MENU_GROUPS: MenuGroup[] = [
         labelKey: 'users',
         descKey: 'descUsers',
         icon: UserRound,
+      },
+      {
+        path: '/admin/inbox',
+        labelKey: 'inbox',
+        descKey: 'descInbox',
+        icon: Inbox,
       },
       {
         path: '/admin/tasks',

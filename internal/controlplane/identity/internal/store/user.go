@@ -31,6 +31,22 @@ func SingleActiveAdminID(ctx context.Context) (uint64, error) {
 	return ids[0], nil
 }
 
+// ListActiveAdminIDs returns the IDs of all active non-system administrators ordered by ID ascending.
+func ListActiveAdminIDs(ctx context.Context) ([]uint64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var ids []uint64
+	if err := conn.Model(&userRow{}).
+		Where("is_active = ? AND is_admin = ? AND username <> ?", true, true, configTypeSystem).
+		Order("id ASC").
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // GetUserByID loads an active user by ID.
 func GetUserByID(ctx context.Context, id uint64) (User, error) {
 	var user userRow

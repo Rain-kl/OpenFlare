@@ -2,24 +2,11 @@ import { act, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
-import { BellRingProvider, useBellRing } from '@/contexts/bell-ring-context';
 import {
   NotificationSettingsProvider,
   useNotificationSettings,
 } from '@/contexts/notification-settings-context';
 import { handleContextError } from '@/lib/utils/error-handling';
-
-function BellHarness() {
-  const { isRinging, triggerRing } = useBellRing();
-  return (
-    <div>
-      <span data-testid='ringing'>{String(isRinging)}</span>
-      <button type='button' onClick={triggerRing}>
-        Ring
-      </button>
-    </div>
-  );
-}
 
 function NotificationHarness() {
   const { showBell, isMounted, setShowBell } = useNotificationSettings();
@@ -34,33 +21,6 @@ function NotificationHarness() {
 }
 
 describe('F03 providers, contexts, and error handling', () => {
-  it('triggers bell ring and cleans up timers on unmount without errors', () => {
-    vi.useFakeTimers();
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      cb(0);
-      return 1;
-    });
-
-    const { unmount } = render(
-      <BellRingProvider>
-        <BellHarness />
-      </BellRingProvider>,
-    );
-
-    expect(screen.getByTestId('ringing')).toHaveTextContent('false');
-    act(() => {
-      screen.getByRole('button', { name: 'Ring' }).click();
-    });
-    expect(screen.getByTestId('ringing')).toHaveTextContent('true');
-
-    unmount();
-    act(() => {
-      vi.advanceTimersByTime(700);
-    });
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
   it('persists notification settings and recovers gracefully from malformed storage', () => {
     const store = new Map<string, string>();
     const memoryStorage: Storage = {

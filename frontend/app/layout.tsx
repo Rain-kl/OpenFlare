@@ -4,7 +4,6 @@ import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import { Toaster } from '@/components/ui/sonner';
 import { ThemeProvider } from '@/components/layout/theme-provider';
 import { CustomThemeProvider } from '@/lib/theme';
-import { BellRingProvider } from '@/contexts/bell-ring-context';
 import { NotificationSettingsProvider } from '@/contexts/notification-settings-context';
 import { SensitiveVisibilityProvider } from '@/contexts/sensitive-visibility-context';
 import { UserProvider } from '@/contexts/user-context';
@@ -83,12 +82,10 @@ export default async function RootLayout({
                 <RobotsMeta />
                 <UserProvider>
                   <NotificationSettingsProvider>
-                    <BellRingProvider>
-                      <SensitiveVisibilityProvider>
-                        {children}
-                        <Toaster position='top-center' />
-                      </SensitiveVisibilityProvider>
-                    </BellRingProvider>
+                    <SensitiveVisibilityProvider>
+                      {children}
+                      <Toaster position='top-center' />
+                    </SensitiveVisibilityProvider>
                   </NotificationSettingsProvider>
                 </UserProvider>
               </AppIntlProvider>

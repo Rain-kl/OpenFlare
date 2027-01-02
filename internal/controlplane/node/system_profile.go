@@ -58,6 +58,11 @@ func ListOperatingSystems(ctx context.Context, nodeIDs []string) (map[string]str
 	return store.ListOperatingSystems(ctx, nodeIDs)
 }
 
+// ListCPUCores returns the reported logical CPU core count for each requested node.
+func ListCPUCores(ctx context.Context, nodeIDs []string) (map[string]int, error) {
+	return store.ListCPUCores(ctx, nodeIDs)
+}
+
 func buildSystemProfile(nodeID string, profile *protocol.NodeSystemProfile, reportedAt time.Time) *store.SystemProfile {
 	if profile == nil {
 		return nil

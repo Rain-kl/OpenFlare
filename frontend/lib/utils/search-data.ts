@@ -355,6 +355,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.admin-users',
   },
   {
+    id: 'admin-inbox',
+    titleKey: 'nav.inbox',
+    descriptionKey: 'search.items.inboxDesc',
+    url: '/admin/inbox',
+    category: 'admin',
+    keywordKey: 'search.keywords.admin-inbox',
+  },
+  {
     id: 'admin-tasks',
     titleKey: 'nav.tasks',
     descriptionKey: 'search.items.tasksDesc',

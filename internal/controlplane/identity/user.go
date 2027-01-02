@@ -16,6 +16,11 @@ func SingleActiveAdminID(ctx context.Context) (uint64, error) {
 	return store.SingleActiveAdminID(ctx)
 }
 
+// ListActiveAdminIDs returns the IDs of all active non-system administrators ordered by ID ascending.
+func ListActiveAdminIDs(ctx context.Context) ([]uint64, error) {
+	return store.ListActiveAdminIDs(ctx)
+}
+
 // AdminUserListFilter scopes the admin account query.
 type AdminUserListFilter = store.AdminUserListFilter
 

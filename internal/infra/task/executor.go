@@ -117,6 +117,26 @@ func IsFinalAttempt(ctx context.Context) bool {
 	return retryCount >= maxRetry
 }
 
+// IsFinalFailure reports whether a completed task execution failed permanently
+// (either SkipRetry was returned or all configured retries are exhausted).
+func IsFinalFailure(ctx context.Context, execution *model.TaskExecution, execErr error) bool {
+	if execErr == nil {
+		return false
+	}
+	if errors.Is(execErr, asynq.SkipRetry) {
+		return true
+	}
+	if retryCount, hasRetryCount := asynq.GetRetryCount(ctx); hasRetryCount {
+		if maxRetry, hasMaxRetry := asynq.GetMaxRetry(ctx); hasMaxRetry {
+			return retryCount >= maxRetry
+		}
+	}
+	if execution != nil {
+		return !execution.Retryable || execution.MaxRetry <= 0 || execution.RetryCount >= execution.MaxRetry
+	}
+	return true
+}
+
 // AppendLog 追加日志到任务执行记录
 // 在 TaskHandler.Execute 中调用，日志会自动追加到 TaskExecution.Log 字段
 func AppendLog(ctx context.Context, format string, args ...any) {

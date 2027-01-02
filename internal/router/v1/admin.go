@@ -9,6 +9,7 @@ import (
 	admin_auth_source "github.com/Rain-kl/OpenFlare/internal/apps/admin/auth_source"
 	admin_cache "github.com/Rain-kl/OpenFlare/internal/apps/admin/cache"
 	admin_db_manage "github.com/Rain-kl/OpenFlare/internal/apps/admin/db_manage"
+	admin_inbox "github.com/Rain-kl/OpenFlare/internal/apps/admin/inbox"
 	admin_logs "github.com/Rain-kl/OpenFlare/internal/apps/admin/logs"
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
@@ -45,6 +46,7 @@ func RegisterAdminRoutes(apiV1Router *gin.RouterGroup) {
 		registerAdminTaskRoutes(adminRouter)
 
 		// 6. Messaging & Push Notifications
+		registerAdminInboxRoutes(adminRouter)
 		registerAdminPushRoutes(adminRouter)
 	}
 }
@@ -191,10 +193,26 @@ func registerAdminTaskRoutes(adminRouter *gin.RouterGroup) {
 	}
 }
 
+// registerAdminInboxRoutes registers internal admin inbox endpoints.
+func registerAdminInboxRoutes(adminRouter *gin.RouterGroup) {
+	inbox := adminRouter.Group("/inbox")
+	{
+		inbox.GET("/summary", admin_inbox.GetSummary)
+		inbox.GET("/messages", admin_inbox.ListMessages)
+		inbox.GET("/messages/:id", admin_inbox.GetMessage)
+		inbox.PUT("/messages/:id/read-state", admin_inbox.SetReadState)
+		inbox.POST("/read-all", admin_inbox.MarkReadAll)
+	}
+}
+
 // registerAdminPushRoutes registers messaging channels and push notification events.
 func registerAdminPushRoutes(adminRouter *gin.RouterGroup) {
 	push := adminRouter.Group("/push")
 	{
+		// Inbox forwarding policy
+		push.GET("/inbox-forwarding", admin_push.GetInboxForwarding)
+		push.PUT("/inbox-forwarding", admin_push.UpdateInboxForwarding)
+
 		// Push Events
 		events := push.Group("/events")
 		{

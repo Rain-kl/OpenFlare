@@ -14,6 +14,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+	cpinbox "github.com/Rain-kl/OpenFlare/internal/controlplane/inbox"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 
 	"gorm.io/gorm"
@@ -34,6 +35,8 @@ const (
 	pendingUploadRetentionAge      = time.Hour
 	notificationHistoryRetainDays  = -7
 	healthEventRetainDays          = -7
+	inboxMessageRetainDays         = -90
+	inboxCleanupBatchSize          = 500
 	pendingUploadCleanupBatchLimit = 100
 )
 
@@ -100,13 +103,15 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 	}
 	pushHistoryCount := cleanupNotificationHistory(ctx)
 	healthEventCount := cleanupHealthEvents(ctx)
+	inboxDeletedCount := cleanupInboxMessages(ctx)
 	taskLogStats := cleanupLogs(ctx)
 
-	msg := fmt.Sprintf("System cleanup completed. Removed %d/%d unused uploads, %d notification audit records, %d resolved health events and %d task execution logs.",
+	msg := fmt.Sprintf("System cleanup completed. Removed %d/%d unused uploads, %d notification audit records, %d resolved health events, %d inbox messages and %d task execution logs.",
 		totalDeleted,
 		totalProcessed,
 		pushHistoryCount,
 		healthEventCount,
+		inboxDeletedCount,
 		taskLogStats.HighFrequencyDeleted+taskLogStats.LowFrequencyDeleted,
 	)
 	task.AppendLog(ctx, "%s", msg)
@@ -220,6 +225,22 @@ func cleanupHealthEvents(ctx context.Context) int64 {
 		task.AppendLog(ctx, "No expired health events require cleanup (cutoff: %s)", cutoff.Format("2006-01-02 15:04:05"))
 	default:
 		task.AppendLog(ctx, "Deleted %d resolved health events (cutoff: %s)", deleted, cutoff.Format("2006-01-02 15:04:05"))
+	}
+	return deleted
+}
+
+func cleanupInboxMessages(ctx context.Context) int64 {
+	task.AppendLog(ctx, "Cleaning up expired inbox messages; retaining the last 90 days...")
+	cutoff := time.Now().UTC().AddDate(0, 0, inboxMessageRetainDays)
+	deleted, err := cpinbox.CleanupExpired(ctx, cutoff, inboxCleanupBatchSize)
+	switch {
+	case err != nil:
+		logger.ErrorF(ctx, "Failed to clean up inbox messages: %v", err)
+		task.AppendLog(ctx, "Failed to clean up inbox messages: %v", err)
+	case deleted == 0:
+		task.AppendLog(ctx, "No expired inbox messages require cleanup (cutoff: %s)", cutoff.Format("2006-01-02 15:04:05"))
+	default:
+		task.AppendLog(ctx, "Deleted %d expired inbox messages (cutoff: %s)", deleted, cutoff.Format("2006-01-02 15:04:05"))
 	}
 	return deleted
 }

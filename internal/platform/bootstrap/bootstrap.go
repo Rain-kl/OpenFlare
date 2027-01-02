@@ -121,6 +121,7 @@ func RegisterTunnelDomainEvents() {
 func RegisterTaskListeners() {
 	registerTaskListenersOnce.Do(func() {
 		admin_push.RegisterTaskListeners()
+		registerInboxTaskListener()
 	})
 }
 
@@ -129,6 +130,8 @@ func RegisterAPI() {
 	RegisterTasks()
 	RegisterUpgradeSteps()
 	RegisterPushDomainEvents()
+	RegisterInboxForwardingListener()
+	RegisterInboxNodeListeners()
 	RegisterSecurityDomainEvents()
 	RegisterTunnelDomainEvents()
 }
@@ -137,6 +140,7 @@ func RegisterAPI() {
 func RegisterWorker() {
 	RegisterTasks()
 	RegisterUpgradeSteps()
+	RegisterInboxForwardingListener()
 	RegisterTaskListeners()
 }
 
@@ -151,6 +155,8 @@ func RegisterAll() {
 	RegisterTasks()
 	RegisterUpgradeSteps()
 	RegisterPushDomainEvents()
+	RegisterInboxForwardingListener()
+	RegisterInboxNodeListeners()
 	RegisterSecurityDomainEvents()
 	RegisterTunnelDomainEvents()
 	RegisterTaskListeners()

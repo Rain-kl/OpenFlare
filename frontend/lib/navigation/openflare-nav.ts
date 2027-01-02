@@ -9,6 +9,7 @@ import {
   Gauge,
   Globe,
   Globe2,
+  Inbox,
   Layers,
   LayoutDashboard,
   Network,
@@ -314,6 +315,7 @@ export interface SidebarSectionNavItem {
 /** 管理员侧栏菜单项 */
 export const openflareAdminNavItems: SidebarSectionNavItem[] = [
   { titleKey: 'users', url: '/admin/users', icon: UserRound },
+  { titleKey: 'inbox', url: '/admin/inbox', icon: Inbox },
   { titleKey: 'tasks', url: '/admin/tasks', icon: Layers },
   { titleKey: 'storage', url: '/admin/files', icon: FolderOpen },
   { titleKey: 'database', url: '/admin/database', icon: Database },

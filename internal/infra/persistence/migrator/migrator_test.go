@@ -208,6 +208,19 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 		t.Errorf("Migrate() network quality config = %+v, want default false visible business config", networkQualityConfig)
 	}
 
+	var inboxForwardingConfig model.SystemConfig
+	if err := sqliteDB.Where("key = ?", model.ConfigKeyPushInboxForwardingPolicy).First(&inboxForwardingConfig).Error; err != nil {
+		t.Fatalf("Migrate() inbox forwarding config error = %v", err)
+	}
+	if inboxForwardingConfig.Value != `{"enabled":false,"routes":[]}` || inboxForwardingConfig.Type != "system" || inboxForwardingConfig.Visibility != model.ConfigVisibilityHidden {
+		t.Errorf("Migrate() inbox forwarding config = %+v, want default disabled hidden system config", inboxForwardingConfig)
+	}
+	for _, table := range []string{"w_inbox_messages", "w_inbox_recipients"} {
+		if !sqliteDB.Migrator().HasTable(table) {
+			t.Errorf("Migrate() did not create %s", table)
+		}
+	}
+
 	var adminCount int64
 	if err := sqliteDB.Table("w_users").Where("username = ?", "admin").Count(&adminCount).Error; err != nil {
 		t.Fatalf("Migrate() count admin user error = %v", err)

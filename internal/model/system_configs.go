@@ -129,6 +129,8 @@ const (
 	ConfigKeyRequestDetailCaptureEnabled = "request_detail_capture_enabled"
 	// ConfigKeyRequestDetailRetentionDays bounds retention at first acceptance.
 	ConfigKeyRequestDetailRetentionDays = "request_detail_retention_days"
+	// ConfigKeyPushInboxForwardingPolicy stores JSON rules for priority-based inbox forwarding to push channels.
+	ConfigKeyPushInboxForwardingPolicy = "push_inbox_forwarding_policy"
 )
 
 const (

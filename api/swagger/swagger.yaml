@@ -110,6 +110,74 @@ definitions:
       total:
         type: integer
     type: object
+  apps_admin_inbox.ListResult:
+    properties:
+      max_message_id:
+        type: integer
+      results:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_inbox.MessageItem'
+        type: array
+      sources:
+        items:
+          type: string
+        type: array
+      total:
+        type: integer
+    type: object
+  apps_admin_inbox.MarkReadAllRequest:
+    properties:
+      max_message_id:
+        type: integer
+      priority:
+        type: string
+      source:
+        type: string
+    type: object
+  apps_admin_inbox.MarkReadAllResponse:
+    properties:
+      updated:
+        type: integer
+    type: object
+  apps_admin_inbox.MessageItem:
+    properties:
+      content:
+        type: string
+      created_at:
+        type: string
+      event_id:
+        type: string
+      id:
+        type: integer
+      link:
+        type: string
+      link_text:
+        type: string
+      priority:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_inbox.Priority'
+      read:
+        type: boolean
+      read_at:
+        type: string
+      source:
+        type: string
+      title:
+        type: string
+    type: object
+  apps_admin_inbox.SetReadStateRequest:
+    properties:
+      read:
+        type: boolean
+    required:
+    - read
+    type: object
+  apps_admin_inbox.Summary:
+    properties:
+      latest_message_id:
+        type: integer
+      unread_count:
+        type: integer
+    type: object
   apps_admin_logs.accessLogItem:
     properties:
       created_at:
@@ -290,6 +358,61 @@ definitions:
         description: 'input type: "text" | "password" | "textarea"'
         type: string
     type: object
+  apps_admin_push.InboxForwardingChannelView:
+    properties:
+      description:
+        type: string
+      enabled:
+        type: boolean
+      has_default_target:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      target_required:
+        type: boolean
+      type:
+        type: string
+    type: object
+  apps_admin_push.InboxForwardingPolicyView:
+    properties:
+      channels:
+        items:
+          $ref: '#/definitions/apps_admin_push.InboxForwardingChannelView'
+        type: array
+      enabled:
+        type: boolean
+      routes:
+        items:
+          $ref: '#/definitions/apps_admin_push.InboxForwardingRouteView'
+        type: array
+    type: object
+  apps_admin_push.InboxForwardingRouteView:
+    properties:
+      channel_description:
+        type: string
+      channel_enabled:
+        type: boolean
+      channel_id:
+        type: integer
+      channel_missing:
+        type: boolean
+      channel_name:
+        type: string
+      channel_type:
+        type: string
+      has_default_target:
+        type: boolean
+      min_priority:
+        type: string
+      target_required:
+        type: boolean
+      targets:
+        items:
+          type: string
+        type: array
+    type: object
   apps_admin_push.NotificationMessage:
     properties:
       content:
@@ -359,6 +482,29 @@ definitions:
         type: string
     required:
     - template
+    type: object
+  apps_admin_push.UpdateInboxForwardingRequest:
+    properties:
+      enabled:
+        type: boolean
+      routes:
+        items:
+          $ref: '#/definitions/apps_admin_push.UpdateInboxForwardingRouteRequest'
+        type: array
+    type: object
+  apps_admin_push.UpdateInboxForwardingRouteRequest:
+    properties:
+      channel_id:
+        type: integer
+      min_priority:
+        type: string
+      targets:
+        items:
+          type: string
+        type: array
+    required:
+    - channel_id
+    - min_priority
     type: object
   apps_admin_push.pushHistoriesResponse:
     properties:
@@ -11556,6 +11702,43 @@ definitions:
       ttl:
         type: integer
     type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_inbox.MessageItem:
+    properties:
+      content:
+        type: string
+      created_at:
+        type: string
+      event_id:
+        type: string
+      id:
+        type: integer
+      link:
+        type: string
+      link_text:
+        type: string
+      priority:
+        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_inbox.Priority'
+      read:
+        type: boolean
+      read_at:
+        type: string
+      source:
+        type: string
+      title:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_inbox.Priority:
+    enum:
+    - P0
+    - P1
+    - P2
+    - P3
+    type: string
+    x-enum-varnames:
+    - P0
+    - P1
+    - P2
+    - P3
   github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal:
     properties:
       category:
@@ -15463,6 +15646,220 @@ paths:
       summary: 获取数据库所有表名
       tags:
       - admin
+  /api/v1/admin/inbox/messages:
+    get:
+      description: 按未读状态、优先级和来源筛选当前管理员可见的站内信，返回最大消息 ID 作为批量已读上界
+      parameters:
+      - description: 仅查看未读
+        in: query
+        name: unread
+        type: boolean
+      - description: 优先级过滤 (P0-P3)
+        in: query
+        name: priority
+        type: string
+      - description: 来源标识过滤
+        in: query
+        name: source
+        type: string
+      - description: 页码
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 站内信列表
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_inbox.ListResult'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 分页查询站内信列表
+      tags:
+      - admin-inbox
+  /api/v1/admin/inbox/messages/{id}:
+    get:
+      description: 返回单封站内信正文与本人阅读状态，读取本身不会修改已读状态；无权查看时返回 404
+      parameters:
+      - description: 消息 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 站内信详情
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_inbox.MessageItem'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 消息不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取站内信详情
+      tags:
+      - admin-inbox
+  /api/v1/admin/inbox/messages/{id}/read-state:
+    put:
+      consumes:
+      - application/json
+      description: 幂等更新当前管理员对指定站内信的已读或未读状态
+      parameters:
+      - description: 消息 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 目标状态
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_admin_inbox.SetReadStateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 更新后的站内信
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_inbox.MessageItem'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 消息不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 更新站内信已读状态
+      tags:
+      - admin-inbox
+  /api/v1/admin/inbox/read-all:
+    post:
+      consumes:
+      - application/json
+      description: 按当前优先级、来源筛选和消息 ID 上界，将当前管理员名下的未读站内信标为已读
+      parameters:
+      - description: 批量已读条件
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_admin_inbox.MarkReadAllRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 更新数量
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_inbox.MarkReadAllResponse'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 批量标为已读
+      tags:
+      - admin-inbox
+  /api/v1/admin/inbox/summary:
+    get:
+      description: 返回当前登录管理员的未读站内信数量与最新消息 ID，需要管理员权限
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 未读摘要
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_inbox.Summary'
+              type: object
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取站内信未读摘要
+      tags:
+      - admin-inbox
   /api/v1/admin/logs:
     get:
       description: 分页获取系统历史日志，cursor=0 获取最新日志，cursor>0 获取更早日志
@@ -16062,6 +16459,74 @@ paths:
       security:
       - SessionCookie: []
       summary: 分页获取通知推送历史
+      tags:
+      - admin-push
+  /api/v1/admin/push/inbox-forwarding:
+    get:
+      description: 返回站内信分级转发总开关、各渠道规则和可用状态，不包含任何渠道凭据
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 站内信转发规则
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_push.InboxForwardingPolicyView'
+              type: object
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取站内信转发规则
+      tags:
+      - admin-push
+    put:
+      consumes:
+      - application/json
+      description: 保存站内信分级转发总开关与各渠道最低转发优先级规则，仅对保存后的新消息生效
+      parameters:
+      - description: 转发规则参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_admin_push.UpdateInboxForwardingRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 保存后的站内信转发规则
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_push.InboxForwardingPolicyView'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 保存站内信转发规则
       tags:
       - admin-push
   /api/v1/admin/push/test:

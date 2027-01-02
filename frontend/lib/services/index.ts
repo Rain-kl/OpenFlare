@@ -24,6 +24,7 @@ import { AuthService } from './auth';
 import { AutomationService } from './automation';
 import { ConfigService } from './config';
 import { DbManageService } from './db-manage';
+import { InboxService } from './inbox';
 import { PushService } from './push';
 import { AdminUploadService, UploadService } from './upload';
 import { UserService } from './user';
@@ -69,6 +70,7 @@ const services = {
   upload: UploadService,
   adminUpload: AdminUploadService,
   dbManage: DbManageService,
+  inbox: InboxService,
   push: PushService,
   openflareNode: NodeService,
   openflareNetworkTools: NetworkToolsService,
@@ -221,6 +223,18 @@ export type {
   ExecuteSQLResponse,
 } from './db-manage';
 
+export { InboxService } from './inbox';
+export type {
+  InboxMessage,
+  InboxPriority,
+  InboxSummary,
+  ListInboxMessagesParams,
+  ListInboxMessagesResponse,
+  MarkInboxReadBatchRequest,
+  MarkInboxReadBatchResponse,
+  SetInboxReadStateRequest,
+} from './inbox';
+
 export { PushService } from './push';
 export type {
   PushEvent,
@@ -230,6 +244,11 @@ export type {
   ListPushHistoriesResponse,
   UpdatePushEventRequest,
   TestPushRequest,
+  InboxForwardingChannel,
+  InboxForwardingRoute,
+  InboxForwardingPolicy,
+  UpdateInboxForwardingRouteRequest,
+  UpdateInboxForwardingRequest,
 } from './push';
 
 // ==================== OpenFlare 业务服务导出 ====================

@@ -57,6 +57,10 @@ export {
   type SensitiveVisibilityToggleProps,
 } from './sensitive';
 export {
+  InboxPriorityBadge,
+  type InboxPriorityBadgeProps,
+} from './inbox-priority-badge';
+export {
   StatusBadge,
   type StatusBadgeProps,
   type StatusTone,

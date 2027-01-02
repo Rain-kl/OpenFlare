@@ -1,12 +1,11 @@
 'use client';
 
-import { memo, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import {
-  Bell,
   Info,
   Maximize2,
   Minimize2,
@@ -17,69 +16,16 @@ import {
   X,
 } from 'lucide-react';
 import { useUser } from '@/contexts/user-context';
-import { useBellRing } from '@/contexts/bell-ring-context';
-import { useNotificationSettings } from '@/contexts/notification-settings-context';
 import { usePublicConfig } from '@/hooks/use-public-config';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useTheme } from 'next-themes';
 import { useRouter } from 'next/navigation';
+import { InboxBell } from '@/components/layout/inbox-bell';
 import { SearchDialog } from '@/components/layout/search-dialog';
 import { Kbd } from '@/components/ui/kbd';
 import { LanguageSwitcher } from '@/components/common/language-switcher';
 import { SensitiveVisibilityToggle } from '@/components/common/sensitive';
 import { BrandMark } from '@/components/common/brand/brand-mark';
-
-/**
- * 铃铛按钮组件
- */
-const BellButton = memo(function BellButton() {
-  const { isRinging } = useBellRing();
-  const { showBell, isMounted } = useNotificationSettings();
-  const t = useTranslations('layout.header');
-  const [isClickAnimating, setIsClickAnimating] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
-  if (!isMounted) return null;
-  if (!showBell) return null;
-
-  const handleClick = () => {
-    setIsClickAnimating(true);
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-    timerRef.current = setTimeout(() => setIsClickAnimating(false), 600);
-  };
-
-  return (
-    <Button
-      variant='ghost'
-      size='icon'
-      className='size-9 text-muted-foreground hover:text-foreground'
-      onClick={handleClick}
-    >
-      <Bell
-        className='size-[18px]'
-        style={
-          isRinging || isClickAnimating
-            ? {
-                animation: 'var(--animate-bell-ring)',
-                transformOrigin: 'top center',
-              }
-            : undefined
-        }
-      />
-      <span className='sr-only'>{t('notifications')}</span>
-    </Button>
-  );
-});
 
 /**
  * 站点头部组件
@@ -165,7 +111,7 @@ export function SiteHeader({
               <Search className='size-[18px]' />
               <span className='sr-only'>{t('search')}</span>
             </Button>
-            <BellButton />
+            <InboxBell testIdPrefix='mobile-inbox-bell' />
             <SensitiveVisibilityToggle />
             <LanguageSwitcher />
             <Button
@@ -201,7 +147,7 @@ export function SiteHeader({
           </Button>
 
           <div className='ml-auto flex items-center gap-1'>
-            <BellButton />
+            <InboxBell />
             <SensitiveVisibilityToggle />
             <LanguageSwitcher />
             <Button

@@ -10,6 +10,7 @@ import (
 
 // NodeStatusRef identifies the node whose lifecycle status changed without coupling listener to persistence models.
 type NodeStatusRef struct {
+	RecordID    uint
 	NodeID      string
 	Name        string
 	NodeType    string
@@ -28,6 +29,7 @@ type NodeDeleted struct {
 
 // NodeStatusChange describes a committed connection or runtime health transition.
 type NodeStatusChange struct {
+	RecordID       uint
 	NodeID         string
 	NodeName       string
 	NodeType       string
@@ -102,6 +104,7 @@ func emitNodeStatusChange(ctx context.Context, dispatcher *eventDispatcher[NodeS
 		return
 	}
 	dispatcher.emit(ctx, NodeStatusChange{
+		RecordID:       node.RecordID,
 		NodeID:         node.NodeID,
 		NodeName:       node.Name,
 		NodeType:       node.NodeType,

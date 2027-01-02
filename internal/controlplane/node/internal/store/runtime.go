@@ -97,7 +97,7 @@ func MarkExpiredOffline(ctx context.Context, now time.Time) ([]OpenFlareNode, er
 	}
 	var rows []openFlareNodeRow
 	err := conn.Model(&rows).Clauses(clause.Returning{Columns: []clause.Column{
-		{Name: columnNodeID}, {Name: "name"}, {Name: "node_type"},
+		{Name: "id"}, {Name: columnNodeID}, {Name: "name"}, {Name: "node_type"},
 	}}).
 		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", "online", time.Time{}).
 		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-OpenFlareNodeHeartbeatTimeout), time.Time{}).

@@ -135,3 +135,43 @@ export interface ChannelDefinition {
   description: string;
   fields: ChannelFieldDef[];
 }
+
+export interface InboxForwardingChannel {
+  id: number;
+  name: string;
+  description: string;
+  type: string;
+  enabled: boolean;
+  target_required: boolean;
+  has_default_target: boolean;
+}
+
+export interface InboxForwardingRoute {
+  channel_id: number;
+  channel_name: string;
+  channel_type: string;
+  channel_description: string;
+  channel_enabled: boolean;
+  channel_missing: boolean;
+  target_required: boolean;
+  has_default_target: boolean;
+  min_priority: 'P0' | 'P1' | 'P2' | 'P3';
+  targets: string[];
+}
+
+export interface InboxForwardingPolicy {
+  enabled: boolean;
+  routes: InboxForwardingRoute[];
+  channels: InboxForwardingChannel[];
+}
+
+export interface UpdateInboxForwardingRouteRequest {
+  channel_id: number;
+  min_priority: 'P0' | 'P1' | 'P2' | 'P3';
+  targets: string[];
+}
+
+export interface UpdateInboxForwardingRequest {
+  enabled: boolean;
+  routes: UpdateInboxForwardingRouteRequest[];
+}

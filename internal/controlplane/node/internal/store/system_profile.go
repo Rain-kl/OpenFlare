@@ -81,6 +81,26 @@ func ListOperatingSystems(ctx context.Context, nodeIDs []string) (map[string]str
 	return names, nil
 }
 
+// ListCPUCores returns the reported logical CPU core count for each requested node.
+func ListCPUCores(ctx context.Context, nodeIDs []string) (map[string]int, error) {
+	if len(nodeIDs) == 0 {
+		return map[string]int{}, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var profiles []SystemProfile
+	if err := conn.Select(columnNodeID, "cpu_cores").Where("node_id IN ?", nodeIDs).Find(&profiles).Error; err != nil {
+		return nil, err
+	}
+	cores := make(map[string]int, len(profiles))
+	for _, profile := range profiles {
+		cores[profile.NodeID] = profile.CPUCores
+	}
+	return cores, nil
+}
+
 // GetSystemProfile returns the system profile for a node.
 func GetSystemProfile(ctx context.Context, nodeID string) (*SystemProfile, error) {
 	conn := db.DB(ctx)

@@ -7,6 +7,7 @@
       "tasks": "Tasks",
       "storage": "Storage",
       "database": "Database",
+      "inbox": "Message Notifications",
       "push": "Notifications",
       "securityAudit": "Security audit",
       "messageGateway": "Messaging",
@@ -88,6 +89,7 @@
     },
     "header": {
       "notifications": "Notifications",
+      "inboxBellLabel": "Inbox, {count} unread",
       "settings": "Settings",
       "search": "Search",
       "toggleFullWidth": "Toggle full width",
@@ -159,6 +161,7 @@
         "tasksDesc": "Dispatch and inspect background scheduled tasks (admin only)",
         "storageDesc": "Browse, search, and clean files in object storage (admin only)",
         "databaseDesc": "Monitor table size, browse physical tables, and run interactive SQL (admin only)",
+        "inboxDesc": "View administrator inbox messages and unread alerts (admin only)",
         "pushDesc": "Configure email, Lark, and Telegram notification channels (admin only)",
         "securityAuditDesc": "Review CLI and MCP writes, failed requests, and idempotent replays.",
         "logsDesc": "View system logs and background task execution logs (admin only)",
