@@ -25,7 +25,7 @@ OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns` 与 `openfl
 | Server SQLite 库 | `openflare.db` | 可通过 `database.sqlite_path` / `SQLITE_PATH` 修改 |
 | Edge 状态目录 | `/var/lib/openflare-edge` | 由 `--state-dir` / `OPENFLARE_EDGE_STATE_DIR` 指定，内含 `identity.json`、`snapshot.json`、`bootstrap-token`、`ready.json` |
 | SmartDNS 状态目录 | `/var/lib/openflare-dns`（容器） / `data/smartdns` | 由 `--cache-dir` / `OPENFLARE_DNS_CACHE_DIR` 指定，内含 `identity.json`、`last-snapshot.bin`、`ready.json` |
-| SmartDNS GeoIP 目录 | `/var/lib/openflare-dns/geoip`（容器） / `data/netintel` | 由 `--geoip-dir` / `OPENFLARE_DNS_GEOIP_DIR` 指定 |
+| SmartDNS GeoIP 目录 | `/var/lib/openflare-dns/geoip`（容器） / `data/netintel` | 由 `--geoip-dir` / `OPENFLARE_DNS_GEOIP_DIR` 指定；默认容器目录无 `.mmdb` 文件时自动回退至内置 `/usr/share/openflare-dns/geoip` |
 | OpenFlared 状态目录 | `/var/lib/openflared` | 由 `--state-dir` / `OPENFLARE_TUNNEL_STATE_DIR` 指定，内含 `connector-id`、`connector_identity.json`、`bootstrap-token` |
 
 ---
@@ -351,7 +351,7 @@ Linux 和 Docker 一键部署默认尝试同时监听 IPv4 和 IPv6。任一 TCP
 | `--name` | `OPENFLARE_DNS_NAME` | 实例展示名称（默认 `Standalone SmartDNS`） |
 | `--listen` | `OPENFLARE_DNS_LISTEN` | DNS UDP/TCP 监听地址（默认 `0.0.0.0:53`，非特权容器默认 `0.0.0.0:5353`） |
 | `--public-addr` | `OPENFLARE_DNS_PUBLIC_ADDR` | 节点公网 IP/地址上报覆盖 |
-| `--geoip-dir` | `OPENFLARE_DNS_GEOIP_DIR` | GeoIP 数据目录（默认 `data/netintel`，容器 `/var/lib/openflare-dns/geoip`） |
+| `--geoip-dir` | `OPENFLARE_DNS_GEOIP_DIR` | GeoIP 数据目录（默认 `data/netintel`，容器 `/var/lib/openflare-dns/geoip`，为空时回退内置 `/usr/share/openflare-dns/geoip`） |
 | `--cache-dir` | `OPENFLARE_DNS_CACHE_DIR` | 快照与身份状态目录（默认 `data/smartdns`，容器 `/var/lib/openflare-dns`） |
 | `--workers` | `OPENFLARE_DNS_WORKERS` | 工作线程数（默认 `0` 自动） |
 | `--rrl-qps` / `--rrl-burst` | `OPENFLARE_DNS_RRL_QPS` / `OPENFLARE_DNS_RRL_BURST` | 响应速率限制（默认 `1000` QPS / `2000` burst） |

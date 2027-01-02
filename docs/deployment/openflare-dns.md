@@ -68,6 +68,8 @@ docker run -d --name openflare-dns --restart unless-stopped \
 
 使用仓库的开发编排 `docker-compose.dev.yaml`（其中含 `dns` 服务）时，在 `.env` 设置上述 `OPENFLARE_DNS_*` 变量后执行 `docker compose -f docker-compose.dev.yaml up -d dns`。全部容器环境变量见 [配置项参考](../reference/configuration.md)。
 
+镜像构建时通过 `scripts/fetch-openflare-data.sh` 从 `Rain-kl/OpenFlare-Data` 的 `latest` 发布页预置 `GeoLite2-Country.mmdb`、`GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb` 至 `/usr/share/openflare-dns/geoip`。挂载空的 `/var/lib/openflare-dns` 数据卷时容器会自动回退使用内置库；如需自定义数据库，可将 `.mmdb` 文件放入 `/var/lib/openflare-dns/geoip` 或显式设置 `OPENFLARE_DNS_GEOIP_DIR`。
+
 ## 验证与卸载
 
 检查本地状态并测试权威应答（`aa` 标志）：

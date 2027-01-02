@@ -26,6 +26,7 @@ sidebar: false
 
 ## [Unreleased]
 
+- 修复 `openflare-dns` 官方 Docker 镜像未内置 GeoIP / ASN 数据库导致区域与 ASN 分流失效的问题：新增 `scripts/fetch-openflare-data.sh` 统一从 `OpenFlare-Data` 的 `latest` 发布页拉取并校验 `SHA256SUMS`，在镜像构建流程中内置 `GeoLite2-Country.mmdb`、`GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb` 至卷外目录 `/usr/share/openflare-dns/geoip`；当默认数据卷 `/var/lib/openflare-dns/geoip` 中没有自定义 `.mmdb` 文件时容器自动回退使用内置库。
 - Edge 默认构建会关闭 60 秒内未完成 HTTP/2 连接前言（含首个 SETTINGS 帧）的连接；回源前的 WAF 正文检查与站点认证登录 POST 连续 60 秒未收到非空正文数据时返回 408，其他流可继续使用原连接。
 - Edge 与控制台重构边缘缓存共享安全模型：默认采用保守的「遵循源站明确共享指令」策略（仅共享明确声明 `public` 或 `s-maxage` 且通过 MIME 与 `Vary` 白名单校验的响应，移除匿名探测及二次回源），新增站点级 `cache_share_scope`（支持指定公开目录去 Cookie 回源与分类默认 TTL、以及受边缘 WAF/站点认证/Basic Auth 保护的同内容共享，受保护资源仍需源站明确允许共享，携带业务 Cookie 的请求跳过缓存，并禁用陈旧响应复用）和优先级最高的 `cache_exclude_paths` 排除规则；缓存按回源和共享策略隔离，更新 IP 组、WAF 规则或轮换签名密钥时保留可复用的缓存；同时扩展 10 个未缓存原因码并同步三语说明。须同步升级主控与 Edge。
 - **升级提示**　未明确配置共享范围的静态站点不再为无缓存头、仅有 `max-age` 或仅有 `Expires` 的文件自动提供两小时缓存。请在升级前[检查源站共享声明或配置公开目录](../design/edge-cache-design.md)。补齐 Source Map、压缩包、字体、PDF 和音视频的类型校验，扩展名与响应内容类型不匹配时仍跳过缓存。

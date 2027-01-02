@@ -17,6 +17,20 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && elf="$(readelf --program-headers --dynamic --wide /out/openflare-dns)" \
     && ! printf '%s\n' "$elf" | grep -E 'INTERP|\(NEEDED\)'
 
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS geoip-data
+
+ARG BUNDLE_GEOIP=true
+
+RUN apk add --no-cache bash ca-certificates coreutils curl
+
+WORKDIR /workspace
+COPY scripts/fetch-openflare-data.sh ./scripts/fetch-openflare-data.sh
+
+RUN mkdir -p /out/geoip && \
+    if [ "${BUNDLE_GEOIP}" = "true" ]; then \
+      bash ./scripts/fetch-openflare-data.sh --out-dir /out/geoip --preset dns-geoip; \
+    fi
+
 FROM alpine:3.23 AS runtime
 
 RUN apk add --no-cache ca-certificates \
@@ -27,7 +41,10 @@ RUN apk add --no-cache ca-certificates \
 
 COPY --chmod=0755 docker/entrypoints/dns-entrypoint.sh /usr/local/bin/dns-entrypoint
 COPY --from=builder /out/openflare-dns /usr/local/bin/openflare-dns
-RUN apk add --no-cache --virtual .cap-deps libcap-setcap \
+COPY --from=geoip-data /out/geoip /usr/share/openflare-dns/geoip
+RUN chmod 0755 /usr/share/openflare-dns/geoip \
+    && find /usr/share/openflare-dns/geoip -type f -exec chmod 0644 {} + \
+    && apk add --no-cache --virtual .cap-deps libcap-setcap \
     && setcap cap_net_bind_service+ep /usr/local/bin/openflare-dns \
     && apk del .cap-deps
 

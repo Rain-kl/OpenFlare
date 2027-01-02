@@ -31,6 +31,7 @@ jobs:
       channel: ${{ steps.dns.outputs.channel }}
       docker: ${{ steps.dns.outputs.docker }}
       image: ${{ steps.registry.outputs.image }}
+      data_day: ${{ steps.data_meta.outputs.day }}
     steps:
       - name: Check build artifacts
         id: check
@@ -57,9 +58,49 @@ jobs:
         id: registry
         run: printf 'image=ghcr.io/%s/openflare-dns\n' "${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve data cache day
+        if: steps.dns.outputs.docker == 'true'
+        id: data_meta
+        run: printf 'day=%s\n' "$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+  fetch-data:
+    name: Fetch GeoIP databases
+    needs: prepare
+    if: needs.prepare.outputs.docker == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/fetch-openflare-data.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Restore GeoIP data cache
+        id: data-cache
+        if: needs.prepare.outputs.channel == 'canary'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .ci-data/out/geoip
+          key: openflare-data-dns-geoip-${{ needs.prepare.outputs.data_day }}-${{ hashFiles('scripts/fetch-openflare-data.sh') }}
+
+      - name: Download GeoIP databases
+        if: needs.prepare.outputs.channel != 'canary' || steps.data-cache.outputs.cache-hit != 'true'
+        run: bash scripts/fetch-openflare-data.sh --out-dir .ci-data/out/geoip --preset dns-geoip
+
+      - name: Upload GeoIP databases
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dns-geoip-data
+          path: .ci-data/out/geoip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
   build:
     name: Build image (${{ matrix.arch }})
-    needs: prepare
+    needs: [prepare, fetch-data]
     if: needs.prepare.outputs.docker == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -83,6 +124,7 @@ jobs:
             .dockerignore
             docker/Dockerfile.dns
             docker/entrypoints/dns-entrypoint.sh
+            scripts/fetch-openflare-data.sh
           sparse-checkout-cone-mode: false
 
       - name: Download SmartDNS binary
@@ -92,6 +134,12 @@ jobs:
           path: .ci-prebuilt/out
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
+
+      - name: Download GeoIP databases
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dns-geoip-data
+          path: .ci-data/out/geoip
 
       - name: Mark SmartDNS binary executable
         run: chmod 0755 .ci-prebuilt/out/openflare-dns
@@ -117,6 +165,7 @@ jobs:
           outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=9
           build-contexts: |
             builder=.ci-prebuilt
+            geoip-data=.ci-data
 
       - name: Record image digest
         env:

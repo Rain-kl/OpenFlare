@@ -13,11 +13,26 @@ fi
 
 cache_dir="${OPENFLARE_DNS_CACHE_DIR:-/var/lib/openflare-dns}"
 geoip_dir="${OPENFLARE_DNS_GEOIP_DIR:-${cache_dir}/geoip}"
+bundled_geoip_dir="/usr/share/openflare-dns/geoip"
 listen_addr="${OPENFLARE_DNS_LISTEN:-0.0.0.0:5353}"
+
+dir_has_mmdb() {
+  for candidate in "$1"/*.mmdb; do
+    if [ -f "$candidate" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
 umask 077
 mkdir -p "$cache_dir" "$geoip_dir"
 rm -f "$cache_dir/ready.json"
+
+# Fall back to the image-bundled MMDB directory when the default mounted volume path is empty.
+if [ "$geoip_dir" = "${cache_dir}/geoip" ] && ! dir_has_mmdb "$geoip_dir" && dir_has_mmdb "$bundled_geoip_dir"; then
+  geoip_dir="$bundled_geoip_dir"
+fi
 
 has_inline=0
 has_disc=0
