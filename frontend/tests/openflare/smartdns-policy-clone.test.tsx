@@ -63,6 +63,16 @@ function makeSourcePolicy(
   };
 }
 
+it('starts new policies disabled and preserves the enabled state when editing', () => {
+  expect(createPolicyDraft().enabled).toBe(false);
+  expect(createPolicyDraft(makeSourcePolicy({ enabled: true })).enabled).toBe(
+    true,
+  );
+  expect(createPolicyDraft(makeSourcePolicy({ enabled: false })).enabled).toBe(
+    false,
+  );
+});
+
 it('creates an isolated disabled copy draft and respects the 128-character name limit', () => {
   const source = makeSourcePolicy({ name: `${'策'.repeat(126)} ` });
   const copy = createPolicyCopyDraft(source, '（副本）');

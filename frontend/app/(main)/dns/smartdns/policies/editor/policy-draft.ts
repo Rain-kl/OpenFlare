@@ -55,7 +55,8 @@ export function createPolicyDraft(policy?: SmartDNSPolicy): PolicyDraft {
     priority: String(policy?.priority ?? 100),
     ttl: String(policy?.ttl ?? 60),
     maxAnswers: String(policy?.max_answers ?? 1),
-    enabled: policy?.enabled ?? true,
+    // New policies start disabled so they can be simulated before taking effect.
+    enabled: policy?.enabled ?? false,
     fallback:
       policy?.fallback_strategy && policy.fallback_strategy !== 'lowest_load'
         ? policy.fallback_strategy

@@ -40,6 +40,13 @@ import {
 } from '@/lib/services/openflare';
 import { copyTextToClipboard, getErrorMessage } from '@/lib/utils';
 
+const clientIPPresets = [
+  { ip: '114.114.114.114', labelKey: 'presetCn114' },
+  { ip: '223.5.5.5', labelKey: 'presetCnAli' },
+  { ip: '8.8.8.8', labelKey: 'presetGlobalGoogle' },
+  { ip: '1.1.1.1', labelKey: 'presetCloudflareAsn' },
+] as const;
+
 export function SmartDNSSimulatorDrawer({
   open,
   onOpenChange,
@@ -135,12 +142,43 @@ export function SmartDNSSimulatorDrawer({
             </div>
             <div className='space-y-1.5'>
               <Label htmlFor='sim-client-ip'>{t('clientIp')}</Label>
-              <Input
-                id='sim-client-ip'
-                value={clientIP}
-                placeholder='223.5.5.5'
-                onChange={(e) => setClientIP(e.target.value)}
-              />
+              <div className='flex gap-2'>
+                <Input
+                  id='sim-client-ip'
+                  data-testid='sim-client-ip'
+                  className='min-w-0 flex-1'
+                  value={clientIP}
+                  placeholder='223.5.5.5'
+                  onChange={(e) => setClientIP(e.target.value)}
+                />
+                <Select
+                  value={
+                    clientIPPresets.some((preset) => preset.ip === clientIP)
+                      ? clientIP
+                      : ''
+                  }
+                  onValueChange={setClientIP}
+                >
+                  <SelectTrigger
+                    data-testid='sim-client-ip-preset'
+                    aria-label={t('clientIpPreset')}
+                    className='w-36 shrink-0'
+                  >
+                    <SelectValue placeholder={t('clientIpPreset')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {clientIPPresets.map((preset) => (
+                      <SelectItem
+                        key={preset.ip}
+                        value={preset.ip}
+                        data-testid={`sim-client-ip-preset-${preset.ip}`}
+                      >
+                        {preset.ip} · {t(preset.labelKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className='space-y-1.5'>
               <Label htmlFor='sim-qtype'>{t('qtype')}</Label>
