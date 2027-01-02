@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 ARG ALPINE_VERSION=3.23
 
 FROM alpine:${ALPINE_VERSION} AS runtime-base

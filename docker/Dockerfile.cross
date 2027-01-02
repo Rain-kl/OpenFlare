@@ -21,7 +21,7 @@
 #   make cross-build GOOS=linux GOARCH=arm64
 #   make cross-build GOOS=darwin
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 ARG ALPINE_VERSION=3.23
 
 # ── Stage 1: Build frontend (static export for embedding) ────────────────────
