@@ -44,6 +44,8 @@ func TestNormalizeCachePurgeInput(t *testing.T) {
 		{Mode: "url", Target: "/a/%2e%2e/secret?v=1"},
 		{Mode: "url", Target: "/a/b c"},
 		{Mode: "url", Target: "/assets/app.js#top"},
+		{Mode: "url", Target: "/" + strings.Repeat("a", maxCacheScopePathLength)},
+		{Mode: "prefix", Target: "/" + strings.Repeat("a", maxCacheScopePathLength)},
 	} {
 		_, _, err = normalizeCachePurgeInput(invalid)
 		require.Error(t, err, "%+v", invalid)

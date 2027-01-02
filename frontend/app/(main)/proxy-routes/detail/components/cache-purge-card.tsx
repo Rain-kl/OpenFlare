@@ -26,6 +26,8 @@ import { getErrorMessage } from '@/lib/utils';
 
 import {
   hasCachePathTraversal,
+  isCachePathTooLong,
+  MAX_CACHE_PATH_BYTES,
   validateCachePathRule,
 } from '../../components/helpers';
 
@@ -62,6 +64,9 @@ export function CachePurgeCard({ route }: CachePurgeCardProps) {
     }
     if (mode === 'url') {
       const pathPart = trimmed.split('?')[0] ?? trimmed;
+      if (isCachePathTooLong(trimmed)) {
+        return t('validation.cachePathTooLong', { max: MAX_CACHE_PATH_BYTES });
+      }
       if (
         !trimmed.startsWith('/') ||
         trimmed.includes('://') ||

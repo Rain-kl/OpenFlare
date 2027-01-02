@@ -87,7 +87,7 @@ ORDER BY count DESC, cache_reason ASC%s`, table, clause, clickHouseLimitClause)
 	}
 
 	assetsSQL := fmt.Sprintf(`
-SELECT host, path, count() AS miss_count, sum(origin_bytes) AS fetched_bytes, argMax(cache_reason, tuple(logged_at, id)) AS last_reason
+SELECT host, path, count() AS miss_count, sum(origin_bytes) AS fetched_bytes, argMaxIf(cache_reason, tuple(logged_at, id), trim(cache_reason) != '') AS last_reason
 FROM %s
 WHERE %s AND origin_fetched AND trim(host) != '' AND trim(path) != ''
 GROUP BY host, path

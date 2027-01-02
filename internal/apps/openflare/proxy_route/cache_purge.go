@@ -46,6 +46,9 @@ func normalizeCachePurgeInput(input CachePurgeInput) (string, string, error) {
 		if target == "" {
 			return "", "", badRequestError(errProxyRouteCachePurgeTargetReq)
 		}
+		if len(target) > maxCacheScopePathLength {
+			return "", "", badRequestError(errProxyRouteCachePathTooLong)
+		}
 		if mode == protocol.CachePurgeModeURL {
 			pathPart, _, _ := strings.Cut(target, "?")
 			if !strings.HasPrefix(target, "/") || strings.Contains(target, "://") ||

@@ -291,7 +291,8 @@ fn ttl(response: &ResponseHeader) -> Option<Duration> {
         return None;
     }
     let controls = CacheControl::from_resp_headers(response)?;
-    if !controls.public()
+    let explicit_shared = controls.public() || controls.s_maxage().ok().flatten().is_some();
+    if !explicit_shared
         || ["private", "no-store", "no-cache"]
             .iter()
             .any(|name| controls.has_key(name))
@@ -1622,6 +1623,16 @@ mod tests {
             )
             .unwrap();
             assert!(meta.fresh_until() > SystemTime::now());
+        }
+        // Compute eligibility uses the same explicit shared declaration rules.
+        for (cc, allowed) in [
+            ("public, max-age=60", true),
+            ("s-maxage=60", true),
+            ("max-age=60", false),
+        ] {
+            let mut compute_resp = js.clone();
+            compute_resp.insert_header("Cache-Control", cc).unwrap();
+            assert_eq!(allows_public_response(&compute_resp), allowed, "{cc}");
         }
 
         // Status 401/403 and WWW-Authenticate report origin_auth_required.

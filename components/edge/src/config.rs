@@ -25,6 +25,7 @@ const WAF_WHITELIST_CAPABILITY: &str = "waf-request-whitelist-v1";
 const CACHE_SCOPE_CAPABILITY: &str = "site-cache-scope-v1";
 const CACHE_ADVANCED_CAPABILITY: &str = "site-cache-advanced-v1";
 const SITE_OIDC_CAPABILITY: &str = "site-oidc-v1";
+const MAX_CACHE_SCOPE_PATH_BYTES: usize = 2048;
 
 #[derive(Debug, Clone)]
 pub struct LoadedCertificate {
@@ -814,7 +815,8 @@ fn is_valid_header_token(name: &str) -> bool {
 
 fn is_valid_cache_scope_path(path: &str) -> bool {
     let trimmed = path.trim();
-    if !trimmed.starts_with('/')
+    if trimmed.len() > MAX_CACHE_SCOPE_PATH_BYTES
+        || !trimmed.starts_with('/')
         || trimmed.contains("://")
         || trimmed.contains('\\')
         || trimmed.bytes().any(|b| b.is_ascii_whitespace())
@@ -1803,6 +1805,14 @@ mod tests {
         invalid["snapshot"]["routes"][0]["cache_public_paths"] =
             serde_json::json!(["/assets/../secret"]);
         assert!(decode_body(&invalid).is_err());
+        invalid["snapshot"]["routes"][0]["cache_public_paths"] =
+            serde_json::json!([format!("/{}", "a".repeat(MAX_CACHE_SCOPE_PATH_BYTES))]);
+        assert!(decode_body(&invalid).is_err());
+        invalid["snapshot"]["routes"][0]["cache_public_paths"] = serde_json::json!([format!(
+            "/{}",
+            "a".repeat(MAX_CACHE_SCOPE_PATH_BYTES - 1)
+        )]);
+        assert!(decode_body(&invalid).is_ok());
 
         // A sharing scope change rotates keys. Access-only updates do not.
         let mut protected = body.clone();

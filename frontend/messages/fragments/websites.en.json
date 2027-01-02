@@ -686,6 +686,7 @@
       "invalidCacheSuffix": "Invalid cache suffix format: {rule}",
       "invalidCachePath": "Invalid cache path rule format: {rule}",
       "invalidCachePathTraversal": "Cache path cannot contain ., .., or backslashes: {rule}",
+      "cachePathTooLong": "Cache path cannot exceed {max} bytes",
       "cachePublicPathsRequired": "Add at least one directory prefix when using designated public paths",
       "siteNameTooLong": "Site identifier cannot exceed 255 characters",
       "selectAtLeastOneDomain": "Select at least one domain",
@@ -829,6 +830,6 @@
     "colPath": "Path",
     "colMissCount": "Origin fetches",
     "colOriginBytes": "Origin bytes",
-    "colLastReason": "Last origin request’s cache rejection reason"
+    "colLastReason": "Most recent uncached reason"
   }
 }

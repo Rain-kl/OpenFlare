@@ -5,6 +5,7 @@ package proxy_route
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
@@ -228,6 +229,16 @@ func TestNormalizeCacheShareScopeAndPaths(t *testing.T) {
 	excluded, err := normalizeCacheExcludePaths(true, []string{"/private/", "/api"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/private/", "/api"}, excluded)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"/" + strings.Repeat("a", maxCacheScopePathLength)})
+	require.EqualError(t, err, errProxyRouteCachePathTooLong)
+
+	_, err = normalizeCachePublicPaths(true, edgeconfig.CacheShareScopePublicPaths, []string{"/" + strings.Repeat("a", maxCacheScopePathLength)})
+	require.EqualError(t, err, errProxyRouteCachePathTooLong)
+
+	atLimit, err := normalizeCacheExcludePaths(true, []string{"/" + strings.Repeat("a", maxCacheScopePathLength-1)})
+	require.NoError(t, err)
+	assert.Len(t, atLimit, 1)
 }
 
 func TestApplyCachePatchPreservesAndClearsScopeFields(t *testing.T) {

@@ -45,12 +45,13 @@ func (s *gormLogStore) CacheAnalytics(ctx context.Context, query model.OpenFlare
 	}
 
 	var assets []analyticsmodel.CacheOriginResourceRank
+	// Ordinary misses have no cache_reason; rank non-empty reasons first to report the latest recorded one.
 	ranked := applyNodeAccessLogFilter(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), f).
 		Where(cacheHTTPOnlySQL).
 		Where("origin_fetched AND trim(host) <> '' AND trim(path) <> ''").
-		Select("host, path, origin_bytes, cache_reason, ROW_NUMBER() OVER (PARTITION BY host, path ORDER BY logged_at DESC, id DESC) AS recency")
+		Select("host, path, origin_bytes, cache_reason, ROW_NUMBER() OVER (PARTITION BY host, path ORDER BY CASE WHEN trim(cache_reason) <> '' THEN 0 ELSE 1 END, logged_at DESC, id DESC) AS reason_rank")
 	assetsQ := s.db.WithContext(ctx).Table("(?) AS ranked", ranked).
-		Select("host, path, COUNT(*) AS miss_count, SUM(origin_bytes) AS origin_bytes, MAX(CASE WHEN recency = 1 THEN cache_reason END) AS last_reason").
+		Select("host, path, COUNT(*) AS miss_count, SUM(origin_bytes) AS origin_bytes, MAX(CASE WHEN reason_rank = 1 THEN cache_reason END) AS last_reason").
 		Group("host, path").Having("COUNT(*) > 1").
 		Order("miss_count DESC, origin_bytes DESC, host ASC, path ASC").
 		Limit(rowLimit)

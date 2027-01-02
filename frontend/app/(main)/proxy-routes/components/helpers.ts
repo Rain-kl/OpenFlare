@@ -415,11 +415,20 @@ export function hasCachePathTraversal(raw: string): boolean {
   }
 }
 
+export const MAX_CACHE_PATH_BYTES = 2048;
+
+export function isCachePathTooLong(value: string): boolean {
+  return new TextEncoder().encode(value).length > MAX_CACHE_PATH_BYTES;
+}
+
 export function validateCachePathRule(
   rule: string,
   t: TranslateFn,
 ): string | null {
   const trimmed = rule.trim();
+  if (isCachePathTooLong(trimmed)) {
+    return t('validation.cachePathTooLong', { max: MAX_CACHE_PATH_BYTES });
+  }
   if (
     !trimmed.startsWith('/') ||
     trimmed.includes('://') ||

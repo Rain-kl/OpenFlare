@@ -686,6 +686,7 @@
       "invalidCacheSuffix": "缓存后缀格式不合法：{rule}",
       "invalidCachePath": "缓存路径规则格式不合法：{rule}",
       "invalidCachePathTraversal": "缓存路径不得包含 .、.. 或反斜杠：{rule}",
+      "cachePathTooLong": "缓存路径不能超过 {max} 字节",
       "cachePublicPathsRequired": "指定公开资源范围时至少需要添加一个目录前缀",
       "siteNameTooLong": "站点标识不能超过 255 个字符",
       "selectAtLeastOneDomain": "请至少选择一个域名",
@@ -829,6 +830,6 @@
     "colPath": "路径",
     "colMissCount": "回源次数",
     "colOriginBytes": "回源流量",
-    "colLastReason": "最近一次回源的未缓存原因"
+    "colLastReason": "最近一次未缓存原因"
   }
 }

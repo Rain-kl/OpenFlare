@@ -39,6 +39,7 @@ const (
 	proxyRouteCachePolicyPathPrefix = "path_prefix"
 	proxyRouteCachePolicyPathExact  = "path_exact"
 	maxCacheScopePaths              = 128
+	maxCacheScopePathLength         = 2048
 	proxyRouteSchemeHTTP            = "http"
 	proxyRouteSchemeHTTPS           = "https"
 	originURIPathQueryParts         = 2
@@ -541,6 +542,9 @@ func normalizeCacheScopePaths(paths []string, requireNonEmpty bool, emptyErr str
 		}
 		if !strings.HasPrefix(item, "/") || strings.Contains(item, "://") || strings.ContainsAny(item, " \t\r\n") {
 			return nil, badRequestError(errProxyRouteCachePath)
+		}
+		if len(item) > maxCacheScopePathLength {
+			return nil, badRequestError(errProxyRouteCachePathTooLong)
 		}
 		if hasPathTraversalSegment(item) {
 			return nil, badRequestError(errProxyRouteCachePathTraversal)

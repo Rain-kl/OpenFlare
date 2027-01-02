@@ -58,6 +58,7 @@ const (
 	errProxyRouteCachePolicy         = "cache policy is not supported"
 	errProxyRouteCacheSuffix         = "cache suffix format is invalid"
 	errProxyRouteCachePath           = "cache path rule format is invalid"
+	errProxyRouteCachePathTooLong    = "cache path rule is too long"
 	errProxyRouteCacheSuffixReq      = "at least one suffix is required"
 	errProxyRouteCachePrefixReq      = "at least one path prefix is required"
 	errProxyRouteCacheExactReq       = "at least one exact path is required"
