@@ -1,5 +1,7 @@
 use super::prebuffer::{self, PrebufferedCustomSession};
-use super::responses::{respond_policy_decision, respond_waf_block, serve_pow_static};
+use super::responses::{
+    respond_policy_decision, respond_waf_block, serve_pow_static, WafBlockContext,
+};
 use super::{ProxyService, RequestLogContext};
 use crate::{
     config::{AppliedConfig, MatchedRoute},
@@ -391,7 +393,24 @@ impl ProxyService {
             }
             policy::WafDecision::Block { status, body } => {
                 ctx.failure_reason = Some("waf_response");
-                respond_waf_block(session, status, body).await?;
+                let reason = ctx
+                    .waf
+                    .as_ref()
+                    .map(|audit| audit.reason.as_str())
+                    .unwrap_or("waf_block");
+                respond_waf_block(
+                    session,
+                    status,
+                    body,
+                    config.config.waf_block_page.as_ref(),
+                    &WafBlockContext {
+                        host: &ctx.host,
+                        request_id: &ctx.request_id,
+                        client_ip: &ctx.remote_ip,
+                        reason,
+                    },
+                )
+                .await?;
                 return Ok(true);
             }
             policy::WafDecision::Takeover(pow) => {

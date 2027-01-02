@@ -12,7 +12,7 @@ pub use limits::{
     request_rate_limit, request_rate_limit_with_burst, ConcurrencyLimiter, RateLimiter,
     RequestPermit,
 };
-pub(crate) use pow::validate as validate_pow;
+pub(crate) use pow::{html_escape, validate as validate_pow};
 pub use pow::{
     pow_required, pow_static, render_pow_challenge, session_cookie, PowState, POW_API_PREFIX,
     POW_STATIC_PREFIX,

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{status}} | OpenFlare</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: #ffffff;
+      color: #333333;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 48px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 600px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+    .error-code {
+      font-size: 48px;
+      font-weight: 700;
+      color: #333333;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .error-description {
+      font-size: 18px;
+      line-height: 1.6;
+      color: #666666;
+      max-width: 480px;
+    }
+    .details {
+      width: 100%;
+      max-width: 460px;
+      border-top: 1px dashed #e5e5e5;
+      border-bottom: 1px dashed #e5e5e5;
+      padding: 16px 0;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px 16px;
+      text-align: left;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .details dt {
+      color: #888888;
+      white-space: nowrap;
+    }
+    .details dd {
+      color: #333333;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      word-break: break-all;
+      text-align: right;
+    }
+    .footer {
+      margin-top: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: #999999;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .brand-icon { color: #000; display: block; width: 20px; height: 20px; }
+    @media (max-width: 480px) {
+      .error-code { font-size: 36px; }
+      .error-description { font-size: 16px; }
+      .details { grid-template-columns: 1fr; gap: 2px; }
+      .details dd { text-align: left; margin-bottom: 8px; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1 class="error-code" aria-label="HTTP status">{{status}}</h1>
+  <p class="error-description">
+    This request was blocked by the site security policy. If you believe this is a mistake, share the details below with the site administrator.
+  </p>
+  <dl class="details">
+    <dt>Host</dt>
+    <dd>{{host}}</dd>
+    <dt>Request ID</dt>
+    <dd>{{request_id}}</dd>
+    <dt>Client IP</dt>
+    <dd>{{client_ip}}</dd>
+    <dt>Reason</dt>
+    <dd>{{reason}}</dd>
+  </dl>
+  <div class="footer">
+    <!-- openflare-brand -->
+    <span>OpenFlare</span>
+  </div>
+</div>
+</body>
+</html>

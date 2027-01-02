@@ -562,7 +562,7 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 		VALUES (?, ?, '', '', ?, ?, ?, 'pingora', 'test')
 	`, dirtyVersion, `{"snapshot":{}}`, `[{"path":"1.key","content":"-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n"}]`, "legacy-sum", "legacy-payload-sum").Error)
 
-	_, err = provider.Up(ctx)
+	_, err = provider.UpTo(ctx, 202611230002)
 	require.NoError(t, err)
 
 	var scrubbed fixtures.ConfigVersion
@@ -656,7 +656,7 @@ func TestOpenRestyColumnRenameAndCleanupMigration(t *testing.T) {
 	var beforeRevision int64
 	require.NoError(t, sqliteDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&beforeRevision).Error)
 
-	_, err = provider.Up(ctx)
+	_, err = provider.UpTo(ctx, 202612100004)
 	require.NoError(t, err)
 
 	var node fixtures.OpenFlareNode

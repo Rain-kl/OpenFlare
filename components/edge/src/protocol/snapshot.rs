@@ -1,7 +1,7 @@
 use super::config::{
     deserialize_null_default_vec, Assets, CachePolicy, CacheShareScope, Config, LimitConfig,
     OriginErrorPage, PoWPageConfig, Route, RouteCache, RouteCacheAdvanced, ServiceWorker,
-    WafDocument,
+    WafBlockPage, WafDocument,
 };
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -69,6 +69,8 @@ struct AssetBundle {
     #[serde(default)]
     origin_error_html: String,
     #[serde(default)]
+    waf_block_html: String,
+    #[serde(default)]
     service_worker_script: String,
     #[serde(default)]
     service_worker_offline_html: String,
@@ -86,6 +88,7 @@ struct Settings {
     origin_error_page_enabled: bool,
     origin_error_page_status_codes: Vec<String>,
     origin_error_page_get_only: bool,
+    waf_block_page_enabled: bool,
     sw_offline_enabled: bool,
     sw_offline_domains: Vec<String>,
     pow_page: PoWPageConfig,
@@ -119,6 +122,16 @@ impl SharedSnapshotEnvelope {
         } else {
             None
         };
+        let waf_block_page = if settings.waf_block_page_enabled {
+            if assets.waf_block_html.is_empty() {
+                bail!("shared snapshot is missing the WAF block page asset");
+            }
+            Some(WafBlockPage {
+                html: assets.waf_block_html,
+            })
+        } else {
+            None
+        };
         let service_worker =
             if settings.sw_offline_enabled && !settings.sw_offline_domains.is_empty() {
                 if assets.service_worker_script.is_empty()
@@ -147,6 +160,7 @@ impl SharedSnapshotEnvelope {
             default_server_return_status: 421,
             max_request_body: 64 * 1024 * 1024,
             origin_error_page,
+            waf_block_page,
             service_worker,
             websocket: true,
             cache,

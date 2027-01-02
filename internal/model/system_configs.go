@@ -88,6 +88,10 @@ const (
 	ConfigKeySiteAuthHTML               = "site_auth_html"                 // 站点身份认证页 HTML
 	ConfigKeyOriginErrorPageGetOnly     = "origin_error_page_get_only"     // 是否仅对 GET 请求返回自定义错误页
 
+	// WAF 阻止页
+	ConfigKeyWAFBlockPageEnabled = "waf_block_page_enabled" // 被 WAF 阻止时是否返回阻止页（关闭则仅返回状态码）
+	ConfigKeyWAFBlockPageHTML    = "waf_block_page_html"    // WAF 阻止页自定义 HTML（空则内置默认）
+
 	// Service Worker 离线兜底
 	ConfigKeySWOfflineEnabled = "sw_offline_enabled" // 是否启用 Service Worker 离线兜底
 	ConfigKeySWOfflineHTML    = "sw_offline_html"    // 离线联系页自定义 HTML（空则内置默认）

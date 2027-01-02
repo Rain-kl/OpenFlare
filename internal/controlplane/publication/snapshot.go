@@ -294,6 +294,8 @@ func buildEdgeSettingsSnapshot(ctx context.Context) (edgeSettingsSnapshot, error
 		model.ConfigKeyOriginErrorPageStatusCodes,
 		model.ConfigKeyOriginErrorPageHTML,
 		model.ConfigKeyOriginErrorPageGetOnly,
+		model.ConfigKeyWAFBlockPageEnabled,
+		model.ConfigKeyWAFBlockPageHTML,
 		model.ConfigKeyPoWPage,
 		model.ConfigKeySiteAuthHTML,
 		model.ConfigKeySWOfflineEnabled,
@@ -341,6 +343,8 @@ func buildEdgeSettingsSnapshot(ctx context.Context) (edgeSettingsSnapshot, error
 	snapshot.PoWPage = parsePoWPageConfig(ctx, getStringConfig(model.ConfigKeyPoWPage, "{}"))
 	snapshot.SiteAuthHTML = getStringConfig(model.ConfigKeySiteAuthHTML, "")
 	snapshot.OriginErrorPageGetOnly = getBoolConfig(model.ConfigKeyOriginErrorPageGetOnly, false)
+	snapshot.WAFBlockPageEnabled = getBoolConfig(model.ConfigKeyWAFBlockPageEnabled, true)
+	snapshot.WAFBlockPageHTML = getStringConfig(model.ConfigKeyWAFBlockPageHTML, "")
 	snapshot.SWOfflineEnabled = getBoolConfig(model.ConfigKeySWOfflineEnabled, false)
 	snapshot.SWOfflineHTML = getStringConfig(model.ConfigKeySWOfflineHTML, "")
 	var offlineDomains []string

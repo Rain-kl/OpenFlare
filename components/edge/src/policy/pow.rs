@@ -149,7 +149,7 @@ fn insert_before_closing_body(html: &str, runtime: &str) -> String {
     format!("{html}{runtime}")
 }
 
-fn html_escape(value: &str) -> String {
+pub(crate) fn html_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

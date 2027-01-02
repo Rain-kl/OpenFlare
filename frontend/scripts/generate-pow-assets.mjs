@@ -53,4 +53,8 @@ syncAsset(
   'site-auth-page.generated.json',
   readBrandedTemplate('components/shared/edgeassets/site_auth.html'),
 );
+syncAsset(
+  'waf-block-page.generated.json',
+  readBrandedTemplate('components/shared/edgeassets/waf_block.html'),
+);
 syncAsset('brand-mark.generated.json', brandMark);

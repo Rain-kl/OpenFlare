@@ -34,6 +34,7 @@ pub struct Config {
     pub max_request_body: u64,
     pub default_server_return_status: u16,
     pub origin_error_page: Option<OriginErrorPage>,
+    pub waf_block_page: Option<WafBlockPage>,
     pub service_worker: Option<ServiceWorker>,
     pub websocket: bool,
     pub cache: Option<CachePolicy>,
@@ -400,6 +401,11 @@ pub struct OriginErrorPage {
     pub status_codes: Vec<u16>,
     pub html: String,
     pub get_only: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct WafBlockPage {
+    pub html: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

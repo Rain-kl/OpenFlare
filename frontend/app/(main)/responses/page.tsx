@@ -21,16 +21,21 @@ import { SiteAuthPageTab } from './components/site-auth-page-tab';
 import { ErrorPageTab } from './components/error-page-tab';
 import { OfflinePageTab } from './components/offline-page-tab';
 import { PoWPageTab } from './components/pow-page-tab';
+import { WafBlockPageTab } from './components/waf-block-page-tab';
 import { useTranslations } from 'next-intl';
 
 import { OPTIONS_QUERY_KEY, optionsToMap } from './components/shared';
 
-type ResponseTab = 'error' | 'offline' | 'pow' | 'site-auth';
+type ResponseTab = 'error' | 'block' | 'offline' | 'pow' | 'site-auth';
 
 function resolveTab(tabParam: string | null): ResponseTab {
-  if (tabParam === 'pow' || tabParam === 'site-auth') return tabParam;
-  if (tabParam === 'offline') {
-    return 'offline';
+  if (
+    tabParam === 'block' ||
+    tabParam === 'offline' ||
+    tabParam === 'pow' ||
+    tabParam === 'site-auth'
+  ) {
+    return tabParam;
   }
   return 'error';
 }
@@ -136,6 +141,13 @@ function ResponsesPageContent() {
             {t('errorPage')}
           </TabsTrigger>
           <TabsTrigger
+            value='block'
+            data-testid='responses-tab-block'
+            className='px-0 pb-2 text-xs font-semibold'
+          >
+            {t('blockPage')}
+          </TabsTrigger>
+          <TabsTrigger
             value='offline'
             className='px-0 pb-2 text-xs font-semibold'
           >
@@ -154,6 +166,10 @@ function ResponsesPageContent() {
 
         <TabsContent value='error' className='focus-visible:outline-none'>
           <ErrorPageTab optionMap={optionMap} />
+        </TabsContent>
+
+        <TabsContent value='block' className='focus-visible:outline-none'>
+          <WafBlockPageTab optionMap={optionMap} />
         </TabsContent>
 
         <TabsContent value='offline' className='focus-visible:outline-none'>

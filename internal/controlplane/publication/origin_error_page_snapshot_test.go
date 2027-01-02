@@ -75,6 +75,30 @@ func TestBuildEdgeSettingsSnapshotOriginErrorPageCustom(t *testing.T) {
 	assert.Equal(t, "<h1>{{status}}</h1>", snapshot.OriginErrorPageHTML)
 }
 
+func TestBuildEdgeSettingsSnapshotWAFBlockPage(t *testing.T) {
+	cleanup := setupOriginErrorPageSnapshotDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	snapshot, err := buildEdgeSettingsSnapshot(ctx)
+	require.NoError(t, err)
+	assert.True(t, snapshot.WAFBlockPageEnabled)
+	assert.Empty(t, snapshot.WAFBlockPageHTML)
+
+	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
+		Key: model.ConfigKeyWAFBlockPageEnabled, Value: "false", Type: "business",
+	}).Error)
+	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
+		Key: model.ConfigKeyWAFBlockPageHTML, Value: "<main>{{request_id}}</main>", Type: "business",
+	}).Error)
+	ram.ResetForTest()
+
+	snapshot, err = buildEdgeSettingsSnapshot(ctx)
+	require.NoError(t, err)
+	assert.False(t, snapshot.WAFBlockPageEnabled)
+	assert.Equal(t, "<main>{{request_id}}</main>", snapshot.WAFBlockPageHTML)
+}
+
 func TestParseOriginErrorPageStatusCodesFallback(t *testing.T) {
 	t.Parallel()
 

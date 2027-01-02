@@ -26,3 +26,8 @@ var ShieldPoWPage string
 //
 //go:embed site_auth.html
 var SiteAuthPage string
+
+// WAFBlockPage is the default minimalist WAF block response page.
+//
+//go:embed waf_block.html
+var WAFBlockPage string

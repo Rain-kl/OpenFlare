@@ -44,6 +44,7 @@ type Assets struct {
 	Certificates             map[string]CertificateAsset `json:"certificates"`
 	StaticCacheExtensions    []string                    `json:"static_cache_extensions"`
 	OriginErrorHTML          string                      `json:"origin_error_html,omitempty"`
+	WAFBlockHTML             string                      `json:"waf_block_html,omitempty"`
 	ServiceWorkerScript      string                      `json:"service_worker_script,omitempty"`
 	ServiceWorkerOfflineHTML string                      `json:"service_worker_offline_html,omitempty"`
 }
@@ -179,11 +180,15 @@ func sharedEdgeAssets(snapshot *Document, byPath map[string]string) (Assets, err
 		Certificates:             make(map[string]CertificateAsset),
 		StaticCacheExtensions:    snapshot.Settings.CacheStaticExtensions,
 		OriginErrorHTML:          byPath[OriginErrorPageSupportPath],
+		WAFBlockHTML:             byPath[WAFBlockPageSupportPath],
 		ServiceWorkerScript:      byPath["sw/sw.js"],
 		ServiceWorkerOfflineHTML: byPath["sw/offline.html"],
 	}
 	if snapshot.Settings.OriginErrorPageEnabled && assets.OriginErrorHTML == "" {
 		return Assets{}, fmt.Errorf("missing published origin error page asset")
+	}
+	if snapshot.Settings.WAFBlockPageEnabled && assets.WAFBlockHTML == "" {
+		return Assets{}, fmt.Errorf("missing published WAF block page asset")
 	}
 	if snapshot.Settings.SWOfflineEnabled && len(snapshot.Settings.SWOfflineDomains) > 0 &&
 		(assets.ServiceWorkerScript == "" || assets.ServiceWorkerOfflineHTML == "") {

@@ -8,8 +8,11 @@ import {
   KEY_SW_DOMAINS,
   KEY_SW_ENABLED,
   KEY_SW_HTML,
+  KEY_WAF_BLOCK_ENABLED,
+  KEY_WAF_BLOCK_HTML,
   mapOptionsToErrorFields,
   mapOptionsToOfflineFields,
+  mapOptionsToWafBlockFields,
   optionsToMap,
 } from '@/app/(main)/responses/components/shared';
 
@@ -55,5 +58,24 @@ describe('responses shared option mappers', () => {
         [KEY_SW_DOMAINS]: '{broken-json',
       }).domains,
     ).toEqual([]);
+  });
+
+  it('maps WAF block page defaults and custom options', () => {
+    expect(mapOptionsToWafBlockFields({})).toEqual({
+      enabled: true,
+      html: '',
+    });
+
+    expect(
+      mapOptionsToWafBlockFields(
+        optionsToMap([
+          { key: KEY_WAF_BLOCK_ENABLED, value: 'false' },
+          { key: KEY_WAF_BLOCK_HTML, value: '<main>{{request_id}}</main>' },
+        ]),
+      ),
+    ).toEqual({
+      enabled: false,
+      html: '<main>{{request_id}}</main>',
+    });
   });
 });

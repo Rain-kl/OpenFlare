@@ -247,6 +247,8 @@ type ConfigSnapshot struct {
 	OriginErrorPageStatusCodes []string      `json:"origin_error_page_status_codes,omitempty"`
 	OriginErrorPageHTML        string        `json:"origin_error_page_html,omitempty"`
 	OriginErrorPageGetOnly     bool          `json:"origin_error_page_get_only,omitempty"`
+	WAFBlockPageEnabled        bool          `json:"waf_block_page_enabled"`
+	WAFBlockPageHTML           string        `json:"waf_block_page_html,omitempty"`
 	SWOfflineEnabled           bool          `json:"sw_offline_enabled,omitempty"`
 	SWOfflineHTML              string        `json:"sw_offline_html,omitempty"`
 	SWOfflineDomains           []string      `json:"sw_offline_domains,omitempty"`

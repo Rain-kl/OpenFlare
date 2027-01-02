@@ -37,6 +37,12 @@ func renderSnapshotConfig(ctx context.Context, document snapshotDocument) (*conf
 			Content: edgeconfig.EffectiveOriginErrorPageHTML(settings),
 		})
 	}
+	if settings.WAFBlockPageEnabled {
+		files = append(files, SupportFile{
+			Path:    edgeconfig.WAFBlockPageSupportPath,
+			Content: edgeconfig.EffectiveWAFBlockPageHTML(settings),
+		})
+	}
 	if settings.SWOfflineEnabled && len(settings.SWOfflineDomains) > 0 {
 		files = append(files, edgeconfig.ServiceWorkerSupportFiles(settings)...)
 	}

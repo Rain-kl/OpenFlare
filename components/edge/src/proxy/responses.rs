@@ -339,14 +339,41 @@ fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
         )
 }
 
+pub(super) struct WafBlockContext<'a> {
+    pub(super) host: &'a str,
+    pub(super) request_id: &'a str,
+    pub(super) client_ip: &'a str,
+    pub(super) reason: &'a str,
+}
+
+pub(super) fn render_waf_block_body(
+    page: &crate::protocol::config::WafBlockPage,
+    status: u16,
+    ctx: &WafBlockContext<'_>,
+) -> String {
+    page.html
+        .replace("{{status}}", &policy::html_escape(&status.to_string()))
+        .replace("{{host}}", &policy::html_escape(ctx.host))
+        .replace("{{request_id}}", &policy::html_escape(ctx.request_id))
+        .replace("{{client_ip}}", &policy::html_escape(ctx.client_ip))
+        .replace("{{reason}}", &policy::html_escape(ctx.reason))
+}
+
 pub(super) async fn respond_waf_block(
     session: &mut Session,
     status: u16,
     body: String,
+    page: Option<&crate::protocol::config::WafBlockPage>,
+    ctx: &WafBlockContext<'_>,
 ) -> Result<()> {
-    if body.is_empty() {
-        return session.respond_error(status).await;
-    }
+    let body = if body.is_empty() {
+        match page {
+            Some(page) => render_waf_block_body(page, status, ctx),
+            None => return session.respond_error(status).await,
+        }
+    } else {
+        body
+    };
     session.set_keepalive(None);
     let mut response = ResponseHeader::build(status, Some(4))
         .map_err(|error| Error::because(InternalError, "failed to build block response", error))?;
@@ -625,5 +652,26 @@ mod tests {
         let mut preencoded = ok_html;
         preencoded.insert_header("Content-Encoding", "br").unwrap();
         assert!(!should_compress(&preencoded, 0));
+    }
+
+    #[test]
+    fn render_waf_block_body_substitutes_and_escapes_context() {
+        let page = crate::protocol::config::WafBlockPage {
+            html: "{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}".into(),
+        };
+        let rendered = super::render_waf_block_body(
+            &page,
+            403,
+            &super::WafBlockContext {
+                host: "a.example<script>",
+                request_id: "req123",
+                client_ip: "198.51.100.7",
+                reason: "attack_protection",
+            },
+        );
+        assert_eq!(
+            rendered,
+            "403|a.example&lt;script&gt;|req123|198.51.100.7|attack_protection"
+        );
     }
 }

@@ -79,6 +79,9 @@ func TestBuildCurrentConfigBundleWithoutAssets(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
 		Key: model.ConfigKeyOriginErrorPageEnabled, Value: "false", Type: "business",
 	}).Error)
+	require.NoError(t, db.DB(ctx).Create(&model.SystemConfig{
+		Key: model.ConfigKeyWAFBlockPageEnabled, Value: "false", Type: "business",
+	}).Error)
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "[]", bundle.SupportFilesJSON)

@@ -31,6 +31,8 @@ var edgeOptionValidators = map[string]func(key, value string) error{
 	model.ConfigKeyOriginErrorPageHTML:           validateOriginErrorPageHTML,
 	model.ConfigKeyPoWPage:                       validatePoWPageOption,
 	model.ConfigKeyOriginErrorPageGetOnly:        validateBooleanOption,
+	model.ConfigKeyWAFBlockPageEnabled:           validateBooleanOption,
+	model.ConfigKeyWAFBlockPageHTML:              validateOriginErrorPageHTML,
 	model.ConfigKeySWOfflineEnabled:              validateBooleanOption,
 	model.ConfigKeySWOfflineHTML:                 validateSWOfflineHTML,
 	model.ConfigKeySWOfflineDomains:              validateSWOfflineDomains,
@@ -40,7 +42,7 @@ var edgeDefaultLimitRatePattern = regexp.MustCompile(`^\d+[kKmM]?$`)
 
 func validateEdgeOption(key, value string) error {
 	// HTML 按原始字节长度校验，避免 TrimSpace 影响上限判断
-	if key == model.ConfigKeyOriginErrorPageHTML || key == model.ConfigKeySWOfflineHTML || key == model.ConfigKeySiteAuthHTML {
+	if key == model.ConfigKeyOriginErrorPageHTML || key == model.ConfigKeyWAFBlockPageHTML || key == model.ConfigKeySWOfflineHTML || key == model.ConfigKeySiteAuthHTML {
 		return validateOriginErrorPageHTML(key, value)
 	}
 	trimmed := strings.TrimSpace(value)

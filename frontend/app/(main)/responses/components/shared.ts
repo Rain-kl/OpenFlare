@@ -10,6 +10,9 @@ export const KEY_STATUS_CODES = 'origin_error_page_status_codes';
 export const KEY_HTML = 'origin_error_page_html';
 export const KEY_GET_ONLY = 'origin_error_page_get_only';
 
+export const KEY_WAF_BLOCK_ENABLED = 'waf_block_page_enabled';
+export const KEY_WAF_BLOCK_HTML = 'waf_block_page_html';
+
 export const KEY_SW_ENABLED = 'sw_offline_enabled';
 export const KEY_SW_HTML = 'sw_offline_html';
 export const KEY_SW_DOMAINS = 'sw_offline_domains';
@@ -25,6 +28,16 @@ export const defaultErrorPageFields: ErrorPageFields = {
   enabled: true,
   getOnly: false,
   statusCodes: [...DEFAULT_ORIGIN_ERROR_PAGE_STATUS_TAGS],
+  html: '',
+};
+
+export type WafBlockPageFields = {
+  enabled: boolean;
+  html: string;
+};
+
+export const defaultWafBlockPageFields: WafBlockPageFields = {
+  enabled: true,
   html: '',
 };
 
@@ -69,6 +82,16 @@ export function mapOptionsToErrorFields(
     getOnly: getOnlyRaw === undefined ? false : getOnlyRaw === 'true',
     statusCodes: parseStatusCodeTagsJSON(optionMap[KEY_STATUS_CODES]),
     html: optionMap[KEY_HTML] ?? '',
+  };
+}
+
+export function mapOptionsToWafBlockFields(
+  optionMap: Record<string, string>,
+): WafBlockPageFields {
+  const enabledRaw = optionMap[KEY_WAF_BLOCK_ENABLED];
+  return {
+    enabled: enabledRaw === undefined ? true : enabledRaw === 'true',
+    html: optionMap[KEY_WAF_BLOCK_HTML] ?? '',
   };
 }
 
