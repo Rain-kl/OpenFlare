@@ -26,6 +26,7 @@ sidebar: false
 
 ## [Unreleased]
 
+- SmartDNS 新建调度策略默认停用，保存后不会立即生效，可先在决策模拟器中指定策略验证应答再启用；决策模拟器的客户端 IP 新增常用测试 IP 下拉预置（大陆 `114.114.114.114`、`223.5.5.5`，海外 `8.8.8.8`，Cloudflare `1.1.1.1`），选中自动填入并保留手动输入。
 - SmartDNS 调度策略列表新增「复制」操作（支持复制默认策略和自定义策略），跳转至新建编辑器并预填原策略的规则、流图与筛选条件；副本默认停用且不继承默认标记，名称自动追加副本后缀并按 128 字符上限截断，保存时直接创建新策略。
 - 统一外部数据集下载入口与实现：新建零第三方依赖的 `tools/fetch-resource` Go 包与独立 CLI，主控 `netintel/sync.go`、`pkg/geoip/mmdb.go`、`pkg/netintel/bgptools.go` 全部复用该包，将 `scripts/fetch-openflare-data.sh` 收敛为薄 Shell 入口并退役 `scripts/fetch-netintel-dbs.sh` 与 `scripts/fetch-agent-geoip-mmdb.sh`；同步更新主控与 `openflare-dns` / `openflare-edge` 的 Dockerfile、安装脚本和 CI 发行流程（发布包内附静态 `fetch-resource` 二进制，目标机无需安装 Go）。升级提示：请使用新版安装脚本；若使用不含 `SHA256SUMS` 的自定义镜像源，需设置 `OPENFLARE_DATA_VERIFY_SHA256=false`。`openflare-dns` 官方 Docker 镜像内置 `GeoLite2-Country.mmdb`、`GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb` 至卷外目录 `/usr/share/openflare-dns/geoip`，默认挂载卷为空时自动回退使用内置库。
 - 规则管理的「认证配置」新增 OIDC。可选择已启用的认证源（与控制台 OIDC 登录开关解耦），支持自定义 HTTPS 端口回跳，并显式区分「允许全部已认证用户」与「仅允许指定用户」；切换认证源时需确认原有名单。启用前请先升级相关 Edge，并在第三方应用中[添加站点回调地址](../guide/proxy-config.md#oidc-认证)。
