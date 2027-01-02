@@ -227,9 +227,9 @@ mkdir -p "$INSTALL_DIR" "$STATE_DIR"
 exec 9>"$INSTALL_DIR/.install.lock"
 flock -n 9 || die "another Edge installation or update holds $INSTALL_DIR/.install.lock"
 STAGED_BIN="$INSTALL_DIR/.openflare-edge.new"
-if [[ -x "$PACKAGE_DIR/scripts/fetch-agent-geoip-mmdb.sh" ]]; then
+if [[ -x "$PACKAGE_DIR/scripts/fetch-openflare-data.sh" ]]; then
   log "refreshing GeoIP databases"
-  GEOIP_OUT_DIR="$STATE_DIR" "$PACKAGE_DIR/scripts/fetch-agent-geoip-mmdb.sh" 9>&- || die "failed to download GeoIP databases"
+  "$PACKAGE_DIR/scripts/fetch-openflare-data.sh" --out-dir "$STATE_DIR" --preset edge-geoip --keep-existing --verify-mmdb 9>&- || die "failed to download GeoIP databases"
 fi
 ensure_runtime_user() {
   if id openflare >/dev/null 2>&1; then return; fi

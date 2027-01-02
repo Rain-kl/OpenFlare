@@ -211,9 +211,9 @@ exec 9>"$INSTALL_DIR/.install.lock"
 flock -n 9 || die "another SmartDNS installation or update holds $INSTALL_DIR/.install.lock"
 STAGED_BIN="$INSTALL_DIR/.openflare-dns.new"
 
-if [[ "$SKIP_GEOIP" != true && -x "$PACKAGE_DIR/scripts/fetch-netintel-dbs.sh" ]]; then
+if [[ "$SKIP_GEOIP" != true && -x "$PACKAGE_DIR/scripts/fetch-openflare-data.sh" ]]; then
   log "refreshing open GeoIP databases in ${GEOIP_DIR} (best-effort)"
-  if ! NETINTEL_OUT_DIR="$GEOIP_DIR" NETINTEL_SKIP_BGPTOOLS=true "$PACKAGE_DIR/scripts/fetch-netintel-dbs.sh" 9>&-; then
+  if ! "$PACKAGE_DIR/scripts/fetch-openflare-data.sh" --out-dir "$GEOIP_DIR" --preset dns-geoip --keep-existing --verify-mmdb 9>&-; then
     log "WARNING: GeoIP database download failed; continuing without refreshed MMDB files"
   fi
 fi

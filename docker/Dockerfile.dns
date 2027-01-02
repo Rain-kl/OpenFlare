@@ -17,18 +17,26 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && elf="$(readelf --program-headers --dynamic --wide /out/openflare-dns)" \
     && ! printf '%s\n' "$elf" | grep -E 'INTERP|\(NEEDED\)'
 
-FROM --platform=$BUILDPLATFORM alpine:3.23 AS geoip-data
+FROM --platform=$BUILDPLATFORM golang:alpine AS geoip-data
 
 ARG BUNDLE_GEOIP=true
 
-RUN apk add --no-cache bash ca-certificates coreutils curl
+ENV GOTOOLCHAIN=""
+
+RUN apk add --no-cache ca-certificates git
 
 WORKDIR /workspace
-COPY scripts/fetch-openflare-data.sh ./scripts/fetch-openflare-data.sh
+COPY go.mod go.sum ./
+COPY tools/fetch-resource/ ./tools/fetch-resource/
 
-RUN mkdir -p /out/geoip && \
+RUN --mount=type=bind,source=docker/go-toolchain.sh,target=/tmp/go-toolchain.sh \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/geoip && \
     if [ "${BUNDLE_GEOIP}" = "true" ]; then \
-      bash ./scripts/fetch-openflare-data.sh --out-dir /out/geoip --preset dns-geoip; \
+      sh /tmp/go-toolchain.sh && \
+      CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/fetch-resource ./tools/fetch-resource/cmd/fetch-resource && \
+      /tmp/fetch-resource --out-dir /out/geoip --preset dns-geoip --verify-mmdb; \
     fi
 
 FROM alpine:3.23 AS runtime

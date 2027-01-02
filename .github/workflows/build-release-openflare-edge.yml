@@ -96,7 +96,8 @@ jobs:
                 scripts/install-openflare-edge.sh \
                 scripts/update-openflare-edge.sh \
                 scripts/uninstall-openflare-edge.sh \
-                scripts/fetch-agent-geoip-mmdb.sh \
+                scripts/fetch-openflare-data.sh \
+                tools/fetch-resource/ \
                 .github/workflows/build-release-openflare-edge.yml \
                 .github/workflows/publish-release-openflare-edge.yml \
                 .github/workflows/build-image-openflare-edge.yml; then

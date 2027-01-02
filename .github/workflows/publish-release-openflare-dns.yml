@@ -55,11 +55,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             LICENSE
+            go.mod
+            go.sum
             scripts/install-openflare-dns.sh
             scripts/update-openflare-dns.sh
             scripts/uninstall-openflare-dns.sh
-            scripts/fetch-netintel-dbs.sh
+            scripts/fetch-openflare-data.sh
+            tools/fetch-resource
           sparse-checkout-cone-mode: false
+
+      - name: Setup Go
+        if: steps.check.outputs.has_build_info == 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: dns-source/go.mod
+          cache: false
 
       - name: Download SmartDNS binaries
         if: steps.check.outputs.has_build_info == 'true'
@@ -85,7 +95,10 @@ jobs:
             install -m 0755 "artifacts/dns-binary-${arch}/openflare-dns" "$staging/openflare-dns"
             cp dns-source/LICENSE "$staging/"
             cp dns-source/scripts/{install,update,uninstall}-openflare-dns.sh \
-              dns-source/scripts/fetch-netintel-dbs.sh "$staging/scripts/"
+              dns-source/scripts/fetch-openflare-data.sh "$staging/scripts/"
+            (cd dns-source && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
+              -o "$GITHUB_WORKSPACE/$staging/scripts/fetch-resource" ./tools/fetch-resource/cmd/fetch-resource)
+            chmod 0755 "$staging/scripts/fetch-openflare-data.sh" "$staging/scripts/fetch-resource"
             printf '%s\n' "$VERSION" > "$staging/VERSION"
             (cd "$staging" && sha256sum openflare-dns scripts/update-openflare-dns.sh > SHA256SUMS)
             tar -C dist -czf "dist/${name}.tar.gz" "$name"

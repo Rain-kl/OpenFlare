@@ -7,15 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/pkg/httppool"
+	fetchresource "github.com/Rain-kl/OpenFlare/tools/fetch-resource"
 	"github.com/oschwald/maxminddb-golang"
 )
 
@@ -25,7 +24,7 @@ const (
 )
 
 // GeoIPURL is the default download URL for the MaxMind GeoLite2 country database.
-var GeoIPURL = "https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download/GeoLite2-Country.mmdb"
+var GeoIPURL = fetchresource.AssetURL(fetchresource.DefaultBaseURL, "GeoLite2-Country.mmdb")
 
 // GeoIPFilePath is the default local path for the MaxMind country database file.
 var GeoIPFilePath = "./data/GeoLite2-Country.mmdb"
@@ -146,42 +145,16 @@ func DownloadMaxMindDatabase(ctx context.Context, dbFilePath string, downloadURL
 	if downloadURL == "" {
 		downloadURL = GeoIPURL
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil) //nolint:gosec // URL from trusted GeoIP provider config
+	_, err := fetchresource.DownloadFile(ctx, fetchresource.DownloadRequest{
+		URL:       downloadURL,
+		Dest:      dbFilePath,
+		UserAgent: mmdbUserAgent,
+		Client:    httppool.NewClient(mmdbDownloadTimeout),
+		DirPerm:   geoipDataDirPerm,
+		FilePerm:  0o644,
+	})
 	if err != nil {
-		return fmt.Errorf("failed to initiate MaxMind database download: %w", err)
-	}
-	req.Header.Set("User-Agent", mmdbUserAgent)
-	resp, err := httppool.NewClient(mmdbDownloadTimeout).Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to initiate MaxMind database download: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download MaxMind database: HTTP status %s", resp.Status)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(dbFilePath), geoipDataDirPerm); err != nil {
-		return fmt.Errorf("failed to create data directory for MaxMind database update: %w", err)
-	}
-
-	tempPath := dbFilePath + ".download"
-	out, err := os.Create(tempPath) //nolint:gosec // tempPath is derived from configured dbFilePath
-	if err != nil {
-		return fmt.Errorf("failed to create MaxMind database file at %s: %w", tempPath, err)
-	}
-	defer func() {
-		_ = out.Close()
-	}()
-
-	if _, err = io.Copy(out, resp.Body); err != nil {
-		return fmt.Errorf("failed to write MaxMind database file: %w", err)
-	}
-	if err = out.Close(); err != nil {
-		return fmt.Errorf("failed to close MaxMind database file: %w", err)
-	}
-	if err = os.Rename(tempPath, dbFilePath); err != nil {
-		return fmt.Errorf("failed to move MaxMind database file into place: %w", err)
+		return fmt.Errorf("failed to download MaxMind database: %w", err)
 	}
 	return nil
 }

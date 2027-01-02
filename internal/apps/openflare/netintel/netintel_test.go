@@ -24,6 +24,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
+	fetchresource "github.com/Rain-kl/OpenFlare/tools/fetch-resource"
 	"github.com/hibiken/asynq"
 )
 
@@ -358,8 +359,8 @@ func TestNetIntelSyncHandlerValidateAndExecute(t *testing.T) {
 
 	badBZ2 := filepath.Join(t.TempDir(), "bad.bz2")
 	_ = os.WriteFile(badBZ2, []byte("not-bz2"), 0o600)
-	if err := verifyBzip2Readable(badBZ2); err == nil {
-		t.Fatalf("expected verifyBzip2Readable to fail on non-bz2 bytes")
+	if err := fetchresource.VerifyBzip2File(badBZ2); err == nil {
+		t.Fatalf("expected VerifyBzip2File to fail on non-bz2 bytes")
 	}
 }
 

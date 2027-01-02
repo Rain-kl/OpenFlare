@@ -12,7 +12,7 @@ Status: implemented
 
 `go.mod` / `go.sum` 留在仓库根，使 `go test ./...`、CodeQL autobuild 与导入 `internal/` 的工具无需模块边界变通。`cmd/`、`internal/`、`pkg/`、`api/`、`tests/` 同样留在根目录，遵循 Go 标准布局。
 
-**公开契约路径不变**：`scripts/{install,update,uninstall}-*.sh`、`scripts/fetch-agent-geoip-mmdb.sh`、`config/clickhouse/performance.xml`、`config.example.yaml`、`.env.example` 与既有 `docs/` 路由保持原路径，因为它们是 raw GitHub URL 安装脚本与部署文档的入口。
+**公开契约路径不变**：`scripts/{install,update,uninstall}-*.sh`、`scripts/fetch-openflare-data.sh`（取代已退役的 `scripts/fetch-agent-geoip-mmdb.sh` 与 `scripts/fetch-netintel-dbs.sh`，详见 [统一外部资源下载器](2027-01-02-unified-fetch-resource.md)）、`config/clickhouse/performance.xml`、`config.example.yaml`、`.env.example` 与既有 `docs/` 路由保持原路径，因为它们是 raw GitHub URL 安装脚本与部署文档的入口。
 
 ### 独立组件收口到 `components/`
 

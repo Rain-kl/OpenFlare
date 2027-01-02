@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	fetchresource "github.com/Rain-kl/OpenFlare/tools/fetch-resource"
 )
 
 type asnMeta struct {
@@ -53,7 +55,7 @@ type asnPrefixRange struct {
 const (
 	bgpToolsDatasetCount   = 3
 	bgpToolsLicense        = "bgp.tools (Attribution Required)"
-	bgpToolsDefaultBaseURL = "https://github.com/Rain-kl/OpenFlare-Data/releases/latest/download"
+	bgpToolsDefaultBaseURL = fetchresource.DefaultBaseURL
 	csvMinColumns          = 2
 	csvClassColIdx         = 2
 	csvCountryColIdx       = 3

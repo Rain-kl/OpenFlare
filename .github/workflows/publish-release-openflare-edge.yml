@@ -55,12 +55,22 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             LICENSE
+            go.mod
+            go.sum
             components/shared/security/vendor/owasp-crs/LICENSE
             scripts/install-openflare-edge.sh
             scripts/update-openflare-edge.sh
             scripts/uninstall-openflare-edge.sh
-            scripts/fetch-agent-geoip-mmdb.sh
+            scripts/fetch-openflare-data.sh
+            tools/fetch-resource
           sparse-checkout-cone-mode: false
+
+      - name: Setup Go
+        if: steps.check.outputs.has_build_info == 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: edge-source/go.mod
+          cache: false
 
       - name: Download Edge binaries
         if: steps.check.outputs.has_build_info == 'true'
@@ -87,7 +97,10 @@ jobs:
             cp edge-source/LICENSE "$staging/"
             cp edge-source/components/shared/security/vendor/owasp-crs/LICENSE "$staging/LICENSE-OWASP-CRS"
             cp edge-source/scripts/{install,update,uninstall}-openflare-edge.sh \
-              edge-source/scripts/fetch-agent-geoip-mmdb.sh "$staging/scripts/"
+              edge-source/scripts/fetch-openflare-data.sh "$staging/scripts/"
+            (cd edge-source && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
+              -o "$GITHUB_WORKSPACE/$staging/scripts/fetch-resource" ./tools/fetch-resource/cmd/fetch-resource)
+            chmod 0755 "$staging/scripts/fetch-openflare-data.sh" "$staging/scripts/fetch-resource"
             printf '%s\n' "$VERSION" > "$staging/VERSION"
             (cd "$staging" && sha256sum openflare-edge scripts/install-openflare-edge.sh > SHA256SUMS)
             tar -C dist -czf "dist/${name}.tar.gz" "$name"

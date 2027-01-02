@@ -74,6 +74,7 @@ COPY cmd/ ./cmd/
 COPY components/shared/edgeassets/ ./components/shared/edgeassets/
 COPY internal/ ./internal/
 COPY pkg/ ./pkg/
+COPY tools/fetch-resource/ ./tools/fetch-resource/
 COPY --from=frontend-builder /workspace/frontend/out ./internal/router/root/dist
 
 ARG TARGETOS=linux
@@ -90,19 +91,27 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/${TARGETARCH}/openflare-server \
       ./cmd/server/main.go
 
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS netintel-fetcher
+FROM --platform=$BUILDPLATFORM golang:alpine AS netintel-fetcher
 
 ARG BUNDLE_NETINTEL=true
 ARG NETINTEL_GEOIP_SOURCE=fyralabs
 
-RUN apk add --no-cache bash ca-certificates coreutils curl gzip pigz
+ENV GOTOOLCHAIN=""
+
+RUN apk add --no-cache ca-certificates git
 
 WORKDIR /workspace
-COPY scripts/fetch-netintel-dbs.sh ./scripts/fetch-netintel-dbs.sh
+COPY go.mod go.sum ./
+COPY tools/fetch-resource/ ./tools/fetch-resource/
 
-RUN mkdir -p /out/netintel && \
+RUN --mount=type=bind,source=docker/go-toolchain.sh,target=/tmp/go-toolchain.sh \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/netintel && \
     if [ "${BUNDLE_NETINTEL}" = "true" ]; then \
-      NETINTEL_OUT_DIR=/out/netintel NETINTEL_GEOIP_SOURCE="${NETINTEL_GEOIP_SOURCE}" bash ./scripts/fetch-netintel-dbs.sh; \
+      sh /tmp/go-toolchain.sh && \
+      CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/fetch-resource ./tools/fetch-resource/cmd/fetch-resource && \
+      /tmp/fetch-resource --out-dir /out/netintel --preset all --geoip-source "${NETINTEL_GEOIP_SOURCE}" --write-manifest; \
     fi
 
 FROM runtime-base

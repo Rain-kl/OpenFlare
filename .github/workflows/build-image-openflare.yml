@@ -73,6 +73,7 @@ jobs:
                 go.mod \
                 go.sum \
                 scripts/fetch-openflare-data.sh \
+                tools/fetch-resource/ \
                 docker/Dockerfile \
                 docker/go-toolchain.sh \
                 .dockerignore \
@@ -226,8 +227,18 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          sparse-checkout: scripts/fetch-openflare-data.sh
+          sparse-checkout: |
+            go.mod
+            go.sum
+            scripts/fetch-openflare-data.sh
+            tools/fetch-resource
           sparse-checkout-cone-mode: false
+
+      - name: Setup Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Restore NetIntel cache
         id: netintel-cache
@@ -235,7 +246,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: dist/netintel
-          key: netintel-${{ needs.prepare.outputs.netintel_day }}-${{ hashFiles('scripts/fetch-openflare-data.sh') }}
+          key: netintel-${{ needs.prepare.outputs.netintel_day }}-${{ hashFiles('scripts/fetch-openflare-data.sh', 'tools/fetch-resource/**/*.go') }}
 
       - name: Download NetIntel databases
         if: needs.prepare.outputs.use_netintel_cache != 'true' || steps.netintel-cache.outputs.cache-hit != 'true'
@@ -277,6 +288,7 @@ jobs:
             components/shared/edgeassets
             internal
             pkg
+            tools/fetch-resource
             go.mod
             go.sum
             docker/Dockerfile

@@ -173,8 +173,17 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            go.mod
+            go.sum
             scripts/fetch-openflare-data.sh
+            tools/fetch-resource
           sparse-checkout-cone-mode: false
+
+      - name: Setup Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Fetch open GeoIP / ASN / bgp.tools databases
         run: bash scripts/fetch-openflare-data.sh --out-dir dist/netintel --preset all --write-manifest
