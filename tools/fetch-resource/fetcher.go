@@ -46,6 +46,7 @@ const (
 	gzipHeaderLen        = 2
 	bz2VerifyBufSize     = 512
 	mmdbMinSizeBytes     = 1024
+	mmdbMetadataMaxBytes = 128 * 1024
 
 	licenseGeoLite2 = "CC BY-SA 4.0 / MaxMind GeoLite2 EULA"
 	licenseSapics   = "PDDL-1.0 (sapics/ip-location-db)"
@@ -131,6 +132,7 @@ type DownloadRequest struct {
 	Retries        int
 	RetryDelay     time.Duration
 	ExpectedSHA256 string
+	// EnsureGzip hashes the compressed output bytes when combined with ExpectedSHA256.
 	EnsureGzip     bool
 	VerifyGzip     bool
 	VerifyBzip2    bool
@@ -361,7 +363,8 @@ func downloadFileOnce(ctx context.Context, req DownloadRequest, limit int64, fil
 		_ = os.Remove(tmpPath)
 	}
 
-	limited := io.LimitReader(resp.Body, limit)
+	// Read limit+1 bytes so oversized responses fail instead of silently truncating.
+	limited := io.LimitReader(resp.Body, limit+1)
 	hasher := sha256.New()
 	multiOut := io.MultiWriter(file, hasher)
 
@@ -389,6 +392,10 @@ func downloadFileOnce(ctx context.Context, req DownloadRequest, limit int64, fil
 	if err != nil {
 		cleanupTmp()
 		return DownloadResult{}, err
+	}
+	if written > limit {
+		cleanupTmp()
+		return DownloadResult{}, fmt.Errorf("download from %s exceeds max size limit of %d bytes", req.URL, limit)
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(tmpPath)
@@ -468,18 +475,21 @@ func FetchAssets(ctx context.Context, opts BatchOptions) (*BatchResult, error) {
 		client = NewHTTPClient(opts.Timeout)
 	}
 
-	var checksums map[string]string
+	var (
+		checksums    map[string]string
+		checksumsErr error
+	)
 	if opts.VerifySHA256 {
-		checksums, err = FetchChecksums(ctx, baseURL, DownloadRequest{
+		checksums, checksumsErr = FetchChecksums(ctx, baseURL, DownloadRequest{
 			Client:     client,
 			UserAgent:  opts.UserAgent,
 			Timeout:    opts.Timeout,
 			Retries:    opts.Retries,
 			RetryDelay: opts.RetryDelay,
 		})
-		if err != nil {
+		if checksumsErr != nil {
 			if !opts.KeepExisting {
-				return nil, err
+				return nil, checksumsErr
 			}
 			// When KeepExisting is enabled (e.g., host installers), allow per-file fallback to existing files.
 			checksums = nil
@@ -487,12 +497,19 @@ func FetchAssets(ctx context.Context, opts BatchOptions) (*BatchResult, error) {
 	}
 
 	result := &BatchResult{}
-	var manifest *Manifest
+	requestedGeoIPSource := strings.ToLower(strings.TrimSpace(opts.GeoIPSource))
+	var (
+		manifest        *Manifest
+		manifestExisted bool
+		prevGeoIPSource string
+	)
 	if opts.WriteManifest {
-		manifest = &Manifest{
-			GeneratedAtUnix: time.Now().UTC().Unix(),
-			GeoIPSource:     strings.ToLower(strings.TrimSpace(opts.GeoIPSource)),
-			Datasets:        make(map[string]ManifestEntry, len(assets)),
+		manifest, manifestExisted = LoadManifest(opts.OutDir)
+		prevGeoIPSource = manifest.GeoIPSource
+		if requestedGeoIPSource != "" {
+			manifest.GeoIPSource = requestedGeoIPSource
+		} else if manifest.GeoIPSource == "" {
+			manifest.GeoIPSource = inferGeoIPSourceFromAssets(assets)
 		}
 	}
 
@@ -514,7 +531,7 @@ func FetchAssets(ctx context.Context, opts BatchOptions) (*BatchResult, error) {
 					result.Kept = append(result.Kept, asset)
 					continue
 				}
-				return nil, fmt.Errorf("SHA256SUMS unavailable for %s", asset)
+				return nil, fmt.Errorf("SHA256SUMS unavailable for %s: %w", asset, checksumsErr)
 			}
 			var ok bool
 			expected, ok = checksums[asset]
@@ -565,7 +582,7 @@ func FetchAssets(ctx context.Context, opts BatchOptions) (*BatchResult, error) {
 						SizeBytes:     dlRes.SizeBytes,
 						FetchedAtUnix: nowUnix,
 					}
-					if manifest.GeoIPSource == "" && meta.GeoIPSource != "" {
+					if requestedGeoIPSource == "" && meta.GeoIPSource != "" {
 						manifest.GeoIPSource = meta.GeoIPSource
 					}
 				}
@@ -577,18 +594,29 @@ func FetchAssets(ctx context.Context, opts BatchOptions) (*BatchResult, error) {
 		if manifest.GeoIPSource == "" {
 			manifest.GeoIPSource = "fyralabs"
 		}
-		manifest.GeneratedAtUnix = nowUnix
-		filePerm := opts.FilePerm
-		if filePerm == 0 {
-			filePerm = DefaultFilePerm
-		}
-		if err := WriteManifestAtomic(opts.OutDir, manifest, filePerm); err != nil {
-			return result, err
+		if len(result.Updated) > 0 || !manifestExisted || manifest.GeoIPSource != prevGeoIPSource {
+			manifest.GeneratedAtUnix = nowUnix
+			filePerm := opts.FilePerm
+			if filePerm == 0 {
+				filePerm = DefaultFilePerm
+			}
+			if err := WriteManifestAtomic(opts.OutDir, manifest, filePerm); err != nil {
+				return result, err
+			}
 		}
 		result.Manifest = manifest
 	}
 
 	return result, nil
+}
+
+func inferGeoIPSourceFromAssets(assets []string) string {
+	for _, asset := range assets {
+		if meta, ok := LookupAssetMeta(asset); ok && meta.GeoIPSource != "" {
+			return meta.GeoIPSource
+		}
+	}
+	return ""
 }
 
 func resolveAssets(preset, geoIPSource string, extra []string) ([]string, error) {
@@ -681,7 +709,9 @@ func doGetWithRetry(ctx context.Context, req DownloadRequest) (*http.Response, e
 			Status:     resp.Status,
 			URL:        req.URL,
 		}
-		if statusErr.IsForbidden() || statusErr.IsRateLimited() {
+		if statusErr.StatusCode >= http.StatusBadRequest &&
+			statusErr.StatusCode < http.StatusInternalServerError &&
+			statusErr.StatusCode != http.StatusRequestTimeout {
 			return nil, statusErr
 		}
 		lastErr = statusErr
@@ -736,20 +766,33 @@ func VerifyBzip2File(path string) error {
 	return err
 }
 
-// VerifyMMDBFile validates minimum size and presence of the MaxMind metadata marker.
+// VerifyMMDBFile validates minimum size and presence of the MaxMind metadata marker in the trailing 128 KiB.
 func VerifyMMDBFile(path string) error {
-	info, err := os.Stat(path)
+	file, err := os.Open(path) //nolint:gosec // caller-supplied path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
 	if err != nil {
 		return err
 	}
 	if info.Size() < mmdbMinSizeBytes {
 		return fmt.Errorf("file size %d is smaller than %d bytes", info.Size(), mmdbMinSizeBytes)
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // caller-supplied path
-	if err != nil {
+	tailSize := info.Size()
+	if tailSize > mmdbMetadataMaxBytes {
+		tailSize = mmdbMetadataMaxBytes
+		if _, err := file.Seek(info.Size()-tailSize, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	tail := make([]byte, tailSize)
+	if _, err := io.ReadFull(file, tail); err != nil {
 		return err
 	}
-	if !bytes.Contains(data, mmdbMetadataMarker) {
+	if !bytes.Contains(tail, mmdbMetadataMarker) {
 		return errors.New("missing MaxMind MMDB metadata marker")
 	}
 	return nil

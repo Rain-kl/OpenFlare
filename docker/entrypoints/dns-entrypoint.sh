@@ -12,7 +12,9 @@ if [ -z "$controller_url" ]; then
 fi
 
 cache_dir="${OPENFLARE_DNS_CACHE_DIR:-/var/lib/openflare-dns}"
+cache_dir="${cache_dir%/}"
 geoip_dir="${OPENFLARE_DNS_GEOIP_DIR:-${cache_dir}/geoip}"
+geoip_dir="${geoip_dir%/}"
 bundled_geoip_dir="/usr/share/openflare-dns/geoip"
 listen_addr="${OPENFLARE_DNS_LISTEN:-0.0.0.0:5353}"
 

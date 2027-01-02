@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	fetchresource "github.com/Rain-kl/OpenFlare/tools/fetch-resource"
 )
@@ -60,7 +59,7 @@ func main() {
 		outDir        = flag.String("out-dir", defaultOutDir, "Output directory (env: OPENFLARE_DATA_OUT_DIR)")
 		baseURL       = flag.String("base-url", envOrDefault("OPENFLARE_DATA_BASE_URL", fetchresource.DefaultBaseURL), "Release download base URL")
 		preset        = flag.String("preset", envOrDefault("OPENFLARE_DATA_PRESET", ""), "Asset preset: dns-geoip | edge-geoip | sapics | bgptools | netintel | netintel-sapics | all")
-		geoIPSource   = flag.String("geoip-source", envOrDefault("NETINTEL_GEOIP_SOURCE", "fyralabs"), "GeoIP source variant for netintel/all preset: fyralabs | sapics")
+		geoIPSource   = flag.String("geoip-source", envOrDefault("NETINTEL_GEOIP_SOURCE", ""), "GeoIP source variant for netintel/all preset: fyralabs | sapics")
 		userAgent     = flag.String("user-agent", envOrDefault("OPENFLARE_DATA_UA", fetchresource.DefaultUserAgent), "HTTP User-Agent header")
 		writeManifest = flag.Bool("write-manifest", envBool("OPENFLARE_DATA_WRITE_MANIFEST", false), "Write manifest.json compatible with OpenFlare NetIntel")
 		keepExisting  = flag.Bool("keep-existing", envBool("OPENFLARE_DATA_KEEP_EXISTING", false), "Keep existing non-empty local files if download fails")
@@ -77,9 +76,11 @@ func main() {
 
 	verifySHA := *verify && !*noVerify
 
+	normalizedPreset := strings.ToLower(strings.TrimSpace(*preset))
+	useSapicsOverride := strings.EqualFold(*geoIPSource, "sapics") || normalizedPreset == "sapics" || normalizedPreset == "netintel-sapics"
 	urlOverrides := make(map[string]string)
 	if v := strings.TrimSpace(os.Getenv("GEOIP_MMDB_URL")); v != "" {
-		if strings.EqualFold(*geoIPSource, "sapics") || *preset == "sapics" || *preset == "netintel-sapics" {
+		if useSapicsOverride {
 			urlOverrides["sapics-country.mmdb"] = v
 		} else {
 			urlOverrides["GeoLite2-Country.mmdb"] = v
@@ -89,7 +90,7 @@ func main() {
 		urlOverrides["GeoLite2-City.mmdb"] = v
 	}
 	if v := strings.TrimSpace(os.Getenv("GEOIP_ASN_MMDB_URL")); v != "" {
-		if strings.EqualFold(*geoIPSource, "sapics") || *preset == "sapics" || *preset == "netintel-sapics" {
+		if useSapicsOverride {
 			urlOverrides["sapics-asn.mmdb"] = v
 		} else {
 			urlOverrides["GeoLite2-ASN.mmdb"] = v
@@ -100,10 +101,8 @@ func main() {
 		urlOverrides[strings.TrimSpace(name)] = strings.TrimSpace(url)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout+time.Minute)
-	defer cancel()
-
-	res, err := fetchresource.FetchAssets(ctx, fetchresource.BatchOptions{
+	// Rely on per-request HTTP timeout on the client rather than cutting off multi-file batches prematurely.
+	res, err := fetchresource.FetchAssets(context.Background(), fetchresource.BatchOptions{
 		BaseURL:          *baseURL,
 		OutDir:           *outDir,
 		Preset:           *preset,

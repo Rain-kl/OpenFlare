@@ -98,7 +98,7 @@ ARG NETINTEL_GEOIP_SOURCE=fyralabs
 
 ENV GOTOOLCHAIN=""
 
-RUN apk add --no-cache ca-certificates git
+RUN apk add --no-cache ca-certificates
 
 WORKDIR /workspace
 COPY go.mod go.sum ./

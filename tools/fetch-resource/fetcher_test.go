@@ -10,11 +10,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ func TestDownloadFileVerifyAndRetryPolicy(t *testing.T) {
 
 	var transientCalls atomic.Int32
 	var forbiddenCalls atomic.Int32
+	var notFoundCalls atomic.Int32
 	var redirectUAs []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,9 @@ func TestDownloadFileVerifyAndRetryPolicy(t *testing.T) {
 		case "/forbidden":
 			forbiddenCalls.Add(1)
 			http.Error(w, "forbidden", http.StatusForbidden)
+		case "/missing":
+			notFoundCalls.Add(1)
+			http.Error(w, "not found", http.StatusNotFound)
 		default:
 			http.NotFound(w, r)
 		}
@@ -99,6 +105,30 @@ func TestDownloadFileVerifyAndRetryPolicy(t *testing.T) {
 	}
 	if forbiddenCalls.Load() != 1 {
 		t.Fatalf("expected no retry on 403, got %d calls", forbiddenCalls.Load())
+	}
+
+	// HTTP 404 must not retry.
+	_, err = DownloadFile(context.Background(), DownloadRequest{
+		URL:        srv.URL + "/missing",
+		Dest:       filepath.Join(dir, "missing.mmdb"),
+		Retries:    3,
+		RetryDelay: time.Millisecond,
+	})
+	if err == nil || notFoundCalls.Load() != 1 {
+		t.Fatalf("expected single 404 attempt without retry, got err=%v calls=%d", err, notFoundCalls.Load())
+	}
+
+	// Oversized response must fail instead of silently truncating.
+	_, err = DownloadFile(context.Background(), DownloadRequest{
+		URL:      srv.URL + "/mmdb",
+		Dest:     filepath.Join(dir, "oversized.mmdb"),
+		MaxBytes: 100,
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeds max size limit") {
+		t.Fatalf("expected max size limit error, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "oversized.mmdb")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected oversized destination file not to be created")
 	}
 
 	// SHA mismatch removes temp file and keeps existing file intact.
@@ -223,5 +253,73 @@ func TestFetchAssetsChecksumsAndManifest(t *testing.T) {
 		Assets:  []string{"../evil.mmdb"},
 	}); err == nil {
 		t.Fatal("expected traversal asset name error")
+	}
+
+	// Preserves existing manifest entries when subsequent run skips fresh files or keeps existing ones.
+	existingEntry := ManifestEntry{
+		Filename:      "bgptools-tags.txt",
+		SourceURL:     srv.URL + "/bgptools-tags.txt",
+		License:       licenseBGPTools,
+		SHA256:        strings.Repeat("b", 64),
+		SizeBytes:     42,
+		FetchedAtUnix: 123,
+	}
+	m.Datasets["bgptools_tags"] = existingEntry
+	if err := WriteManifestAtomic(dir, &m, DefaultFilePerm); err != nil {
+		t.Fatalf("seed manifest: %v", err)
+	}
+	res2, err := FetchAssets(context.Background(), BatchOptions{
+		BaseURL:       srv.URL,
+		OutDir:        dir,
+		Preset:        "sapics",
+		VerifySHA256:  true,
+		WriteManifest: true,
+		MaxAge:        time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("second FetchAssets failed: %v", err)
+	}
+	if len(res2.Skipped) != 2 || len(res2.Updated) != 0 {
+		t.Fatalf("expected 2 skipped and 0 updated, got %+v", res2)
+	}
+	after, _ := LoadManifest(dir)
+	if after.Datasets["bgptools_tags"].SHA256 != existingEntry.SHA256 || len(after.Datasets) != 3 {
+		t.Fatalf("expected existing manifest entries preserved, got %+v", after.Datasets)
+	}
+
+	// Wrapped SHA256SUMS error retains HTTP status details when missing file cannot fall back.
+	noSumDir := t.TempDir()
+	_, err = FetchAssets(context.Background(), BatchOptions{
+		BaseURL:      srv.URL + "/no-sums",
+		OutDir:       noSumDir,
+		Preset:       "sapics",
+		VerifySHA256: true,
+		KeepExisting: true,
+	})
+	var statusErr *HTTPStatusError
+	if err == nil || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected wrapped 404 HTTPStatusError for missing SHA256SUMS, got %v", err)
+	}
+}
+
+func TestVerifyMMDBFileTailWindow(t *testing.T) {
+	dir := t.TempDir()
+
+	valid := filepath.Join(dir, "valid.mmdb")
+	validData := append(bytes.Repeat([]byte{0}, mmdbMetadataMaxBytes+512), mmdbMetadataMarker...)
+	if err := os.WriteFile(valid, validData, 0o600); err != nil {
+		t.Fatalf("write valid mmdb: %v", err)
+	}
+	if err := VerifyMMDBFile(valid); err != nil {
+		t.Fatalf("expected valid MMDB tail marker to pass, got %v", err)
+	}
+
+	buried := filepath.Join(dir, "buried.mmdb")
+	buriedData := append(append([]byte{}, mmdbMetadataMarker...), bytes.Repeat([]byte{0}, mmdbMetadataMaxBytes+512)...)
+	if err := os.WriteFile(buried, buriedData, 0o600); err != nil {
+		t.Fatalf("write buried mmdb: %v", err)
+	}
+	if err := VerifyMMDBFile(buried); err == nil {
+		t.Fatal("expected marker beyond trailing 128 KiB window to fail")
 	}
 }
