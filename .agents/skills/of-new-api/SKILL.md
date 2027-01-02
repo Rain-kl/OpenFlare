@@ -157,10 +157,20 @@ internal/
 
 ---
 
+## API 客户端代码生成（TypeScript / Rust）
+
+- 纳入 `tools/codegen/api-clients.json` 的 tag 下所有未被 `excludePaths` 排除的 HTTP 接口，必须在 Handler 补齐唯一 `@ID`（及准确 `@Param` / `@Success 200`）。
+- 契约或注解变更后执行 `make swagger`，同步生成 `frontend/lib/services/generated/` 与 `components/shared/control-api/src/generated/`；严禁手改生成文件。
+- 配置规则：WebSocket 路由写入 `excludePaths`；需保留 `ETag` / 304 / Gzip / 流式解码控制的 Rust 接口写入 `rawResponsePaths`。
+- 扩面新域：在 `tools/codegen/api-clients.json` 追加一条配置并补齐对应 Handler 的 `@ID`；前端已接入域优先委托 `frontend/lib/services/generated/`（复用 `apiClient`），避免重复手写路径与请求封装。
+- 漂移门禁：`make code-check` 会执行 `go run ./tools/codegen/generate-api-clients -check`，发现过期文件会直接报错并提示运行 `make swagger`。
+
+---
+
 ## 质量验证门禁 (Quality Gates)
 
 每次新增或修改接口后，必须运行并验证以下各项：
 1. **自动授权许可**：`make license`（新增 Go 文件时自动添加许可头）
-2. **重新生成 Swagger 与自动化契约**：`make swagger`（生成 `api/swagger/*` 与 `internal/automationcontract/catalog.json`）
-3. **静态代码及风格检查**：`make code-check`（确保通过 golangci-lint 和前端 TS 检查）
+2. **重新生成 Swagger、自动化契约与 API 客户端**：`make swagger`（生成 `api/swagger/*`、`internal/automationcontract/catalog.json`、`frontend/lib/services/generated/` 与 `components/shared/control-api/src/generated/`）
+3. **静态代码及风格检查**：`make code-check`（含 golangci-lint、前端 TS 检查与 `generate-api-clients -check`）
 4. **自动化单元测试**：运行相关 `go test`（含 `./internal/automationcontract/... ./internal/apps/openflare/automation/... ./cmd/openflare/...`）确保 100% 通过

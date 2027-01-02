@@ -26,58 +26,23 @@
 
 ## 开发工作流
 
-以最小必要复杂度完成需求，同一业务职责只保留一套权威实现。先理解、再修改、再简化、最后验证；简单任务按比例执行，不额外创建计划或审查文档。
+以最小必要复杂度完成需求，同一业务职责只保留一套权威实现。先理解、再修改、再简化、最后验证；简单任务按比例执行。
 
-### 1. 编码前：明确目标与最简方案
+### 1. 编码前
+- 确认任务类型、目标行为、应保留行为与验收条件；阅读匹配 Skills、现有实现、调用方、测试与 `git status --short`，记录工作区基线。
+- 不凭空假定需求或行为；存在会影响方向、公共契约或数据安全的歧义时先向用户确认。
+- 优先直接修改、合并或删除现有实现。替换/删除功能时，识别旧入口、调用方、注册项、配置、类型、组件、文案、依赖与测试的退役范围。
+- 以最新 canary 实际存在的功能/契约判断发布状态：未发版直接替换（不留兼容层）；已发布保留必要兼容性，除非用户要求破坏性变更；无法确认不得假定未发版。
 
-- 判断任务属于新增、替换、删除、修复、等价重构或性能优化；明确目标行为、应保留行为与可验证的验收条件。复杂任务给出简短步骤及各步验证方式。
-- 阅读匹配任务的项目 Skills、现有实现、调用方、测试与 `git status --short`；沿实际调用链定位职责归属，确认现有公共能力和局部惯例，记录本次改动前的工作区基线。
-- 不凭空假定需求、接口或运行时行为。先通过代码、测试和文档消除疑问；仍存在会影响实现方向、公共契约或数据安全的歧义时，说明关键假设与取舍，必要时向用户确认。
-- 先判断能否直接修改、合并或删除现有实现。若更简单的方案能满足同一验收条件，采用更简单的方案；不把局部需求扩大成全项目重构。
-- 替换或删除功能时，识别旧入口、实现、调用方、注册项、配置、类型、前端组件、文案、依赖及测试的退役范围，区分共享部分与废弃部分。
-- 以最新 canary 中实际存在的功能、契约及数据结构判断发布状态，而非仅凭文件是否存在。未发版功能直接替换，不保留历史兼容层或迁移路径；已发布功能保留实际需要的兼容性，除非用户明确要求破坏性变更。无法确认发布状态时不得假定未发版。
-- 将目标转化为可验证结果：修复 Bug 优先复现故障并验证修复；新增校验覆盖合法和非法输入；等价重构确认前后行为一致。按任务风险选择测试或其他可重复验证方式。
+### 2. 编码中
+- 优先减法式开发；功能替换在同一任务内退役旧实现，禁留双轨逻辑。
+- 修复根因，禁叠加特判、多重回退或旁路；同步清理本次变更导致的无引用代码、类型、路由、配置、翻译和依赖（不擅自清理无关历史死代码）。
+- 不做需求外扩展或假想抽象；仅在有真实复用、职责边界或复杂度收益时抽公共能力。新文件/模块/依赖须有独立职责。
+- 命名清晰、控制流直接、单一状态来源；延续项目既有风格，每处改动可追溯到当前需求。
 
-### 2. 编码中：减法式开发与精确修改
-
-- 优先删除、合并、直接修改、复用现有实现，再考虑新增。功能替换须在同一任务内退役旧实现，禁止保留仅为过渡而存在的新旧双轨逻辑。
-- 修复根因，禁止用叠加特判、多重回退、旁路实现掩盖旧逻辑问题。确有业务语义不同的分支、协议兼容或容错需求时，才保留独立实现。
-- 同步清理本次变更导致的无引用函数、类型、接口、组件、状态、路由、注册项、配置、翻译条目、导入和依赖。删除前检查动态注册、公开契约及共享引用；与任务无关的历史死代码仅记录，不擅自清理。
-- 不实现需求之外的功能，不为假想的扩展场景预留配置、插件接口或抽象层。仅在有真实复用、职责边界或复杂度收益时抽取公共能力、引入接口或使用设计模式；禁止无实际价值的包装器、转发函数、工厂与适配器。
-- 新文件、新模块、新依赖必须有独立职责和必要性；能在现有职责边界内自然完成的改动不另起炉灶。拆分文件以改善内聚性为目的，不能只是转移复杂度。
-- 使用清晰命名、直接控制流与单一状态来源。减少层层调用、参数转发、重复转换与派生状态，避免复杂表达式、嵌套三元运算和为了短小而合并不同职责。
-- 延续项目既有风格与技术规范。每处改动都应能追溯到当前需求；不顺手重构无关代码、修改注释或格式，不擅自改变公共契约、权限边界和未要求调整的行为。
-
-### 3. 编码后：强制简化审查
-
-实现完成且提交前，直接审查本次完整 diff 及其受影响调用链，从以下三个维度发现并修复问题，不能只列出建议就结束任务：
-
-| 维度 | 审查与处理 |
-| :--- | :--- |
-| 复用 | 查找已有同职责实现与工具；消除重复计算、校验、查询、状态和业务规则；稳定的共同逻辑才合并，避免为表面相似的代码引入复杂抽象。 |
-| 质量 | 去除无效中间层、无用参数、临时变量与不可达分支；降低嵌套、缩短调用链、明确数据流和职责；保留解释非显然设计意图的注释。 |
-| 效率 | 消除重复遍历、查询、分配、序列化、IO、异步等待及不必要的渲染；只做收益明确且不改变目标行为的优化，不引入推测性缓存或并发机制。 |
-
-- 搜索旧功能名称、入口、配置 key、类型及引用，确认应退役的实现已清理；编译成功不代表不存在废弃代码。
-- 简化必须保持目标行为及未要求变更的输出、错误语义、日志、校验、副作用、数据格式、异步顺序和边界条件。可读性、正确性和既有架构优先于机械减少行数或追求去重；不为简化跨越模块边界。
-- 审查范围限于本次改动及退役所必需的依赖链。仅审查任务不得直接修改代码；开发任务则直接完成必要精简，不将清理留给下一次任务。
-- 更新行为测试以覆盖新实现及关键回归场景；删除仅服务于已退役行为的测试，保留有效的契约、安全和边界测试。
-- 回读修改后的调用路径，验证类型、异步行为和边界条件；若简化后出现行为偏移，纠正后重新验证。
-
-### 4. 代码规模审查门槛
-
-| 任务类型 | 默认目标 |
-| :--- | :--- |
-| 功能替换、等价重构、简化 | 手写生产代码净增量 ≤ 0 |
-| 删除功能 | 完整退役旧职责，生产代码净减少 |
-| Bug 修复 | 最小必要修改，避免叠加绕行逻辑 |
-| 新增功能 | 最小必要增量，优先复用 |
-| 性能优化 | 以可验证的性能收益与维护成本判断 |
-
-- 提交前检查 `git diff --stat`、`git diff --numstat`、`git diff --cached --stat`、`git diff --cached --numstat` 及本次新增的未跟踪文件；相对任务开始时的工作区基线统计自身改动，排除原有变更与暂存/未暂存的重复计数。
-- 分别统计手写生产代码、测试、文档、生成文件和锁文件；重命名与移动按实际内容变化评估。净变化 = 新增行数 − 删除行数。
-- 功能替换、等价重构或简化的生产代码净增量为正时，必须再次寻找旧实现残留、重复能力、过度抽象和更直接的实现，实际完成可行的精简后重新统计。仍需增长时，说明具体新增行为、必要约束或结构收益及其不可省略的原因。
-- 同时关注文件数量、职责数量、调用深度、分支、状态及依赖变化。行数是审查信号，禁止通过压缩格式、删除必要注释、测试、错误处理、安全检查，或将复杂度转移到生成代码来达标。
+### 3. 编码后简化与规模审查
+- 审查完整 diff 及受影响调用链：**复用**（合并稳定重复逻辑）、**质量**（删无效中间层/无用参数/不可达分支，降嵌套）、**效率**（消除重复遍历/查询/IO/渲染）。搜索旧名称/key 确认已退役；保留必要注释、校验、错误处理与行为语义。
+- 默认规模目标：替换/重构/简化 → 手写生产代码净增量 ≤ 0；删除 → 净减少；Bug 修复 → 最小修改；新增 → 最小增量。提交前检查 `git diff --stat`/`--numstat`（区分生产/测试/文档/生成文件）；正增长时须说明不可省略的原因。
 
 
 ### Git、文档与 Changelog
@@ -133,7 +98,7 @@
 
 ### Handler、API 响应与中间件
 - **职责分离**：Handler 仅做参数绑定 → 调 logic / 控制面模块用例 → 返回 `response.OK` / `OKNil` / `Abort*`，且必须具备完整 Swagger 注释（`@Success 200` 用具体类型或 `response.Any`，声明所有 `@Failure`）。`logics.go` 与控制面用例接收 `context.Context` 并返回 `(res, error)`，**严禁**依赖 `*gin.Context` 或调用 `Abort*` / `c.JSON`（参考 `internal/apps/user/logics.go`）。
-- **API 客户端代码生成**：纳入 `tools/codegen/api-clients.json` 的 tag 下所有 HTTP 接口必须在 Handler 补齐唯一 `@ID`（及准确 `@Param` / `@Success 200`），变更契约后执行 `make swagger` 同步生成 `frontend/lib/services/generated/` 与 `components/shared/control-api/src/generated/`（严禁手改生成文件，由 `go run ./tools/codegen/generate-api-clients -check` 与 `make code-check` 守卫）。WebSocket 路由写入 `excludePaths`，需保留 `ETag`/304/Gzip/流式解码控制的 Rust 接口写入 `rawResponsePaths`；扩面新域只需在 `api-clients.json` 追加配置并补齐 `@ID`。
+- **API 客户端代码生成**：改动 `tools/codegen/api-clients.json` 所列 tag 的后端契约或扩面新域时，先读 `of-new-api` skill 并运行 `make swagger`；严禁手改 `generated/`（由 `make code-check` 守卫）。
 - **响应信封**：统一 `{ "error_msg": "", "data": ... }`，分页 `{ total, results }`（超大数据集可用游标分页）。成功固定 HTTP 200；失败仅允许 `response.Abort*`（见 `/internal/shared/response/abort.go`）+ `errs.go` camelCase 常量 + `ErrorHandlerMiddleware`，严禁暴露底层驱动错误/堆栈、手写 `gin.H` 或 `c.JSON(..., response.Err(...))`。
 - **中间件**：全局挂载 `gin.Recovery()`、`otelgin`、日志、session；鉴权错误同守响应规范（`oauth.LoginRequired()` → Unauthorized；`admin.LoginAdminRequired()` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
 
@@ -171,11 +136,11 @@
 ### 公共工具、Service 与副作用
 - **工具复用**：统一使用 `frontend/lib/utils.ts`（`getErrorMessage`、`copyTextToClipboard`、`safeRedirectTarget`、`formatDateTime`）、`usePublicConfig()`、`parseMenuDisplayConfig`（`openflare-nav.ts`）、`getApiBaseUrl()`；禁止重复封装、在 `<RequireAdminAuth>` 内重复写鉴权跳转，或删除后用 `window.location.href` 刷新（改用 `router.replace`/`push`）。
 - **副作用红线**：禁止在模块顶层执行 `setInterval` 等持久副作用（须在读写路径惰性清理，防污染单测导入）。
-- **Services**：按 `frontend/lib/services/<name>/{types.ts, <name>.service.ts, index.ts}` 组织（OpenFlare 业务放 `services/openflare/` 并由 `services/index.ts` 统一透出并注册到 `services`）。继承 `BaseService`，领域类型必须放 `types.ts`；已纳入 `tools/codegen/api-clients.json` 的域优先委托 `frontend/lib/services/generated/`（复用 `apiClient`），避免重复手写路径与请求封装；传入 `queryFn`/`mutationFn` 时须用箭头函数 `(p) => XxxService.create(p)` 防止丢失静态方法 `this`。
+- **Services**：按 `frontend/lib/services/<name>/{types.ts, <name>.service.ts, index.ts}` 组织（OpenFlare 业务放 `services/openflare/` 并经 `services/index.ts` 注册）；继承 `BaseService`，领域类型放 `types.ts`；已接入域优先复用 `frontend/lib/services/generated/`；传给 `queryFn`/`mutationFn` 用箭头函数保留 `this`。
 
 ### 国际化、文案与校验
 - **i18n**：基于 `next-intl`（无 URL 前缀），支持 `zh-CN`、`en`、`ru`（默认 `en`）。严禁组件硬编码文案；仅修改 `frontend/messages/fragments/` 下各模块文件，根 JSON 通过 `node scripts/merge-i18n-fragments.mjs` 生成，禁止手改。
 - **文案风格**：三语文案同步校对，统一采用正式、客观、克制的专业书面语（英文/俄文禁用 `you've` 等缩写及对话腔），并用 `Humanizer` skill 润色，保持占位符与富文本标签一致。
-- **禁止在测试里通过显示名定位组件**：严禁在测试中通过显示名定位组件或交互控件（禁止使用 `getByRole(..., { name })`、`findByRole(..., { name })`、`queryByRole(..., { name })`、`getByLabelText`、`getByPlaceholderText`、`getByTitle`、`getByAltText`，以及通过 `getByText` / `textContent` 查找可点击/可输入目标）；组件定位统一使用稳定的 `data-testid`（必要时配合 `within()` 限定作用域）。仅可在结构化定位后断言渲染出的业务数据或状态文本，且禁止在定位器中硬编码本地化文案（受 `pnpm check:test-locators` 门禁检查）。
+- **测试定位器**：禁止通过显示名定位组件或控件，统一使用稳定 `data-testid` 或结构化选择器（由 `pnpm check:test-locators` 阻断）。
 - **测试基建规范**：jsdom 缺失的全局 DOM API（如 `scrollIntoView`、`hasPointerCapture`、`Range.prototype.getClientRects` 等）统一收口在 `frontend/tests/setup.ts`，严禁在单个 `it()` 用例内临时给全局原型打补丁；测试消息上下文优先基于完整 locale 词典扩展，避免手写残缺 `messages` 引发 `MISSING_MESSAGE`。
 - **前端验证**：动画组件测试包裹 `<MotionConfig reducedMotion="always">`，动态文案断言用 `getRuntimeTranslator()` 或 `createTranslator`。在 `frontend/` 下按改动范围执行：`pnpm vitest run <相关测试>`、`pnpm exec tsc --noEmit --jsx preserve`、`pnpm check:i18n`、`pnpm check:test-locators`、`pnpm lint`、`pnpm format:check`；**修改 `frontend/messages/`、公共 UI 组件或共享测试基建时，必须跑全量 `pnpm vitest run`**；涉及路由/构建/公共基建时跑 `pnpm build`（低 `pids.max` 容器用 `taskset -c 0-3 pnpm build`）。
