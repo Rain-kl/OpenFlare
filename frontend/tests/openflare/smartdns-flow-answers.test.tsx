@@ -55,6 +55,7 @@ it('loads only the summary for routing edits and hides cached impact after rever
     ...buildPolicyPayload(createPolicyDraft()),
     id: 7,
     name: 'Shared',
+    enabled: true,
   });
   const group = {
     id: 1,
@@ -328,4 +329,26 @@ it('simulates both address families and renders the actual CNAME on the access h
   } finally {
     simulate.mockRestore();
   }
+});
+
+it('fills the simulator client IP from a preset and keeps manual edits', async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  queryClient.setQueryData([...smartdnsQueryKey, 'policies'], []);
+  render(
+    <NextIntlClientProvider locale='zh-CN' messages={messages} timeZone='UTC'>
+      <QueryClientProvider client={queryClient}>
+        <SmartDNSSimulatorDrawer open onOpenChange={vi.fn()} />
+      </QueryClientProvider>
+    </NextIntlClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByTestId('sim-client-ip-preset'));
+  await user.click(screen.getByTestId('sim-client-ip-preset-1.1.1.1'));
+  expect(screen.getByTestId('sim-client-ip')).toHaveValue('1.1.1.1');
+  fireEvent.change(screen.getByTestId('sim-client-ip'), {
+    target: { value: '203.0.113.7' },
+  });
+  expect(screen.getByTestId('sim-client-ip')).toHaveValue('203.0.113.7');
 });
