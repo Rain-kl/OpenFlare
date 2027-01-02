@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Expand, Loader2, Pencil, Save } from 'lucide-react';
+import { Loader2, Save } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -26,11 +25,12 @@ import { OptionService } from '@/lib/services/openflare';
 
 import { useTranslations } from 'next-intl';
 
+import { ResponsePagePreviewCard } from './response-page-preview-card';
 import {
-  defaultErrorPageFields,
   invalidateResponseQueries,
   KEY_ENABLED,
   KEY_GET_ONLY,
+  KEY_HTML,
   KEY_STATUS_CODES,
   mapOptionsToErrorFields,
   type ErrorPageFields,
@@ -45,7 +45,9 @@ export function ErrorPageTab({
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
 
-  const [fields, setFields] = useState<ErrorPageFields>(defaultErrorPageFields);
+  const [fields, setFields] = useState<ErrorPageFields>(() =>
+    mapOptionsToErrorFields(optionMap),
+  );
   const [tagError, setTagError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,9 +55,10 @@ export function ErrorPageTab({
     setTagError(null);
   }, [optionMap]);
 
+  const savedHtml = optionMap[KEY_HTML] ?? '';
   const previewSrcDoc = useMemo(
-    () => previewOriginErrorPageHTML(fields.html),
-    [fields.html],
+    () => previewOriginErrorPageHTML(savedHtml),
+    [savedHtml],
   );
 
   /** 仅保存策略项 */
@@ -182,37 +185,13 @@ export function ErrorPageTab({
         </CardContent>
       </Card>
 
-      <Card className='border-dashed shadow-none overflow-hidden'>
-        <CardHeader className='flex flex-row items-start justify-between gap-3 space-y-0'>
-          <div className='space-y-1.5'>
-            <CardTitle className='text-base'>{t('pagePreview')}</CardTitle>
-          </div>
-          <div className='flex shrink-0 flex-wrap gap-2'>
-            <Button variant='outline' size='sm' asChild>
-              <Link href='/responses/error-page/preview'>
-                <Expand className='size-3.5' />
-                {t('preview')}
-              </Link>
-            </Button>
-            <Button size='sm' asChild>
-              <Link href='/responses/error-page/edit'>
-                <Pencil className='size-3.5' />
-                {t('edit')}
-              </Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className='overflow-hidden rounded-md border bg-muted/30'>
-            <iframe
-              title={t('errorPagePreview')}
-              sandbox=''
-              srcDoc={previewSrcDoc}
-              className='h-[32rem] w-full bg-background'
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <ResponsePagePreviewCard
+        title={t('errorPagePreview')}
+        editLabel={t('editErrorHtml')}
+        previewPath='/responses/error-page/preview'
+        editPath='/responses/error-page/edit'
+        html={previewSrcDoc}
+      />
     </div>
   );
 }

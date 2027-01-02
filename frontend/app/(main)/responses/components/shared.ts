@@ -1,7 +1,4 @@
-import {
-  DEFAULT_ORIGIN_ERROR_PAGE_STATUS_TAGS,
-  parseStatusCodeTagsJSON,
-} from '@/lib/openflare/status-code-tags';
+import { parseStatusCodeTagsJSON } from '@/lib/openflare/status-code-tags';
 
 export const OPTIONS_QUERY_KEY = ['openflare', 'options'] as const;
 
@@ -24,13 +21,6 @@ export type ErrorPageFields = {
   html: string;
 };
 
-export const defaultErrorPageFields: ErrorPageFields = {
-  enabled: true,
-  getOnly: false,
-  statusCodes: [...DEFAULT_ORIGIN_ERROR_PAGE_STATUS_TAGS],
-  html: '',
-};
-
 export type WafBlockPageFields = {
   enabled: boolean;
   html: string;
@@ -45,12 +35,6 @@ export type OfflinePageFields = {
   enabled: boolean;
   html: string;
   domains: string[];
-};
-
-export const defaultOfflinePageFields: OfflinePageFields = {
-  enabled: false,
-  html: '',
-  domains: [],
 };
 
 export function optionsToMap(options: Array<{ key: string; value: string }>) {

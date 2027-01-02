@@ -14,7 +14,10 @@ export const DEFAULT_ORIGIN_ERROR_PAGE_HTML =
 export const ORIGIN_ERROR_PAGE_HTML_MAX_BYTES = 256 * 1024;
 
 export function effectiveOriginErrorPageHTML(html: string): string {
-  return html.trim() === '' ? DEFAULT_ORIGIN_ERROR_PAGE_HTML : html;
+  return html.trim() === ''
+    ? (getOriginErrorPageTemplate(DEFAULT_ORIGIN_ERROR_PAGE_TEMPLATE_ID)
+        ?.html ?? '')
+    : html;
 }
 
 export function previewOriginErrorPageHTML(

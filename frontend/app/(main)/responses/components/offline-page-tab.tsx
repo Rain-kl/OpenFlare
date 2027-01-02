@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Expand, Loader2, Pencil, Plus, Save, X } from 'lucide-react';
+import { Loader2, Plus, Save, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -26,9 +25,9 @@ import {
 
 import { useTranslations } from 'next-intl';
 
+import { ResponsePagePreviewCard } from './response-page-preview-card';
 import { ScopeDomainDialog } from './scope-domain-dialog';
 import {
-  defaultOfflinePageFields,
   invalidateResponseQueries,
   KEY_SW_DOMAINS,
   KEY_SW_ENABLED,
@@ -45,8 +44,8 @@ export function OfflinePageTab({
   const t = useTranslations('responses');
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
-  const [fields, setFields] = useState<OfflinePageFields>(
-    defaultOfflinePageFields,
+  const [fields, setFields] = useState<OfflinePageFields>(() =>
+    mapOptionsToOfflineFields(optionMap),
   );
   const [scopeOpen, setScopeOpen] = useState(false);
 
@@ -54,9 +53,10 @@ export function OfflinePageTab({
     setFields(mapOptionsToOfflineFields(optionMap));
   }, [optionMap]);
 
+  const savedHtml = optionMap[KEY_SW_HTML] ?? '';
   const previewSrcDoc = useMemo(
-    () => effectiveOfflinePageHTML(fields.html),
-    [fields.html],
+    () => effectiveOfflinePageHTML(savedHtml),
+    [savedHtml],
   );
 
   const zonesQuery = useQuery({
@@ -186,37 +186,13 @@ export function OfflinePageTab({
           </div>
         </CardContent>
       </Card>
-      <Card className='border-dashed shadow-none overflow-hidden'>
-        <CardHeader className='flex flex-row items-start justify-between gap-3 space-y-0'>
-          <div className='space-y-1.5'>
-            <CardTitle className='text-base'>{t('pagePreview')}</CardTitle>
-          </div>
-          <div className='flex shrink-0 flex-wrap gap-2'>
-            <Button variant='outline' size='sm' asChild>
-              <Link href='/responses/offline/preview'>
-                <Expand className='size-3.5' />
-                {t('preview')}
-              </Link>
-            </Button>
-            <Button size='sm' asChild>
-              <Link href='/responses/offline/edit'>
-                <Pencil className='size-3.5' />
-                {t('edit')}
-              </Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className='overflow-hidden rounded-md border bg-muted/30'>
-            <iframe
-              title={t('offlinePreview')}
-              sandbox=''
-              srcDoc={previewSrcDoc}
-              className='h-[32rem] w-full bg-background'
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <ResponsePagePreviewCard
+        title={t('offlinePreview')}
+        editLabel={t('editOfflineHtml')}
+        previewPath='/responses/offline/preview'
+        editPath='/responses/offline/edit'
+        html={previewSrcDoc}
+      />
       <ScopeDomainDialog
         open={scopeOpen}
         onOpenChange={setScopeOpen}

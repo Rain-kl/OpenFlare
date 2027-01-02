@@ -45,6 +45,7 @@ export function ResponsePagePreviewCard({
       <CardContent>
         <div className='relative overflow-hidden rounded-md border bg-muted/30'>
           <iframe
+            key={html}
             title={title}
             sandbox={sandbox}
             srcDoc={html}
