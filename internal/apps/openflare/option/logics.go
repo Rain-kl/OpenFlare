@@ -11,11 +11,14 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
 
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
@@ -96,20 +99,43 @@ func updateOptions(ctx context.Context, options []OpenFlareOption) error {
 	}
 
 	var networkQualityToggled *bool
-	for _, opt := range options {
-		value := opt.Value
-		if opt.Key == model.ConfigKeyNetworkQualityEnabled {
-			value = strings.TrimSpace(value)
-			enabled := value == "true"
-			networkQualityToggled = &enabled
-		}
-		if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, value); err != nil {
-			return fmt.Errorf("failed to update config %s: %w", opt.Key, err)
-		}
-		if opt.Key == model.ConfigKeyGeoIPProvider {
-			if err := geoip.RefreshRuntimeProvider(ctx); err != nil {
-				return err
+	refreshGeoIP := false
+	updatedKeys := make([]string, 0, len(options))
+	if err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		for _, opt := range options {
+			value := opt.Value
+			if opt.Key == model.ConfigKeyNetworkQualityEnabled {
+				value = strings.TrimSpace(value)
+				enabled := value == "true"
+				networkQualityToggled = &enabled
 			}
+			if opt.Key == model.ConfigKeyServerAddress {
+				if err := saveServerAddressOption(txCtx, value); err != nil {
+					return err
+				}
+				updatedKeys = append(updatedKeys, opt.Key)
+				continue
+			}
+			if err := settings.SaveOrUpdateBusinessSystemConfigInTx(txCtx, opt.Key, value); err != nil {
+				return fmt.Errorf("failed to update config %s: %w", opt.Key, err)
+			}
+			updatedKeys = append(updatedKeys, opt.Key)
+			if opt.Key == model.ConfigKeyGeoIPProvider {
+				refreshGeoIP = true
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, key := range updatedKeys {
+		if err := settings.InvalidateSystemConfigCache(ctx, key); err != nil {
+			logger.WarnF(ctx, "[Option] invalidate config cache %s failed: %v", key, err)
+		}
+	}
+	if refreshGeoIP {
+		if err := geoip.RefreshRuntimeProvider(ctx); err != nil {
+			return err
 		}
 	}
 
@@ -123,6 +149,34 @@ func updateOptions(ctx context.Context, options []OpenFlareOption) error {
 	}
 
 	return nil
+}
+
+func saveServerAddressOption(txCtx context.Context, value string) error {
+	existing, err := settings.LockSystemConfigByKey(txCtx, model.ConfigKeyServerAddress)
+	exists := err == nil
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("failed to lock config %s: %w", model.ConfigKeyServerAddress, err)
+	}
+	hasOIDC, err := cpsite.HasSiteOIDCRoutes(txCtx)
+	if err != nil {
+		return err
+	}
+	if hasOIDC {
+		origin, err := edgeconfig.SiteOIDCOrigin(value)
+		if err != nil {
+			return badRequestError("site_oidc requires an HTTPS server_address without a path")
+		}
+		value = origin
+	}
+	if !exists {
+		return settings.CreateSystemConfig(txCtx, &model.SystemConfig{
+			Key:        model.ConfigKeyServerAddress,
+			Value:      value,
+			Type:       "business",
+			Visibility: model.ConfigVisibilityHidden,
+		})
+	}
+	return settings.UpdateSystemConfigFields(txCtx, &existing, map[string]any{"value": value})
 }
 
 func readOptionalBoolConfig(ctx context.Context, key string) bool {

@@ -13,6 +13,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -83,6 +85,33 @@ func TestUpdateOptionPersistsToSystemConfig(t *testing.T) {
 	config, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyGeoIPProvider)
 	require.NoError(t, err)
 	assert.Equal(t, "mmdb", config.Value)
+}
+
+func TestServerAddressOptionRespectsSiteOIDCRoutes(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		ctx := t.Context()
+		require.NoError(t, updateOption(ctx, OpenFlareOption{Key: model.ConfigKeyServerAddress, Value: "http://legacy.example.com"}))
+		// A disabled route that still references an OIDC source must also protect server_address.
+		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
+			SiteName: "disabled-oidc", OriginURL: "https://origin.example.com",
+			Enabled: false, EnableHTTPS: true, SiteAuthTTLHours: 24,
+			SiteOIDCSourceID: 7, SiteOIDCIssuer: "https://issuer.example.com",
+			SiteOIDCSubjects: "[]", SiteOIDCEmails: "[]",
+		}).Error)
+		for _, invalid := range []string{
+			"http://panel.example.com",
+			"https://a.example.com,https://b.example.com",
+			"https://panel.example.com:0",
+			"https://panel.example.com:99999",
+		} {
+			err := updateOption(ctx, OpenFlareOption{Key: model.ConfigKeyServerAddress, Value: invalid})
+			require.Error(t, err, "expected invalid %q to be rejected", invalid)
+		}
+		require.NoError(t, updateOption(ctx, OpenFlareOption{Key: model.ConfigKeyServerAddress, Value: "https://panel.example.com:9443/"}))
+		cfg, err := settings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+		require.NoError(t, err)
+		assert.Equal(t, "https://panel.example.com:9443", cfg.Value)
+	})
 }
 
 func TestRequestDetailOptionsRequireAdminSettings(t *testing.T) {

@@ -877,6 +877,32 @@ definitions:
       user:
         $ref: '#/definitions/apps_oauth.BasicUserInfo'
     type: object
+  apps_oauth.SiteTicketRequest:
+    properties:
+      host:
+        type: string
+      port:
+        type: integer
+      proof:
+        type: string
+      route_id:
+        type: integer
+      ticket:
+        type: string
+      verifier:
+        type: string
+    required:
+    - host
+    - proof
+    - route_id
+    - ticket
+    - verifier
+    type: object
+  apps_oauth.SiteTicketResult:
+    properties:
+      next:
+        type: string
+    type: object
   apps_openflare_agent.HeartbeatResponse:
     properties:
       access_detail_scope:
@@ -7552,6 +7578,8 @@ definitions:
         type: integer
       site_name:
         type: string
+      site_oidc:
+        $ref: '#/definitions/apps_openflare_proxy_route.SiteOIDCConfig'
       tunnel_id:
         type: integer
       tunnel_options_json:
@@ -7608,6 +7636,25 @@ definitions:
         type: array
       sign_param:
         type: string
+    type: object
+  apps_openflare_proxy_route.SiteOIDCConfig:
+    properties:
+      emails:
+        items:
+          type: string
+        type: array
+      source_id:
+        description: Use zero with two empty lists to remove OIDC when changing authentication
+          modes.
+        type: integer
+      subjects:
+        items:
+          type: string
+        type: array
+    required:
+    - emails
+    - source_id
+    - subjects
     type: object
   apps_openflare_proxy_route.View:
     properties:
@@ -7687,6 +7734,8 @@ definitions:
         type: integer
       site_name:
         type: string
+      site_oidc:
+        $ref: '#/definitions/apps_openflare_proxy_route.SiteOIDCConfig'
       tunnel_id:
         type: integer
       tunnel_options_json:
@@ -36749,6 +36798,130 @@ paths:
       summary: 获取当前登录用户信息
       tags:
       - oauth
+  /api/v1/site-auth/callback:
+    get:
+      parameters:
+      - description: OIDC 状态
+        in: query
+        name: state
+        required: true
+        type: string
+      - description: OIDC 授权码
+        in: query
+        name: code
+        required: true
+        type: string
+      responses:
+        "303":
+          description: 携带一次性票据返回受保护站点
+        "400":
+          description: 授权状态无效或已过期
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: 无权访问该站点
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 认证服务不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: 校验站点身份并返回一次性票据
+      tags:
+      - site-auth
+  /api/v1/site-auth/redeem:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 票据及站点和浏览器凭据
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_oauth.SiteTicketRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 站内返回路径
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_oauth.SiteTicketResult'
+              type: object
+        "400":
+          description: 请求参数无效
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: 凭据无效或已过期
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 认证服务不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: 兑换一次性站点访问票据
+      tags:
+      - site-auth
+  /api/v1/site-auth/start:
+    get:
+      parameters:
+      - description: 规则 ID
+        in: query
+        name: route_id
+        required: true
+        type: integer
+      - description: 站点域名
+        in: query
+        name: host
+        required: true
+        type: string
+      - description: 浏览器验证摘要
+        in: query
+        name: challenge
+        required: true
+        type: string
+      - description: 签发时间（Unix 秒）
+        in: query
+        name: ts
+        required: true
+        type: integer
+      - description: 站点请求签名
+        in: query
+        name: sig
+        required: true
+        type: string
+      - description: 站内返回路径
+        in: query
+        name: next
+        required: true
+        type: string
+      responses:
+        "303":
+          description: 跳转至 OIDC 认证源
+        "400":
+          description: 请求无效或认证源不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "403":
+          description: 站点认证请求被拒绝
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "429":
+          description: 认证请求过于频繁
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 认证服务不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      summary: 发起站点 OIDC 认证
+      tags:
+      - site-auth
   /api/v1/tunnel/attachments:
     post:
       consumes:

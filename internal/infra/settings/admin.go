@@ -10,6 +10,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ListAdminSystemConfigs returns all configs, optionally filtered by type.
@@ -29,6 +30,19 @@ func ListAdminSystemConfigs(ctx context.Context, configType string) ([]model.Sys
 func GetAdminSystemConfigByKey(ctx context.Context, key string) (model.SystemConfig, error) {
 	var config model.SystemConfig
 	if err := db.DB(ctx).Where("key = ?", key).First(&config).Error; err != nil {
+		return model.SystemConfig{}, err
+	}
+	return config, nil
+}
+
+// LockSystemConfigByKey loads a config row with its update lock held for the current transaction.
+func LockSystemConfigByKey(ctx context.Context, key string) (model.SystemConfig, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return model.SystemConfig{}, errors.New(errDatabaseNotInitialized)
+	}
+	var config model.SystemConfig
+	if err := conn.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Where("key = ?", key).First(&config).Error; err != nil {
 		return model.SystemConfig{}, err
 	}
 	return config, nil
@@ -74,7 +88,16 @@ func SaveOrUpdateSystemConfigWithDescription(ctx context.Context, key, value, de
 
 // SaveOrUpdateBusinessSystemConfig creates or updates a business config row and invalidates cache.
 func SaveOrUpdateBusinessSystemConfig(ctx context.Context, key, value string) error {
-	return saveOrUpdateSystemConfig(ctx, key, value, configTypeBusiness, "")
+	if err := SaveOrUpdateBusinessSystemConfigInTx(ctx, key, value); err != nil {
+		return err
+	}
+	return InvalidateSystemConfigCache(ctx, key)
+}
+
+// SaveOrUpdateBusinessSystemConfigInTx creates or updates a business config row without invalidating caches.
+// Callers must invalidate caches after the surrounding transaction commits.
+func SaveOrUpdateBusinessSystemConfigInTx(ctx context.Context, key, value string) error {
+	return saveOrUpdateSystemConfigDB(ctx, key, value, configTypeBusiness, "")
 }
 
 func defaultConfigVisibility(key string) int {
@@ -85,6 +108,13 @@ func defaultConfigVisibility(key string) int {
 }
 
 func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType, description string) error {
+	if err := saveOrUpdateSystemConfigDB(ctx, key, value, configType, description); err != nil {
+		return err
+	}
+	return InvalidateSystemConfigCache(ctx, key)
+}
+
+func saveOrUpdateSystemConfigDB(ctx context.Context, key, value, configType, description string) error {
 	var sc model.SystemConfig
 	err := db.DB(ctx).Where("key = ?", key).First(&sc).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -99,17 +129,11 @@ func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType, descr
 			Visibility:  defaultConfigVisibility(key),
 			Description: description,
 		}
-		if err := db.DB(ctx).Create(&sc).Error; err != nil {
-			return err
-		}
-	} else {
-		sc.Value = value
-		if description != "" {
-			sc.Description = description
-		}
-		if err := db.DB(ctx).Save(&sc).Error; err != nil {
-			return err
-		}
+		return db.DB(ctx).Create(&sc).Error
 	}
-	return InvalidateSystemConfigCache(ctx, key)
+	sc.Value = value
+	if description != "" {
+		sc.Description = description
+	}
+	return db.DB(ctx).Save(&sc).Error
 }

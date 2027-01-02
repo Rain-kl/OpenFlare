@@ -6,7 +6,8 @@ pub mod signed_url;
 mod waf;
 
 pub(crate) use openflare_security::attack::attack_rule_catalog;
-pub use auth::{basic_auth, site_auth, site_auth_login, strip_site_auth_cookie, SITE_AUTH_PATH};
+pub(crate) use auth::has_site_ticket;
+pub use auth::{basic_auth, site_auth, site_auth_login, SITE_AUTH_PATH, SITE_OIDC_COOKIE};
 pub use limits::{
     request_rate_limit, request_rate_limit_with_burst, ConcurrencyLimiter, RateLimiter,
     RequestPermit,
@@ -27,22 +28,45 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(super) const EDGE_INTERNAL_COOKIES: [&str; 2] = [auth::SITE_AUTH_COOKIE, pow::POW_COOKIE];
+const EDGE_INTERNAL_COOKIES: [&str; 3] =
+    [auth::SITE_AUTH_COOKIE, SITE_OIDC_COOKIE, pow::POW_COOKIE];
 
-pub(super) fn is_edge_internal_cookie(name: &str) -> bool {
-    matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
+pub(crate) fn is_site_cookie(pair: &str) -> bool {
+    pair.split_once('=')
+        .is_some_and(|(name, _)| matches!(name.trim(), auth::SITE_AUTH_COOKIE | SITE_OIDC_COOKIE))
 }
 
-pub(crate) fn strip_compute_credentials<'a>(cookies: impl Iterator<Item = &'a str>) -> String {
-    cookies
-        .flat_map(|value| value.split(';'))
-        .map(str::trim)
-        .filter(|part| {
-            part.split_once('=')
-                .is_some_and(|(name, _)| !is_edge_internal_cookie(name))
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
+// Cookies can outlive a route's authentication mode. Never forward a stale verifier.
+pub(crate) fn upstream_cookies(headers: &http::HeaderMap, compute: bool) -> Option<String> {
+    let cookies = headers.get_all(http::header::COOKIE);
+    let parts = || {
+        cookies
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .map(str::trim)
+    };
+    if !compute && !parts().any(is_site_cookie) {
+        return None;
+    }
+    let mut filtered = String::new();
+    for part in parts() {
+        if part.is_empty() || is_site_cookie(part) {
+            continue;
+        }
+        if compute
+            && part
+                .split_once('=')
+                .is_none_or(|(name, _)| name.trim() == pow::POW_COOKIE)
+        {
+            continue;
+        }
+        if !filtered.is_empty() {
+            filtered.push_str("; ");
+        }
+        filtered.push_str(part);
+    }
+    Some(filtered)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -132,23 +156,28 @@ pub fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&output).into_owned()
 }
 pub fn encode_uri(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(b as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(b >> 4) as usize] as char);
+            encoded.push(HEX[(b & 15) as usize] as char);
+        }
+    }
+    encoded
 }
-fn safe_redirect(value: &str) -> String {
-    if value.starts_with('/')
+fn is_safe_redirect(value: &str) -> bool {
+    value.starts_with('/')
         && !value.starts_with("//")
         && !value
             .bytes()
             .any(|b| b.is_ascii_control() || b == b' ' || b == b'\\')
-    {
+}
+fn safe_redirect(value: &str) -> String {
+    if is_safe_redirect(value) {
         value.into()
     } else {
         "/".into()
@@ -170,7 +199,7 @@ pub fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
             == 0
 }
 pub fn hex(bytes: impl AsRef<[u8]>) -> String {
-    bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    hex::encode(bytes)
 }
 
 #[cfg(test)]
@@ -214,6 +243,7 @@ mod tests {
             basic_auth_password: "pass".into(),
             site_auth_ttl_hours: 2,
             site_auth_key: "32bytes".into(),
+            site_oidc_url: String::new(),
             upstream_type: String::new(),
             tunnel_id: None,
             compute_project_id: None,
@@ -698,9 +728,17 @@ mod tests {
             "other=1; {SITE_AUTH_COOKIE}=stale.bad; {SITE_AUTH_COOKIE}={expiry}.{signature}"
         );
         assert!(auth::valid_site_auth_cookie(&route, &req, 200));
+        let mut headers = http::HeaderMap::new();
+        headers.append(http::header::COOKIE, req.cookie.parse().unwrap());
+        let extra = format!("{SITE_OIDC_COOKIE}=secret; {POW_COOKIE}=token; theme=dark");
+        headers.append(http::header::COOKIE, extra.parse().unwrap());
         assert_eq!(
-            strip_site_auth_cookie(&req.cookie),
-            "other=1"
+            upstream_cookies(&headers, false).unwrap(),
+            format!("other=1; {POW_COOKIE}=token; theme=dark")
+        );
+        assert_eq!(
+            upstream_cookies(&headers, true).unwrap(),
+            "other=1; theme=dark"
         );
     }
     #[test]
@@ -1032,7 +1070,10 @@ mod tests {
                 "cidrs": ["198.51.100.0/24"],
                 "ip_group_ids": [7]
             }),
-            next: HashMap::from([("true".into(), "block".into()), ("false".into(), "allow".into())]),
+            next: HashMap::from([
+                ("true".into(), "block".into()),
+                ("false".into(), "allow".into()),
+            ]),
         };
         let document = WafDocument {
             rule_groups: vec![crate::protocol::config::WafRuleGroup {

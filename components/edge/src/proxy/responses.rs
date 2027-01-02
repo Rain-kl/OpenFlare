@@ -7,6 +7,23 @@ use pingora_error::ErrorType::{
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
 
+// An origin must not plant a known verifier or replace a signed site session.
+pub(super) fn strip_upstream_site_cookies(response: &mut ResponseHeader) -> Result<()> {
+    let cookies = response.headers.get_all(http::header::SET_COOKIE);
+    let reserved = |value: &http::HeaderValue| {
+        policy::is_site_cookie(&String::from_utf8_lossy(value.as_bytes()))
+    };
+    if !cookies.iter().any(reserved) {
+        return Ok(());
+    }
+    let allowed: Vec<_> = cookies.iter().filter(|v| !reserved(v)).cloned().collect();
+    response.remove_header(&http::header::SET_COOKIE);
+    for value in allowed {
+        response.append_header(http::header::SET_COOKIE, value)?;
+    }
+    Ok(())
+}
+
 impl ProxyService {
     pub(super) async fn filter_response(
         &self,
@@ -388,7 +405,7 @@ pub(super) async fn respond_policy_decision(
             .map_err(|error| Error::because(InternalError, "failed to build response", error))?;
         for (name, value) in headers {
             response
-                .insert_header(name, value)
+                .append_header(name, value)
                 .map_err(|error| Error::because(InternalError, "failed to set header", error))?;
         }
         response
@@ -559,6 +576,27 @@ mod tests {
 
         let status_504 = Error::explain(HTTPStatus(504), "timeout");
         assert_eq!(failure_status(&status_504, http::Version::HTTP_2), 504);
+    }
+
+    #[test]
+    fn site_oidc_blocks_origin_cookie_injection_without_combining_application_cookies() {
+        let mut response = ResponseHeader::build(200, None).unwrap();
+        for value in [
+            "theme=dark",
+            "__Host-openflare_site_oidc=known; Secure; Path=/",
+            "__Host-openflare_site_auth=invalid; Secure; Path=/",
+            "lang=en",
+        ] {
+            response.append_header("set-cookie", value).unwrap();
+        }
+        super::strip_upstream_site_cookies(&mut response).unwrap();
+        let values: Vec<_> = response
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(values, ["theme=dark", "lang=en"]);
     }
 
     #[test]

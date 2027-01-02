@@ -237,15 +237,14 @@ impl EdgeCache {
     }
 }
 
-fn has_origin_cookie(req: &RequestHeader, route: &Route) -> bool {
+fn has_origin_cookie(req: &RequestHeader, _route: &Route) -> bool {
     if !req.headers.contains_key(header::COOKIE) {
         return false;
     }
-    if route.site_auth_ttl_hours == 0 {
-        return true;
+    match crate::policy::upstream_cookies(&req.headers, false) {
+        Some(filtered) => !filtered.is_empty(),
+        None => true,
     }
-    let cookie = super::request::request_cookie_header(&req.headers);
-    !crate::policy::strip_site_auth_cookie(&cookie).is_empty()
 }
 
 fn group_request(request: &RequestHeader) -> bool {

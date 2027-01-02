@@ -65,7 +65,14 @@ func handleAuthorizeRequest(c *gin.Context, sourceName, purpose string) {
 		}
 	}
 
-	authorizeURL, err := createOAuthAuthorizeURL(ctx, source, normalizedPurpose, token, userID)
+	redirectURL, err := getFrontendLoginRedirectURL(ctx)
+	if err != nil {
+		abortOAuthError(c, err)
+		return
+	}
+	authorizeURL, err := createOAuthAuthorizeURL(ctx, source, redirectURL, oauthStatePayload{
+		Purpose: normalizedPurpose, SessionHash: hashSessionToken(token), UserID: userID,
+	})
 	if err != nil {
 		abortOAuthError(c, err)
 		return
@@ -73,17 +80,10 @@ func handleAuthorizeRequest(c *gin.Context, sourceName, purpose string) {
 	c.JSON(http.StatusOK, response.OK(OAuthAuthorizeResponse{AuthorizeURL: authorizeURL}))
 }
 
-func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, state, codeVerifier string) (string, error) {
-	redirectURL, err := getFrontendLoginRedirectURL(ctx)
+func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, redirectURL, state, codeVerifier string) (string, error) {
+	authConfig, _, err := buildOAuthConfig(ctx, source, redirectURL)
 	if err != nil {
 		return "", err
 	}
-	authConfig, verifier, err := buildOAuthConfig(ctx, source, redirectURL)
-	if err != nil {
-		return "", err
-	}
-	if verifier != nil {
-		return authConfig.AuthCodeURL(state, oidc.Nonce(state), oauth2.S256ChallengeOption(codeVerifier)), nil
-	}
-	return authConfig.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier)), nil
+	return authConfig.AuthCodeURL(state, oidc.Nonce(state), oauth2.S256ChallengeOption(codeVerifier)), nil
 }

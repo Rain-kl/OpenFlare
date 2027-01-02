@@ -5,6 +5,7 @@ package proxy_route
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"gorm.io/gorm"
 )
@@ -57,6 +60,7 @@ type Input struct {
 	BasicAuthUsername    string              `json:"basic_auth_username"`
 	BasicAuthPassword    string              `json:"basic_auth_password"`
 	SiteAuthTTLHours     *int                `json:"site_auth_ttl_hours"`
+	SiteOIDC             *SiteOIDCConfig     `json:"site_oidc,omitempty"`
 	UpstreamType         string              `json:"upstream_type"`
 	TunnelID             *uint               `json:"tunnel_id"`
 	TunnelTargetAddr     string              `json:"tunnel_target_addr"`
@@ -65,6 +69,42 @@ type Input struct {
 	PagesProjectID       *uint               `json:"pages_project_id"`
 	ComputeRegionID      uint                `json:"compute_region_id"`
 	ComputeProjectID     *uint               `json:"compute_project_id"`
+	preserveAuth         bool
+}
+
+// UnmarshalJSON marks non-authentication route edits so omitted auth fields never erase stored policies.
+func (in *Input) UnmarshalJSON(data []byte) error {
+	type inputAlias Input
+	var decoded inputAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	hasAuth := false
+	for k := range keys {
+		switch strings.ToLower(k) {
+		case "basic_auth_enabled", "basic_auth_username", "basic_auth_password", "site_auth_ttl_hours", "site_oidc":
+			hasAuth = true
+		}
+		if hasAuth {
+			break
+		}
+	}
+	decoded.preserveAuth = !hasAuth
+	*in = Input(decoded)
+	return nil
+}
+
+var nonAuthProxyRouteFields = []string{
+	"SiteName", "OriginID", "OriginURL", "OriginHost", "Upstreams",
+	"Enabled", "EnableHTTPS", "EnableHTTP2", "RedirectHTTP",
+	"LimitConnPerServer", "LimitConnPerIP", "LimitRate", "LimitReqPerIP",
+	"CacheEnabled", "CachePolicy", "CacheRules", "CacheShareScope", "CachePublicPaths", "CacheExcludePaths", "CustomHeaders",
+	"UpstreamType", "TunnelID", "TunnelTargetAddr", "TunnelTargetProtocol",
+	"TunnelOptionsJSON", "PagesProjectID", "ComputeProjectID", "ComputeRegionID",
 }
 
 // View 代理规则视图。
@@ -103,6 +143,7 @@ type View struct {
 	BasicAuthUsername    string              `json:"basic_auth_username"`
 	BasicAuthPassword    string              `json:"basic_auth_password"`
 	SiteAuthTTLHours     int                 `json:"site_auth_ttl_hours"`
+	SiteOIDC             *SiteOIDCConfig     `json:"site_oidc,omitempty"`
 	UpstreamType         string              `json:"upstream_type"`
 	TunnelID             *uint               `json:"tunnel_id"`
 	TunnelTargetAddr     string              `json:"tunnel_target_addr"`
@@ -154,6 +195,9 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		if err := lockPagesProjectsForRouteMutation(txCtx, 0, route); err != nil {
 			return err
 		}
+		if err := validateLockedServerAddressForOIDC(txCtx, route); err != nil {
+			return err
+		}
 		if err := cpsite.CreateProxyRouteRecord(txCtx, route); err != nil {
 			return err
 		}
@@ -170,27 +214,44 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 
 // UpdateProxyRoute 更新代理规则。
 func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) {
-	route, err := cpsite.GetProxyRouteByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	previousPagesProjectID := pagesProjectIDForRoute(route)
-	previousTunnelID := tunnelIDForRoute(route)
-	route, err = buildProxyRoute(ctx, route, input)
-	if err != nil {
-		return nil, err
-	}
-	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
-		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
+	var previousTunnelID uint
+	var route *cpsite.ProxyRoute
+	if err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		locked, err := cpsite.LockRoute(txCtx, id)
+		if err != nil {
 			return err
 		}
-		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, route); err != nil {
+		previousTunnelID = tunnelIDForRoute(locked)
+		previousPagesProjectID := pagesProjectIDForRoute(locked)
+		previousAuthKey := locked.SiteAuthKey
+		updatedRoute, err := buildProxyRoute(txCtx, locked, input)
+		if err != nil {
 			return err
 		}
-		if err := cpsite.UpdateProxyRouteRecord(txCtx, route); err != nil {
+		if err := lockComputeRegionForRoute(txCtx, updatedRoute); err != nil {
 			return err
 		}
-		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
+		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, updatedRoute); err != nil {
+			return err
+		}
+		if err := validateLockedServerAddressForOIDC(txCtx, updatedRoute); err != nil {
+			return err
+		}
+		if input.preserveAuth {
+			if err := cpsite.UpdateProxyRouteFields(txCtx, updatedRoute, nonAuthProxyRouteFields); err != nil {
+				return err
+			}
+		} else {
+			updated, err := cpsite.UpdateProxyRouteRecord(txCtx, updatedRoute, previousAuthKey)
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return conflictError(errProxyRouteAuthChanged)
+			}
+		}
+		route = updatedRoute
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, updatedRoute.ID, input.ZoneDomainIDs)
 	}); err != nil {
 		if mapped := mapProxyRoutePersistError(err); mapped != nil {
 			return nil, mapped
@@ -199,6 +260,69 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 	}
 	tunnel.SiteBindingsChanged(ctx, previousTunnelID, tunnelIDForRoute(route))
 	return buildProxyRouteView(ctx, route)
+}
+
+// UpdateSiteRouting locks the route and applies non-authentication routing updates
+// without reading or writing authentication columns.
+func UpdateSiteRouting(ctx context.Context, id uint, mutate func(current *View) (Input, error)) (*View, error) {
+	var previousTunnelID uint
+	var route *cpsite.ProxyRoute
+	if err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		locked, err := cpsite.LockRoute(txCtx, id)
+		if err != nil {
+			return err
+		}
+		previousTunnelID = tunnelIDForRoute(locked)
+		previousPagesProjectID := pagesProjectIDForRoute(locked)
+		currentView, err := buildProxyRouteView(txCtx, locked)
+		if err != nil {
+			return err
+		}
+		input, err := mutate(currentView)
+		if err != nil {
+			return err
+		}
+		input.preserveAuth = true
+		updatedRoute, err := buildProxyRoute(txCtx, locked, input)
+		if err != nil {
+			return err
+		}
+		if err := lockComputeRegionForRoute(txCtx, updatedRoute); err != nil {
+			return err
+		}
+		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, updatedRoute); err != nil {
+			return err
+		}
+		if err := cpsite.UpdateProxyRouteFields(txCtx, updatedRoute, nonAuthProxyRouteFields); err != nil {
+			return err
+		}
+		route = updatedRoute
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, updatedRoute.ID, input.ZoneDomainIDs)
+	}); err != nil {
+		if mapped := mapProxyRoutePersistError(err); mapped != nil {
+			return nil, mapped
+		}
+		return nil, err
+	}
+	tunnel.SiteBindingsChanged(ctx, previousTunnelID, tunnelIDForRoute(route))
+	return buildProxyRouteView(ctx, route)
+}
+
+func validateLockedServerAddressForOIDC(txCtx context.Context, route *cpsite.ProxyRoute) error {
+	if route.SiteOIDCSourceID == 0 {
+		return nil
+	}
+	cfg, err := settings.LockSystemConfigByKey(txCtx, model.ConfigKeyServerAddress)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return badRequestError(errProxyRouteOIDCOrigin)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := edgeconfig.SiteOIDCOrigin(cfg.Value); err != nil {
+		return badRequestError(errProxyRouteOIDCOrigin)
+	}
+	return nil
 }
 
 func mapProxyRoutePersistError(err error) error {
@@ -329,7 +453,14 @@ func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input)
 	if route == nil {
 		route = &cpsite.ProxyRoute{CacheAdvancedJSON: "{}"}
 	}
-	if err := applyProxyRouteAuth(route, &input); err != nil {
+	if input.preserveAuth && route.ID != 0 {
+		if !input.EnableHTTPS && (route.SiteAuthTTLHours > 0 || route.SiteOIDCSourceID != 0) {
+			return nil, badRequestError(errProxyRouteSiteAuthHTTPS)
+		}
+		input.BasicAuthEnabled = route.BasicAuthEnabled
+		input.BasicAuthUsername = route.BasicAuthUsername
+		input.BasicAuthPassword = route.BasicAuthPassword
+	} else if err := applyProxyRouteAuth(ctx, route, &input); err != nil {
 		return nil, err
 	}
 	cacheAdvancedJSON, err := resolveCacheAdvancedJSON(input.CacheAdvanced, route.CacheAdvancedJSON)
@@ -410,6 +541,10 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 	if err != nil {
 		return nil, err
 	}
+	oidc, err := decodeStoredSiteOIDC(route)
+	if err != nil {
+		return nil, err
+	}
 	zoneDomainIDs := make([]uint, 0, len(domains))
 	zoneDomains := make([]ZoneDomainView, 0, len(domains))
 	for _, domain := range domains {
@@ -451,6 +586,7 @@ func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDo
 		BasicAuthUsername:    route.BasicAuthUsername,
 		BasicAuthPassword:    route.BasicAuthPassword,
 		SiteAuthTTLHours:     route.SiteAuthTTLHours,
+		SiteOIDC:             oidc,
 		UpstreamType:         route.UpstreamType,
 		TunnelID:             route.TunnelID,
 		TunnelTargetAddr:     route.TunnelTargetAddr,

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 
@@ -164,6 +166,24 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 	}
 
 	if err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		if key == model.ConfigKeyServerAddress {
+			locked, err := settings.LockSystemConfigByKey(txCtx, key)
+			if err != nil {
+				return err
+			}
+			config = locked
+			hasOIDC, err := cpsite.HasSiteOIDCRoutes(txCtx)
+			if err != nil {
+				return err
+			}
+			if hasOIDC {
+				origin, err := edgeconfig.SiteOIDCOrigin(req.Value)
+				if err != nil {
+					return badRequestError("site_oidc requires an HTTPS server_address without a path")
+				}
+				req.Value = origin
+			}
+		}
 		updates := map[string]any{
 			"description": req.Description,
 		}
@@ -181,6 +201,10 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		resolveStorageMigrationTasksOnDirectDriverUpdate(txCtx, key, originalDriver, req.Value)
 		return nil
 	}); err != nil {
+		var apiErr *apiError
+		if errors.As(err, &apiErr) {
+			return err
+		}
 		logger.ErrorF(ctx, "[SystemConfig] Failed to persist config %q update: %v", key, err)
 		return internalError(errSystemConfigUpdateFailed)
 	}

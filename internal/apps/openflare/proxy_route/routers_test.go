@@ -6,15 +6,27 @@ package proxy_route
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -164,4 +176,77 @@ func TestProxyRouteHandlersErrorMappingAndDirectSiteClassification(t *testing.T)
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrSiteConflict))
 	assert.False(t, errors.Is(err, ErrInvalidDirectSite))
+}
+
+func TestProxyRouteSiteOIDCHandlerBinding(t *testing.T) {
+	conn := testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
+	router := setupProxyRouteRouter()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "oidc.example.com"},
+		DNSNames:     []string{"oidc.example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+	cert := fixtures.TLSCertificate{
+		Name:    "oidc.example.com",
+		CertPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		KeyPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})),
+	}
+	require.NoError(t, conn.Create(&cert).Error)
+	domain := createZoneDomain(t, ctx, "oidc.example.com", &cert.ID)
+	source := fixtures.AuthSource{
+		Name: "sso", Type: "oidc", IsActive: true, ClientID: "app", ClientSecret: "secret",
+		OpenIDDiscoveryURL: "https://issuer.example.com/.well-known/openid-configuration",
+	}
+	require.NoError(t, conn.Create(&source).Error)
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyServerAddress, "https://panel.example.com"))
+
+	postRaw := func(target, raw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, target, bytes.NewBufferString(raw))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Single-list restricted OIDC policy.
+	createBody := `{"site_name":"oidc-site","zone_domain_ids":[` + strconv.FormatUint(uint64(domain.ID), 10) + `],"origin_url":"http://127.0.0.1:8080","enabled":true,"enable_https":true,"site_oidc":{"source_id":` + strconv.FormatUint(source.ID, 10) + `,"subjects":["alice"],"emails":[]}}`
+	rec := postRaw("/d/proxy-routes", createBody)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var created struct {
+		Data View `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	updateURL := "/d/proxy-routes/" + strconv.FormatUint(uint64(created.Data.ID), 10) + "/update"
+
+	// Missing required subjects/emails keys must be rejected by UnmarshalJSON.
+	incomplete := `{"site_name":"oidc-site","zone_domain_ids":[` + strconv.FormatUint(uint64(domain.ID), 10) + `],"origin_url":"http://127.0.0.1:8080","enabled":true,"enable_https":true,"site_oidc":{"source_id":` + strconv.FormatUint(source.ID, 10) + `}}`
+	require.Equal(t, http.StatusBadRequest, postRaw(updateURL, incomplete).Code)
+
+	// Unrestricted all-users policy with explicit empty slices must succeed.
+	allUsers := `{"site_name":"oidc-site","zone_domain_ids":[` + strconv.FormatUint(uint64(domain.ID), 10) + `],"origin_url":"http://127.0.0.1:8080","enabled":true,"enable_https":true,"site_oidc":{"source_id":` + strconv.FormatUint(source.ID, 10) + `,"subjects":[],"emails":[]}}`
+	rec = postRaw(updateURL, allUsers)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Clearing OIDC with source_id:0 and empty slices must succeed.
+	clearOIDC := `{"site_name":"oidc-site","zone_domain_ids":[` + strconv.FormatUint(uint64(domain.ID), 10) + `],"origin_url":"http://127.0.0.1:8080","enabled":true,"enable_https":true,"site_oidc":{"source_id":0,"subjects":[],"emails":[]}}`
+	rec = postRaw(updateURL, clearOIDC)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Case-insensitive auth keys must not be silently ignored by preserveAuth detection.
+	mixedCase := `{"site_name":"oidc-site","zone_domain_ids":[` + strconv.FormatUint(uint64(domain.ID), 10) + `],"origin_url":"http://127.0.0.1:8080","enabled":true,"enable_https":true,"Basic_Auth_Enabled":true,"Basic_Auth_Username":"u","Basic_Auth_Password":"p"}`
+	rec = postRaw(updateURL, mixedCase)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got, err := GetProxyRoute(ctx, created.Data.ID)
+	require.NoError(t, err)
+	assert.True(t, got.BasicAuthEnabled)
+	assert.Equal(t, "u", got.BasicAuthUsername)
 }

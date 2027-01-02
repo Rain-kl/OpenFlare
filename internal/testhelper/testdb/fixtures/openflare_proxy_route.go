@@ -40,6 +40,10 @@ type ProxyRoute struct {
 	BasicAuthPassword    string       `json:"basic_auth_password" gorm:"size:255;not null;default:''"`
 	SiteAuthTTLHours     int          `json:"site_auth_ttl_hours" gorm:"not null;default:0"`
 	SiteAuthKey          string       `json:"-" gorm:"size:64;not null;default:''"`
+	SiteOIDCSourceID     uint64       `json:"-" gorm:"column:site_oidc_source_id;index;not null;default:0"`
+	SiteOIDCIssuer       string       `json:"-" gorm:"column:site_oidc_issuer;type:text;not null;default:''"`
+	SiteOIDCSubjects     string       `json:"-" gorm:"column:site_oidc_subjects;type:text;not null;default:''"`
+	SiteOIDCEmails       string       `json:"-" gorm:"column:site_oidc_emails;type:text;not null;default:''"`
 	UpstreamType         string       `json:"upstream_type" gorm:"size:32;not null;default:'direct'"`
 	TunnelID             *uint        `json:"tunnel_id" gorm:"index"`
 	TunnelTargetAddr     string       `json:"tunnel_target_addr" gorm:"size:512"`

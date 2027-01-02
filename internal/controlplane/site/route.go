@@ -63,6 +63,11 @@ func ExistsProxyRouteBySiteName(ctx context.Context, siteName string, excludeID 
 	return store.ExistsProxyRouteBySiteName(ctx, siteName, excludeID)
 }
 
+// HasSiteOIDCRoutes reports whether any route (enabled or disabled) references an OIDC source.
+func HasSiteOIDCRoutes(ctx context.Context) (bool, error) {
+	return store.HasSiteOIDCRoutes(ctx)
+}
+
 // LockRoute loads a route with its row lock held for the current transaction.
 func LockRoute(ctx context.Context, id uint) (*ProxyRoute, error) {
 	return store.LockRoute(ctx, id)
@@ -88,9 +93,9 @@ func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return store.CreateProxyRouteRecord(ctx, route)
 }
 
-// UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
-func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
-	return store.UpdateProxyRouteRecord(ctx, route)
+// UpdateProxyRouteRecord returns false if the route changed its session policy or was removed.
+func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute, previousAuthKey string) (bool, error) {
+	return store.UpdateProxyRouteRecord(ctx, route, previousAuthKey)
 }
 
 // RecordCachePurge assigns a per-route sequence and records a replayable purge before broadcast.

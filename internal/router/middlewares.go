@@ -32,7 +32,7 @@ func loggerMiddleware() gin.HandlerFunc {
 		// 记录请求路径和 Query
 		path := c.Request.URL.Path
 		raw := c.Request.URL.RawQuery
-		if raw != "" && !automationcontract.ShouldRedactRequestQuery(path, c.Query("callbackUrl")) {
+		if raw != "" && !isSiteAuthPath(path) && !automationcontract.ShouldRedactRequestQuery(path, c.Query("callbackUrl")) {
 			path = path + "?" + raw
 		}
 

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/health"
@@ -93,11 +94,15 @@ func isOperationalProbePath(path string) bool {
 	return path == prefix+"/health" || path == prefix+"/readyz" || path == "/readyz" || path == "/metrics"
 }
 
+func isSiteAuthPath(path string) bool {
+	return strings.HasPrefix(path, config.Config.App.APIPrefix+"/v1/site-auth/")
+}
+
 func shouldTraceRequest(req *http.Request) bool {
 	if req == nil || req.URL == nil {
 		return true
 	}
-	return !isOperationalProbePath(req.URL.Path)
+	return !isOperationalProbePath(req.URL.Path) && !isSiteAuthPath(req.URL.Path)
 }
 
 func initSessionStore() sessions.Store {

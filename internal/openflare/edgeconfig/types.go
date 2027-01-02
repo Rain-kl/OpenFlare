@@ -105,6 +105,7 @@ type Route struct {
 	BasicAuthPassword  string           `json:"basic_auth_password,omitempty"`
 	SiteAuthTTLHours   int              `json:"site_auth_ttl_hours,omitempty"`
 	SiteAuthKey        string           `json:"site_auth_key,omitempty"`
+	SiteOIDCURL        string           `json:"site_oidc_url,omitempty"`
 	UpstreamType       string           `json:"upstream_type,omitempty"`
 	TunnelID           *uint            `json:"tunnel_id,omitempty"`
 	PagesDeployment    *PagesDeployment `json:"pages_deployment,omitempty"`

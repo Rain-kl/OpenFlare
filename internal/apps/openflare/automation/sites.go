@@ -733,15 +733,19 @@ func applySiteRoutingOrUpstreams(ctx context.Context, id uint, body UpdateSiteBo
 	if !hasSiteRoutingUpdate(body) {
 		return updateDirectSiteUpstreamsOnly(ctx, id, body)
 	}
-	current, err := proxy_route.GetProxyRoute(ctx, id)
-	if err != nil {
-		return resourceFailure(ctx, "load site", err)
-	}
-	req := buildSiteUpdateInput(current, body, replaceDomains)
-	if failure := applyUpdateTargetFields(&req, body); failure != nil {
+	var failure *operationError
+	_, err := proxy_route.UpdateSiteRouting(ctx, id, func(current *proxy_route.View) (proxy_route.Input, error) {
+		req := buildSiteUpdateInput(current, body, replaceDomains)
+		if opErr := applyUpdateTargetFields(&req, body); opErr != nil {
+			failure = opErr
+			return proxy_route.Input{}, errors.New("abort site routing update")
+		}
+		return req, nil
+	})
+	if failure != nil {
 		return failure
 	}
-	if _, err := proxy_route.UpdateProxyRoute(ctx, id, req); err != nil {
+	if err != nil {
 		return siteFailure(ctx, "update site", err)
 	}
 	return nil
@@ -776,16 +780,11 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		LimitConnPerIP: current.LimitConnPerIP, LimitRate: current.LimitRate, LimitReqPerIP: current.LimitReqPerIP,
 		CacheEnabled: current.CacheEnabled, CachePolicy: current.CachePolicy, CacheRules: current.CacheRuleList,
 		CacheShareScope: current.CacheShareScope, CachePublicPaths: current.CachePublicPathList, CacheExcludePaths: current.CacheExcludePathList,
-		CustomHeaders: current.CustomHeaderList, BasicAuthEnabled: current.BasicAuthEnabled,
-		BasicAuthUsername: current.BasicAuthUsername, BasicAuthPassword: current.BasicAuthPassword,
+		CustomHeaders: current.CustomHeaderList,
 		ComputeProjectID: current.ComputeProjectID, ComputeRegionID: current.ComputeRegionID,
 		PagesProjectID: current.PagesProjectID, TunnelID: current.TunnelID,
 		TunnelTargetAddr: current.TunnelTargetAddr, TunnelTargetProtocol: current.TunnelTargetProtocol,
 		TunnelOptionsJSON: current.TunnelOptionsJSON,
-	}
-	if current.SiteAuthTTLHours > 0 {
-		ttl := current.SiteAuthTTLHours
-		req.SiteAuthTTLHours = &ttl
 	}
 	if body.SiteName != nil {
 		req.SiteName = *body.SiteName
@@ -801,6 +800,8 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		if body.OriginID == nil {
 			req.OriginID = nil
 		}
+	} else if current.UpstreamType == upstreamTypeDirect || current.UpstreamType == "" {
+		req.OriginURL = current.OriginURL
 	}
 	if body.OriginHost != nil {
 		req.OriginHost = *body.OriginHost

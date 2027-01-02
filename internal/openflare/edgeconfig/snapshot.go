@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 )
 
 const (
@@ -62,6 +65,30 @@ func CertificatePEMDigest(certPEM string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SiteOIDCOrigin restricts the browser redirects and Edge ticket exchange to one HTTPS origin.
+func SiteOIDCOrigin(raw string) (string, error) {
+	origin, err := automationcontract.HTTPOrigin(raw)
+	if err != nil || !strings.HasPrefix(origin, "https://") || strings.ContainsAny(origin, ",#\\") {
+		return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" || strings.HasSuffix(parsed.Host, ":") {
+		return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+	}
+	if portStr := parsed.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+		}
+	}
+	for i := 0; i < len(origin); i++ {
+		if origin[i] <= 0x20 || origin[i] >= 0x7f {
+			return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+		}
+	}
+	return origin, nil
+}
+
 // Encode encodes an immutable published snapshot for a node.
 // Only public certificate chains are embedded; private keys are fetched separately in memory.
 func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
@@ -82,7 +109,13 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 	hasPerformanceV2 := false
 	hasCacheScope := false
 	hasCacheAdvanced := false
-	for _, route := range snapshot.Routes {
+	hasOIDC := false
+	for i := range snapshot.Routes {
+		route := &snapshot.Routes[i]
+		if !hasOIDC && route.SiteOIDCURL != "" {
+			capabilities = append(capabilities, "site-oidc-v1")
+			hasOIDC = true
+		}
 		if route.Enabled && !hasCacheAdvanced && HasCacheAdvancedFeatures(route.CacheEnabled, route.CacheAdvanced) {
 			capabilities = append(capabilities, pingoraCacheAdvancedCapability)
 			hasCacheAdvanced = true

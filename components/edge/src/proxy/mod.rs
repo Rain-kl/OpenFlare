@@ -357,6 +357,7 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        responses::strip_upstream_site_cookies(response)?;
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
             ctx.cache_validation_changed_vary =
                 session.cache.maybe_cache_meta().is_some_and(|meta| {

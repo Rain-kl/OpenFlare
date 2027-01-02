@@ -468,6 +468,7 @@ func scrubRawCustomHeaders(rawStr string) string {
 func scrubProxyRouteHeadersRecursive(node any) {
 	switch v := node.(type) {
 	case map[string]any:
+		delete(v, "site_oidc")
 		if listVal, ok := v["custom_header_list"]; ok {
 			scrubHeaderValueCollection(listVal)
 		}

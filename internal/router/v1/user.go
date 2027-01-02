@@ -47,6 +47,9 @@ func registerConfigRoutes(apiV1Router *gin.RouterGroup) {
 }
 
 func registerOAuthRoutes(apiV1Router *gin.RouterGroup) {
+	apiV1Router.GET("/site-auth/start", oauth.StartSiteAuth)
+	apiV1Router.GET("/site-auth/callback", oauth.SiteAuthCallback)
+	apiV1Router.POST("/site-auth/redeem", oauth.RedeemSiteTicket)
 	apiV1Router.GET("/oauth/sources", oauth.GetLoginSources)
 	apiV1Router.GET("/oauth/login", oauth.GetLoginURL)
 	apiV1Router.GET("/oauth/:source/authorize", oauth.Authorize)

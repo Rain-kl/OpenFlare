@@ -23,6 +23,8 @@ Status: implemented
 3. **消除 `batchwriter` 丢弃测试调度竞态**：
    - 在 `internal/infra/persistence/batchwriter/writer_test.go` 提取共享夹具 `startBlockedDropWriter`，以 `MaxBatchSize = 1` + 通道屏障（`inFlush` / `release`）将消费协程确定性停泊在 `flush()` 内部后再填满 1 槽队列并验证第 2 条被丢弃，建立严格 happens-before 顺序。
 
+4. **隔离大型表单的交互场景**：WAF 目录、性能策略和 SmartDNS 编辑器按独立保存结果拆分用例。只验证最终值时用 `fireEvent.change` 一次输入，键盘导航和弹窗开关仍按实际交互验证。逐字输入会反复渲染整张表单；用例超时后未结束的键盘事件还可能写进下一个用例的输入框。延长全局超时不能解决串扰。
+
 相关约束见[前端组件库与设计语言收敛](../architecture/2026-11-29-frontend-design-system.md)与[构建工具链与 CI 门禁](../process/2026-11-21-build-toolchain-and-ci-gates.md)。
 
 ## Alternatives considered

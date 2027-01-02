@@ -40,6 +40,10 @@ type ProxyRoute struct { //nolint:dupl // Domain projection keeps JSON tags sepa
 	BasicAuthPassword    string       `json:"basic_auth_password"`
 	SiteAuthTTLHours     int          `json:"site_auth_ttl_hours"`
 	SiteAuthKey          string       `json:"-"`
+	SiteOIDCSourceID     uint64       `json:"-"`
+	SiteOIDCIssuer       string       `json:"-"`
+	SiteOIDCSubjects     string       `json:"-"`
+	SiteOIDCEmails       string       `json:"-"`
 	UpstreamType         string       `json:"upstream_type"`
 	TunnelID             *uint        `json:"tunnel_id"`
 	TunnelTargetAddr     string       `json:"tunnel_target_addr"`
@@ -82,6 +86,10 @@ type proxyRouteRow struct { //nolint:dupl // GORM persistence model intentionall
 	BasicAuthPassword    string       `gorm:"size:255;not null;default:''"`
 	SiteAuthTTLHours     int          `gorm:"not null;default:0"`
 	SiteAuthKey          string       `gorm:"size:64;not null;default:''"`
+	SiteOIDCSourceID     uint64       `gorm:"column:site_oidc_source_id;index;not null;default:0"`
+	SiteOIDCIssuer       string       `gorm:"column:site_oidc_issuer;type:text;not null;default:''"`
+	SiteOIDCSubjects     string       `gorm:"column:site_oidc_subjects;type:text;not null;default:''"`
+	SiteOIDCEmails       string       `gorm:"column:site_oidc_emails;type:text;not null;default:''"`
 	UpstreamType         string       `gorm:"size:32;not null;default:'direct'"`
 	TunnelID             *uint        `gorm:"index"`
 	TunnelTargetAddr     string       `gorm:"size:512"`

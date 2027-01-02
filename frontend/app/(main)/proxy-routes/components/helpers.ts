@@ -498,10 +498,7 @@ export function buildPayloadFromRoute(
     cache_public_paths: route.cache_public_path_list ?? [],
     cache_exclude_paths: route.cache_exclude_path_list ?? [],
     custom_headers: route.custom_header_list ?? [],
-    basic_auth_enabled: route.basic_auth_enabled,
-    site_auth_ttl_hours: route.site_auth_ttl_hours ?? 0,
-    basic_auth_username: route.basic_auth_username,
-    basic_auth_password: route.basic_auth_password,
+    // Only the authentication editor sends authentication fields; omission preserves the saved policy.
     upstream_type: route.upstream_type,
     tunnel_id: route.tunnel_id ?? null,
     tunnel_target_addr: route.tunnel_target_addr || '',

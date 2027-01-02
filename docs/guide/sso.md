@@ -11,11 +11,13 @@
 | Client ID / Secret | 第三方身份提供商分配的应用凭证 |
 | OIDC Discovery URL | 通常以 `/.well-known/openid-configuration` 结尾 |
 
-所有认证源统一使用同一回调地址（Redirect URI），无需拼接认证源名称：
+控制台登录的所有认证源使用同一回调地址（Redirect URI），无需拼接认证源名称：
 
 ```text
 <服务器访问地址>/login
 ```
+
+如需用同一认证源[保护代理站点](./proxy-config.md#oidc-认证)，请保留上述回调地址，并在同一客户端中增加 `<服务器访问地址>/api/v1/site-auth/callback`。服务器访问地址须使用 HTTPS；自定义 API 前缀时，将 `/api` 替换为实际前缀。站点 OIDC 不受控制台 OIDC 登录开关控制，站点访客也不会因此获得控制台会话。
 
 ## 2. 配置 OIDC 认证源
 

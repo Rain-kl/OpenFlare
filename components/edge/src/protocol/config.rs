@@ -206,6 +206,8 @@ pub struct Route {
     pub site_auth_ttl_hours: i64,
     #[serde(default)]
     pub site_auth_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub site_oidc_url: String,
     #[serde(default)]
     pub upstream_type: String,
     #[serde(default)]
