@@ -88,8 +88,8 @@ describe('CacheSection share scope and path lists', () => {
 
     renderSection(makeRoute(), onRouteUpdate);
 
-    // Switch to public_paths scope and try saving without paths -> validation error.
-    await user.click(screen.getByTestId('cache-share-scope-public_paths'));
+    // Switch to public_paths preset and try saving without paths -> validation error.
+    await user.click(screen.getByTestId('cache-preset-public_dirs'));
     await user.click(
       screen.getByTestId(`section-save-${proxyRouteFormIds.cache}`),
     );
@@ -109,7 +109,7 @@ describe('CacheSection share scope and path lists', () => {
       ),
     );
 
-    // Add valid public directory and exclude rule, then save.
+    // Add valid public directory and exclude rule (in rules tier), then save.
     await user.clear(screen.getByTestId('cache-public-path-input'));
     await user.type(screen.getByTestId('cache-public-path-input'), '/assets/');
     await user.click(screen.getByTestId('cache-public-path-add'));
@@ -117,6 +117,7 @@ describe('CacheSection share scope and path lists', () => {
       '/assets/',
     );
 
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.type(
       screen.getByTestId('cache-exclude-path-input'),
       '/private/',
@@ -140,22 +141,50 @@ describe('CacheSection share scope and path lists', () => {
     expect(onRouteUpdate).toHaveBeenCalledWith(updated);
   });
 
-  it('shows protected notice for edge_protected and toggles advanced settings', async () => {
+  it('shows protected notice for edge_protected and toggles collapsible tiers', async () => {
     const user = userEvent.setup();
     renderSection(makeRoute());
 
+    expect(screen.queryByTestId('cache-rules-badge')).toBeNull();
+    expect(screen.queryByTestId('cache-expert-badge')).toBeNull();
+    expect(screen.queryByTestId('cache-purge-host')).toBeNull();
+    expect(screen.queryByTestId('cache-policy-select')).toBeNull();
+
+    await user.click(screen.getByTestId('cache-rules-toggle'));
+    expect(screen.queryByTestId('cache-policy-select')).toBeNull();
+
+    await user.click(screen.getByTestId('cache-advanced-toggle'));
     expect(screen.queryByTestId('cache-protected-notice')).toBeNull();
     await user.click(screen.getByTestId('cache-share-scope-edge_protected'));
     expect(screen.getByTestId('cache-protected-notice')).toBeVisible();
+    expect(screen.getByTestId('cache-expert-badge')).toBeVisible();
+    expect(screen.getByTestId('cache-purge-host')).toBeVisible();
 
-    await user.click(screen.getByTestId('cache-advanced-toggle'));
+    await user.click(screen.getByTestId('cache-policy-select'));
+    const options = await screen.findAllByRole('option');
+    await user.click(options[2]!);
     expect(screen.getByTestId('cache-rules-textarea')).toBeVisible();
+  });
+
+  it('auto-expands tiers when non-default rules or security options are active', () => {
+    renderSection(
+      makeRoute({
+        cache_exclude_path_list: ['/private/'],
+        cache_share_scope: 'edge_protected',
+      }),
+    );
+    expect(screen.getByTestId('cache-exclude-path-input')).toBeVisible();
+    expect(screen.getByTestId('cache-protected-notice')).toBeVisible();
+    expect(screen.getByTestId('cache-rules-badge')).toBeVisible();
+    expect(screen.getByTestId('cache-expert-badge')).toBeVisible();
+    expect(screen.getByTestId('cache-purge-host')).toBeVisible();
   });
 
   it('commits valid draft path on blur and keeps invalid draft with error', async () => {
     const user = userEvent.setup();
     renderSection(makeRoute());
 
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     const input = screen.getByTestId('cache-exclude-path-input');
     await user.type(input, '/private/');
     await user.tab();
@@ -182,6 +211,7 @@ describe('CacheSection share scope and path lists', () => {
       });
     renderSection(makeRoute({ cache_enabled: true }));
 
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.click(screen.getByTestId('cache-purge-host'));
     await user.click((await screen.findAllByRole('option'))[1]!);
     await user.type(screen.getByTestId('cache-purge-target'), '/assets/');
@@ -237,6 +267,7 @@ describe('CacheSection share scope and path lists', () => {
       }),
     );
 
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.click(screen.getByTestId('cache-purge-host'));
     await user.click((await screen.findAllByRole('option'))[1]!);
     await user.type(screen.getByTestId('cache-purge-target'), '/assets/');
@@ -269,6 +300,7 @@ describe('CacheSection share scope and path lists', () => {
     renderSection(makeRoute({ cache_enabled: false }));
 
     expect(screen.getByTestId('cache-purge-submit')).toBeVisible();
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.click(screen.getByTestId('cache-purge-mode'));
     const options = await screen.findAllByRole('option');
     await user.click(options[1]!);
@@ -314,7 +346,7 @@ describe('CacheSection share scope and path lists', () => {
       .mockResolvedValue(updated);
     renderSection(makeRoute({ cache_enabled: true }));
 
-    await user.click(screen.getByTestId('cache-advanced-toggle'));
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.click(screen.getByTestId('cache-query-mode'));
     const queryOptions = await screen.findAllByRole('option');
     await user.click(queryOptions[2]!);
@@ -323,6 +355,7 @@ describe('CacheSection share scope and path lists', () => {
       'utm_*',
     );
 
+    await user.click(screen.getByTestId('cache-advanced-toggle'));
     await user.type(
       screen.getByTestId('cache-extra-vary-input'),
       'X-Device-Class',
@@ -384,8 +417,8 @@ describe('CacheSection share scope and path lists', () => {
     await user.tab();
     expect(await screen.findByTestId('cache-public-path-error')).toBeVisible();
 
-    // Switching share scope unmounts public_paths PathListField; its error must clear.
-    await user.click(screen.getByTestId('cache-share-scope-origin_explicit'));
+    // Switching preset unmounts public_paths PathListField; its error must clear.
+    await user.click(screen.getByTestId('cache-preset-safe_static'));
     await user.click(screen.getByTestId('cache-enabled-switch'));
     await user.click(
       screen.getByTestId(`section-save-${proxyRouteFormIds.cache}`),
@@ -407,7 +440,7 @@ describe('CacheSection share scope and path lists', () => {
     const saveButton = screen.getByTestId(
       `section-save-${proxyRouteFormIds.cache}`,
     );
-    await user.click(screen.getByTestId('cache-advanced-toggle'));
+    await user.click(screen.getByTestId('cache-rules-toggle'));
     await user.click(screen.getByTestId('cache-query-mode'));
     await user.click((await screen.findAllByRole('option'))[2]!);
     await user.click(saveButton);
@@ -417,6 +450,7 @@ describe('CacheSection share scope and path lists', () => {
     expect(updateSpy).not.toHaveBeenCalled();
 
     await user.click(screen.getByTestId('cache-query-param-preset'));
+    await user.click(screen.getByTestId('cache-advanced-toggle'));
     await user.click(screen.getByTestId('cache-signed-url-enabled'));
     await user.click(saveButton);
     expect(await screen.findByTestId('cache-advanced-error')).toHaveTextContent(
@@ -455,5 +489,84 @@ describe('CacheSection share scope and path lists', () => {
     expect(
       screen.queryByTestId('cache-advanced-error'),
     ).not.toBeInTheDocument();
+  });
+
+  it('supports simple purge controls in the default collapsed view', async () => {
+    const user = userEvent.setup();
+    const purgeSpy = vi
+      .spyOn(ProxyRouteService, 'purgeCache')
+      .mockResolvedValue({
+        route_id: 12,
+        mode: 'prefix',
+        target: '/static/',
+        request_id: 'req-simple',
+      });
+    renderSection(makeRoute({ cache_enabled: true }));
+
+    expect(screen.queryByTestId('cache-purge-host')).toBeNull();
+    await user.type(screen.getByTestId('cache-purge-target'), '/static/');
+    await user.click(screen.getByTestId('cache-purge-submit'));
+    await waitFor(() =>
+      expect(purgeSpy).toHaveBeenCalledWith(12, {
+        mode: 'prefix',
+        target: '/static/',
+      }),
+    );
+
+    await user.click(screen.getByTestId('cache-purge-all'));
+    const dialog = await screen.findByRole('alertdialog');
+    const buttons = dialog.querySelectorAll('button');
+    await user.click(buttons[buttons.length - 1]!);
+    await waitFor(() =>
+      expect(purgeSpy).toHaveBeenCalledWith(12, {
+        mode: 'site',
+        target: undefined,
+      }),
+    );
+  });
+
+  it('auto-expands collapsed section when submitting an invalid setting inside it', async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi.spyOn(ProxyRouteService, 'update');
+    renderSection(makeRoute({ cache_enabled: true }));
+
+    await user.click(screen.getByTestId('cache-rules-toggle'));
+    await user.click(screen.getByTestId('cache-query-mode'));
+    await user.click((await screen.findAllByRole('option'))[2]!);
+    // Collapse the section again and submit -> should auto-reopen with error.
+    await user.click(screen.getByTestId('cache-rules-toggle'));
+    expect(screen.queryByTestId('cache-query-mode')).toBeNull();
+
+    await user.click(
+      screen.getByTestId(`section-save-${proxyRouteFormIds.cache}`),
+    );
+    expect(await screen.findByTestId('cache-advanced-error')).toBeVisible();
+    expect(screen.getByTestId('cache-query-mode')).toBeVisible();
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it('switches directly from public_dirs preset to custom preset', async () => {
+    const user = userEvent.setup();
+    renderSection(makeRoute({ cache_enabled: true }));
+
+    await user.click(screen.getByTestId('cache-preset-public_dirs'));
+    expect(screen.getByTestId('cache-preset-public_dirs')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('cache-public-path-input')).toBeVisible();
+    expect(screen.queryByTestId('cache-custom-policy-box')).toBeNull();
+
+    await user.click(screen.getByTestId('cache-preset-custom'));
+    expect(screen.getByTestId('cache-preset-custom')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('cache-preset-public_dirs')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    expect(screen.getByTestId('cache-custom-policy-box')).toBeVisible();
+    expect(screen.getByTestId('cache-public-path-input')).toBeVisible();
   });
 });

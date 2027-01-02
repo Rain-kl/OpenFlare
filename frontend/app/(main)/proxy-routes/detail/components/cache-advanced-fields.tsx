@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Plus, Sparkles, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -57,12 +56,68 @@ export interface CacheAdvancedFormState {
   signed_url_clock_skew_sec: number;
 }
 
-interface CacheAdvancedFieldsProps {
+interface CacheTierFieldsProps {
   cacheEnabled: boolean;
   state: CacheAdvancedFormState;
-  error?: string;
   onChange: (patch: Partial<CacheAdvancedFormState>) => void;
   onDraftErrorChange?: (source: string, hasError: boolean) => void;
+}
+
+/** Returns which disclosure tier owns the current advanced validation error. */
+export function getCacheAdvancedErrorTier(
+  cacheEnabled: boolean,
+  state: CacheAdvancedFormState,
+): 'rules' | 'expert' | null {
+  const queryModeList =
+    state.query_mode === 'ignore_list' || state.query_mode === 'include_list';
+  if (
+    cacheEnabled &&
+    ((queryModeList && state.query_params.length === 0) ||
+      state.query_params.length > MAX_QUERY_PARAMS ||
+      state.query_params.some(
+        (v) => !QUERY_PARAM_PATTERN.test(v) || v.length > 64,
+      ))
+  ) {
+    return 'rules';
+  }
+  if (
+    cacheEnabled &&
+    (state.extra_vary_headers.length > MAX_EXTRA_VARY_HEADERS ||
+      state.extra_vary_headers.some(
+        (v) =>
+          FORBIDDEN_VARY_HEADERS.has(v.toLowerCase()) ||
+          !HEADER_TOKEN_PATTERN.test(v) ||
+          v.length > 64,
+      ))
+  ) {
+    return 'expert';
+  }
+  if (!state.signed_url_enabled) {
+    return null;
+  }
+  const secret = state.signed_url_secret.trim();
+  if (!secret && !state.signed_url_has_secret) {
+    return 'expert';
+  }
+  if (secret) {
+    const bytes = new TextEncoder().encode(secret).length;
+    if (bytes < 16 || bytes > 256 || /\s/.test(secret)) {
+      return 'expert';
+    }
+  }
+  if (state.signed_url_paths.length > MAX_SIGNED_URL_PATHS) {
+    return 'expert';
+  }
+  const signParam = state.signed_url_sign_param.trim() || 'sign';
+  const expiresParam = state.signed_url_expires_param.trim() || 'expires';
+  if (
+    !SIGNED_PARAM_PATTERN.test(signParam) ||
+    !SIGNED_PARAM_PATTERN.test(expiresParam) ||
+    signParam === expiresParam
+  ) {
+    return 'expert';
+  }
+  return null;
 }
 
 /** Mirrors backend normalizeCacheKeyConfig / normalizeSignedURLConfig validation. */
@@ -282,109 +337,117 @@ function ChipListEditor({
   );
 }
 
-export function CacheAdvancedFields({
+export function CacheQueryKeyField({
   cacheEnabled,
   state,
-  error,
   onChange,
   onDraftErrorChange,
-}: CacheAdvancedFieldsProps) {
+}: CacheTierFieldsProps) {
   const t = useTranslations('proxyRoutes');
-  const [showSecret, setShowSecret] = useState(false);
-
   const listQueryMode =
     state.query_mode === 'ignore_list' || state.query_mode === 'include_list';
 
   return (
-    <div className='space-y-4'>
-      {error ? (
-        <Alert variant='destructive' data-testid='cache-advanced-error'>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
-      <div className='space-y-4 rounded-lg border border-dashed p-4'>
-        <div className='space-y-0.5'>
-          <div className='text-sm font-medium'>{t('cacheKeyTitle')}</div>
-          <p className='text-xs text-muted-foreground'>{t('cacheKeyDesc')}</p>
-        </div>
+    <div className='space-y-3 border-t border-dashed pt-4'>
+      <div className='space-y-0.5'>
+        <div className='text-sm font-medium'>{t('cacheQueryKeyTitle')}</div>
+        <p className='text-xs text-muted-foreground'>
+          {t('cacheQueryKeyDesc')}
+        </p>
+      </div>
 
-        <div className='space-y-1.5'>
-          <Label htmlFor='cache-query-mode'>{t('cacheQueryMode')}</Label>
-          <Select
-            disabled={!cacheEnabled}
-            value={state.query_mode}
-            onValueChange={(value) =>
-              onChange({ query_mode: value as CacheQueryMode })
-            }
+      <div className='space-y-1.5'>
+        <Label htmlFor='cache-query-mode'>{t('cacheQueryMode')}</Label>
+        <Select
+          disabled={!cacheEnabled}
+          value={state.query_mode}
+          onValueChange={(value) =>
+            onChange({ query_mode: value as CacheQueryMode })
+          }
+        >
+          <SelectTrigger
+            id='cache-query-mode'
+            data-testid='cache-query-mode'
+            className='sm:max-w-xs'
           >
-            <SelectTrigger
-              id='cache-query-mode'
-              data-testid='cache-query-mode'
-              className='sm:max-w-xs'
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='include_all'>
-                {t('cacheQueryModeIncludeAll')}
-              </SelectItem>
-              <SelectItem value='ignore_all'>
-                {t('cacheQueryModeIgnoreAll')}
-              </SelectItem>
-              <SelectItem value='ignore_list'>
-                {t('cacheQueryModeIgnoreList')}
-              </SelectItem>
-              <SelectItem value='include_list'>
-                {t('cacheQueryModeIncludeList')}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='include_all'>
+              {t('cacheQueryModeIncludeAll')}
+            </SelectItem>
+            <SelectItem value='ignore_all'>
+              {t('cacheQueryModeIgnoreAll')}
+            </SelectItem>
+            <SelectItem value='ignore_list'>
+              {t('cacheQueryModeIgnoreList')}
+            </SelectItem>
+            <SelectItem value='include_list'>
+              {t('cacheQueryModeIncludeList')}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
-        {listQueryMode ? (
-          <ChipListEditor
-            label={t('cacheQueryParams')}
-            description={t('cacheQueryParamsDesc')}
-            placeholder='utm_*'
-            addLabel={t('cacheAddRule')}
-            values={state.query_params}
-            disabled={!cacheEnabled}
-            testIdPrefix='cache-query-param'
-            presetLabel={
-              state.query_mode === 'ignore_list'
-                ? t('cacheQueryMarketingPreset')
-                : undefined
-            }
-            onPreset={
-              state.query_mode === 'ignore_list'
-                ? () => {
-                    const merged = Array.from(
-                      new Set([
-                        ...state.query_params,
-                        ...MARKETING_PARAMS_PRESET,
-                      ]),
-                    );
-                    onChange({ query_params: merged });
-                  }
-                : undefined
-            }
-            validate={(v) =>
-              QUERY_PARAM_PATTERN.test(v) && v.length <= 64
-                ? null
-                : t('cacheQueryParamInvalid')
-            }
-            onChange={(next) => onChange({ query_params: next })}
-            onDraftErrorChange={(hasErr) =>
-              onDraftErrorChange?.('query_param', hasErr)
-            }
-          />
-        ) : null}
+      {listQueryMode ? (
+        <ChipListEditor
+          label={t('cacheQueryParams')}
+          description={t('cacheQueryParamsDesc')}
+          placeholder='utm_*'
+          addLabel={t('cacheAddParam')}
+          values={state.query_params}
+          disabled={!cacheEnabled}
+          testIdPrefix='cache-query-param'
+          presetLabel={
+            state.query_mode === 'ignore_list'
+              ? t('cacheQueryMarketingPreset')
+              : undefined
+          }
+          onPreset={
+            state.query_mode === 'ignore_list'
+              ? () => {
+                  const merged = Array.from(
+                    new Set([
+                      ...state.query_params,
+                      ...MARKETING_PARAMS_PRESET,
+                    ]),
+                  );
+                  onChange({ query_params: merged });
+                }
+              : undefined
+          }
+          validate={(v) =>
+            QUERY_PARAM_PATTERN.test(v) && v.length <= 64
+              ? null
+              : t('cacheQueryParamInvalid')
+          }
+          onChange={(next) => onChange({ query_params: next })}
+          onDraftErrorChange={(hasErr) =>
+            onDraftErrorChange?.('query_param', hasErr)
+          }
+        />
+      ) : null}
+    </div>
+  );
+}
 
+export function CacheExpertFields({
+  cacheEnabled,
+  state,
+  onChange,
+  onDraftErrorChange,
+}: CacheTierFieldsProps) {
+  const t = useTranslations('proxyRoutes');
+  const [showSecret, setShowSecret] = useState(false);
+
+  return (
+    <div className='space-y-4'>
+      <div className='border-t border-dashed pt-4'>
         <ChipListEditor
           label={t('cacheExtraVary')}
           description={t('cacheExtraVaryDesc')}
           placeholder='x-device-class'
-          addLabel={t('cacheAddRule')}
+          addLabel={t('cacheAddHeader')}
           values={state.extra_vary_headers}
           disabled={!cacheEnabled}
           testIdPrefix='cache-extra-vary'
@@ -412,7 +475,7 @@ export function CacheAdvancedFields({
         />
       </div>
 
-      <div className='space-y-4 rounded-lg border border-dashed p-4'>
+      <div className='space-y-4 rounded-lg border border-dashed p-3.5'>
         <div className='flex items-start justify-between gap-3'>
           <div className='space-y-0.5'>
             <div className='text-sm font-medium'>{t('signedUrlTitle')}</div>
@@ -430,7 +493,7 @@ export function CacheAdvancedFields({
         </div>
 
         {state.signed_url_enabled ? (
-          <div className='space-y-4'>
+          <div className='space-y-4 border-t border-dashed pt-3'>
             <div className='space-y-1.5'>
               <Label htmlFor='signed-url-secret'>{t('signedUrlSecret')}</Label>
               <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
