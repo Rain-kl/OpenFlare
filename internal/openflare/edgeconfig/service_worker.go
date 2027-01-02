@@ -14,21 +14,104 @@ const swDirPrefix = "sw/"
 const defaultSWOfflineTemplate = `<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Website unavailable | Contact the administrator</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #ffffff; color: #333333; height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 48px 24px; }
-  h1 { font-size: 28px; font-weight: 700; margin-bottom: 16px; }
-  p { font-size: 16px; line-height: 1.7; color: #666666; max-width: 520px; }
-  footer { display: flex; align-items: center; gap: 8px; margin-top: 32px; color: #000; font-size: 14px; }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Offline | OpenFlare</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: #ffffff;
+      color: #333333;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 48px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 600px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+    .status-title {
+      font-size: 48px;
+      font-weight: 700;
+      color: #333333;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .description {
+      font-size: 18px;
+      line-height: 1.6;
+      color: #666666;
+      max-width: 480px;
+    }
+    .details {
+      width: 100%;
+      max-width: 460px;
+      border-top: 1px dashed #e5e5e5;
+      border-bottom: 1px dashed #e5e5e5;
+      padding: 16px 0;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px 16px;
+      text-align: left;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .details dt {
+      color: #888888;
+      white-space: nowrap;
+    }
+    .details dd {
+      color: #333333;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      word-break: break-all;
+      text-align: right;
+    }
+    .footer {
+      margin-top: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: #999999;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .brand-icon { color: #000; display: block; width: 20px; height: 20px; }
+    @media (max-width: 480px) {
+      .status-title { font-size: 36px; }
+      .description { font-size: 16px; }
+      .details { grid-template-columns: 1fr; gap: 2px; }
+      .details dd { text-align: left; margin-bottom: 8px; }
+    }
+  </style>
 </head>
 <body>
-<h1>Website temporarily unavailable</h1>
-<p>This domain is temporarily unreachable. Contact the website administrator through another channel for the latest access address.</p>
-<footer><!-- openflare-brand -->OpenFlare</footer>
+<div class="container">
+  <h1 class="status-title">Offline</h1>
+  <p class="description">
+    This domain is temporarily unreachable. Contact the website administrator through another channel for the latest access address.
+  </p>
+  <dl class="details">
+    <dt>Status</dt>
+    <dd>Temporarily unreachable</dd>
+    <dt>Recovery</dt>
+    <dd>Retry later</dd>
+  </dl>
+  <div class="footer">
+    <!-- openflare-brand -->
+    <span>OpenFlare</span>
+  </div>
+</div>
 </body>
 </html>
 `
