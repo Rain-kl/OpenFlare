@@ -5,7 +5,7 @@ use crate::quality::SnapshotQualityOracle;
 use anyhow::{Context, Result};
 use arc_swap::ArcSwap;
 use reqwest::Client;
-use reqwest::header::{ETAG, IF_NONE_MATCH};
+use reqwest::header::ETAG;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,19 +135,19 @@ pub async fn pull_snapshot(
     token: &str,
     store: &SnapshotStore,
 ) -> Result<bool> {
-    let base = controller_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/dns-agent/snapshot");
     let (_, etag) = store.current_version_and_etag();
+    let if_none_match = (!etag.is_empty()).then_some(etag.as_str());
 
-    let mut req = client
-        .get(&url)
-        .header("X-DNS-Token", token)
-        .header("X-DNS-Features", "cname");
-    if !etag.is_empty() {
-        req = req.header(IF_NONE_MATCH, etag.as_str());
-    }
-
-    let resp = req.send().await.context("send snapshot request")?;
+    let resp = openflare_control_api::dns_agent::pull_snapshot_request(
+        client,
+        controller_url,
+        token,
+        Some("cname"),
+        if_none_match,
+    )
+    .send()
+    .await
+    .context("send snapshot request")?;
     if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(false);
     }

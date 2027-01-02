@@ -31877,6 +31877,7 @@ paths:
   /api/v1/d/proxy-routes:
     get:
       description: 返回所有代理规则配置，需要管理员权限
+      operationId: proxyRouteList
       produces:
       - application/json
       responses:
@@ -31916,6 +31917,7 @@ paths:
       consumes:
       - application/json
       description: 创建新的反向代理规则，需要管理员权限
+      operationId: proxyRouteCreate
       parameters:
       - description: 代理规则参数
         in: body
@@ -31963,6 +31965,7 @@ paths:
   /api/v1/d/proxy-routes/{id}:
     get:
       description: 返回指定代理规则的完整配置，需要管理员权限
+      operationId: proxyRouteGet
       parameters:
       - description: 代理规则 ID
         in: path
@@ -32007,6 +32010,7 @@ paths:
       consumes:
       - application/json
       description: 按全站、路径前缀或精确 URL 清理缓存，可用 host 限定单个已绑定的具体域名，省略时覆盖规则下全部域名。需要管理员权限
+      operationId: proxyRoutePurgeCache
       parameters:
       - description: 代理规则 ID
         in: path
@@ -32055,6 +32059,7 @@ paths:
   /api/v1/d/proxy-routes/{id}/delete:
     post:
       description: 删除指定代理规则，需要管理员权限
+      operationId: proxyRouteDelete
       parameters:
       - description: 代理规则 ID
         in: path
@@ -32099,6 +32104,7 @@ paths:
       consumes:
       - application/json
       description: 更新指定代理规则的配置，需要管理员权限
+      operationId: proxyRouteUpdate
       parameters:
       - description: 代理规则 ID
         in: path
@@ -36391,6 +36397,7 @@ paths:
       consumes:
       - application/json
       description: SmartDNS 实例周期上报 QPS、延迟分位、缓存命中率与系统资源状态
+      operationId: dnsAgentHeartbeat
       parameters:
       - description: DNS 实例令牌
         in: header
@@ -36439,10 +36446,15 @@ paths:
       consumes:
       - application/json
       description: 独立部署的 openflare-dns 实例通过自动发现令牌或实例令牌注册接入，返回专属令牌
+      operationId: dnsAgentRegister
       parameters:
       - description: 全局自动发现令牌
         in: header
         name: X-DNS-Discovery-Token
+        type: string
+      - description: 实例令牌（用于恢复既有实例身份）
+        in: header
+        name: X-DNS-Token
         type: string
       - description: 注册请求
         in: body
@@ -36485,6 +36497,7 @@ paths:
     get:
       description: 返回包含节点状态、策略 JDM、域名绑定与 CompactQualitySnapshot 的不可变运行时快照，支持 ETag
         协商与 Gzip 压缩
+      operationId: dnsAgentPullSnapshot
       parameters:
       - description: DNS 实例令牌
         in: header

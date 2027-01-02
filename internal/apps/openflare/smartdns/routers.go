@@ -558,10 +558,12 @@ func SimulateHandler(c *gin.Context) {
 // AgentRegisterHandler self-registers a standalone openflare-dns worker.
 // @Summary 独立 SmartDNS 实例自注册
 // @Description 独立部署的 openflare-dns 实例通过自动发现令牌或实例令牌注册接入，返回专属令牌
+// @ID dnsAgentRegister
 // @Tags openflare-dns-agent
 // @Accept json
 // @Produce json
 // @Param X-DNS-Discovery-Token header string false "全局自动发现令牌"
+// @Param X-DNS-Token header string false "实例令牌（用于恢复既有实例身份）"
 // @Param body body protocol.DNSInstanceRegisterRequest true "注册请求"
 // @Success 200 {object} response.Any{data=protocol.DNSInstanceRegisterResponse} "注册成功"
 // @Failure 400 {object} response.Any "参数错误"
@@ -586,6 +588,7 @@ func AgentRegisterHandler(c *gin.Context) {
 // AgentHeartbeatHandler ingests runtime metrics and status heartbeats from SmartDNS workers.
 // @Summary 上报 SmartDNS 实例心跳
 // @Description SmartDNS 实例周期上报 QPS、延迟分位、缓存命中率与系统资源状态
+// @ID dnsAgentHeartbeat
 // @Tags openflare-dns-agent
 // @Accept json
 // @Produce json
@@ -618,6 +621,7 @@ func AgentHeartbeatHandler(c *gin.Context) {
 // AgentPullSnapshotHandler returns the compiled immutable SmartDNS snapshot with ETag & optional gzip support.
 // @Summary 拉取 SmartDNS 编译快照
 // @Description 返回包含节点状态、策略 JDM、域名绑定与 CompactQualitySnapshot 的不可变运行时快照，支持 ETag 协商与 Gzip 压缩
+// @ID dnsAgentPullSnapshot
 // @Tags openflare-dns-agent
 // @Produce json
 // @Param X-DNS-Token header string true "DNS 实例令牌"

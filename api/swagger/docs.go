@@ -27568,6 +27568,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "获取代理规则列表",
+                "operationId": "proxyRouteList",
                 "responses": {
                     "200": {
                         "description": "代理规则列表",
@@ -27633,6 +27634,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "创建代理规则",
+                "operationId": "proxyRouteCreate",
                 "parameters": [
                     {
                         "description": "代理规则参数",
@@ -27711,6 +27713,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "获取代理规则详情",
+                "operationId": "proxyRouteGet",
                 "parameters": [
                     {
                         "type": "integer",
@@ -27784,6 +27787,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "清理代理规则边缘缓存",
+                "operationId": "proxyRoutePurgeCache",
                 "parameters": [
                     {
                         "type": "integer",
@@ -27863,6 +27867,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "删除代理规则",
+                "operationId": "proxyRouteDelete",
                 "parameters": [
                     {
                         "type": "integer",
@@ -27936,6 +27941,7 @@ const docTemplate = `{
                     "openflare-proxy-route"
                 ],
                 "summary": "更新代理规则",
+                "operationId": "proxyRouteUpdate",
                 "parameters": [
                     {
                         "type": "integer",
@@ -35039,6 +35045,7 @@ const docTemplate = `{
                     "openflare-dns-agent"
                 ],
                 "summary": "上报 SmartDNS 实例心跳",
+                "operationId": "dnsAgentHeartbeat",
                 "parameters": [
                     {
                         "type": "string",
@@ -35116,11 +35123,18 @@ const docTemplate = `{
                     "openflare-dns-agent"
                 ],
                 "summary": "独立 SmartDNS 实例自注册",
+                "operationId": "dnsAgentRegister",
                 "parameters": [
                     {
                         "type": "string",
                         "description": "全局自动发现令牌",
                         "name": "X-DNS-Discovery-Token",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "实例令牌（用于恢复既有实例身份）",
+                        "name": "X-DNS-Token",
                         "in": "header"
                     },
                     {
@@ -35189,6 +35203,7 @@ const docTemplate = `{
                     "openflare-dns-agent"
                 ],
                 "summary": "拉取 SmartDNS 编译快照",
+                "operationId": "dnsAgentPullSnapshot",
                 "parameters": [
                     {
                         "type": "string",

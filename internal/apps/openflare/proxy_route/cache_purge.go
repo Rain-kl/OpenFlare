@@ -120,6 +120,7 @@ func PurgeProxyRouteCache(ctx context.Context, id uint, input CachePurgeInput) (
 // PurgeProxyRouteCacheHandler 主动清理指定站点的边缘缓存。
 // @Summary 清理代理规则边缘缓存
 // @Description 按全站、路径前缀或精确 URL 清理缓存，可用 host 限定单个已绑定的具体域名，省略时覆盖规则下全部域名。需要管理员权限
+// @ID proxyRoutePurgeCache
 // @Tags openflare-proxy-route
 // @Accept json
 // @Produce json

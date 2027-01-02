@@ -1,82 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct ApiEnvelope<T> {
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub error_msg: String,
-    pub data: Option<T>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct RegisterRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance_id: Option<String>,
-    pub name: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub public_addr: String,
-    pub listen_addr: String,
-    pub version: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct RegisterResponse {
-    pub id: u64,
-    pub instance_id: String,
-    #[allow(dead_code)]
-    pub name: String,
-    pub access_token: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct HeartbeatRequest {
-    pub version: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub public_addr: String,
-    pub listen_addr: String,
-    pub snapshot_version: u64,
-    pub snapshot_etag: String,
-    pub qps: f64,
-    pub p50_ms: f64,
-    pub p95_ms: f64,
-    pub p99_ms: f64,
-    pub queries_total: u64,
-    pub queries_success: u64,
-    pub queries_nxdomain: u64,
-    pub queries_servfail: u64,
-    pub queries_ratelimited: u64,
-    pub cache_hit_ratio: f64,
-    pub cpu_usage_percent: f64,
-    pub memory_usage_percent: f64,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub last_error: String,
-    pub remote_update_supported: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub update_receipt: Option<UpdateReceipt>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HeartbeatResponse {
-    #[allow(dead_code)]
-    pub ok: bool,
-    pub snapshot_version: u64,
-    #[serde(default)]
-    pub snapshot_etag: String,
-    pub update: Option<UpdateCommand>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct UpdateCommand {
-    pub id: String,
-    pub channel: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct UpdateReceipt {
-    pub id: String,
-    pub status: String,
-}
+pub use openflare_control_api::ApiEnvelope;
+pub use openflare_control_api::dns_agent::{
+    DnsHeartbeatRequest as HeartbeatRequest,
+    DnsInstanceRegisterRequest as RegisterRequest,
+    DnsInstanceRegisterResponse as RegisterResponse,
+    DnsUpdateCommand as UpdateCommand,
+    DnsUpdateReceipt as UpdateReceipt,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotEnvelope {

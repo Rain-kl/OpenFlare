@@ -7,6 +7,7 @@ MODULE = $(shell go list -m)
 swagger:
 	tools/codegen/swagger.sh
 	go run ./tools/codegen/generate-automation-catalog
+	go run ./tools/codegen/generate-api-clients
 
 license:
 	tools/lint/update_go_license.sh
@@ -61,6 +62,7 @@ code-check: ai-guidance-check
 	go test -count=1 ./internal/repository/logstore -run TestAppsMustNotImportLogBackendDirectly
 	node tools/codegen/generate-attack-rule-ids.mjs --check
 	go run ./tools/codegen/generate-automation-catalog -check
+	go run ./tools/codegen/generate-api-clients -check
 	golangci-lint run
 	cd frontend && node scripts/generate-pow-assets.mjs --check && node scripts/merge-i18n-fragments.mjs && pnpm check:i18n && pnpm tsc --noEmit --jsx preserve && npx eslint . --max-warnings 0
 

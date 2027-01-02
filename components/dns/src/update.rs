@@ -27,27 +27,29 @@ impl RemoteUpdate {
             return None;
         }
         Some(UpdateReceipt {
-            id: id.into(),
-            status: status.into(),
+            id: Some(id.into()),
+            status: Some(status.into()),
         })
     }
 
     pub async fn queue(&self, command: UpdateCommand) -> anyhow::Result<()> {
+        let id = command.id.unwrap_or_default();
+        let channel = command.channel.unwrap_or_default();
         anyhow::ensure!(
-            valid_id(&command.id) && matches!(command.channel.as_str(), "stable" | "canary"),
+            valid_id(&id) && matches!(channel.as_str(), "stable" | "canary"),
             "invalid remote update command"
         );
         if self
             .receipt()
             .await
-            .is_some_and(|receipt| receipt.id == command.id)
+            .is_some_and(|receipt| receipt.id.as_deref() == Some(id.as_str()))
             || fs::try_exists(&self.request).await?
         {
             return Ok(());
         }
 
         let staged = self.request.with_extension("tmp");
-        fs::write(&staged, format!("{} {}\n", command.id, command.channel)).await?;
+        fs::write(&staged, format!("{id} {channel}\n")).await?;
         if let Err(err) = fs::rename(&staged, &self.request).await {
             match fs::remove_file(staged).await {
                 Ok(()) => (),

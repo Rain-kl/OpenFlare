@@ -14,6 +14,7 @@ import (
 // GetProxyRoutes 列出全部代理规则。
 // @Summary 获取代理规则列表
 // @Description 返回所有代理规则配置，需要管理员权限
+// @ID proxyRouteList
 // @Tags openflare-proxy-route
 // @Produce json
 // @Security SessionCookie
@@ -34,6 +35,7 @@ func GetProxyRoutes(c *gin.Context) {
 // GetProxyRouteHandler 获取代理规则详情。
 // @Summary 获取代理规则详情
 // @Description 返回指定代理规则的完整配置，需要管理员权限
+// @ID proxyRouteGet
 // @Tags openflare-proxy-route
 // @Produce json
 // @Security SessionCookie
@@ -59,6 +61,7 @@ func GetProxyRouteHandler(c *gin.Context) {
 // CreateProxyRouteHandler 创建代理规则。
 // @Summary 创建代理规则
 // @Description 创建新的反向代理规则，需要管理员权限
+// @ID proxyRouteCreate
 // @Tags openflare-proxy-route
 // @Accept json
 // @Produce json
@@ -86,6 +89,7 @@ func CreateProxyRouteHandler(c *gin.Context) {
 // UpdateProxyRouteHandler 更新代理规则。
 // @Summary 更新代理规则
 // @Description 更新指定代理规则的配置，需要管理员权限
+// @ID proxyRouteUpdate
 // @Tags openflare-proxy-route
 // @Accept json
 // @Produce json
@@ -118,6 +122,7 @@ func UpdateProxyRouteHandler(c *gin.Context) {
 // DeleteProxyRouteHandler 删除代理规则。
 // @Summary 删除代理规则
 // @Description 删除指定代理规则，需要管理员权限
+// @ID proxyRouteDelete
 // @Tags openflare-proxy-route
 // @Produce json
 // @Security SessionCookie

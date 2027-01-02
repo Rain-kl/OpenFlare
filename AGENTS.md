@@ -133,6 +133,7 @@
 
 ### Handler、API 响应与中间件
 - **职责分离**：Handler 仅做参数绑定 → 调 logic / 控制面模块用例 → 返回 `response.OK` / `OKNil` / `Abort*`，且必须具备完整 Swagger 注释（`@Success 200` 用具体类型或 `response.Any`，声明所有 `@Failure`）。`logics.go` 与控制面用例接收 `context.Context` 并返回 `(res, error)`，**严禁**依赖 `*gin.Context` 或调用 `Abort*` / `c.JSON`（参考 `internal/apps/user/logics.go`）。
+- **API 客户端代码生成**：纳入 `tools/codegen/api-clients.json` 的 tag 下所有 HTTP 接口必须在 Handler 补齐唯一 `@ID`（及准确 `@Param` / `@Success 200`），变更契约后执行 `make swagger` 同步生成 `frontend/lib/services/generated/` 与 `components/shared/control-api/src/generated/`（严禁手改生成文件，由 `go run ./tools/codegen/generate-api-clients -check` 与 `make code-check` 守卫）。WebSocket 路由写入 `excludePaths`，需保留 `ETag`/304/Gzip/流式解码控制的 Rust 接口写入 `rawResponsePaths`；扩面新域只需在 `api-clients.json` 追加配置并补齐 `@ID`。
 - **响应信封**：统一 `{ "error_msg": "", "data": ... }`，分页 `{ total, results }`（超大数据集可用游标分页）。成功固定 HTTP 200；失败仅允许 `response.Abort*`（见 `/internal/shared/response/abort.go`）+ `errs.go` camelCase 常量 + `ErrorHandlerMiddleware`，严禁暴露底层驱动错误/堆栈、手写 `gin.H` 或 `c.JSON(..., response.Err(...))`。
 - **中间件**：全局挂载 `gin.Recovery()`、`otelgin`、日志、session；鉴权错误同守响应规范（`oauth.LoginRequired()` → Unauthorized；`admin.LoginAdminRequired()` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
 
@@ -170,7 +171,7 @@
 ### 公共工具、Service 与副作用
 - **工具复用**：统一使用 `frontend/lib/utils.ts`（`getErrorMessage`、`copyTextToClipboard`、`safeRedirectTarget`、`formatDateTime`）、`usePublicConfig()`、`parseMenuDisplayConfig`（`openflare-nav.ts`）、`getApiBaseUrl()`；禁止重复封装、在 `<RequireAdminAuth>` 内重复写鉴权跳转，或删除后用 `window.location.href` 刷新（改用 `router.replace`/`push`）。
 - **副作用红线**：禁止在模块顶层执行 `setInterval` 等持久副作用（须在读写路径惰性清理，防污染单测导入）。
-- **Services**：按 `frontend/lib/services/<name>/{types.ts, <name>.service.ts, index.ts}` 组织（OpenFlare 业务放 `services/openflare/` 并由 `services/index.ts` 统一透出并注册到 `services`）。继承 `BaseService`，领域类型必须放 `types.ts`；传入 `queryFn`/`mutationFn` 时须用箭头函数 `(p) => XxxService.create(p)` 防止丢失静态方法 `this`。
+- **Services**：按 `frontend/lib/services/<name>/{types.ts, <name>.service.ts, index.ts}` 组织（OpenFlare 业务放 `services/openflare/` 并由 `services/index.ts` 统一透出并注册到 `services`）。继承 `BaseService`，领域类型必须放 `types.ts`；已纳入 `tools/codegen/api-clients.json` 的域优先委托 `frontend/lib/services/generated/`（复用 `apiClient`），避免重复手写路径与请求封装；传入 `queryFn`/`mutationFn` 时须用箭头函数 `(p) => XxxService.create(p)` 防止丢失静态方法 `this`。
 
 ### 国际化、文案与校验
 - **i18n**：基于 `next-intl`（无 URL 前缀），支持 `zh-CN`、`en`、`ru`（默认 `en`）。严禁组件硬编码文案；仅修改 `frontend/messages/fragments/` 下各模块文件，根 JSON 通过 `node scripts/merge-i18n-fragments.mjs` 生成，禁止手改。

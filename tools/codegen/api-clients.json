@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "spec": "api/swagger/swagger.json",
+  "typescript": [
+    {
+      "name": "proxy-route",
+      "tag": "openflare-proxy-route",
+      "className": "ProxyRouteGeneratedApi",
+      "output": "frontend/lib/services/generated/proxy-route.ts",
+      "apiClientImport": "../core/api-client"
+    }
+  ],
+  "rust": [
+    {
+      "name": "dns-agent",
+      "tag": "openflare-dns-agent",
+      "module": "dns_agent",
+      "feature": "dns-agent",
+      "output": "components/shared/control-api/src/generated/dns_agent.rs",
+      "excludePaths": [
+        "/api/v1/dns-agent/ws"
+      ],
+      "rawResponsePaths": [
+        "/api/v1/dns-agent/snapshot"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,7 @@
-import { OpenFlareBaseService } from './base.service';
+import {
+  type Input as ProxyRouteGeneratedInput,
+  ProxyRouteGeneratedApi,
+} from '../generated/proxy-route';
 import type {
   CachePurgePayload,
   CachePurgeResult,
@@ -6,39 +9,44 @@ import type {
   ProxyRouteMutationPayload,
 } from './types';
 
-export class ProxyRouteService extends OpenFlareBaseService {
-  protected static override readonly basePath: string =
-    '/api/v1/d/proxy-routes';
-
+export class ProxyRouteService {
   static async list(): Promise<ProxyRouteItem[]> {
-    return this.get<ProxyRouteItem[]>('/');
+    return (await ProxyRouteGeneratedApi.list()) as unknown as ProxyRouteItem[];
   }
 
   static async getById(id: number): Promise<ProxyRouteItem> {
-    return this.get<ProxyRouteItem>(`/${id}`);
+    return (await ProxyRouteGeneratedApi.get(id)) as unknown as ProxyRouteItem;
   }
 
   static async create(
     payload: ProxyRouteMutationPayload,
   ): Promise<ProxyRouteItem> {
-    return this.post<ProxyRouteItem>('/', payload);
+    return (await ProxyRouteGeneratedApi.create(
+      payload as unknown as ProxyRouteGeneratedInput,
+    )) as unknown as ProxyRouteItem;
   }
 
   static async update(
     id: number,
     payload: ProxyRouteMutationPayload,
   ): Promise<ProxyRouteItem> {
-    return this.post<ProxyRouteItem>(`/${id}/update`, payload);
+    return (await ProxyRouteGeneratedApi.update(
+      id,
+      payload as unknown as ProxyRouteGeneratedInput,
+    )) as unknown as ProxyRouteItem;
   }
 
   static async deleteById(id: number): Promise<void> {
-    return this.post<void>(`/${id}/delete`);
+    await ProxyRouteGeneratedApi.delete(id);
   }
 
   static async purgeCache(
     id: number,
     payload: CachePurgePayload,
   ): Promise<CachePurgeResult> {
-    return this.post<CachePurgeResult>(`/${id}/cache/purge`, payload);
+    return (await ProxyRouteGeneratedApi.purgeCache(
+      id,
+      payload,
+    )) as unknown as CachePurgeResult;
   }
 }

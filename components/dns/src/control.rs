@@ -3,9 +3,10 @@ use crate::engine::simulate_resolution;
 use crate::geo::GeoLookup;
 use crate::metrics::DnsMetrics;
 use crate::protocol::{
-    ApiEnvelope, HeartbeatResponse, RegisterRequest, RegisterResponse, SimulateWsRequest,
-    SimulateWsResponse, WsOutboundMessage, WsWakeMessage,
+    RegisterRequest, RegisterResponse, SimulateWsRequest, SimulateWsResponse, WsOutboundMessage,
+    WsWakeMessage,
 };
+use openflare_control_api::dns_agent;
 use crate::snapshot::{SnapshotStore, pull_snapshot};
 use crate::update::RemoteUpdate;
 use anyhow::{Context, Result};
@@ -123,27 +124,20 @@ async fn send_register_request(
     header_name: &str,
     header_value: &str,
 ) -> Result<RegisterResponse> {
-    let base = args.controller_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/dns-agent/register");
     let body = RegisterRequest {
         instance_id,
-        name: args.name.clone(),
-        public_addr: args.public_addr.clone(),
-        listen_addr: args.listen.clone(),
-        version: DNS_VERSION.to_string(),
+        name: Some(args.name.clone()),
+        public_addr: Some(args.public_addr.clone()).filter(|s| !s.is_empty()),
+        listen_addr: Some(args.listen.clone()),
+        version: Some(DNS_VERSION.to_string()),
+        ..Default::default()
     };
-    let resp = client
-        .post(&url)
-        .header(header_name, header_value)
-        .json(&body)
-        .send()
-        .await
-        .context("register request failed")?;
-    if !resp.status().is_success() {
-        anyhow::bail!("register failed with HTTP {}", resp.status());
-    }
-    let env: ApiEnvelope<RegisterResponse> = resp.json().await?;
-    env.data.context("empty registration data")
+    let (discovery_token, instance_token) = if header_name == dns_agent::HEADER_X_DNS_TOKEN {
+        (None, Some(header_value))
+    } else {
+        (Some(header_value), None)
+    };
+    dns_agent::register(client, &args.controller_url, discovery_token, instance_token, &body).await
 }
 
 pub async fn register_if_needed(client: &Client, args: &ServeArgs) -> Result<String> {
@@ -169,18 +163,21 @@ pub async fn register_if_needed(client: &Client, args: &ServeArgs) -> Result<Str
         .await
         {
             Ok(data) => {
+                let instance_id = data.instance_id.unwrap_or_default();
+                let access_token = data.access_token.unwrap_or_default();
+                let id = data.id.unwrap_or_default();
                 let updated = PersistedIdentity {
-                    instance_id: data.instance_id.clone(),
-                    access_token: data.access_token.clone(),
+                    instance_id: instance_id.clone(),
+                    access_token: access_token.clone(),
                 };
                 if let Err(err) = save_identity(&args.cache_dir, &updated) {
                     warn!("failed to persist refreshed SmartDNS identity: {}", err);
                 }
                 info!(
                     "resumed persisted SmartDNS instance_id={} (id={})",
-                    data.instance_id, data.id
+                    instance_id, id
                 );
-                return Ok(data.access_token);
+                return Ok(access_token);
             }
             Err(err) => {
                 warn!(
@@ -199,18 +196,21 @@ pub async fn register_if_needed(client: &Client, args: &ServeArgs) -> Result<Str
         &disc,
     )
     .await?;
+    let instance_id = data.instance_id.unwrap_or_default();
+    let access_token = data.access_token.unwrap_or_default();
+    let id = data.id.unwrap_or_default();
     let persisted = PersistedIdentity {
-        instance_id: data.instance_id.clone(),
-        access_token: data.access_token.clone(),
+        instance_id: instance_id.clone(),
+        access_token: access_token.clone(),
     };
     if let Err(err) = save_identity(&args.cache_dir, &persisted) {
         warn!("failed to persist SmartDNS identity: {}", err);
     }
     info!(
         "registered SmartDNS instance_id={} (id={})",
-        data.instance_id, data.id
+        instance_id, id
     );
-    Ok(data.access_token)
+    Ok(access_token)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -270,28 +270,21 @@ pub fn spawn_control_loops(
                     let (ver, etag) = store.current_version_and_etag();
                     let mut hb = metrics.snapshot_heartbeat(&listen_addr, &public_addr, ver, &etag, &last_err);
                     if let Some(updater) = &remote_update {
-                        hb.remote_update_supported = true;
+                        hb.remote_update_supported = Some(true);
                         hb.update_receipt = updater.receipt().await;
                     }
-                    let base = controller_url.trim_end_matches('/');
-                    let url = format!("{base}/api/v1/dns-agent/heartbeat");
-                    match client.post(&url).header("X-DNS-Token", &token).json(&hb).send().await {
-                        Ok(resp) if resp.status().is_success() => {
-                            if let Ok(env) = resp.json::<ApiEnvelope<HeartbeatResponse>>().await {
-                                if let Some(d) = env.data {
-                                    if let (Some(updater), Some(command)) = (&remote_update, d.update) {
-                                        if let Err(err) = updater.queue(command).await {
-                                            warn!("could not queue remote update: {err}");
-                                        }
-                                    }
-                                    if d.snapshot_version > ver || (!d.snapshot_etag.is_empty() && d.snapshot_etag != etag) {
-                                        ws_wake_notify(&wake);
-                                    }
+                    match dns_agent::heartbeat(&client, &controller_url, &token, &hb).await {
+                        Ok(d) => {
+                            if let (Some(updater), Some(command)) = (&remote_update, d.update) {
+                                if let Err(err) = updater.queue(command).await {
+                                    warn!("could not queue remote update: {err}");
                                 }
                             }
-                        }
-                        Ok(resp) => {
-                            warn!("heartbeat returned HTTP {}", resp.status());
+                            let remote_ver = d.snapshot_version.unwrap_or_default() as u64;
+                            let remote_etag = d.snapshot_etag.unwrap_or_default();
+                            if remote_ver > ver || (!remote_etag.is_empty() && remote_etag != etag) {
+                                ws_wake_notify(&wake);
+                            }
                         }
                         Err(err) => {
                             warn!("heartbeat failed: {}", err);
