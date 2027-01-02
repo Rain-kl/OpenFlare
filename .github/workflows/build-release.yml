@@ -173,14 +173,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            scripts/fetch-netintel-dbs.sh
+            scripts/fetch-openflare-data.sh
           sparse-checkout-cone-mode: false
 
       - name: Fetch open GeoIP / ASN / bgp.tools databases
-        env:
-          NETINTEL_OUT_DIR: dist/netintel
-          NETINTEL_GEOIP_SOURCE: fyralabs
-        run: bash scripts/fetch-netintel-dbs.sh
+        run: bash scripts/fetch-openflare-data.sh --out-dir dist/netintel --preset all --write-manifest
 
       - name: Upload NetIntel databases
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

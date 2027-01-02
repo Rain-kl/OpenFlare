@@ -72,7 +72,7 @@ jobs:
                 frontend/ \
                 go.mod \
                 go.sum \
-                scripts/fetch-netintel-dbs.sh \
+                scripts/fetch-openflare-data.sh \
                 docker/Dockerfile \
                 docker/go-toolchain.sh \
                 .dockerignore \
@@ -226,7 +226,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          sparse-checkout: scripts/fetch-netintel-dbs.sh
+          sparse-checkout: scripts/fetch-openflare-data.sh
           sparse-checkout-cone-mode: false
 
       - name: Restore NetIntel cache
@@ -235,14 +235,11 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: dist/netintel
-          key: netintel-${{ needs.prepare.outputs.netintel_day }}-${{ hashFiles('scripts/fetch-netintel-dbs.sh') }}
+          key: netintel-${{ needs.prepare.outputs.netintel_day }}-${{ hashFiles('scripts/fetch-openflare-data.sh') }}
 
       - name: Download NetIntel databases
         if: needs.prepare.outputs.use_netintel_cache != 'true' || steps.netintel-cache.outputs.cache-hit != 'true'
-        env:
-          NETINTEL_OUT_DIR: dist/netintel
-          NETINTEL_GEOIP_SOURCE: fyralabs
-        run: bash scripts/fetch-netintel-dbs.sh
+        run: bash scripts/fetch-openflare-data.sh --out-dir dist/netintel --preset all --write-manifest
 
       - name: Upload NetIntel databases
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
