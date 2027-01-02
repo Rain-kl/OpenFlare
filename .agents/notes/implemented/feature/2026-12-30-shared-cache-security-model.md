@@ -41,7 +41,6 @@ Status: implemented
 
 ### 未缓存原因码扩展
 
-Edge、`agent/observability.go` 白名单和三语控制台词典同步新增：`shared_cache_not_declared`、`origin_auth_required`、`sensitive_cookie`、`vary_cookie`、`vary_client_ip`、`vary_unsupported`、`content_type_mismatch`、`cache_excluded`、`access_policy_changed`、`signed_resource`。
 
 ## Alternatives considered
 

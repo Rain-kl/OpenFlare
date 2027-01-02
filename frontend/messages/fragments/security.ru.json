@@ -717,7 +717,6 @@
       "vary_unsupported": "Источник указал неподдерживаемый заголовок Vary",
       "content_type_mismatch": "Расширение файла не соответствует Content-Type",
       "cache_excluded": "Совпало правило исключения из кэша",
-      "access_policy_changed": "Политика доступа изменилась",
       "signed_resource": "Подписанный ресурс требует проверки"
     },
     "cache": {

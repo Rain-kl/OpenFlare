@@ -118,9 +118,13 @@ mod tests {
 
         let sig = sign(secret, "/downloads/file.zip", 1000, Some("203.0.113.5"));
         let q = format!("v=1&expires=1000&sign={sig}");
-        assert!(verify_signed_url(&cfg, "/downloads/file.zip", Some(&q), "203.0.113.5", 1020).is_ok());
+        assert!(
+            verify_signed_url(&cfg, "/downloads/file.zip", Some(&q), "203.0.113.5", 1020).is_ok()
+        );
         // Within clock skew passes; past clock skew fails.
-        assert!(verify_signed_url(&cfg, "/downloads/file.zip", Some(&q), "203.0.113.5", 1030).is_ok());
+        assert!(
+            verify_signed_url(&cfg, "/downloads/file.zip", Some(&q), "203.0.113.5", 1030).is_ok()
+        );
         assert_eq!(
             verify_signed_url(&cfg, "/downloads/file.zip", Some(&q), "203.0.113.5", 1031),
             Err("signed_resource")
@@ -138,7 +142,14 @@ mod tests {
         );
         for duplicate in ["%73ign=other", "%65xpires=1000", "%73ign"] {
             let query = format!("{q}&{duplicate}");
-            assert!(verify_signed_url(&cfg, "/downloads/file.zip", Some(&query), "203.0.113.5", 1000).is_err());
+            assert!(verify_signed_url(
+                &cfg,
+                "/downloads/file.zip",
+                Some(&query),
+                "203.0.113.5",
+                1000
+            )
+            .is_err());
         }
         // Bad signature fails.
         assert_eq!(

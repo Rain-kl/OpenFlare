@@ -26,6 +26,8 @@ sidebar: false
 
 ## [Unreleased]
 
+- 代理规则缓存高级设置新增保存前校验：查询参数模式需至少一条规则，签名 URL 需填写或生成 16–256 字节密钥、保护路径不超过 32 条且签名与过期参数名不同；同时移除无实际产生点的 `access_policy_changed` 未缓存原因码。
+
 - 新增基于 Swagger 2.0 的统一 API 客户端代码生成工作流（`tools/codegen/generate-api-clients` + `tools/codegen/api-clients.json`），接入 `make swagger` 与 `make code-check` 漂移门禁；首批打通 TypeScript `openflare-proxy-route` 与 Rust 共享控制面 crate `components/shared/control-api`（`openflare-dns-agent`）。
 
 - 响应页面（`/responses`）新增「阻止页」页签，用于配置请求被 WAF 阻止时的响应行为：支持在「返回页面」与「仅返回状态码」之间切换（默认开启并返回内置极简白底阻止页，默认模板展示状态码、域名、Request ID 与客户端 IP，不暴露内部拦截原因；规则节点显式设置自定义响应正文时仍优先使用节点正文），支持在线编辑与全屏预览 HTML 模板，并提供 `{{status}}`、`{{host}}`、`{{request_id}}`、`{{client_ip}}` 与可选 `{{reason}}` 占位符（边缘渲染时自动 HTML 转义）。**升级提示**：升级后既有部署中未自定义节点响应正文的 WAF 拦截会自动返回内置阻止页，如需恢复纯状态码响应，请切换至「仅返回状态码」并保存。

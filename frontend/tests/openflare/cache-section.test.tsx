@@ -396,4 +396,64 @@ describe('CacheSection share scope and path lists', () => {
       updateSpy.mock.calls[0]?.[1]?.cache_advanced?.cache_key,
     ).toBeUndefined();
   });
+
+  it('validates advanced cache key and signed URL settings before calling the API', async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi
+      .spyOn(ProxyRouteService, 'update')
+      .mockResolvedValue(makeRoute({ cache_enabled: true }));
+    renderSection(makeRoute({ cache_enabled: true }));
+
+    const saveButton = screen.getByTestId(
+      `section-save-${proxyRouteFormIds.cache}`,
+    );
+    await user.click(screen.getByTestId('cache-advanced-toggle'));
+    await user.click(screen.getByTestId('cache-query-mode'));
+    await user.click((await screen.findAllByRole('option'))[2]!);
+    await user.click(saveButton);
+    expect(await screen.findByTestId('cache-advanced-error')).toHaveTextContent(
+      '至少需要一条查询参数规则',
+    );
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('cache-query-param-preset'));
+    await user.click(screen.getByTestId('cache-signed-url-enabled'));
+    await user.click(saveButton);
+    expect(await screen.findByTestId('cache-advanced-error')).toHaveTextContent(
+      '请填写或生成签名密钥',
+    );
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    const secretInput = screen.getByTestId('cache-signed-url-secret');
+    await user.type(secretInput, 'too-short');
+    await user.click(saveButton);
+    expect(await screen.findByTestId('cache-advanced-error')).toHaveTextContent(
+      '16–256 字节',
+    );
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    await user.clear(secretInput);
+    await user.type(secretInput, '0123456789abcdef0123456789abcdef');
+    await user.clear(screen.getByTestId('cache-signed-url-expires-param'));
+    await user.type(
+      screen.getByTestId('cache-signed-url-expires-param'),
+      'sign',
+    );
+    await user.click(saveButton);
+    expect(await screen.findByTestId('cache-advanced-error')).toHaveTextContent(
+      '不能相同',
+    );
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByTestId('cache-signed-url-expires-param'));
+    await user.type(
+      screen.getByTestId('cache-signed-url-expires-param'),
+      'expires',
+    );
+    await user.click(saveButton);
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(
+      screen.queryByTestId('cache-advanced-error'),
+    ).not.toBeInTheDocument();
+  });
 });

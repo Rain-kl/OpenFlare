@@ -717,7 +717,6 @@
       "vary_unsupported": "Origin specified an unsupported Vary header",
       "content_type_mismatch": "File extension does not match Content-Type",
       "cache_excluded": "Matched a cache exclusion rule",
-      "access_policy_changed": "Access control policy changed",
       "signed_resource": "Signed resource requires verification"
     },
     "cache": {

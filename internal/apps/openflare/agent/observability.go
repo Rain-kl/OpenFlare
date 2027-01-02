@@ -202,7 +202,7 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 				"origin_error", "only_if_cached", "deferred", "cache_error", "bypass", "incomplete",
 				"shared_cache_not_declared", "origin_auth_required", "unrecognized_request_header", "sensitive_cookie",
 				"vary_cookie", "vary_client_ip", "vary_unsupported", "content_type_mismatch",
-				"cache_excluded", "access_policy_changed", "signed_resource":
+				"cache_excluded", "signed_resource":
 				record.CacheReason = item.CacheReason
 			}
 		}

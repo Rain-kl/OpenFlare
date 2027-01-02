@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Plus, Sparkles, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,7 +18,10 @@ import {
 import { Switch } from '@/components/ui/switch';
 import type { CacheQueryMode } from '@/lib/services/openflare';
 
-import { validateCachePathRule } from '../../components/helpers';
+import {
+  type TranslateFn,
+  validateCachePathRule,
+} from '../../components/helpers';
 import { PathListField } from './cache-path-list-field';
 
 const FORBIDDEN_VARY_HEADERS = new Set([
@@ -33,7 +37,11 @@ const FORBIDDEN_VARY_HEADERS = new Set([
 
 const QUERY_PARAM_PATTERN = /^[A-Za-z0-9_.-]+\*?$/;
 const HEADER_TOKEN_PATTERN = /^[A-Za-z0-9-]+$/;
+const SIGNED_PARAM_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
 const MARKETING_PARAMS_PRESET = ['utm_*', 'fbclid', 'gclid'];
+const MAX_QUERY_PARAMS = 64;
+const MAX_EXTRA_VARY_HEADERS = 8;
+const MAX_SIGNED_URL_PATHS = 32;
 
 export interface CacheAdvancedFormState {
   query_mode: CacheQueryMode;
@@ -52,8 +60,69 @@ export interface CacheAdvancedFormState {
 interface CacheAdvancedFieldsProps {
   cacheEnabled: boolean;
   state: CacheAdvancedFormState;
+  error?: string;
   onChange: (patch: Partial<CacheAdvancedFormState>) => void;
   onDraftErrorChange?: (source: string, hasError: boolean) => void;
+}
+
+/** Mirrors backend normalizeCacheKeyConfig / normalizeSignedURLConfig validation. */
+export function validateCacheAdvancedState(
+  cacheEnabled: boolean,
+  state: CacheAdvancedFormState,
+  t: TranslateFn,
+): string | null {
+  const queryModeList =
+    state.query_mode === 'ignore_list' || state.query_mode === 'include_list';
+  if (cacheEnabled && queryModeList && state.query_params.length === 0) {
+    return t('cacheQueryParamsRequired');
+  }
+  if (
+    cacheEnabled &&
+    (state.query_params.length > MAX_QUERY_PARAMS ||
+      state.query_params.some(
+        (v) => !QUERY_PARAM_PATTERN.test(v) || v.length > 64,
+      ))
+  ) {
+    return t('cacheQueryParamInvalid');
+  }
+  if (
+    cacheEnabled &&
+    (state.extra_vary_headers.length > MAX_EXTRA_VARY_HEADERS ||
+      state.extra_vary_headers.some(
+        (v) =>
+          FORBIDDEN_VARY_HEADERS.has(v.toLowerCase()) ||
+          !HEADER_TOKEN_PATTERN.test(v) ||
+          v.length > 64,
+      ))
+  ) {
+    return t('cacheExtraVaryInvalid');
+  }
+  if (!state.signed_url_enabled) {
+    return null;
+  }
+  if (!state.signed_url_secret.trim() && !state.signed_url_has_secret) {
+    return t('signedUrlSecretRequired');
+  }
+  const secret = state.signed_url_secret.trim();
+  if (secret) {
+    const bytes = new TextEncoder().encode(secret).length;
+    if (bytes < 16 || bytes > 256 || /\s/.test(secret)) {
+      return t('signedUrlSecretInvalid');
+    }
+  }
+  if (state.signed_url_paths.length > MAX_SIGNED_URL_PATHS) {
+    return t('signedUrlPathsTooMany');
+  }
+  const signParam = state.signed_url_sign_param.trim() || 'sign';
+  const expiresParam = state.signed_url_expires_param.trim() || 'expires';
+  if (
+    !SIGNED_PARAM_PATTERN.test(signParam) ||
+    !SIGNED_PARAM_PATTERN.test(expiresParam) ||
+    signParam === expiresParam
+  ) {
+    return t('signedUrlParamsInvalid');
+  }
+  return null;
 }
 
 function generateHexSecret(): string {
@@ -216,6 +285,7 @@ function ChipListEditor({
 export function CacheAdvancedFields({
   cacheEnabled,
   state,
+  error,
   onChange,
   onDraftErrorChange,
 }: CacheAdvancedFieldsProps) {
@@ -227,6 +297,11 @@ export function CacheAdvancedFields({
 
   return (
     <div className='space-y-4'>
+      {error ? (
+        <Alert variant='destructive' data-testid='cache-advanced-error'>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
       <div className='space-y-4 rounded-lg border border-dashed p-4'>
         <div className='space-y-0.5'>
           <div className='text-sm font-medium'>{t('cacheKeyTitle')}</div>

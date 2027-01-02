@@ -717,7 +717,6 @@
       "vary_unsupported": "源站指定了不支持的缓存变体",
       "content_type_mismatch": "文件扩展名与响应类型不匹配",
       "cache_excluded": "命中缓存排除规则",
-      "access_policy_changed": "访问控制策略已变更",
       "signed_resource": "临时授权资源需要验证"
     },
     "cache": {

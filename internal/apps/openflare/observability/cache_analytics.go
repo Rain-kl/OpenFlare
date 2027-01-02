@@ -33,9 +33,9 @@ type CacheAnalyticsQuery struct {
 
 // CacheAnalyticsResponse wraps the analytics report with its resolved query window.
 type CacheAnalyticsResponse struct {
-	Hours int                                 `json:"hours"`
-	Since time.Time                           `json:"since"`
-	Until time.Time                           `json:"until"`
+	Hours int       `json:"hours"`
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until"`
 	analyticsmodel.CacheAnalyticsReport
 }
 

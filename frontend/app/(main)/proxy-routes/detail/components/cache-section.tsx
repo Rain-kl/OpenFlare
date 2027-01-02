@@ -47,6 +47,7 @@ import { useRouteSectionSave } from '../hooks/use-route-section-save';
 import {
   CacheAdvancedFields,
   type CacheAdvancedFormState,
+  validateCacheAdvancedState,
 } from './cache-advanced-fields';
 import { CacheHelpButton, PathListField } from './cache-path-list-field';
 import { CachePurgeCard } from './cache-purge-card';
@@ -77,6 +78,7 @@ type CacheValues = {
   cache_public_paths: string[];
   cache_exclude_paths: string[];
   cache_rules_text: string;
+  cache_advanced: CacheAdvancedFormState;
 };
 
 interface CacheSectionProps {
@@ -146,9 +148,6 @@ export function CacheSection({
     route.cache_policy,
     route.cache_enabled,
   ) as CacheValues['cache_policy'];
-  const [advancedState, setAdvancedState] = useState<CacheAdvancedFormState>(
-    () => initialAdvancedState(route),
-  );
   const [draftErrors, setDraftErrors] = useState<Record<string, boolean>>({});
   const hasDraftError = Object.values(draftErrors).some(Boolean);
   const setDraftErrorFlag = (source: string, hasError: boolean) => {
@@ -184,6 +183,7 @@ export function CacheSection({
       cache_public_paths: z.array(z.string()),
       cache_exclude_paths: z.array(z.string()),
       cache_rules_text: z.string(),
+      cache_advanced: z.custom<CacheAdvancedFormState>(),
     })
     .superRefine((value, context) => {
       if (!value.cache_enabled) {
@@ -227,6 +227,19 @@ export function CacheSection({
           message: excludeError,
         });
       }
+
+      const advancedError = validateCacheAdvancedState(
+        value.cache_enabled,
+        value.cache_advanced,
+        t,
+      );
+      if (advancedError) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['cache_advanced'],
+          message: advancedError,
+        });
+      }
     });
 
   const { saving, save } = useRouteSectionSave(
@@ -247,6 +260,7 @@ export function CacheSection({
       cache_public_paths: route.cache_public_path_list ?? [],
       cache_exclude_paths: route.cache_exclude_path_list ?? [],
       cache_rules_text: route.cache_rule_list.join('\n'),
+      cache_advanced: initialAdvancedState(route),
     },
   });
 
@@ -265,14 +279,15 @@ export function CacheSection({
       cache_public_paths: route.cache_public_path_list ?? [],
       cache_exclude_paths: route.cache_exclude_path_list ?? [],
       cache_rules_text: route.cache_rule_list.join('\n'),
+      cache_advanced: initialAdvancedState(route),
     });
     if (needsRulesForPolicy(nextPolicy) || nextPolicy === 'all') {
       setAdvancedOpen(true);
     }
-    setAdvancedState(initialAdvancedState(route));
     setDraftErrors({});
   }, [form, route]);
 
+  const advancedState = form.watch('cache_advanced');
   const watchedEnabled = form.watch('cache_enabled');
   const watchedPolicy = form.watch('cache_policy');
   const watchedScope = form.watch('cache_share_scope');
@@ -591,8 +606,13 @@ export function CacheSection({
                 <CacheAdvancedFields
                   cacheEnabled={watchedEnabled}
                   state={advancedState}
+                  error={form.formState.errors.cache_advanced?.message}
                   onChange={(patch) =>
-                    setAdvancedState((prev) => ({ ...prev, ...patch }))
+                    form.setValue(
+                      'cache_advanced',
+                      { ...form.getValues('cache_advanced'), ...patch },
+                      { shouldDirty: true, shouldValidate: true },
+                    )
                   }
                   onDraftErrorChange={setDraftErrorFlag}
                 />

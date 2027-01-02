@@ -73,42 +73,42 @@ func DefaultPoWConfig() PoWConfig {
 // Route describes a single proxy or pages site entry in the OpenFlare config
 // document, including upstream, TLS, caching, rate-limiting and WAF settings.
 type Route struct {
-	ID                 uint             `json:"id,omitempty"`
-	SiteName           string           `json:"site_name,omitempty"`
-	Domains            []string         `json:"domains,omitempty"`
-	OriginURL          string           `json:"origin_url"`
-	OriginHost         string           `json:"origin_host,omitempty"`
-	Upstreams          []string         `json:"upstreams,omitempty"`
-	Enabled            bool             `json:"enabled"`
-	EnableHTTPS        bool             `json:"enable_https"`
-	EnableHTTP2        bool             `json:"enable_http2"`
-	DomainCertIDs      []uint           `json:"domain_cert_ids,omitempty"`
-	RedirectHTTP       bool             `json:"redirect_http"`
-	LimitConnPerServer int              `json:"limit_conn_per_server,omitempty"`
-	LimitConnPerIP     int              `json:"limit_conn_per_ip,omitempty"`
-	LimitRate          string           `json:"limit_rate,omitempty"`
-	LimitReqPerIP      string           `json:"limit_req_per_ip,omitempty"`
-	Performance        json.RawMessage  `json:"performance,omitempty"`
-	CacheEnabled       bool             `json:"cache_enabled"`
-	CachePolicy        string           `json:"cache_policy,omitempty"`
-	CacheRules         []string         `json:"cache_rules,omitempty"`
+	ID                   uint                `json:"id,omitempty"`
+	SiteName             string              `json:"site_name,omitempty"`
+	Domains              []string            `json:"domains,omitempty"`
+	OriginURL            string              `json:"origin_url"`
+	OriginHost           string              `json:"origin_host,omitempty"`
+	Upstreams            []string            `json:"upstreams,omitempty"`
+	Enabled              bool                `json:"enabled"`
+	EnableHTTPS          bool                `json:"enable_https"`
+	EnableHTTP2          bool                `json:"enable_http2"`
+	DomainCertIDs        []uint              `json:"domain_cert_ids,omitempty"`
+	RedirectHTTP         bool                `json:"redirect_http"`
+	LimitConnPerServer   int                 `json:"limit_conn_per_server,omitempty"`
+	LimitConnPerIP       int                 `json:"limit_conn_per_ip,omitempty"`
+	LimitRate            string              `json:"limit_rate,omitempty"`
+	LimitReqPerIP        string              `json:"limit_req_per_ip,omitempty"`
+	Performance          json.RawMessage     `json:"performance,omitempty"`
+	CacheEnabled         bool                `json:"cache_enabled"`
+	CachePolicy          string              `json:"cache_policy,omitempty"`
+	CacheRules           []string            `json:"cache_rules,omitempty"`
 	CacheShareScope      string              `json:"cache_share_scope,omitempty"`
 	CachePublicPaths     []string            `json:"cache_public_paths,omitempty"`
 	CacheExcludePaths    []string            `json:"cache_exclude_paths,omitempty"`
 	CachePurgeGeneration uint64              `json:"cache_purge_generation,omitempty"`
 	CacheAdvanced        *RouteCacheAdvanced `json:"cache_advanced,omitempty"`
-	CustomHeaders      []CustomHeader   `json:"custom_headers,omitempty"`
-	PoWEnabled         bool             `json:"pow_enabled,omitempty"`
-	PoWConfig          *PoWConfig       `json:"pow_config,omitempty"`
-	BasicAuthEnabled   bool             `json:"basic_auth_enabled,omitempty"`
-	BasicAuthUsername  string           `json:"basic_auth_username,omitempty"`
-	BasicAuthPassword  string           `json:"basic_auth_password,omitempty"`
-	SiteAuthTTLHours   int              `json:"site_auth_ttl_hours,omitempty"`
-	SiteAuthKey        string           `json:"site_auth_key,omitempty"`
-	SiteOIDCURL        string           `json:"site_oidc_url,omitempty"`
-	UpstreamType       string           `json:"upstream_type,omitempty"`
-	TunnelID           *uint            `json:"tunnel_id,omitempty"`
-	PagesDeployment    *PagesDeployment `json:"pages_deployment,omitempty"`
+	CustomHeaders        []CustomHeader      `json:"custom_headers,omitempty"`
+	PoWEnabled           bool                `json:"pow_enabled,omitempty"`
+	PoWConfig            *PoWConfig          `json:"pow_config,omitempty"`
+	BasicAuthEnabled     bool                `json:"basic_auth_enabled,omitempty"`
+	BasicAuthUsername    string              `json:"basic_auth_username,omitempty"`
+	BasicAuthPassword    string              `json:"basic_auth_password,omitempty"`
+	SiteAuthTTLHours     int                 `json:"site_auth_ttl_hours,omitempty"`
+	SiteAuthKey          string              `json:"site_auth_key,omitempty"`
+	SiteOIDCURL          string              `json:"site_oidc_url,omitempty"`
+	UpstreamType         string              `json:"upstream_type,omitempty"`
+	TunnelID             *uint               `json:"tunnel_id,omitempty"`
+	PagesDeployment      *PagesDeployment    `json:"pages_deployment,omitempty"`
 }
 
 // PagesDeployment holds the static-site deployment parameters for a Pages-type

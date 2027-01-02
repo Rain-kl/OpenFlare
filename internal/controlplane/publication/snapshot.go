@@ -25,48 +25,48 @@ import (
 )
 
 type snapshotRoute struct {
-	ID                 uint                        `json:"id,omitempty"`
-	SiteName           string                      `json:"site_name,omitempty"`
-	Domains            []string                    `json:"domains,omitempty"`
-	OriginURL          string                      `json:"origin_url"`
-	OriginHost         string                      `json:"origin_host,omitempty"`
-	Upstreams          []string                    `json:"upstreams,omitempty"`
-	Enabled            bool                        `json:"enabled"`
-	EnableHTTPS        bool                        `json:"enable_https"`
-	EnableHTTP2        bool                        `json:"enable_http2"`
-	DomainCertIDs      []uint                      `json:"domain_cert_ids,omitempty"`
-	RedirectHTTP       bool                        `json:"redirect_http"`
-	LimitConnPerServer int                         `json:"limit_conn_per_server,omitempty"`
-	LimitConnPerIP     int                         `json:"limit_conn_per_ip,omitempty"`
-	LimitRate          string                      `json:"limit_rate,omitempty"`
-	LimitReqPerIP      string                      `json:"limit_req_per_ip,omitempty"`
-	Performance        json.RawMessage             `json:"performance,omitempty"`
-	CacheEnabled       bool                        `json:"cache_enabled"`
-	CachePolicy        string                      `json:"cache_policy,omitempty"`
-	CacheRules         []string                    `json:"cache_rules,omitempty"`
+	ID                   uint                           `json:"id,omitempty"`
+	SiteName             string                         `json:"site_name,omitempty"`
+	Domains              []string                       `json:"domains,omitempty"`
+	OriginURL            string                         `json:"origin_url"`
+	OriginHost           string                         `json:"origin_host,omitempty"`
+	Upstreams            []string                       `json:"upstreams,omitempty"`
+	Enabled              bool                           `json:"enabled"`
+	EnableHTTPS          bool                           `json:"enable_https"`
+	EnableHTTP2          bool                           `json:"enable_http2"`
+	DomainCertIDs        []uint                         `json:"domain_cert_ids,omitempty"`
+	RedirectHTTP         bool                           `json:"redirect_http"`
+	LimitConnPerServer   int                            `json:"limit_conn_per_server,omitempty"`
+	LimitConnPerIP       int                            `json:"limit_conn_per_ip,omitempty"`
+	LimitRate            string                         `json:"limit_rate,omitempty"`
+	LimitReqPerIP        string                         `json:"limit_req_per_ip,omitempty"`
+	Performance          json.RawMessage                `json:"performance,omitempty"`
+	CacheEnabled         bool                           `json:"cache_enabled"`
+	CachePolicy          string                         `json:"cache_policy,omitempty"`
+	CacheRules           []string                       `json:"cache_rules,omitempty"`
 	CacheShareScope      string                         `json:"cache_share_scope,omitempty"`
 	CachePublicPaths     []string                       `json:"cache_public_paths,omitempty"`
 	CacheExcludePaths    []string                       `json:"cache_exclude_paths,omitempty"`
 	CachePurgeHistory    []protocol.CachePurgeCommand   `json:"cache_purge_history,omitempty"`
 	CachePurgeGeneration uint64                         `json:"cache_purge_generation,omitempty"`
 	CacheAdvanced        *edgeconfig.RouteCacheAdvanced `json:"cache_advanced,omitempty"`
-	CustomHeaders      []edgeconfig.CustomHeader   `json:"custom_headers,omitempty"`
-	PoWEnabled         bool                        `json:"pow_enabled,omitempty"`
-	PoWConfig          *edgeconfig.PoWConfig       `json:"pow_config,omitempty"`
-	BasicAuthEnabled   bool                        `json:"basic_auth_enabled,omitempty"`
-	BasicAuthUsername  string                      `json:"basic_auth_username,omitempty"`
-	BasicAuthPassword  string                      `json:"basic_auth_password,omitempty"`
-	SiteAuthTTLHours   int                         `json:"site_auth_ttl_hours,omitempty"`
-	SiteAuthKey        string                      `json:"site_auth_key,omitempty"`
-	SiteOIDCURL        string                      `json:"site_oidc_url,omitempty"`
-	UpstreamType       string                      `json:"upstream_type,omitempty"`
-	TunnelID           *uint                       `json:"tunnel_id,omitempty"`
-	TunnelTargetAddr   string                      `json:"tunnel_target_addr,omitempty"`
-	TunnelTargetProto  string                      `json:"tunnel_target_protocol,omitempty"`
-	PagesProjectID     *uint                       `json:"pages_project_id,omitempty"`
-	ComputeRegionID    uint                        `json:"compute_region_id,omitempty"`
-	ComputeProjectID   *uint                       `json:"compute_project_id,omitempty"`
-	PagesDeployment    *edgeconfig.PagesDeployment `json:"pages_deployment,omitempty"`
+	CustomHeaders        []edgeconfig.CustomHeader      `json:"custom_headers,omitempty"`
+	PoWEnabled           bool                           `json:"pow_enabled,omitempty"`
+	PoWConfig            *edgeconfig.PoWConfig          `json:"pow_config,omitempty"`
+	BasicAuthEnabled     bool                           `json:"basic_auth_enabled,omitempty"`
+	BasicAuthUsername    string                         `json:"basic_auth_username,omitempty"`
+	BasicAuthPassword    string                         `json:"basic_auth_password,omitempty"`
+	SiteAuthTTLHours     int                            `json:"site_auth_ttl_hours,omitempty"`
+	SiteAuthKey          string                         `json:"site_auth_key,omitempty"`
+	SiteOIDCURL          string                         `json:"site_oidc_url,omitempty"`
+	UpstreamType         string                         `json:"upstream_type,omitempty"`
+	TunnelID             *uint                          `json:"tunnel_id,omitempty"`
+	TunnelTargetAddr     string                         `json:"tunnel_target_addr,omitempty"`
+	TunnelTargetProto    string                         `json:"tunnel_target_protocol,omitempty"`
+	PagesProjectID       *uint                          `json:"pages_project_id,omitempty"`
+	ComputeRegionID      uint                           `json:"compute_region_id,omitempty"`
+	ComputeProjectID     *uint                          `json:"compute_project_id,omitempty"`
+	PagesDeployment      *edgeconfig.PagesDeployment    `json:"pages_deployment,omitempty"`
 }
 
 type edgeSettingsSnapshot = edgeconfig.ConfigSnapshot
@@ -213,46 +213,46 @@ func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]sn
 			siteOIDCURL = oidcURL
 		}
 		items = append(items, snapshotRoute{
-			ID:                 route.ID,
-			SiteName:           route.SiteName,
-			Domains:            domains,
-			OriginURL:          originURL,
-			OriginHost:         route.OriginHost,
-			Upstreams:          upstreams,
-			Enabled:            route.Enabled,
-			EnableHTTPS:        route.EnableHTTPS,
-			EnableHTTP2:        route.EnableHTTP2,
-			DomainCertIDs:      domainCertIDs,
-			RedirectHTTP:       route.RedirectHTTP,
-			LimitConnPerServer: route.LimitConnPerServer,
-			LimitConnPerIP:     route.LimitConnPerIP,
-			LimitRate:          route.LimitRate,
-			LimitReqPerIP:      route.LimitReqPerIP,
-			Performance:        json.RawMessage(route.PerformanceJSON),
-			CacheEnabled:       route.CacheEnabled,
-			CachePolicy:        route.CachePolicy,
-			CacheRules:         cacheRules,
+			ID:                   route.ID,
+			SiteName:             route.SiteName,
+			Domains:              domains,
+			OriginURL:            originURL,
+			OriginHost:           route.OriginHost,
+			Upstreams:            upstreams,
+			Enabled:              route.Enabled,
+			EnableHTTPS:          route.EnableHTTPS,
+			EnableHTTP2:          route.EnableHTTP2,
+			DomainCertIDs:        domainCertIDs,
+			RedirectHTTP:         route.RedirectHTTP,
+			LimitConnPerServer:   route.LimitConnPerServer,
+			LimitConnPerIP:       route.LimitConnPerIP,
+			LimitRate:            route.LimitRate,
+			LimitReqPerIP:        route.LimitReqPerIP,
+			Performance:          json.RawMessage(route.PerformanceJSON),
+			CacheEnabled:         route.CacheEnabled,
+			CachePolicy:          route.CachePolicy,
+			CacheRules:           cacheRules,
 			CacheShareScope:      cacheShareScope,
 			CachePublicPaths:     cachePublicPaths,
 			CacheExcludePaths:    cacheExcludePaths,
 			CachePurgeGeneration: route.CachePurgeGeneration,
 			CachePurgeHistory:    purgeHistory,
 			CacheAdvanced:        cacheAdvanced,
-			CustomHeaders:      customHeaders,
-			BasicAuthEnabled:   route.BasicAuthEnabled,
-			BasicAuthUsername:  route.BasicAuthUsername,
-			BasicAuthPassword:  route.BasicAuthPassword,
-			SiteAuthTTLHours:   route.SiteAuthTTLHours,
-			SiteAuthKey:        route.SiteAuthKey,
-			SiteOIDCURL:        siteOIDCURL,
-			UpstreamType:       upstreamType,
-			TunnelID:           tunnelID,
-			TunnelTargetAddr:   tunnelTargetAddr,
-			TunnelTargetProto:  tunnelTargetProtocol,
-			PagesProjectID:     pagesProjectID,
-			ComputeProjectID:   computeProjectID,
-			ComputeRegionID:    route.ComputeRegionID,
-			PagesDeployment:    pagesDeployment,
+			CustomHeaders:        customHeaders,
+			BasicAuthEnabled:     route.BasicAuthEnabled,
+			BasicAuthUsername:    route.BasicAuthUsername,
+			BasicAuthPassword:    route.BasicAuthPassword,
+			SiteAuthTTLHours:     route.SiteAuthTTLHours,
+			SiteAuthKey:          route.SiteAuthKey,
+			SiteOIDCURL:          siteOIDCURL,
+			UpstreamType:         upstreamType,
+			TunnelID:             tunnelID,
+			TunnelTargetAddr:     tunnelTargetAddr,
+			TunnelTargetProto:    tunnelTargetProtocol,
+			PagesProjectID:       pagesProjectID,
+			ComputeProjectID:     computeProjectID,
+			ComputeRegionID:      route.ComputeRegionID,
+			PagesDeployment:      pagesDeployment,
 		})
 	}
 	return items, nil

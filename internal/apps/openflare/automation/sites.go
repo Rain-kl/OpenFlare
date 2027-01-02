@@ -780,7 +780,7 @@ func buildSiteUpdateInput(current *proxy_route.View, body UpdateSiteBody, replac
 		LimitConnPerIP: current.LimitConnPerIP, LimitRate: current.LimitRate, LimitReqPerIP: current.LimitReqPerIP,
 		CacheEnabled: current.CacheEnabled, CachePolicy: current.CachePolicy, CacheRules: current.CacheRuleList,
 		CacheShareScope: current.CacheShareScope, CachePublicPaths: current.CachePublicPathList, CacheExcludePaths: current.CacheExcludePathList,
-		CustomHeaders: current.CustomHeaderList,
+		CustomHeaders:    current.CustomHeaderList,
 		ComputeProjectID: current.ComputeProjectID, ComputeRegionID: current.ComputeRegionID,
 		PagesProjectID: current.PagesProjectID, TunnelID: current.TunnelID,
 		TunnelTargetAddr: current.TunnelTargetAddr, TunnelTargetProtocol: current.TunnelTargetProtocol,

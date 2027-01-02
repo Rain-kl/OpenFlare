@@ -20,11 +20,11 @@ type SiteSaved struct {
 
 // SiteSettings describes current proxy settings without authentication or header secrets.
 type SiteSettings struct {
-	HTTP2Enabled      bool                        `json:"http2_enabled"`
-	RedirectHTTP      bool                        `json:"redirect_http"`
-	CacheEnabled      bool                        `json:"cache_enabled"`
-	CachePolicy       string                      `json:"cache_policy"`
-	CacheRules        []string                    `json:"cache_rules"`
+	HTTP2Enabled          bool                        `json:"http2_enabled"`
+	RedirectHTTP          bool                        `json:"redirect_http"`
+	CacheEnabled          bool                        `json:"cache_enabled"`
+	CachePolicy           string                      `json:"cache_policy"`
+	CacheRules            []string                    `json:"cache_rules"`
 	CacheShareScope       string                      `json:"cache_share_scope"`
 	CachePublicPaths      []string                    `json:"cache_public_paths"`
 	CacheExcludePaths     []string                    `json:"cache_exclude_paths"`
@@ -34,10 +34,10 @@ type SiteSettings struct {
 	SignedURLEnabled      bool                        `json:"signed_url_enabled"`
 	SignedURLPaths        []string                    `json:"signed_url_paths"`
 	SignedURLBindClientIP bool                        `json:"signed_url_bind_client_ip"`
-	CustomHeaderNames []string                    `json:"custom_header_names"`
-	Limits            proxy_route.SiteLimitsPatch `json:"limits"`
-	AuthMode          string                      `json:"auth_mode"`
-	AuthTTLHours      int                         `json:"auth_ttl_hours,omitempty"`
+	CustomHeaderNames     []string                    `json:"custom_header_names"`
+	Limits                proxy_route.SiteLimitsPatch `json:"limits"`
+	AuthMode              string                      `json:"auth_mode"`
+	AuthTTLHours          int                         `json:"auth_ttl_hours,omitempty"`
 }
 
 // SiteAuthBody sets authentication mode and optional credentials.
