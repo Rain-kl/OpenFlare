@@ -1,4 +1,4 @@
-import { GitBranch, Play, Star, Trash2 } from 'lucide-react';
+import { Copy, GitBranch, Play, Star, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
@@ -106,6 +106,12 @@ export function SmartDNSPolicyList({
                     icon={Play}
                     label={t('simulate')}
                     onClick={() => onSimulate(policy.id)}
+                  />
+                  <ListActionButton
+                    icon={Copy}
+                    label={t('duplicate')}
+                    href={`/dns/smartdns/policies/editor?copyFrom=${policy.id}`}
+                    data-testid={`policy-clone-${policy.id}`}
                   />
                   {!policy.is_default && (
                     <>

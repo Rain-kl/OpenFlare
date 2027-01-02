@@ -26,6 +26,8 @@ sidebar: false
 
 ## [Unreleased]
 
+- SmartDNS 调度策略列表新增「复制」操作（支持复制默认策略和自定义策略），跳转至新建编辑器并预填原策略的规则、流图与筛选条件；副本默认停用且不继承默认标记，名称自动追加副本后缀并按 128 字符上限截断，保存时直接创建新策略。
+
 - 统一外部数据集下载入口与实现：新建零第三方依赖的 `tools/fetch-resource` Go 包与独立 CLI，主控 `netintel/sync.go`、`pkg/geoip/mmdb.go`、`pkg/netintel/bgptools.go` 全部复用该包，将 `scripts/fetch-openflare-data.sh` 收敛为薄 Shell 入口并退役 `scripts/fetch-netintel-dbs.sh` 与 `scripts/fetch-agent-geoip-mmdb.sh`；同步更新主控与 `openflare-dns` / `openflare-edge` 的 Dockerfile、安装脚本和 CI 发行流程（发布包内附静态 `fetch-resource` 二进制，目标机无需安装 Go）。`openflare-dns` 官方 Docker 镜像内置 `GeoLite2-Country.mmdb`、`GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb` 至卷外目录 `/usr/share/openflare-dns/geoip`，默认挂载卷为空时自动回退使用内置库。
 - Edge 默认构建会关闭 60 秒内未完成 HTTP/2 连接前言（含首个 SETTINGS 帧）的连接；回源前的 WAF 正文检查与站点认证登录 POST 连续 60 秒未收到非空正文数据时返回 408，其他流可继续使用原连接。
 - Edge 与控制台重构边缘缓存共享安全模型：默认采用保守的「遵循源站明确共享指令」策略（仅共享明确声明 `public` 或 `s-maxage` 且通过 MIME 与 `Vary` 白名单校验的响应，移除匿名探测及二次回源），新增站点级 `cache_share_scope`（支持指定公开目录去 Cookie 回源与分类默认 TTL、以及受边缘 WAF/站点认证/Basic Auth 保护的同内容共享，受保护资源仍需源站明确允许共享，携带业务 Cookie 的请求跳过缓存，并禁用陈旧响应复用）和优先级最高的 `cache_exclude_paths` 排除规则；缓存按回源和共享策略隔离，更新 IP 组、WAF 规则或轮换签名密钥时保留可复用的缓存；同时扩展 10 个未缓存原因码并同步三语说明。须同步升级主控与 Edge。

@@ -48,6 +48,7 @@ import { PolicyBasics } from './policy-basics';
 import {
   balanceWeights,
   buildPolicyPayload,
+  createPolicyCopyDraft,
   createPolicyDraft,
   type PolicyDraft,
   type PolicyEditorMode,
@@ -61,15 +62,17 @@ export function SmartDNSPolicyEditor() {
   const t = useTranslations('smartdns.policies');
   const params = useSearchParams();
   const rawID = params.get('id');
-  const id = Number(rawID);
+  const rawCopyFrom = params.get('copyFrom');
   const isEdit = rawID !== null;
-  const validID = Number.isSafeInteger(id) && id > 0;
+  const isCopy = !isEdit && rawCopyFrom !== null;
+  const targetID = isEdit ? Number(rawID) : isCopy ? Number(rawCopyFrom) : NaN;
+  const validID = Number.isSafeInteger(targetID) && targetID > 0;
   const policyQuery = useQuery({
-    queryKey: [...smartdnsQueryKey, 'policy', id],
-    queryFn: () => SmartDNSService.getPolicy(id),
-    enabled: isEdit && validID,
+    queryKey: [...smartdnsQueryKey, 'policy', targetID],
+    queryFn: () => SmartDNSService.getPolicy(targetID),
+    enabled: (isEdit || isCopy) && validID,
   });
-  if (!isEdit) return <PolicyForm key='new' />;
+  if (!isEdit && !isCopy) return <PolicyForm key='new' />;
   if (!validID || policyQuery.isError) {
     return (
       <div className='flex w-full flex-col items-start gap-4 py-6 px-1'>
@@ -92,16 +95,30 @@ export function SmartDNSPolicyEditor() {
     return (
       <LoadingStateWithBorder icon={GitBranch} description={t('loading')} />
     );
-  return <PolicyForm key={id} policy={policyQuery.data} />;
+  return isCopy ? (
+    <PolicyForm key={`copy-${targetID}`} copyFrom={policyQuery.data} />
+  ) : (
+    <PolicyForm key={targetID} policy={policyQuery.data} />
+  );
 }
 
-function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
+function PolicyForm({
+  policy,
+  copyFrom,
+}: {
+  policy?: SmartDNSPolicy;
+  copyFrom?: SmartDNSPolicy;
+}) {
   const t = useTranslations('smartdns.policies');
   const flow = useTranslations('smartdns.flow');
   const common = useTranslations('common');
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [initial] = useState(() => createPolicyDraft(policy));
+  const [initial] = useState(() =>
+    copyFrom
+      ? createPolicyCopyDraft(copyFrom, t('copyNameSuffix'))
+      : createPolicyDraft(policy),
+  );
   const [draft, setDraft] = useState(initial);
   const [section, setSection] = useState(
     policy && initial.mode === 'flow' ? 'routing' : 'basics',
@@ -120,7 +137,11 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
     return () => window.removeEventListener('beforeunload', preventUnload);
   }, [dirty]);
 
-  const payload = buildPolicyPayload(draft, policy);
+  const payload = buildPolicyPayload(
+    draft,
+    policy,
+    copyFrom?.config?.filters?.node_ids,
+  );
   const [initialRouting] = useState(() =>
     routingKey(buildPolicyPayload(initial, policy)),
   );
@@ -296,7 +317,9 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
           <h1 className='text-2xl font-semibold tracking-tight wrap-anywhere'>
             {policy
               ? t('editNamedPolicy', { name: policy.name })
-              : t('createTitle')}
+              : copyFrom
+                ? t('copyNamedPolicy', { name: copyFrom.name })
+                : t('createTitle')}
           </h1>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
@@ -318,6 +341,7 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
             )}
           <Button
             size='sm'
+            data-testid='sdns-pol-save'
             disabled={
               busy || (checkImpact && (impact.isFetching || impact.isError))
             }
