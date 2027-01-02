@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { FileKey, Plus, RefreshCw, Upload } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
@@ -13,15 +14,20 @@ import {
   PageHeader,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import type { TlsCertificateItem } from '@/lib/services/openflare';
 import { TlsCertificateService } from '@/lib/services/openflare';
+import { cn } from '@/lib/utils';
 import { CertificateConsole } from './certificate-console';
 
 import { CertificateApplyDialog } from '../websites/components/certificate-apply-dialog';
 import { CertificateDetailDialog } from '../websites/components/certificate-detail-dialog';
 import { CertificateEditorDialog } from '../websites/components/certificate-editor-dialog';
 import { CertificateImportDialog } from '../websites/components/certificate-import-dialog';
-import { useTranslations } from 'next-intl';
 
 import { getErrorMessage } from '../websites/components/website-utils';
 
@@ -71,6 +77,21 @@ export default function CertificatesPage() {
     onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
   });
 
+  const autoRenewMutation = useMutation({
+    mutationFn: ({ id, autoRenew }: { id: number; autoRenew: boolean }) =>
+      TlsCertificateService.setAutoRenew(id, autoRenew),
+    onSuccess: async (cert) => {
+      toast.success(
+        t(
+          cert.auto_renew ? 'desk.autoRenewEnabled' : 'desk.autoRenewDisabled',
+          { name: cert.name },
+        ),
+      );
+      await queryClient.invalidateQueries({ queryKey: certificatesQueryKey });
+    },
+    onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
+  });
+
   const certificates = useMemo(
     () => certificatesQuery.data ?? [],
     [certificatesQuery.data],
@@ -92,36 +113,49 @@ export default function CertificatesPage() {
       <PageHeader
         icon={FileKey}
         title={t('title')}
-        description={t('desk.description')}
         actions={
           <>
-            <Button
-              variant='outline'
-              size='sm'
-              className='shrink-0'
-              onClick={() =>
-                void queryClient.invalidateQueries({
-                  queryKey: certificatesQueryKey,
-                })
-              }
-            >
-              <RefreshCw className='size-3.5 mr-1' />
-              {t('refresh')}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant='outline'
+                  size='icon-sm'
+                  aria-label={t('refresh')}
+                  disabled={certificatesQuery.isFetching}
+                  onClick={() =>
+                    void queryClient.invalidateQueries({
+                      queryKey: certificatesQueryKey,
+                    })
+                  }
+                >
+                  <RefreshCw
+                    className={cn(
+                      'size-4',
+                      certificatesQuery.isFetching && 'animate-spin',
+                    )}
+                    aria-hidden='true'
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side='bottom' className='text-xs'>
+                {t('refresh')}
+              </TooltipContent>
+            </Tooltip>
             <Button
               variant='outline'
               size='sm'
               className='shrink-0'
               onClick={() => setImportOpen(true)}
             >
-              <Upload className='size-3.5' /> {t('importCert')}
+              <Upload className='size-3.5' aria-hidden='true' />
+              {t('importCert')}
             </Button>
             <Button
               size='sm'
               className='shrink-0'
               onClick={() => setApplyOpen(true)}
             >
-              <Plus className='size-3.5 mr-1' />
+              <Plus className='size-3.5' aria-hidden='true' />
               {t('applyTitle')}
             </Button>
           </>
@@ -139,14 +173,24 @@ export default function CertificatesPage() {
         <CertificateConsole
           asOf={certificatesQuery.dataUpdatedAt}
           certificates={certificates}
+          onApply={() => setApplyOpen(true)}
+          onImport={() => setImportOpen(true)}
           onView={(item) => {
             setSelectedCertificateId(item.id);
             setDetailOpen(true);
           }}
           onEdit={handleOpenEditor}
           onRenew={(item) => renewMutation.mutate(item.id)}
+          onToggleAutoRenew={(item, autoRenew) =>
+            autoRenewMutation.mutate({ id: item.id, autoRenew })
+          }
           renewingId={
             renewMutation.isPending ? renewMutation.variables : undefined
+          }
+          togglingAutoRenewId={
+            autoRenewMutation.isPending
+              ? autoRenewMutation.variables?.id
+              : undefined
           }
           onDelete={setDeleteTarget}
         />

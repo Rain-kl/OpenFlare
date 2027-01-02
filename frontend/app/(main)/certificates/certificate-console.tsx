@@ -4,18 +4,20 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  AlertCircle,
   ChevronLeft,
   ChevronRight,
-  Clock,
   FileKey,
-  ShieldCheck,
+  Plus,
+  SlidersHorizontal,
+  Upload,
 } from 'lucide-react';
+import { EmptyStateWithBorder, SearchInput } from '@/components/common';
+import { Button } from '@/components/ui/button';
 import {
-  EmptyStateWithBorder,
-  ListActionButton,
-  SearchInput,
-} from '@/components/common';
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -24,170 +26,166 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { CertificateTable } from './certificate-table';
 import type { TlsCertificateListItem } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 import {
   certificateInfo,
-  matchesState,
   matchesSearch,
+  matchesState,
+  type CertificateInfo,
   type CertificateState,
 } from './certificate-model';
 import {
   CertificatePreview,
   type CertificateActions,
 } from './certificate-preview';
+import { CertificateTable, type ExpirySortDir } from './certificate-table';
 
-const pageSize = 10,
-  states: CertificateState[] = [
-    'valid',
-    'expiring',
-    'renewing',
-    'applying',
-    'converting',
-    'failed',
-    'expired',
-    'scheduled',
-    'unknown',
-  ];
-const summaries = [
-  { key: 'all', icon: FileKey, tone: 'text-foreground' },
-  { key: 'valid', icon: ShieldCheck, tone: 'text-success' },
-  { key: 'expiring', icon: Clock, tone: 'text-warning' },
-  { key: 'failed', icon: AlertCircle, tone: 'text-destructive' },
-] as const;
+const pageSize = 10;
+const tabKeys = ['all', 'valid', 'expiring', 'issues'] as const;
+type TabKey = (typeof tabKeys)[number];
 
-function Filter({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: string;
-  options: { key: string; name: string }[];
-  onChange: (s: string) => void;
-  label: string;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size='sm' aria-label={label} className='w-fit min-w-24'>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {options.map((o) => (
-            <SelectItem key={o.key} value={o.key}>
-              {o.name}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  );
+const allStates: CertificateState[] = [
+  'valid',
+  'expiring',
+  'renewing',
+  'applying',
+  'converting',
+  'failed',
+  'expired',
+  'scheduled',
+  'unknown',
+];
+
+function matchesTab(info: CertificateInfo, status: string) {
+  if (status === 'issues') {
+    return info.state === 'failed' || info.state === 'expired';
+  }
+  return matchesState(info, status);
 }
+
 export function CertificateConsole({
   certificates,
   asOf: now,
+  onApply,
+  onImport,
   ...actions
 }: {
   certificates: TlsCertificateListItem[];
   asOf: number;
+  onApply: () => void;
+  onImport: () => void;
 } & CertificateActions) {
   const t = useTranslations('certificates');
-  const [query, setQuery] = useState(''),
-    [source, setSource] = useState('all'),
-    [status, setStatus] = useState('all'),
-    [page, setPage] = useState(0),
-    [chosen, setChosen] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
+  const [source, setSource] = useState('all');
+  const [status, setStatus] = useState<string>('all');
+  const [sortDir, setSortDir] = useState<ExpirySortDir>('asc');
+  const [page, setPage] = useState(0);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [detailVisible, setDetailVisible] = useState(true);
+
   const records = useMemo(
     () =>
       certificates.map((cert) => ({ cert, info: certificateInfo(cert, now) })),
     [certificates, now],
   );
-  const filtered = records.filter(
-    ({ cert, info }) =>
-      matchesSearch(cert, query) &&
-      (source === 'all' || source === cert.provider) &&
-      matchesState(info, status),
+
+  const counts: Record<TabKey, number> = useMemo(
+    () => ({
+      all: records.length,
+      valid: records.filter((r) => r.info.state === 'valid').length,
+      expiring: records.filter((r) => matchesTab(r.info, 'expiring')).length,
+      issues: records.filter((r) => matchesTab(r.info, 'issues')).length,
+    }),
+    [records],
   );
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize)),
-    current = Math.min(page, pages - 1),
-    rows = filtered.slice(current * pageSize, current * pageSize + pageSize),
-    selected = rows.find((r) => r.cert.id === chosen) ?? rows[0];
-  const pickStatus = (s: string) => {
-    setStatus(s);
+
+  const filtered = useMemo(() => {
+    const matched = records.filter(
+      ({ cert, info }) =>
+        matchesSearch(cert, query) &&
+        (source === 'all' || source === cert.provider) &&
+        matchesTab(info, status),
+    );
+    return [...matched].sort((a, b) => {
+      const aEnd = a.info.end;
+      const bEnd = b.info.end;
+      if (aEnd == null && bEnd == null) return a.cert.id - b.cert.id;
+      if (aEnd == null) return 1;
+      if (bEnd == null) return -1;
+      return sortDir === 'asc' ? aEnd - bEnd : bEnd - aEnd;
+    });
+  }, [records, query, source, status, sortDir]);
+
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const current = Math.min(page, pages - 1);
+  const rows = filtered.slice(
+    current * pageSize,
+    current * pageSize + pageSize,
+  );
+  const selected = rows.find((r) => r.cert.id === chosen) ?? rows[0];
+  const hasDetail = detailVisible && selected != null;
+  const hasCustomState =
+    status !== 'all' && !tabKeys.includes(status as TabKey);
+
+  const resetFilters = () => {
+    setQuery('');
+    setSource('all');
+    setStatus('all');
     setPage(0);
   };
-  const activeMetric = !query.trim() && source === 'all' ? status : null;
-  const acme = certificates.filter((c) => c.provider === 'acme').length,
-    upload = certificates.filter((c) => c.provider === 'upload').length;
-  const counts = {
-    all: records.length,
-    valid: records.filter((r) => r.info.state === 'valid').length,
-    expiring: records.filter((r) => matchesState(r.info, 'expiring')).length,
-    failed: records.filter((r) => r.info.state === 'failed').length,
+
+  const handleChoose = (id: number) => {
+    setChosen(id);
+    setDetailVisible(true);
   };
-  const nearest = records
-    .filter((r) => matchesState(r.info, 'expiring'))
-    .reduce<typeof selected | undefined>(
-      (best, r) => (!best || r.info.end! < best.info.end! ? r : best),
-      undefined,
-    );
-  const error = records.find((r) => r.info.state === 'failed');
-  const more = {
-    all: t('desk.sources', { acme, upload }),
-    valid: t('desk.safeWindow'),
-    expiring: nearest
-      ? t('desk.nearest', { name: nearest.cert.name, days: nearest.info.days! })
-      : t('desk.noUpcoming'),
-    failed: error?.cert.name || t('desk.noIssues'),
-  };
+
   return (
-    <div className='flex min-w-0 flex-col gap-4'>
-      <div className='grid min-w-0 grid-cols-2 gap-2 xl:grid-cols-4'>
-        {summaries.map(({ key, icon: Icon, tone }) => (
-          <button
-            key={key}
-            type='button'
-            aria-pressed={activeMetric === key}
-            onClick={() => {
-              setQuery('');
-              setSource('all');
-              pickStatus(key);
-            }}
-            className={cn(
-              'min-w-0 rounded-lg border border-dashed bg-card px-3 py-2.5 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring sm:px-4',
-              activeMetric === key && 'border-primary/70',
-            )}
-          >
-            <span className='flex items-center justify-between gap-2 text-xs text-muted-foreground'>
-              {t('desk.metrics.' + key)}
-              <Icon aria-hidden className={cn('size-4 shrink-0', tone)} />
-            </span>
-            <span className='mt-1 flex flex-wrap items-baseline gap-x-2'>
-              <strong
-                className={cn('text-xl font-semibold tabular-nums', tone)}
+    <div
+      className={cn(
+        'grid min-w-0 items-start gap-6',
+        hasDetail
+          ? 'xl:grid-cols-[minmax(0,1fr)_340px] 2xl:grid-cols-[minmax(0,1fr)_380px]'
+          : 'grid-cols-1',
+      )}
+    >
+      <div className='flex min-w-0 flex-col gap-4'>
+        <div
+          role='tablist'
+          aria-label={t('listTitle')}
+          className='flex flex-wrap items-center gap-6 border-b border-dashed'
+        >
+          {tabKeys.map((key) => {
+            const active = status === key;
+            return (
+              <button
+                key={key}
+                type='button'
+                role='tab'
+                aria-selected={active}
+                data-testid={`cert-tab-${key}`}
+                onClick={() => {
+                  setStatus(key);
+                  setPage(0);
+                }}
+                className={cn(
+                  'relative -mb-px flex items-center gap-1.5 border-b-2 pb-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  active
+                    ? 'border-primary font-semibold text-foreground'
+                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
               >
-                {counts[key]}
-              </strong>
-              <span
-                className='truncate text-xs text-muted-foreground'
-                title={more[key]}
-              >
-                {more[key]}
-              </span>
-            </span>
-          </button>
-        ))}
-      </div>
-      <section className='min-w-0 overflow-hidden rounded-lg border border-dashed bg-card'>
-        <div className='flex flex-wrap items-center gap-2 border-b px-3 py-2.5 sm:px-4'>
-          <h2 className='mr-1 text-sm font-semibold'>
-            {t('listTitle')}{' '}
-            <span className='font-normal text-muted-foreground'>
-              ({filtered.length})
-            </span>
-          </h2>
+                <span>{t('desk.tabs.' + key)}</span>
+                <span className='tabular-nums text-xs text-muted-foreground'>
+                  {counts[key]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className='flex flex-wrap items-center gap-2'>
           <SearchInput
             placeholder={t('desk.search')}
             aria-label={t('desk.search')}
@@ -196,85 +194,193 @@ export function CertificateConsole({
               setQuery(v);
               setPage(0);
             }}
-            containerClassName='max-sm:order-last max-sm:basis-full sm:w-58'
-            className='h-8'
+            containerClassName='min-w-44 flex-1'
+            className='h-9'
           />
-          <Filter
+          <Select
             value={source}
-            label={t('desk.allSources')}
-            options={[
-              { key: 'all', name: t('desk.allSources') },
-              { key: 'acme', name: t('sourceAcme') },
-              { key: 'upload', name: t('sourceUpload') },
-            ]}
-            onChange={(s) => {
-              setSource(s);
+            onValueChange={(v) => {
+              setSource(v);
               setPage(0);
             }}
-          />
-          <Filter
-            value={status}
-            label={t('desk.allStates')}
-            options={[
-              { key: 'all', name: t('desk.allStates') },
-              ...states.map((key) => ({ key, name: t('desk.states.' + key) })),
-            ]}
-            onChange={pickStatus}
-          />
-          <Link
-            className='ml-auto text-xs text-muted-foreground hover:text-primary hover:underline'
-            href='/admin/tasks?tab=schedules'
           >
-            {t('desk.schedule')}
-          </Link>
+            <SelectTrigger
+              aria-label={t('desk.allSources')}
+              className='h-9 w-fit min-w-28'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value='all'>{t('desk.allSources')}</SelectItem>
+                <SelectItem value='acme'>{t('sourceAcme')}</SelectItem>
+                <SelectItem value='upload'>{t('sourceUpload')}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant='dashed'
+                size='icon'
+                aria-label={t('desk.filter')}
+                data-testid='cert-filter-trigger'
+                className='relative shrink-0'
+              >
+                <SlidersHorizontal className='size-4' aria-hidden='true' />
+                {hasCustomState ? (
+                  <span
+                    aria-hidden='true'
+                    className='absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary'
+                  />
+                ) : null}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align='end' className='w-60 space-y-3 p-3'>
+              <div className='space-y-1.5'>
+                <span className='text-xs font-medium text-foreground'>
+                  {t('desk.columns.state')}
+                </span>
+                <Select
+                  value={status}
+                  onValueChange={(v) => {
+                    setStatus(v);
+                    setPage(0);
+                  }}
+                >
+                  <SelectTrigger
+                    size='sm'
+                    aria-label={t('desk.allStates')}
+                    className='w-full'
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value='all'>{t('desk.allStates')}</SelectItem>
+                      {allStates.map((key) => (
+                        <SelectItem key={key} value={key}>
+                          {t('desk.states.' + key)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className='border-t border-dashed pt-2'>
+                <Link
+                  href='/admin/tasks?tab=schedules'
+                  className='block text-xs text-muted-foreground hover:text-primary hover:underline'
+                >
+                  {t('desk.schedule')}
+                </Link>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
-        {!rows.length ? (
+
+        {!certificates.length ? (
           <EmptyStateWithBorder
             icon={FileKey}
-            description={
-              certificates.length ? t('desk.noMatch') : t('emptyList')
+            description={t('emptyList')}
+            action={
+              <div className='flex flex-wrap items-center justify-center gap-2'>
+                <Button size='sm' onClick={onApply}>
+                  <Plus className='size-3.5' aria-hidden='true' />
+                  {t('applyTitle')}
+                </Button>
+                <Button variant='outline' size='sm' onClick={onImport}>
+                  <Upload className='size-3.5' aria-hidden='true' />
+                  {t('importCert')}
+                </Button>
+              </div>
+            }
+          />
+        ) : !rows.length ? (
+          <EmptyStateWithBorder
+            icon={FileKey}
+            description={t('desk.noMatch')}
+            action={
+              <Button variant='outline' size='sm' onClick={resetFilters}>
+                {t('desk.clearFilters')}
+              </Button>
             }
           />
         ) : (
-          <CertificateTable
-            rows={rows}
-            selectedId={selected?.cert.id}
-            onChoose={setChosen}
-            now={now}
+          <div className='min-w-0 overflow-x-auto rounded-lg border border-dashed bg-card'>
+            <CertificateTable
+              rows={rows}
+              selectedId={hasDetail ? selected?.cert.id : undefined}
+              onChoose={handleChoose}
+              sortDir={sortDir}
+              onToggleSort={() =>
+                setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'))
+              }
+              now={now}
+              {...actions}
+            />
+          </div>
+        )}
+
+        <footer className='flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground'>
+          <span className='tabular-nums'>
+            {t('desk.totalCount', { n: filtered.length })}
+          </span>
+          <div className='inline-flex items-center gap-1'>
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              aria-label={t('desk.prev')}
+              disabled={current === 0}
+              onClick={() => setPage(current - 1)}
+            >
+              <ChevronLeft className='size-3.5' aria-hidden='true' />
+            </Button>
+            {pages <= 5 ? (
+              Array.from({ length: pages }, (_, idx) => (
+                <Button
+                  key={idx}
+                  variant={idx === current ? 'secondary' : 'ghost'}
+                  size='icon-sm'
+                  aria-current={idx === current ? 'page' : undefined}
+                  className={cn(
+                    'text-xs tabular-nums',
+                    idx === current && 'font-semibold text-foreground',
+                  )}
+                  onClick={() => setPage(idx)}
+                >
+                  {idx + 1}
+                </Button>
+              ))
+            ) : (
+              <span className='px-2 tabular-nums'>
+                {t('desk.page', { page: current + 1, total: pages })}
+              </span>
+            )}
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              aria-label={t('desk.next')}
+              disabled={current >= pages - 1}
+              onClick={() => setPage(current + 1)}
+            >
+              <ChevronRight className='size-3.5' aria-hidden='true' />
+            </Button>
+          </div>
+        </footer>
+      </div>
+
+      {hasDetail ? (
+        <aside className='min-w-0 xl:sticky xl:top-6'>
+          <CertificatePreview
+            key={selected.cert.id}
+            cert={selected.cert}
+            info={selected.info}
+            onClose={() => setDetailVisible(false)}
             {...actions}
           />
-        )}
-        <footer className='flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground'>
-          <span>{t('desk.footer', { n: filtered.length })}</span>
-          <span className='inline-flex items-center gap-2'>
-            {pages > 1 && (
-              <ListActionButton
-                label={t('desk.prev')}
-                icon={ChevronLeft}
-                disabled={!current}
-                onClick={() => setPage(current - 1)}
-              />
-            )}{' '}
-            {t('desk.page', { page: current + 1, total: pages })}
-            {pages > 1 && (
-              <ListActionButton
-                label={t('desk.next')}
-                icon={ChevronRight}
-                disabled={current === pages - 1}
-                onClick={() => setPage(current + 1)}
-              />
-            )}
-          </span>
-        </footer>
-      </section>
-      {selected && (
-        <CertificatePreview
-          key={selected.cert.id}
-          cert={selected.cert}
-          info={selected.info}
-          {...actions}
-        />
-      )}
+        </aside>
+      ) : null}
     </div>
   );
 }

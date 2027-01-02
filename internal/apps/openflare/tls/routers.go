@@ -263,6 +263,38 @@ func UpdateACMECertificateHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(certificate))
 }
 
+// UpdateCertificateAutoRenewHandler 切换 ACME 证书自动续期开关。
+// @Summary 切换 ACME 证书自动续期开关
+// @Description 仅更新 ACME 证书的自动续期状态，不触发重新签发，需要管理员权限
+// @Tags openflare-tls
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Param id path int true "证书 ID"
+// @Param request body tls.AutoRenewInput true "自动续期开关"
+// @Success 200 {object} response.Any{data=CertificateView} "更新后的证书"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "非 ACME 证书或正在签发中"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/d/tls-certificates/{id}/auto-renew [post]
+func UpdateCertificateAutoRenewHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var input AutoRenewInput
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	certificate, err := UpdateCertificateAutoRenew(c.Request.Context(), id, input.AutoRenew)
+	if handleLogicError(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, response.OK(certificate))
+}
+
 // ConvertCertificateToACMEHandler 将上传证书转为 ACME。
 // @Summary 将证书转为 ACME 管理
 // @Description 将已上传证书转换为 ACME 自动续期模式，需要管理员权限

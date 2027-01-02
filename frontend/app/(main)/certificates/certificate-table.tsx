@@ -1,15 +1,21 @@
 'use client';
+
 import { useFormatter, useTranslations } from 'next-intl';
-import { Eye, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  FileBadge,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import {
   ListActionButton,
   ListActions,
+  ListActionSwitch,
   StatusBadge,
 } from '@/components/common';
-import { cn } from '@/lib/utils';
-import type { TlsCertificateListItem } from '@/lib/services/openflare';
-import { keyLabel, stateTone, type CertificateInfo } from './certificate-model';
-import type { CertificateActions } from './certificate-preview';
 import {
   Table,
   TableBody,
@@ -18,159 +24,165 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import type { TlsCertificateListItem } from '@/lib/services/openflare';
+import { cn } from '@/lib/utils';
+import { keyLabel, stateTone, type CertificateInfo } from './certificate-model';
+import type { CertificateActions } from './certificate-preview';
+
+export type ExpirySortDir = 'asc' | 'desc';
+
 export function CertificateTable({
   rows,
   selectedId,
   onChoose,
+  sortDir,
+  onToggleSort,
   now,
   ...actions
 }: {
   rows: { cert: TlsCertificateListItem; info: CertificateInfo }[];
   selectedId?: number;
   onChoose: (id: number) => void;
+  sortDir: ExpirySortDir;
+  onToggleSort: () => void;
   now: number;
 } & CertificateActions) {
-  const t = useTranslations('certificates'),
-    fmt = useFormatter();
+  const t = useTranslations('certificates');
+  const fmt = useFormatter();
+
   return (
     <Table aria-label={t('listTitle')} className='max-md:block'>
-      <TableHeader className='bg-muted/40 max-md:sr-only'>
-        <TableRow>
-          {['domain', 'state', 'source', 'remaining', 'remark', 'actions'].map(
-            (k) => (
-              <TableHead key={k} className='text-xs'>
-                {t('desk.columns.' + k)}
-              </TableHead>
-            ),
-          )}
+      <TableHeader className='max-md:sr-only'>
+        <TableRow className='border-b border-dashed hover:bg-transparent'>
+          <TableHead className='whitespace-nowrap text-xs font-medium text-muted-foreground'>
+            {t('desk.columns.name')}
+          </TableHead>
+          <TableHead className='whitespace-nowrap text-xs font-medium text-muted-foreground'>
+            {t('desk.columns.state')}
+          </TableHead>
+          <TableHead className='whitespace-nowrap text-xs font-medium text-muted-foreground'>
+            <button
+              type='button'
+              onClick={onToggleSort}
+              aria-label={t(
+                sortDir === 'asc'
+                  ? 'desk.sortExpiryDesc'
+                  : 'desk.sortExpiryAsc',
+              )}
+              className='inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+            >
+              <span>{t('desk.columns.expiry')}</span>
+              {sortDir === 'asc' ? (
+                <ArrowUp className='size-3.5' aria-hidden='true' />
+              ) : (
+                <ArrowDown className='size-3.5' aria-hidden='true' />
+              )}
+            </button>
+          </TableHead>
+          <TableHead className='whitespace-nowrap text-xs font-medium text-muted-foreground'>
+            {t('desk.columns.autoRenew')}
+          </TableHead>
+          <TableHead className='whitespace-nowrap text-center text-xs font-medium text-muted-foreground'>
+            {t('desk.columns.actions')}
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className='max-md:block'>
         {rows.map(({ cert, info }) => {
-          const active = selectedId === cert.id,
-            names = cert.dns_names ?? [],
-            algo = keyLabel(cert),
-            managed = cert.provider === 'acme';
-          const sourceName = managed
-            ? t('sourceAcme')
+          const active = selectedId === cert.id;
+          const algo = keyLabel(cert);
+          const managed = cert.provider === 'acme';
+          const sourceShort = managed
+            ? t('desk.sourceShortAcme')
             : cert.provider === 'upload'
               ? t('sourceUpload')
               : cert.provider || '—';
-          const sub =
-            cert.apply_status === 'error'
-              ? t('desk.states.failed')
-              : cert.apply_status === 'applying'
-                ? t('desk.states.' + info.state)
-                : managed
-                  ? t(cert.auto_renew ? 'desk.autoOn' : 'desk.autoOff')
-                  : t('desk.manualRenew');
+          const subtitle = [sourceShort, algo].filter(Boolean).join(' · ');
+          const switchDisabled =
+            actions.togglingAutoRenewId === cert.id ||
+            cert.apply_status === 'applying';
+          const switchTooltip =
+            cert.apply_status === 'applying'
+              ? t('desk.autoRenewBusy')
+              : cert.auto_renew
+                ? t('desk.autoOn')
+                : t('desk.autoOff');
+
           return (
             <TableRow
               key={cert.id}
               data-state={active ? 'selected' : undefined}
+              data-testid={`cert-row-${cert.id}`}
               onClick={() => onChoose(cert.id)}
-              className='cursor-pointer data-[state=selected]:bg-primary/5 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-2 max-md:px-3 max-md:py-2 [&>td]:px-2 [&>td]:py-2 max-md:[&>td]:px-0 max-md:[&>td]:py-1'
+              className={cn(
+                'cursor-pointer border-b border-dashed last:border-b-0 transition-colors hover:bg-muted/40 data-[state=selected]:bg-primary/5',
+                'max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:gap-y-2 max-md:px-4 max-md:py-3',
+              )}
             >
-              <TableCell className='max-md:flex-1 md:max-w-56'>
+              <TableCell
+                className={cn(
+                  'py-3.5 md:max-w-64 md:min-w-44 max-md:flex-1 max-md:p-0',
+                  active && 'border-l-2 border-l-primary',
+                )}
+              >
                 <button
                   type='button'
                   aria-pressed={active}
-                  className='flex max-w-full items-center gap-2 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring'
-                  onClick={() => onChoose(cert.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChoose(cert.id);
+                  }}
+                  className='flex max-w-full items-center gap-3 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring'
                 >
-                  <span
-                    aria-hidden
+                  <FileBadge
                     className={cn(
-                      'flex size-3.5 shrink-0 items-center justify-center rounded-full border',
-                      active && 'border-primary',
+                      'size-4 shrink-0',
+                      active ? 'text-primary' : 'text-muted-foreground',
                     )}
-                  >
-                    {active && (
-                      <span className='size-1.5 rounded-full bg-primary' />
-                    )}
-                  </span>
+                    aria-hidden='true'
+                  />
                   <span className='min-w-0'>
                     <strong
-                      className='block truncate text-sm'
+                      className='block truncate text-sm font-semibold text-foreground'
                       title={cert.name}
                     >
                       {cert.name}
                     </strong>
                     <span className='block truncate text-xs text-muted-foreground'>
-                      {[
-                        names[0] || cert.primary_domain || '',
-                        names.length > 1 ? '+' + (names.length - 1) : '',
-                        algo,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || '—'}
+                      {subtitle || '—'}
                     </span>
                   </span>
                 </button>
               </TableCell>
-              <TableCell>
+
+              <TableCell className='py-3.5 max-md:p-0'>
                 <StatusBadge dot tone={stateTone[info.state]}>
                   {t('desk.states.' + info.state)}
                 </StatusBadge>
               </TableCell>
-              <TableCell className='text-xs max-md:order-2 max-md:w-[45%]'>
-                <span className='block font-medium'>{sourceName}</span>
-                <span
-                  className={cn(
-                    'block text-muted-foreground',
-                    info.state === 'failed' && 'text-destructive',
-                    info.state === 'applying' || info.state === 'renewing'
-                      ? 'text-info'
-                      : '',
-                    managed &&
-                      cert.auto_renew &&
-                      info.state === 'valid' &&
-                      'text-success',
-                  )}
-                >
-                  {sub}
-                </span>
-              </TableCell>
-              <TableCell className='max-w-56 min-w-28 whitespace-normal text-xs max-md:order-3 max-md:flex-1'>
+
+              <TableCell className='py-3.5 text-xs max-md:order-2 max-md:flex-1 max-md:p-0'>
                 {info.end != null ? (
-                  <>
-                    <div className='flex flex-wrap items-baseline gap-x-2'>
-                      <span
-                        className={cn(
-                          'font-medium',
-                          info.state === 'expired' && 'text-destructive',
-                          info.state === 'expiring' && 'text-warning',
-                        )}
-                      >
-                        {info.end <= now
-                          ? t('desk.states.expired')
-                          : t('desk.days', { n: info.days ?? 0 })}
-                      </span>
-                      <span className='text-muted-foreground'>
-                        {fmt.dateTime(info.end, {
-                          year: 'numeric',
-                          month: '2-digit',
-                          day: '2-digit',
-                        })}
-                      </span>
+                  <div className='space-y-0.5'>
+                    <div className='font-medium tabular-nums text-foreground'>
+                      {fmt.dateTime(info.end, {
+                        year: 'numeric',
+                        month: '2-digit',
+                        day: '2-digit',
+                      })}
                     </div>
-                    {info.progress != null && (
-                      <div
-                        aria-hidden
-                        className='mt-1 h-1 max-w-44 overflow-hidden rounded-full bg-muted'
-                      >
-                        <div
-                          className={cn(
-                            'h-full rounded-full bg-success',
-                            info.state === 'expiring' && 'bg-warning',
-                            info.state === 'renewing' && 'bg-info',
-                            info.state === 'failed' && 'bg-destructive',
-                          )}
-                          style={{ width: info.progress + '%' }}
-                        />
-                      </div>
-                    )}
-                  </>
+                    <div
+                      className={cn(
+                        'tabular-nums text-muted-foreground',
+                        info.state === 'expired' && 'text-destructive',
+                        info.state === 'expiring' && 'text-warning',
+                      )}
+                    >
+                      {info.end <= now
+                        ? t('desk.states.expired')
+                        : t('desk.remaining', { n: info.days ?? 0 })}
+                    </div>
+                  </div>
                 ) : (
                   <span
                     className={cn(
@@ -184,14 +196,28 @@ export function CertificateTable({
                   </span>
                 )}
               </TableCell>
+
               <TableCell
-                className='max-w-44 truncate text-xs text-muted-foreground max-md:hidden'
-                title={cert.remark}
+                className='py-3.5 max-md:order-3 max-md:p-0'
+                onClick={(e) => e.stopPropagation()}
               >
-                {cert.remark || '—'}
+                {managed ? (
+                  <ListActionSwitch
+                    checked={cert.auto_renew}
+                    disabled={switchDisabled}
+                    tooltip={switchTooltip}
+                    ariaLabel={t('desk.autoRenewLabel', { name: cert.name })}
+                    onCheckedChange={(checked) =>
+                      actions.onToggleAutoRenew(cert, checked)
+                    }
+                  />
+                ) : (
+                  <span className='text-xs text-muted-foreground'>—</span>
+                )}
               </TableCell>
-              <TableCell className='max-md:order-4 max-md:w-full'>
-                <ListActions align='end' stopPropagation>
+
+              <TableCell className='py-3.5 max-md:order-4 max-md:w-full max-md:p-0'>
+                <ListActions align='center' stopPropagation>
                   <ListActionButton
                     icon={Eye}
                     label={t('desk.viewPem')}
@@ -202,7 +228,7 @@ export function CertificateTable({
                     label={t('edit')}
                     onClick={() => actions.onEdit(cert)}
                   />
-                  {managed && (
+                  {managed ? (
                     <ListActionButton
                       icon={RefreshCw}
                       label={t('renew')}
@@ -213,7 +239,7 @@ export function CertificateTable({
                       }
                       onClick={() => actions.onRenew(cert)}
                     />
-                  )}
+                  ) : null}
                   <ListActionButton
                     icon={Trash2}
                     label={t('deleteCert')}

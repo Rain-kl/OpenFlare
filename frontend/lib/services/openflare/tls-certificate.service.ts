@@ -62,6 +62,15 @@ export class TlsCertificateService extends OpenFlareBaseService {
     return this.post<TlsCertificateItem>(`/${id}/renew`);
   }
 
+  static async setAutoRenew(
+    id: number,
+    autoRenew: boolean,
+  ): Promise<TlsCertificateItem> {
+    return this.post<TlsCertificateItem>(`/${id}/auto-renew`, {
+      auto_renew: autoRenew,
+    });
+  }
+
   static async rotateRevoke(id: number): Promise<TlsCertificateItem> {
     return this.post<TlsCertificateItem>(`/${id}/rotate-revoke`);
   }

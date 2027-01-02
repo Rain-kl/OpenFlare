@@ -72,6 +72,11 @@ type ApplyInput struct {
 	DNS2          string `json:"dns2"`
 }
 
+// AutoRenewInput 切换 ACME 证书自动续期开关请求。
+type AutoRenewInput struct {
+	AutoRenew bool `json:"auto_renew"`
+}
+
 // CertificateView is a TLS certificate returned by the TLS API.
 type CertificateView = cpcert.TLSCertificate // @name model.TLSCertificate
 
@@ -278,6 +283,25 @@ func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*cpc
 	returned := sanitizeCertificateForResponse(cert)
 	startAsyncCertificateObtain(ctx, cert, nil)
 	return returned, nil
+}
+
+// UpdateCertificateAutoRenew 仅更新 ACME 证书的自动续期开关，不触发重新签发。
+func UpdateCertificateAutoRenew(ctx context.Context, id uint, autoRenew bool) (*cpcert.TLSCertificate, error) {
+	cert, err := cpcert.GetCertificateByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cert.Provider != tlsProviderACME {
+		return nil, conflictError(errCertificateOnlyACME)
+	}
+	if cert.ApplyStatus == tlsApplyStatusApplying {
+		return nil, conflictError(errCertificateAlreadyApplying)
+	}
+	cert.AutoRenew = autoRenew
+	if err := mapCertSaveError(cpcert.SaveCertificate(ctx, cert)); err != nil {
+		return nil, err
+	}
+	return sanitizeCertificateForResponse(cert), nil
 }
 
 // ConvertCertificateToACME 将上传证书转为 ACME 管理。

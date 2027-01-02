@@ -19,6 +19,7 @@ func registerOpenFlareTLSRoutes(apiGroup *gin.RouterGroup) {
 		httpx.RegisterCollection(tlsCertificateRoute, "POST", tls.CreateCertificateHandler)
 		tlsCertificateRoute.POST("/:id/update", tls.UpdateCertificateHandler)
 		tlsCertificateRoute.POST("/:id/update-acme", tls.UpdateACMECertificateHandler)
+		tlsCertificateRoute.POST("/:id/auto-renew", tls.UpdateCertificateAutoRenewHandler)
 		tlsCertificateRoute.POST("/:id/convert-acme", tls.ConvertCertificateToACMEHandler)
 		tlsCertificateRoute.POST("/import-file", tls.ImportCertificateFile)
 		tlsCertificateRoute.POST("/:id/delete", tls.DeleteCertificateHandler)

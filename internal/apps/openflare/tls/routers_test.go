@@ -35,6 +35,7 @@ func setupTLSRouter() *gin.Engine {
 	router.POST("/d/tls-certificates/:id/delete", DeleteCertificateHandler)
 	router.POST("/d/tls-certificates/import-file", ImportCertificateFile)
 	router.POST("/d/tls-certificates/:id/update-acme", UpdateACMECertificateHandler)
+	router.POST("/d/tls-certificates/:id/auto-renew", UpdateCertificateAutoRenewHandler)
 	router.POST("/d/tls-certificates/:id/convert-acme", ConvertCertificateToACMEHandler)
 	router.POST("/d/tls-certificates/:id/renew", RenewCertificateHandler)
 	router.POST("/d/tls-certificates/:id/rotate-revoke", RotateCompromisedCertificateHandler)
@@ -104,6 +105,39 @@ func TestTLSCertificateHandlersErrorClassificationAndAsyncConvert(t *testing.T) 
 	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/tls-certificates/%d/update-acme", stored.ID), ApplyInput{Name: "secondary-cert"})
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, errCertificateOnlyACME, msg)
+
+	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/tls-certificates/%d/auto-renew", stored.ID), AutoRenewInput{AutoRenew: false})
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, errCertificateOnlyACME, msg)
+
+	rec, msg = doTLSJSON(t, router, http.MethodPost, "/d/tls-certificates/99999/auto-renew", AutoRenewInput{AutoRenew: false})
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, errTLSCertNotFound, msg)
+
+	acmeCert := &cpcert.TLSCertificate{
+		Name: "acme-auto-renew", Provider: tlsProviderACME, PrimaryDomain: "auto.example.com",
+		CertPEM: certPEM, KeyPEM: keyPEM, AutoRenew: true, ApplyStatus: tlsApplyStatusReady,
+	}
+	require.NoError(t, cpcert.CreateCertificate(ctx, acmeCert))
+	obtainCalled := false
+	restoreObtainGuard := SetObtainCertificateFuncForTest(func(_ context.Context, _ *cpcert.TLSCertificate) error {
+		obtainCalled = true
+		return nil
+	})
+	rec, _ = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/tls-certificates/%d/auto-renew", acmeCert.ID), AutoRenewInput{AutoRenew: false})
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.False(t, obtainCalled)
+	reloadedAcme, err := cpcert.GetCertificateByID(ctx, acmeCert.ID)
+	require.NoError(t, err)
+	assert.False(t, reloadedAcme.AutoRenew)
+	assert.Equal(t, tlsApplyStatusReady, reloadedAcme.ApplyStatus)
+
+	reloadedAcme.ApplyStatus = tlsApplyStatusApplying
+	require.NoError(t, cpcert.SaveCertificate(ctx, reloadedAcme))
+	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/tls-certificates/%d/auto-renew", acmeCert.ID), AutoRenewInput{AutoRenew: true})
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, errCertificateAlreadyApplying, msg)
+	restoreObtainGuard()
 
 	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/tls-certificates/%d/renew", stored.ID), nil)
 	assert.Equal(t, http.StatusConflict, rec.Code)

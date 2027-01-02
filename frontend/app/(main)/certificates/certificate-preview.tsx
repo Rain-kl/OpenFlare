@@ -2,8 +2,15 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Eye, Globe, Pencil, RefreshCw, ShieldCheck } from 'lucide-react';
-import { KeyValueGrid, StatusBadge } from '@/components/common';
+import {
+  AlertCircle,
+  Calendar,
+  KeyRound,
+  Pencil,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { StatusBadge } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -14,35 +21,46 @@ import {
   DnsAccountService,
   dnsAccountsQueryKey,
 } from '@/lib/services/openflare/dns-account.service';
-import { stateTone, keyLabel, type CertificateInfo } from './certificate-model';
+import { cn } from '@/lib/utils';
+import { keyLabel, stateTone, type CertificateInfo } from './certificate-model';
 
 export type CertificateActions = {
   onView: (cert: TlsCertificateListItem) => void;
   onEdit: (cert: TlsCertificateListItem) => void;
   onRenew: (cert: TlsCertificateListItem) => void;
+  onToggleAutoRenew: (cert: TlsCertificateListItem, autoRenew: boolean) => void;
   onDelete: (cert: TlsCertificateListItem) => void;
   renewingId?: number;
+  togglingAutoRenewId?: number;
 };
+
 export function CertificatePreview({
   cert,
   info,
   onView,
   onRenew,
   onEdit,
+  onClose,
   renewingId,
-}: { cert: TlsCertificateListItem; info: CertificateInfo } & Omit<
+}: {
+  cert: TlsCertificateListItem;
+  info: CertificateInfo;
+  onClose: () => void;
+} & Omit<
   CertificateActions,
-  'onDelete'
+  'onDelete' | 'onToggleAutoRenew' | 'togglingAutoRenewId'
 >) {
-  const t = useTranslations('certificates'),
-    fmt = useFormatter(),
-    acme = cert.provider === 'acme',
-    auto = acme && cert.auto_renew;
+  const t = useTranslations('certificates');
+  const fmt = useFormatter();
+  const acme = cert.provider === 'acme';
+  const auto = acme && cert.auto_renew;
+
   const meta = useQuery({
     queryKey: ['openflare', 'tls-certificates', 'detail', cert.id],
     queryFn: () => TlsCertificateService.getById(cert.id),
     staleTime: 60_000,
   });
+
   const account = useQuery({
     queryKey: ['openflare', 'acme-accounts', 'default'],
     queryFn: () => TlsCertificateService.getDefaultAcmeAccount(),
@@ -50,6 +68,7 @@ export function CertificatePreview({
     staleTime: 60_000,
     retry: false,
   });
+
   const dns = useQuery({
     queryKey: dnsAccountsQueryKey,
     queryFn: () => DnsAccountService.list(),
@@ -57,129 +76,198 @@ export function CertificatePreview({
     staleTime: 60_000,
     retry: false,
   });
-  const names = cert.dns_names ?? [],
-    dnsAccount = dns.data?.find((i) => i.id === cert.dns_account_id);
+
+  const names = cert.dns_names ?? [];
+  const dnsAccount = dns.data?.find((i) => i.id === cert.dns_account_id);
   const accountLabel =
     cert.acme_account_id > 0
       ? account.data?.id === cert.acme_account_id && account.data.email
         ? account.data.email
         : '#' + cert.acme_account_id
-      : '—';
-  const date = (ts?: number) =>
+      : '';
+  const algo = keyLabel(cert);
+  const formatDate = (ts?: number) =>
     ts == null
       ? '—'
-      : fmt.dateTime(new Date(ts), { dateStyle: 'medium', timeStyle: 'short' });
-  const note =
-    cert.apply_message ||
-    (auto && info.end != null
-      ? t('desk.eligibleFrom', { date: date(info.end - 7 * 86_400_000) })
-      : '');
+      : fmt.dateTime(new Date(ts), {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+
+  const rows: { label: string; value: string; mono?: boolean }[] = [
+    {
+      label: t('desk.sourceLabel'),
+      value: acme ? t('desk.sourceShortAcme') : t('sourceUpload'),
+    },
+    { label: t('keyAlgorithm'), value: algo || '—' },
+    { label: t('notBefore'), value: formatDate(info.start), mono: true },
+    { label: t('notAfter'), value: formatDate(info.end), mono: true },
+  ];
+
+  if (acme && accountLabel) {
+    rows.push({ label: t('desk.acmeAccount'), value: accountLabel });
+  }
+  if (acme && cert.dns_account_id > 0) {
+    rows.push({
+      label: t('dnsAccount'),
+      value: dnsAccount?.name || '#' + cert.dns_account_id,
+    });
+  }
+  if (cert.remark) {
+    rows.push({ label: t('remark'), value: cert.remark });
+  }
+
+  const hasError = info.state === 'failed' && Boolean(cert.apply_message);
+
   return (
     <section
-      aria-label={t('desk.preview')}
-      className='min-w-0 rounded-lg border border-dashed bg-card'
+      aria-label={t('desk.detailTitle')}
+      data-testid='cert-detail-panel'
+      className='flex min-w-0 flex-col gap-5 rounded-lg border border-dashed bg-card p-5'
     >
-      <header className='flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3'>
-        <div className='flex flex-wrap items-center gap-2'>
-          <h2 className='break-all text-sm font-semibold'>{cert.name}</h2>
-          <StatusBadge tone={stateTone[info.state]} dot>
-            {t('desk.states.' + info.state)}
-          </StatusBadge>
-          <Badge variant='outline'>
-            {acme
-              ? t(auto ? 'desk.autoOn' : 'desk.autoOff')
-              : t('sourceUpload')}
-          </Badge>
-          {keyLabel(cert) && (
-            <Badge variant='secondary'>{keyLabel(cert)}</Badge>
-          )}
-        </div>
-        <div className='flex flex-wrap gap-1.5'>
-          <Button variant='outline' size='sm' onClick={() => onView(cert)}>
-            <Eye />
-            {t('desk.viewPem')}
+      <div className='flex items-center justify-between gap-2'>
+        <h2 className='text-sm font-semibold text-foreground'>
+          {t('desk.detailTitle')}
+        </h2>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          aria-label={t('close')}
+          data-testid='cert-detail-close'
+          className='text-muted-foreground hover:text-foreground'
+          onClick={onClose}
+        >
+          <X className='size-4' aria-hidden='true' />
+        </Button>
+      </div>
+
+      <div className='flex flex-wrap items-center gap-2.5'>
+        <h3 className='break-all text-xl font-semibold tracking-tight text-foreground'>
+          {cert.name}
+        </h3>
+        <StatusBadge dot tone={stateTone[info.state]}>
+          {t('desk.states.' + info.state)}
+        </StatusBadge>
+      </div>
+
+      <div className={cn('grid gap-2', acme ? 'grid-cols-2' : 'grid-cols-1')}>
+        {acme ? (
+          <Button
+            variant='outline'
+            size='sm'
+            disabled={renewingId != null || cert.apply_status === 'applying'}
+            onClick={() => onRenew(cert)}
+          >
+            <RefreshCw
+              className={cn(
+                'size-3.5',
+                renewingId === cert.id && 'animate-spin',
+              )}
+              aria-hidden='true'
+            />
+            {t('desk.renewNow')}
           </Button>
-          {acme && (
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={renewingId != null || cert.apply_status === 'applying'}
-              onClick={() => onRenew(cert)}
+        ) : null}
+        <Button variant='outline' size='sm' onClick={() => onEdit(cert)}>
+          <Pencil className='size-3.5' aria-hidden='true' />
+          {t('edit')}
+        </Button>
+      </div>
+
+      <dl className='space-y-3 border-t border-dashed pt-4 text-xs'>
+        {rows.map((row) => (
+          <div
+            key={row.label}
+            className='flex items-baseline justify-between gap-4'
+          >
+            <dt className='shrink-0 text-muted-foreground'>{row.label}</dt>
+            <dd
+              className={cn(
+                'min-w-0 break-words text-right text-foreground',
+                row.mono && 'tabular-nums',
+              )}
             >
-              <RefreshCw />
-              {t('renew')}
-            </Button>
-          )}
-          <Button variant='outline' size='sm' onClick={() => onEdit(cert)}>
-            <Pencil />
-            {t('edit')}
-          </Button>
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className='space-y-2.5 border-t border-dashed pt-4'>
+        <div className='flex items-baseline justify-between gap-2'>
+          <h4 className='text-xs font-medium text-foreground'>
+            {t('desk.coveredDomains', { n: names.length })}
+          </h4>
+          {meta.data?.linked_domains != null && meta.data.linked_domains > 0 ? (
+            <span className='text-xs text-muted-foreground tabular-nums'>
+              {t('desk.bound', { n: meta.data.linked_domains })}
+            </span>
+          ) : null}
         </div>
-      </header>
-      <div className='grid min-w-0 gap-4 p-4 lg:grid-cols-[1.1fr_1fr]'>
-        <KeyValueGrid
-          columns={2}
-          compact
-          dashed={false}
-          items={[
-            { label: t('notBefore'), value: date(info.start) },
-            { label: t('notAfter'), value: date(info.end) },
-            { label: t('desk.acmeAccount'), value: acme ? accountLabel : '—' },
-            {
-              label: t('dnsAccount'),
-              value: acme
-                ? dnsAccount?.name ||
-                  (cert.dns_account_id ? '#' + cert.dns_account_id : '—')
-                : '—',
-            },
-            {
-              label: t('desk.renewalPolicy'),
-              value: auto
-                ? t('desk.window')
-                : acme
-                  ? t('desk.autoOff')
-                  : t('desk.manualRenew'),
-            },
-            { label: t('remark'), value: cert.remark || '—' },
-          ]}
-        />
-        <div className='min-w-0 border-t pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5'>
-          <div className='flex items-baseline justify-between gap-2 text-xs'>
-            <h3 className='font-semibold'>
-              {t('desk.san', { n: names.length })}
-            </h3>
-            {meta.data?.linked_domains != null && (
-              <span className='text-muted-foreground'>
-                {t('desk.bound', { n: meta.data.linked_domains })}
-              </span>
-            )}
+        {names.length ? (
+          <div className='flex flex-wrap gap-1.5'>
+            {names.map((name) => (
+              <Badge
+                key={name}
+                variant='secondary'
+                className='max-w-full whitespace-normal break-all font-normal'
+              >
+                {name}
+              </Badge>
+            ))}
           </div>
-          <div className='mt-3 flex flex-wrap gap-1.5'>
-            {names.length ? (
-              names.map((n) => (
-                <Badge
-                  key={n}
-                  variant='outline'
-                  className='max-w-full whitespace-normal break-all'
-                >
-                  <Globe />
-                  {n}
-                </Badge>
-              ))
-            ) : (
-              <span className='text-xs text-muted-foreground'>
-                {t('desk.noSan')}
-              </span>
-            )}
+        ) : (
+          <p className='text-xs text-muted-foreground'>{t('desk.noSan')}</p>
+        )}
+      </div>
+
+      <div className='flex items-start gap-2.5 border-t border-dashed pt-4 text-xs'>
+        {hasError ? (
+          <AlertCircle
+            className='mt-0.5 size-4 shrink-0 text-destructive'
+            aria-hidden='true'
+          />
+        ) : (
+          <Calendar
+            className='mt-0.5 size-4 shrink-0 text-muted-foreground'
+            aria-hidden='true'
+          />
+        )}
+        <div className='min-w-0 space-y-1'>
+          <div className='font-medium text-foreground'>
+            {t('desk.renewalPlan')}
           </div>
-          {note && (
-            <div className='mt-4 flex items-start gap-2 rounded-md bg-muted/50 p-2 text-xs text-muted-foreground'>
-              <ShieldCheck aria-hidden className='size-4 shrink-0' />
-              <span className='break-words'>{note}</span>
-            </div>
+          {hasError ? (
+            <p className='break-words text-destructive'>{cert.apply_message}</p>
+          ) : auto ? (
+            <>
+              <p className='text-muted-foreground'>
+                {t('desk.autoRenewWindow')}
+              </p>
+              {info.end != null ? (
+                <p className='tabular-nums text-muted-foreground'>
+                  {t('desk.checkStartsAt', {
+                    date: formatDate(info.end - 7 * 86_400_000),
+                  })}
+                </p>
+              ) : null}
+            </>
+          ) : acme ? (
+            <p className='text-muted-foreground'>{t('desk.autoOff')}</p>
+          ) : (
+            <p className='text-muted-foreground'>{t('desk.manualRenew')}</p>
           )}
         </div>
       </div>
+
+      <Button variant='outline' className='w-full' onClick={() => onView(cert)}>
+        <KeyRound className='size-4' aria-hidden='true' />
+        {t('desk.viewPem')}
+      </Button>
     </section>
   );
 }

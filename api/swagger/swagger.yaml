@@ -8455,6 +8455,11 @@ definitions:
       skip_dns:
         type: boolean
     type: object
+  apps_openflare_tls.AutoRenewInput:
+    properties:
+      auto_renew:
+        type: boolean
+    type: object
   apps_openflare_tls.CertificateContent:
     properties:
       acme_account_id:
@@ -33667,6 +33672,60 @@ paths:
       security:
       - SessionCookie: []
       summary: 获取 TLS 证书详情
+      tags:
+      - openflare-tls
+  /api/v1/d/tls-certificates/{id}/auto-renew:
+    post:
+      consumes:
+      - application/json
+      description: 仅更新 ACME 证书的自动续期状态，不触发重新签发，需要管理员权限
+      parameters:
+      - description: 证书 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 自动续期开关
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_tls.AutoRenewInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 更新后的证书
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.TLSCertificate'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限或记录不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "409":
+          description: 非 ACME 证书或正在签发中
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 切换 ACME 证书自动续期开关
       tags:
       - openflare-tls
   /api/v1/d/tls-certificates/{id}/content:
