@@ -68,6 +68,7 @@ export function LoginForm({
 
   const capEnabled = parseConfigBool(publicConfig?.cap_login_enabled, false);
   const capAutoSolve = parseConfigBool(publicConfig?.cap_auto_solve, true);
+  const capPending = capEnabled && !capReady;
 
   const loginMutation = useMutation({
     mutationFn: (req: LoginRequest) =>
@@ -77,23 +78,23 @@ export function LoginForm({
       toast.success(t('success'));
     },
     onError: (error: Error) => {
+      resetCap(capEnabled);
       const errorMsg = error.message || '';
       if (errorMsg.startsWith('need_email_code:')) {
         const emailMasked = errorMsg.substring('need_email_code:'.length);
         setLoginCodeTip(t('codeTipMasked', { email: emailMasked }));
+        setCode('');
         setShowLoginCodeInput(true);
         setLoginCooldown(60);
         toast.success(t('codeSent'));
-        resetCap(capEnabled);
         return;
       }
 
       setErrorMessage(errorMsg || t('failed'));
-      resetCap(capEnabled);
     },
   });
 
-  const handlePasswordLogin = () => {
+  const handlePasswordLogin = (emailCode?: string) => {
     setErrorMessage('');
     const trimmedUsername = username.trim();
     if (!trimmedUsername || !password) {
@@ -102,22 +103,14 @@ export function LoginForm({
       });
       return;
     }
-    if (capEnabled && !capReady) {
+    if (capPending) {
       toast.error(capAutoSolve ? t('capPending') : t('capRequired'));
       return;
     }
     loginMutation.mutate({
       username: trimmedUsername,
       password,
-      code: showLoginCodeInput ? code.trim() : undefined,
-    });
-  };
-
-  const handleResendLoginCode = () => {
-    setCode('');
-    loginMutation.mutate({
-      username: username.trim(),
-      password,
+      code: emailCode?.trim(),
     });
   };
 
@@ -149,7 +142,7 @@ export function LoginForm({
   const loginDisabled =
     !passwordLoginEnabled ||
     loginMutation.isPending ||
-    (capEnabled && capAutoSolve && !capReady && !capError);
+    (capPending && capAutoSolve && !capError);
 
   if (publicConfigLoading) {
     return (
@@ -159,6 +152,27 @@ export function LoginForm({
     );
   }
 
+  const verification = (
+    <>
+      {capEnabled && (
+        <CapWidget
+          key={capResetKey}
+          onToken={handleCapToken}
+          onError={handleCapError}
+          autoStart={capAutoSolve}
+        />
+      )}
+      {errorMessage && (
+        <div
+          role='alert'
+          className='rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive'
+        >
+          {errorMessage}
+        </div>
+      )}
+    </>
+  );
+
   if (showLoginCodeInput) {
     return (
       <OTPForm
@@ -167,9 +181,12 @@ export function LoginForm({
         loginCodeTip={loginCodeTip}
         loginCooldown={loginCooldown}
         isPending={loginMutation.isPending}
-        onResend={handleResendLoginCode}
-        onSubmit={handlePasswordLogin}
-      />
+        capPending={capPending}
+        onResend={() => handlePasswordLogin()}
+        onSubmit={() => handlePasswordLogin(code)}
+      >
+        {verification}
+      </OTPForm>
     );
   }
 
@@ -234,21 +251,7 @@ export function LoginForm({
           </Field>
         </FieldGroup>
 
-        {/* Cap 人机验证 */}
-        {capEnabled && (
-          <CapWidget
-            key={capResetKey}
-            onToken={handleCapToken}
-            onError={handleCapError}
-            autoStart={capAutoSolve}
-          />
-        )}
-
-        {errorMessage ? (
-          <div className='rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive'>
-            {errorMessage}
-          </div>
-        ) : null}
+        {verification}
 
         <Button
           type='submit'

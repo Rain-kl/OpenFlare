@@ -11,7 +11,8 @@ OpenFlare 控制面在用户登录端点集成开源工作量证明（PoW）人�
   * `POST /api/cap/challenge`：公开接口，签发带过期时间的难题 JWT（默认 `scope = "login"`）与难度参数 `{ c, s, d }`；
   * `POST /api/cap/redeem`：校验解答与难题 JWT 签名，核销难题并向前端颁发一次性凭证 `token`（有效期写入 Redis 或内存 `Store`）；
   * `POST /api/v1/user/login`：挂载 `cap.VerifyMiddleware(mgr, "login")` 中间件，当开启验证时读取请求头 `X-Cap-Token` 并执行单次消费校验，无效或已消费则拦截返回 `401 Unauthorized`。
-* **前端登录页**：按配置状态挂载 `cap-widget` Web Component 在 Worker 中无感求解，并在提交登录表单时附加 `X-Cap-Token` 请求头。
+* **前端登录页**：根据 `cap_auto_solve` 设置，在后台自动验证或由用户点击开始验证。
+* **邮箱验证**：同时开启人机验证和登录邮箱验证时，账号密码提交后，邮箱验证码页面会重新发起人机验证。每次重发邮件或输错验证码后，都需要完成新一轮人机验证才能再次提交。等待期间可以先输入邮箱验证码，验证通过后点击「验证」。
 
 ---
 
