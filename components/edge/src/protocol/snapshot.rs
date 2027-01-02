@@ -123,7 +123,7 @@ impl SharedSnapshotEnvelope {
             None
         };
         let waf_block_page = if settings.waf_block_page_enabled {
-            if assets.waf_block_html.is_empty() {
+            if assets.waf_block_html.trim().is_empty() {
                 bail!("shared snapshot is missing the WAF block page asset");
             }
             Some(WafBlockPage {
@@ -257,4 +257,49 @@ fn expand_status_codes(tags: &[String]) -> Result<Vec<u16>> {
     codes.sort_unstable();
     codes.dedup();
     Ok(codes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SharedSnapshotEnvelope;
+
+    fn envelope_json(settings: &str, assets: &str) -> String {
+        format!(
+            r#"{{
+                "schema_version": 1,
+                "contract_version": 4,
+                "required_capabilities": [],
+                "snapshot": {{
+                    "routes": [],
+                    "waf": {{}},
+                    "edge_config": {settings}
+                }},
+                "assets": {assets}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn waf_block_page_decodes_disabled_missing_and_present_assets() {
+        let legacy: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json("{}", "{}")).unwrap();
+        assert!(legacy.compile().unwrap().waf_block_page.is_none());
+
+        let missing: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json(
+            r#"{"waf_block_page_enabled":true}"#,
+            r#"{"waf_block_html":"   "}"#,
+        ))
+        .unwrap();
+        assert!(missing.compile().is_err());
+
+        let enabled: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json(
+            r#"{"waf_block_page_enabled":true}"#,
+            r#"{"waf_block_html":"<main>{{request_id}}</main>"}"#,
+        ))
+        .unwrap();
+        let compiled = enabled.compile().unwrap();
+        assert_eq!(
+            compiled.waf_block_page.unwrap().html,
+            "<main>{{request_id}}</main>"
+        );
+    }
 }

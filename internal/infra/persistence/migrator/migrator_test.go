@@ -683,6 +683,55 @@ func TestOpenRestyColumnRenameAndCleanupMigration(t *testing.T) {
 	assert.Equal(t, beforeRevision+1, afterRevision)
 }
 
+func TestWAFBlockPageMigrationsAndTriggers(t *testing.T) {
+	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+	})
+	require.NoError(t, err)
+	sqlDB, err := sqliteDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	gooseFS, err := fs.Sub(migrationFS, "goose/sqlite")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, gooseFS)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	_, err = provider.UpTo(ctx, 202701020001)
+	require.NoError(t, err)
+
+	var beforeRevision int64
+	require.NoError(t, sqliteDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&beforeRevision).Error)
+
+	_, err = provider.UpTo(ctx, 202701020003)
+	require.NoError(t, err)
+
+	var seedRows []model.SystemConfig
+	require.NoError(t, sqliteDB.Where("key IN ?", []string{model.ConfigKeyWAFBlockPageEnabled, model.ConfigKeyWAFBlockPageHTML}).Order("key ASC").Find(&seedRows).Error)
+	require.Len(t, seedRows, 2)
+	assert.Equal(t, model.ConfigKeyWAFBlockPageEnabled, seedRows[0].Key)
+	assert.Equal(t, "true", seedRows[0].Value)
+	assert.Equal(t, model.ConfigKeyWAFBlockPageHTML, seedRows[1].Key)
+	assert.Equal(t, "", seedRows[1].Value)
+
+	var afterSeed int64
+	require.NoError(t, sqliteDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&afterSeed).Error)
+	assert.Equal(t, beforeRevision+2, afterSeed)
+
+	require.NoError(t, sqliteDB.Exec("UPDATE w_system_configs SET value = 'false' WHERE key = ?", model.ConfigKeyWAFBlockPageEnabled).Error)
+	var afterUpdate int64
+	require.NoError(t, sqliteDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&afterUpdate).Error)
+	assert.Equal(t, afterSeed+1, afterUpdate)
+
+	_, err = provider.DownTo(ctx, 202701020001)
+	require.NoError(t, err)
+	var remaining int64
+	require.NoError(t, sqliteDB.Raw("SELECT COUNT(*) FROM w_system_configs WHERE key IN (?, ?)", model.ConfigKeyWAFBlockPageEnabled, model.ConfigKeyWAFBlockPageHTML).Scan(&remaining).Error)
+	assert.Zero(t, remaining)
+}
+
 func openPostgresUpgradeSchema(t *testing.T) (*gorm.DB, *goose.Provider) {
 	t.Helper()
 	dsn := os.Getenv("OPENFLARE_TEST_POSTGRES_DSN")

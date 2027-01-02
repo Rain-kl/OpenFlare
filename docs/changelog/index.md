@@ -26,7 +26,7 @@ sidebar: false
 
 ## [Unreleased]
 
-- 响应页面（`/responses`）新增「阻止页」页签，用于配置请求被 WAF 阻止时的响应行为：支持在「返回页面」与「仅返回状态码」之间切换（默认返回内置极简白底阻止页，规则节点显式设置自定义响应正文时仍优先使用节点正文），支持在线编辑与全屏预览 HTML 模板，并提供 `{{status}}`、`{{host}}`、`{{request_id}}`、`{{client_ip}}`、`{{reason}}` 排查占位符（边缘渲染时自动 HTML 转义）。
+- 响应页面（`/responses`）新增「阻止页」页签，用于配置请求被 WAF 阻止时的响应行为：支持在「返回页面」与「仅返回状态码」之间切换（默认开启并返回内置极简白底阻止页，默认模板展示状态码、域名、Request ID 与客户端 IP，不暴露内部拦截原因；规则节点显式设置自定义响应正文时仍优先使用节点正文），支持在线编辑与全屏预览 HTML 模板，并提供 `{{status}}`、`{{host}}`、`{{request_id}}`、`{{client_ip}}` 与可选 `{{reason}}` 占位符（边缘渲染时自动 HTML 转义）。**升级提示**：升级后既有部署中未自定义节点响应正文的 WAF 拦截会自动返回内置阻止页，如需恢复纯状态码响应，请切换至「仅返回状态码」并保存。
 - SmartDNS 新建调度策略默认停用，保存后不会立即生效，可先在决策模拟器中指定策略验证应答再启用；决策模拟器的客户端 IP 新增常用测试 IP 下拉预置（大陆 `114.114.114.114`、`223.5.5.5`，海外 `8.8.8.8`，Cloudflare `1.1.1.1`），选中自动填入并保留手动输入。
 - SmartDNS 调度策略列表新增「复制」操作（支持复制默认策略和自定义策略），跳转至新建编辑器并预填原策略的规则、流图与筛选条件；副本默认停用且不继承默认标记，名称自动追加副本后缀并按 128 字符上限截断，保存时直接创建新策略。
 - 统一外部数据集下载入口与实现：新建零第三方依赖的 `tools/fetch-resource` Go 包与独立 CLI，主控 `netintel/sync.go`、`pkg/geoip/mmdb.go`、`pkg/netintel/bgptools.go` 全部复用该包，将 `scripts/fetch-openflare-data.sh` 收敛为薄 Shell 入口并退役 `scripts/fetch-netintel-dbs.sh` 与 `scripts/fetch-agent-geoip-mmdb.sh`；同步更新主控与 `openflare-dns` / `openflare-edge` 的 Dockerfile、安装脚本和 CI 发行流程（发布包内附静态 `fetch-resource` 二进制，目标机无需安装 Go）。升级提示：请使用新版安装脚本；若使用不含 `SHA256SUMS` 的自定义镜像源，需设置 `OPENFLARE_DATA_VERIFY_SHA256=false`。`openflare-dns` 官方 Docker 镜像内置 `GeoLite2-Country.mmdb`、`GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb` 至卷外目录 `/usr/share/openflare-dns/geoip`，默认挂载卷为空时自动回退使用内置库。

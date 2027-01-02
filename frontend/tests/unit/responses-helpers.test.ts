@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  defaultWAFBlockPageHTML,
+  effectiveWAFBlockPageHTML,
+  previewWAFBlockPageHTML,
+} from '@/lib/openflare/waf-block-page';
+import {
   KEY_ENABLED,
   KEY_GET_ONLY,
   KEY_HTML,
@@ -77,5 +82,25 @@ describe('responses shared option mappers', () => {
       enabled: false,
       html: '<main>{{request_id}}</main>',
     });
+  });
+
+  it('uses english default template without reason and escapes preview placeholders', () => {
+    expect(effectiveWAFBlockPageHTML('   ')).toBe(defaultWAFBlockPageHTML);
+    expect(defaultWAFBlockPageHTML).toContain('<html lang="en">');
+    expect(defaultWAFBlockPageHTML).not.toContain('{{reason}}');
+    expect(
+      previewWAFBlockPageHTML(
+        '{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}|{{other}}',
+        {
+          status: '403',
+          host: 'a.example<script>',
+          requestId: '{{host}}',
+          clientIp: '203.0.113.1',
+          reason: 'ip_match',
+        },
+      ),
+    ).toBe(
+      '403|a.example&lt;script&gt;|{{host}}|203.0.113.1|ip_match|{{other}}',
+    );
   });
 });

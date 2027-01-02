@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Save } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -23,14 +23,14 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { previewWAFBlockPageHTML } from '@/lib/openflare/waf-block-page';
 import { OptionService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { ResponsePagePreviewCard } from './response-page-preview-card';
 import {
-  defaultWafBlockPageFields,
   invalidateResponseQueries,
   KEY_WAF_BLOCK_ENABLED,
+  KEY_WAF_BLOCK_HTML,
   mapOptionsToWafBlockFields,
-  type WafBlockPageFields,
 } from './shared';
 
 export function WafBlockPageTab({
@@ -41,41 +41,34 @@ export function WafBlockPageTab({
   const t = useTranslations('responses');
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
-
-  const [fields, setFields] = useState<WafBlockPageFields>(
-    defaultWafBlockPageFields,
-  );
-
-  useEffect(() => {
-    setFields(mapOptionsToWafBlockFields(optionMap));
-  }, [optionMap]);
+  const [draftEnabled, setDraftEnabled] = useState<boolean | null>(null);
 
   const saved = useMemo(
     () => mapOptionsToWafBlockFields(optionMap),
     [optionMap],
   );
+  const enabled = draftEnabled ?? saved.enabled;
+  const html = optionMap[KEY_WAF_BLOCK_HTML] ?? '';
 
-  const previewSrcDoc = useMemo(
-    () => previewWAFBlockPageHTML(fields.html),
-    [fields.html],
-  );
+  const previewSrcDoc = useMemo(() => previewWAFBlockPageHTML(html), [html]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       await OptionService.updateBatch([
-        { key: KEY_WAF_BLOCK_ENABLED, value: String(fields.enabled) },
+        { key: KEY_WAF_BLOCK_ENABLED, value: String(enabled) },
       ]);
     },
     onSuccess: async () => {
+      setDraftEnabled(null);
       toast.success(t('blockSaved'));
       await invalidateResponseQueries(queryClient);
     },
     onError: (error) => {
-      toast.error(error instanceof Error ? error.message : t('saveFailed'));
+      toast.error(getErrorMessage(error, t('saveFailed')));
     },
   });
 
-  const hasChanges = fields.enabled !== saved.enabled;
+  const hasChanges = enabled !== saved.enabled;
 
   return (
     <div className='space-y-6'>
@@ -110,13 +103,10 @@ export function WafBlockPageTab({
                 type='single'
                 variant='outline'
                 disabled={saveMutation.isPending}
-                value={fields.enabled ? 'page' : 'status'}
+                value={enabled ? 'page' : 'status'}
                 onValueChange={(mode) => {
                   if (mode === 'page' || mode === 'status') {
-                    setFields((prev) => ({
-                      ...prev,
-                      enabled: mode === 'page',
-                    }));
+                    setDraftEnabled(mode === 'page');
                   }
                 }}
               >
@@ -131,7 +121,7 @@ export function WafBlockPageTab({
                 </ToggleGroupItem>
               </ToggleGroup>
               <FieldDescription>
-                {fields.enabled
+                {enabled
                   ? t('blockModeReturnPageDesc')
                   : t('blockModeStatusOnlyDesc')}
               </FieldDescription>

@@ -11,6 +11,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/sqlite"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,6 +98,28 @@ func TestBuildEdgeSettingsSnapshotWAFBlockPage(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, snapshot.WAFBlockPageEnabled)
 	assert.Equal(t, "<main>{{request_id}}</main>", snapshot.WAFBlockPageHTML)
+
+	defaultBundle, err := renderSnapshotConfig(ctx, snapshotDocument{
+		EdgeSettings: edgeconfig.ConfigSnapshot{WAFBlockPageEnabled: true, WAFBlockPageHTML: "   "},
+	})
+	require.NoError(t, err)
+	var defaultFiles []edgeconfig.SupportFile
+	require.NoError(t, json.Unmarshal([]byte(defaultBundle.SupportFilesJSON), &defaultFiles))
+	require.Len(t, defaultFiles, 1)
+	assert.Equal(t, edgeconfig.WAFBlockPageSupportPath, defaultFiles[0].Path)
+	assert.Equal(t, edgeconfig.DefaultWAFBlockPageHTML, defaultFiles[0].Content)
+	assert.Contains(t, defaultFiles[0].Content, `<html lang="en">`)
+	assert.NotContains(t, defaultFiles[0].Content, `{{reason}}`)
+
+	disabledBundle, err := renderSnapshotConfig(ctx, snapshotDocument{
+		EdgeSettings: edgeconfig.ConfigSnapshot{WAFBlockPageEnabled: false},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "[]", disabledBundle.SupportFilesJSON)
+
+	_, err = edgeconfig.Encode(`{"routes":[],"edge_config":{"waf_block_page_enabled":true},"waf":{}}`, "[]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing published WAF block page asset")
 }
 
 func TestParseOriginErrorPageStatusCodesFallback(t *testing.T) {

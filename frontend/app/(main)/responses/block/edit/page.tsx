@@ -21,16 +21,7 @@ export default function BlockPageEditPage() {
         <ResponsePageHtmlEditor
           optionKey={KEY_WAF_BLOCK_HTML}
           savedHTML={savedHTML}
-          template={{
-            defaultId: 'minimalist',
-            options: [
-              {
-                id: 'minimalist',
-                label: t('blockTemplateMinimal'),
-                html: defaultWAFBlockPageHTML,
-              },
-            ],
-          }}
+          template={defaultWAFBlockPageHTML}
           maxBytes={WAF_BLOCK_PAGE_HTML_MAX_BYTES}
           title={t('editBlockHtml')}
           backPath='/responses?tab=block'
@@ -40,7 +31,6 @@ export default function BlockPageEditPage() {
           restoreDescription={t('restoreBlockDesc')}
           preview={previewWAFBlockPageHTML}
           previewTitle={t('blockPagePreview')}
-          footerHint={undefined}
         />
       )}
     </ResponsePageOption>

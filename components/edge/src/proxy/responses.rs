@@ -351,12 +351,36 @@ pub(super) fn render_waf_block_body(
     status: u16,
     ctx: &WafBlockContext<'_>,
 ) -> String {
-    page.html
-        .replace("{{status}}", &policy::html_escape(&status.to_string()))
-        .replace("{{host}}", &policy::html_escape(ctx.host))
-        .replace("{{request_id}}", &policy::html_escape(ctx.request_id))
-        .replace("{{client_ip}}", &policy::html_escape(ctx.client_ip))
-        .replace("{{reason}}", &policy::html_escape(ctx.reason))
+    let status = status.to_string();
+    let template = page.html.as_str();
+    let mut output = String::with_capacity(template.len() + 128);
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let after_open = &rest[start + 2..];
+        let Some(end) = after_open.find("}}") else {
+            output.push_str("{{");
+            rest = after_open;
+            continue;
+        };
+        let key = &after_open[..end];
+        let replacement = match key {
+            "status" => Some(status.as_str()),
+            "host" => Some(ctx.host),
+            "request_id" => Some(ctx.request_id),
+            "client_ip" => Some(ctx.client_ip),
+            "reason" => Some(ctx.reason),
+            _ => None,
+        };
+        if let Some(value) = replacement {
+            output.push_str(&policy::html_escape(value));
+        } else {
+            output.push_str(&rest[start..start + 2 + end + 2]);
+        }
+        rest = &after_open[end + 2..];
+    }
+    output.push_str(rest);
+    output
 }
 
 pub(super) async fn respond_waf_block(
@@ -366,7 +390,7 @@ pub(super) async fn respond_waf_block(
     page: Option<&crate::protocol::config::WafBlockPage>,
     ctx: &WafBlockContext<'_>,
 ) -> Result<()> {
-    let body = if body.is_empty() {
+    let body = if body.trim().is_empty() {
         match page {
             Some(page) => render_waf_block_body(page, status, ctx),
             None => return session.respond_error(status).await,
@@ -657,21 +681,21 @@ mod tests {
     #[test]
     fn render_waf_block_body_substitutes_and_escapes_context() {
         let page = crate::protocol::config::WafBlockPage {
-            html: "{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}".into(),
+            html: "{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}|{{unknown}}|{{unclosed".into(),
         };
         let rendered = super::render_waf_block_body(
             &page,
             403,
             &super::WafBlockContext {
                 host: "a.example<script>",
-                request_id: "req123",
+                request_id: "{{host}}",
                 client_ip: "198.51.100.7",
                 reason: "attack_protection",
             },
         );
         assert_eq!(
             rendered,
-            "403|a.example&lt;script&gt;|req123|198.51.100.7|attack_protection"
+            "403|a.example&lt;script&gt;|{{host}}|198.51.100.7|attack_protection|{{unknown}}|{{unclosed"
         );
     }
 }

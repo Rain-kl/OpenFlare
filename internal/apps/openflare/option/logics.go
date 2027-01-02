@@ -276,6 +276,8 @@ var safeBusinessOptionKeys = map[string]bool{
 	model.ConfigKeyOriginErrorPageStatusCodes:    true,
 	model.ConfigKeyOriginErrorPageHTML:           true,
 	model.ConfigKeyOriginErrorPageGetOnly:        true,
+	model.ConfigKeyWAFBlockPageEnabled:           true,
+	model.ConfigKeyWAFBlockPageHTML:              true,
 	model.ConfigKeyPoWPage:                       true,
 	model.ConfigKeySiteAuthHTML:                  true,
 	model.ConfigKeySWOfflineEnabled:              true,
