@@ -1,4 +1,12 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactNode } from 'react';
@@ -15,6 +23,16 @@ import {
 } from '@/components/auth/auth-form-utils';
 import { CapWidget } from '@/components/auth/cap-widget';
 import { RequireAdminAuth, RequireAuth } from '@/components/auth/require-auth';
+import { LoginForm } from '@/components/auth/login-form';
+import messages from '@/messages/en.json';
+
+const mockLogin = vi.fn();
+vi.mock('@/lib/services/auth', () => ({
+  AuthService: {
+    login: (...args: unknown[]) => mockLogin(...args),
+    getAuthSources: async () => [],
+  },
+}));
 
 const mockGetCapToken = vi.fn();
 vi.mock('@/lib/cap-solver', () => ({
@@ -30,30 +48,6 @@ const mockUsePublicConfig = vi.fn();
 vi.mock('@/hooks/use-public-config', () => ({
   usePublicConfig: () => mockUsePublicConfig(),
 }));
-
-const messages = {
-  auth: {
-    capWidget: {
-      clickToStart: 'Click to verify',
-      waitingVerification: 'Waiting for verification',
-      verifying: 'Verifying...',
-      verificationPassed: 'Verification passed',
-      verificationFailed: 'Verification failed',
-      retry: 'Retry',
-    },
-    requireAuth: {
-      accessDenied: 'Access Denied',
-      noPermission: 'You do not have permission to view this page.',
-    },
-  },
-  runtime: {
-    load_failed_d1d04482: 'Load failed',
-    retry_b8784c8d: 'Retry',
-    an_unknown_error_occurred_please_try_again_79a9f98a:
-      'An unknown error occurred',
-    view_error_details_9e7e4e37: 'View error details',
-  },
-};
 
 function renderWithIntl(ui: ReactNode) {
   return render(
@@ -146,7 +140,9 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
         <span>Admin Panel</span>
       </RequireAdminAuth>,
     );
-    expect(screen.getByText('Access Denied')).toBeInTheDocument();
+    expect(
+      screen.getByText(messages.auth.requireAuth.accessDenied),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Admin Panel')).not.toBeInTheDocument();
 
     mockUseUser.mockReturnValue({
@@ -173,6 +169,51 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
     expect(screen.queryByText('Demo Blocked Panel')).not.toBeInTheDocument();
   });
 
+  it('uses a fresh Cap token for email verification and each retry', async () => {
+    const user = userEvent.setup();
+    const setUser = vi.fn();
+    mockUseUser.mockReturnValue({ setUser });
+    mockUsePublicConfig.mockReturnValue({
+      config: { cap_login_enabled: 'true', cap_auto_solve: 'true' },
+    });
+    mockGetCapToken
+      .mockResolvedValueOnce('password-token')
+      .mockResolvedValueOnce('otp-token')
+      .mockResolvedValueOnce('retry-token');
+    mockLogin
+      .mockRejectedValueOnce(new Error('need_email_code:a***@example.com'))
+      .mockRejectedValueOnce(new Error('Invalid code'))
+      .mockResolvedValueOnce({ id: '1' });
+
+    renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <LoginForm />
+      </QueryClientProvider>,
+    );
+    await user.type(screen.getByRole('textbox'), 'alice');
+    await user.type(document.getElementById('password')!, 'password{Enter}');
+    await screen.findByText(messages.auth.otp.title);
+    await screen.findByText(messages.auth.capWidget.verificationPassed);
+    const otp = screen.getByRole('textbox');
+    fireEvent.change(otp, { target: { value: '123456' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid code');
+    await screen.findByText(messages.auth.capWidget.verificationPassed);
+    fireEvent.change(otp, { target: { value: '' } });
+    fireEvent.change(otp, { target: { value: '654321' } });
+
+    await waitFor(() => expect(setUser).toHaveBeenCalledWith({ id: '1' }));
+    expect(
+      mockLogin.mock.calls.map(([req, headers]) => [
+        req.code,
+        headers['X-Cap-Token'],
+      ]),
+    ).toEqual([
+      [undefined, 'password-token'],
+      ['123456', 'otp-token'],
+      ['654321', 'retry-token'],
+    ]);
+  });
+
   it('supports manual CapWidget solving, error recovery, and token delivery', async () => {
     const user = userEvent.setup();
     const onToken = vi.fn();
@@ -190,14 +231,16 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Click to verify' }));
-    expect(await screen.findByText('Challenge timeout')).toBeInTheDocument();
+    await user.click(screen.getByRole('button'));
+    expect(await screen.findByRole('button')).toHaveTextContent(
+      'Challenge timeout',
+    );
     expect(onError).toHaveBeenCalledTimes(1);
 
-    await user.click(
-      screen.getByRole('button', { name: /Challenge timeout/i }),
-    );
-    expect(await screen.findByText('Verification passed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button'));
+    expect(
+      await screen.findByText(messages.auth.capWidget.verificationPassed),
+    ).toBeInTheDocument();
     expect(onToken).toHaveBeenCalledWith('solved-token');
     expect(mockGetCapToken).toHaveBeenCalledWith('register');
   });

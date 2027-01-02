@@ -21,6 +21,8 @@ interface OTPFormProps {
   loginCodeTip: React.ReactNode;
   loginCooldown: number;
   isPending: boolean;
+  capPending?: boolean;
+  children?: React.ReactNode;
   onResend: () => void;
   onSubmit: () => void;
 }
@@ -31,10 +33,13 @@ export function OTPForm({
   loginCodeTip,
   loginCooldown,
   isPending,
+  capPending,
+  children,
   onResend,
   onSubmit,
 }: OTPFormProps) {
   const t = useTranslations('auth.otp');
+  const actionsDisabled = isPending || capPending;
 
   return (
     <div className='flex flex-col gap-6 [@media(max-height:700px)]:gap-4'>
@@ -58,7 +63,7 @@ export function OTPForm({
               size='sm'
               type='button'
               onClick={onResend}
-              disabled={loginCooldown > 0 || isPending}
+              disabled={loginCooldown > 0 || actionsDisabled}
               className='h-8 text-xs'
             >
               <RefreshCwIcon className={cn(isPending && 'animate-spin')} />
@@ -74,7 +79,7 @@ export function OTPForm({
               required
               value={code}
               onChange={setCode}
-              onComplete={onSubmit}
+              onComplete={actionsDisabled ? undefined : onSubmit}
               disabled={isPending}
             >
               <InputOTPGroup className='*:data-[slot=input-otp-slot]:h-12 *:data-[slot=input-otp-slot]:w-11 *:data-[slot=input-otp-slot]:text-xl'>
@@ -91,12 +96,13 @@ export function OTPForm({
             </InputOTP>
           </div>
         </Field>
+        {children}
         <Button
           type='button'
           className='h-10 w-full [@media(max-height:700px)]:h-9'
           variant='auth'
           onClick={onSubmit}
-          disabled={isPending || code.length < 6}
+          disabled={actionsDisabled || code.length < 6}
         >
           {isPending ? t('submitting') : t('submit')}
         </Button>
